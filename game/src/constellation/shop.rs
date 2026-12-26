@@ -23,6 +23,43 @@ pub fn info(id: SourceId) -> UnitSlotInfo {
     }
 }
 
+// A short landscape shop has room for two portrait rows, but not two
+// labelled trees. Keep amounts next to the compact, tappable diagrams.
+fn short_shop(area: Rect) -> bool {
+    area.width() >= 480. && area.height() < 400.
+}
+
+fn summary(
+    ui: &mut Ui,
+    s: &mut Session,
+    p: &mut Probe,
+    area: Rect,
+    g: &arena_core::constellation::Graph,
+) {
+    let labels = Rect::from_min_max(pos2(area.right() - t::unit_width(), area.top()), area.max);
+    let well = Rect::from_min_max(area.min, labels.left_bottom());
+    let mut spec = crate::graph::GraphSpec::compact(g);
+    spec.max_compact_scale = 1.65;
+    crate::graph::paint_graph(ui, p, &mut s.assets, well, &spec);
+
+    let count = g.nodes.len() as f32;
+    let step = (labels.height() / count).min(t::small_header());
+    p.push_panel(labels);
+    for (i, node) in g.nodes.iter().enumerate() {
+        let y = labels.center().y + (i as f32 - (count - 1.) * 0.5) * step;
+        theme::paint_text(
+            ui,
+            p,
+            pos2(labels.left(), y),
+            Align2::LEFT_CENTER,
+            crate::card::name(&node.key, node.amount),
+            theme::font_bold(t::hint_size()),
+            theme::key_ink(&node.key),
+        );
+    }
+    p.pop_panel();
+}
+
 pub fn header(ui: &mut Ui, s: &mut Session, p: &mut Probe, body: Rect, screen: Screen) -> Rect {
     let (title, hint) = match screen {
         Screen::Ready => ("Team", "Front ally first"),
@@ -31,6 +68,12 @@ pub fn header(ui: &mut Ui, s: &mut Session, p: &mut Probe, body: Rect, screen: S
         _ => ("Shop", ""),
     };
     let top = Rect::from_min_size(body.min, vec2(body.width(), t::section_height()));
+    let content = Rect::from_min_max(pos2(body.left(), top.bottom() + t::section_gap()), body.max);
+    let short = screen != Screen::Scale && short_shop(content);
+    if short && s.shop_inspect.is_some() {
+        // Use the entire viewport for the card so its footer clears the bottom node.
+        return body.expand(t::page_pad());
+    }
     let label = theme::paint_text(
         ui,
         p,
@@ -40,13 +83,13 @@ pub fn header(ui: &mut Ui, s: &mut Session, p: &mut Probe, body: Rect, screen: S
         theme::font_bold(t::heading_size()),
         t::paper(),
     );
-    if body.width() > t::editor_wide() {
+    if short || body.width() > t::editor_wide() {
         theme::paint_text(
             ui,
             p,
             label.right_center() + vec2(t::section_gap(), 0.),
             Align2::LEFT_CENTER,
-            hint,
+            if short { "Tap to inspect" } else { hint },
             theme::font_regular(t::body_size()),
             t::quiet(),
         );
@@ -72,7 +115,7 @@ pub fn header(ui: &mut Ui, s: &mut Session, p: &mut Probe, body: Rect, screen: S
             }
         }
     }
-    Rect::from_min_max(pos2(body.left(), top.bottom() + t::section_gap()), body.max)
+    content
 }
 
 pub fn stats(ui: &Ui, unit: UnitSlotInfo, at: Pos2, radius: f32) {
@@ -296,7 +339,42 @@ pub fn show(ui: &mut Ui, s: &mut Session, p: &mut Probe, area: Rect) {
     } else {
         BATTLE_UNITS[1]
     };
-    if built {
+    if short_shop(area) {
+        let units = if built {
+            [BATTLE_UNITS[0], hero]
+        } else {
+            [BATTLE_UNITS[1], DIGGER]
+        };
+        let row = (body.height() - pad) * 0.5;
+        let edge = body.left() + t::unit_width() + 2. * pad;
+        for (i, unit) in units.into_iter().enumerate() {
+            let r = Rect::from_min_size(body.min + vec2(0., i as f32 * (row + pad)), vec2(w, row));
+            let tile = Rect::from_min_max(r.min, pos2(edge, r.bottom()));
+            portrait(ui, s, p, tile, unit, None);
+            if !built {
+                let g = if unit == DIGGER {
+                    s.f.donor(s.run.bought)
+                } else {
+                    s.f.support()
+                };
+                let well = Rect::from_min_max(tile.right_top(), r.max);
+                summary(ui, s, p, well, &g);
+            }
+            inspect_target(
+                ui,
+                s,
+                p,
+                if built { tile } else { r },
+                unit.source_id,
+                "unit",
+            );
+        }
+        if built {
+            let well = Rect::from_min_max(pos2(edge + pad, body.top()), body.max);
+            summary(ui, s, p, well, &s.run.graph(&s.f));
+            inspect_target(ui, s, p, well, hero.source_id, "graph");
+        }
+    } else if built {
         let row = if wide {
             t::parent_height()
         } else {
