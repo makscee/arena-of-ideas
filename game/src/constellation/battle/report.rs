@@ -464,6 +464,30 @@ mod records {
         }
     }
     #[test]
+    fn summons_can_be_inspected_in_rank_order() {
+        let mut s = Session::new("record-historical", "");
+        let t = s.battle.beat_focus_time(175);
+        let count = s.battle.ranks_at(t);
+        assert!(count > 40);
+        let mut seen = std::collections::BTreeSet::new();
+        for first in (0..count).step_by(5) {
+            assert_eq!(s.battle.first_rank, first);
+            for u in &s.f.units {
+                let sample = s.battle.sample_unit(u.slot, t);
+                if sample.visible {
+                    assert!(BattleEngine::in_page(sample.rank));
+                    assert!(seen.insert(u.source_id));
+                }
+            }
+            s.battle.turn_page(t);
+        }
+        assert_eq!(s.battle.first_rank, 0);
+        for id in s.f.report.frames[175].lines.iter().flatten() {
+            assert!(seen.contains(id));
+        }
+    }
+
+    #[test]
     fn replay_draws_at_rotated_sizes() {
         for name in [
             "summon",

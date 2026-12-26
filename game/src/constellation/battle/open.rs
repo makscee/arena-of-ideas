@@ -92,6 +92,13 @@ fn panels(s: &Session, index: usize, field: &Field, area: Rect, side: usize) -> 
                 }
             }
         }
+        if s.battle.paged {
+            let on_page = |id| {
+                BattleEngine::in_page(s.battle.sample_unit(s.f.unit(id).slot, s.battle_time).rank)
+            };
+            casts.retain(|c| on_page(c.actor));
+            placed.retain(|p| on_page(p.actor));
+        }
         let fixed = placed.len();
         casts.sort_by_key(|c| {
             (

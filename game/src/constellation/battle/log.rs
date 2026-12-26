@@ -29,21 +29,30 @@ fn change(f: &Fixture, e: &Event) -> String {
 }
 
 pub(super) fn summary(f: &Fixture, i: usize, id: SourceId) -> String {
-    let mut changes = f.beats()[i]
-        .waves
+    let events = &f.beats()[i].waves[0];
+    let hits = events
         .iter()
-        .flatten()
+        .filter(|e| e.target == id && e.hp_delta != 0)
+        .map(|e| {
+            let actor = f.report.details[&e.id].actor.unwrap_or(e.source);
+            format!("{} {:+}", f.unit(actor).hero_name, e.hp_delta)
+        })
+        .collect::<Vec<_>>();
+    if hits.len() > 1 {
+        let line = hits.join("  →  ");
+        return if line.chars().count() <= 28 {
+            line
+        } else {
+            format!("{} changes · see Log", hits.len())
+        };
+    }
+    events
+        .iter()
         .filter(|e| e.target == id)
         .map(|e| change(f, e))
-        .filter(|s| !s.is_empty());
-    let Some(first) = changes.next() else {
-        return String::new();
-    };
-    if first.len() > 30 {
-        first.replace("damage", "hit")
-    } else {
-        first
-    }
+        .find(|s| !s.is_empty())
+        .unwrap_or_default()
+        .replace("damage", "hit")
 }
 
 pub(super) fn paint(

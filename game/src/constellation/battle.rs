@@ -93,6 +93,10 @@ pub struct BattleEngine {
     actions: Vec<Action>,
     units: Vec<UnitSlotInfo>,
     lineup: [usize; 2],
+    // Summons can grow a line from five bodies to several dozen. Keep the
+    // formation at normal scale and allow inspection of the rear ranks.
+    first_rank: usize,
+    paged: bool,
     live_record: bool,
 }
 
@@ -203,7 +207,9 @@ impl BattleEngine {
             total_duration,
             actions,
             units: f.units.clone(),
-            lineup,
+            lineup: lineup.map(|n| n.min(5)),
+            first_rank: 0,
+            paged: lineup.into_iter().any(|n| n > 5),
             live_record: f.live_record,
         }
     }
@@ -243,12 +249,43 @@ impl BattleEngine {
 
     pub fn sample_unit(&self, slot: Slot, t: f32) -> UnitSample {
         let clamped = self.clock.game(t).clamp(0.0, self.timeline.total);
-        self.timeline.sample_unit(slot.0, slot.1, clamped)
+        let mut sample = self.timeline.sample_unit(slot.0, slot.1, clamped);
+        if self.paged {
+            sample.rank -= self.first_rank as f32;
+            sample.visible &= Self::in_page(sample.rank);
+        }
+        sample
+    }
+
+    fn in_page(rank: f32) -> bool {
+        (-0.5..4.5).contains(&rank)
+    }
+
+    fn ranks_at(&self, time: f32) -> usize {
+        let board = self.timeline.board_at(self.clock.game(time));
+        board.order[0].len().max(board.order[1].len())
+    }
+
+    fn turn_page(&mut self, time: f32) {
+        let count = self.ranks_at(time);
+        self.first_rank = if self.first_rank + 5 < count {
+            self.first_rank + 5
+        } else {
+            0
+        };
     }
 
     pub fn active_curves(&self, t: f32) -> Vec<ActiveCurve> {
         let clamped = self.clock.game(t).clamp(0.0, self.timeline.total);
-        self.timeline.sample_curves(clamped)
+        let mut curves = self.timeline.sample_curves(clamped);
+        if self.paged {
+            curves.retain(|c| {
+                [c.from, c.to]
+                    .iter()
+                    .all(|slot| Self::in_page(self.sample_unit(*slot, t).rank))
+            });
+        }
+        curves
     }
 
     pub fn pose_sample(&self, slot: Slot, time: f32, reduced_motion: bool) -> UnitSample {
@@ -561,6 +598,11 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         } else {
             0.
         };
+    if s.battle.first_rank != 0
+        && (s.playing || s.battle.first_rank >= s.battle.ranks_at(s.battle_time))
+    {
+        s.battle.first_rank = 0;
+    }
     // A seek or step must change the graph, stats, and shader sample on this frame.
     let moment = s.battle.moment_at(s.battle_time);
     s.run.beat = moment.beat_index;
@@ -1288,6 +1330,7 @@ use open::paint_exchange;
 
 fn step(s: &mut Session, forward: bool) {
     close_inspect(s);
+    s.battle.first_rank = 0;
     (s.run.beat, s.battle_time) = s.battle.step_fixture_beat(s.battle_time, forward);
     s.playing = false;
 }
@@ -1457,6 +1500,30 @@ fn paint_battle_header(
     ) {
         step(s, true);
     }
+    if s.battle.paged && s.battle.ranks_at(s.battle_time) > 5 {
+        let width = if single_row {
+            (x - next.right() - gap).min(122.)
+        } else {
+            122.
+        };
+        let ranks = Rect::from_min_size(pos2(next.right() + gap, step_y), vec2(width, h));
+        let first = s.battle.first_rank;
+        let count = s.battle.ranks_at(s.battle_time);
+        let label = format!("{}-{} / {} >", first + 1, (first + 5).min(count), count);
+        if hud_button(
+            ui,
+            probe,
+            ranks,
+            "ranks",
+            &label,
+            tokens::battle_mint(),
+            true,
+        ) {
+            close_inspect(s);
+            s.playing = false;
+            s.battle.turn_page(s.battle_time);
+        }
+    }
     if !s.f.crowd && !s.f.live_record && s.battle_time >= s.battle.actions.last().unwrap().land {
         let shop = Rect::from_min_size(
             pos2(next.right() + gap, step_y),
@@ -1524,6 +1591,7 @@ fn paint_battle_seekbar(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen:
         && let Some(p) = resp.interact_pointer_pos()
     {
         close_inspect(s);
+        s.battle.first_rank = 0;
         s.battle_time = total * ((p.x - track.left()) / track.width()).clamp(0.0, 1.0);
         s.playing = false;
     }
@@ -1596,7 +1664,7 @@ fn paint_inspect_overlay(
     if target == InspectTarget::Log {
         return log::paint(ui, s, probe, screen, moment);
     }
-    let unit = matches!(target, InspectTarget::Unit(_) | InspectTarget::Cast(..));
+    let mut unit = matches!(target, InspectTarget::Unit(_) | InspectTarget::Cast(..));
     let sid = match target {
         InspectTarget::Log => unreachable!(),
         InspectTarget::Unit(id) | InspectTarget::Cast(id, _) => id,
@@ -1624,6 +1692,14 @@ fn paint_inspect_overlay(
             statuses.iter().find(|st| st.id == id).copied()
         }
     };
+    // A token has no owned graph. Open its first carried application
+    // immediately, with the original caster and branch still attached.
+    if matches!(target, InspectTarget::Unit(_))
+        && current.is_some()
+        && !s.f.report.replay.graphs.iter().any(|g| g.owner == sid)
+    {
+        unit = false;
+    }
     let graph = if let InspectTarget::Cast(actor, source) = target {
         s.battle.actions[moment.beat_index]
             .casts
