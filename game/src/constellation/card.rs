@@ -181,8 +181,15 @@ impl Card<'_> {
                 top += t::card_title();
             }
         }
-        if self.statuses.len() > 1 {
-            let w = inner.width() / self.statuses.len() as f32;
+        if self.statuses.len() > 1 || (self.unit && !self.statuses.is_empty()) {
+            // Keep the landscape sheet's close target clear without taking
+            // any more height from the scrollable diagram.
+            let right = if r.width() > r.height() && top < close.bottom() + t::card_tab_gap() {
+                close.left()
+            } else {
+                inner.right()
+            };
+            let w = (right - inner.left()) / self.statuses.len() as f32;
             for (i, st) in self.statuses.iter().enumerate() {
                 let key = &s.f.node(st.root).key;
                 let selected = self.current.is_some_and(|c| c.id == st.id);

@@ -515,6 +515,7 @@ pub fn probe_snapshot(s: &Session) -> serde_json::Value {
         "active_units": m.active_units.iter().map(|u| u.0).collect::<Vec<_>>(),
         "strip_nodes": strip_nodes,
         "inspect_open": s.battle_inspect.is_some(),
+        "inspect_status": match s.battle_inspect { Some(InspectTarget::Status(id)) => Some(id.0), _ => None },
         "inspect_pinned": s.battle_inspect_pinned,
         "was_playing_before_inspect": s.battle_was_playing_before_inspect,
     })
@@ -766,17 +767,24 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
             cursor_y = cursor_y.max(field.center.y + tokens::touch_size() * 0.5 + top_gap);
         }
 
+        let short = short_stage(screen.height());
+        let row_top = cursor_y;
         // 4a. Every unit that owns an ability shows its own tiny nodes under its resting slot.
         {
             let full = s.f.graph(sid);
+            let limit = if field.stacked && orb_bot < field.center.y {
+                field.center.y - field.radius * 3.
+            } else {
+                seek_top - tokens::lane_margin()
+            };
+            // Reclaim top padding before losing either node of a vertical pair.
+            if full.nodes.len() == 2 {
+                let min_height = graph::tiny_natural_size(full, tokens::min_resting_radius()).y;
+                cursor_y = cursor_y.min(limit - min_height).max(orb_bot);
+            }
             let mut r_eff = unit_node_r;
             let fits = |graph: &Graph, r| {
                 let size = graph::tiny_natural_size(graph, r);
-                let limit = if field.stacked && orb_bot < field.center.y {
-                    field.center.y - field.radius * 3.
-                } else {
-                    seek_top - tokens::lane_margin()
-                };
                 size.x <= lane_w && cursor_y + size.y <= limit
             };
             while !fits(full, r_eff) && r_eff > tokens::min_resting_radius() {
@@ -862,11 +870,19 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         // Keep applications distinct, including the final spent fragment.
         let live = moment.statuses.iter().map(|st| (st, false));
         let spent = moment.spent_statuses.iter().map(|st| (st, true));
-        for (st, is_spent) in live.chain(spent).filter(|(st, _)| st.bearer == sid) {
+        let count = moment.statuses.iter().filter(|st| st.bearer == sid).count();
+        let marks_top = cursor_y;
+        for (index, (st, is_spent)) in live
+            .chain(spent)
+            .filter(|(st, _)| st.bearer == sid)
+            .enumerate()
+        {
             let mut frag = status_fragment_graph(s.f.graph(st.source), st, is_spent);
-            let compact = s.f.crowd
-                && (lane_w < tokens::crowd_name_width()
-                    || screen.height() < tokens::crowd_full_rows_height());
+            let mark = short && !is_spent;
+            let compact = mark
+                || s.f.crowd
+                    && (lane_w < tokens::crowd_name_width()
+                        || screen.height() < tokens::crowd_full_rows_height());
             if compact {
                 frag.nodes.truncate(1);
             }
@@ -903,14 +919,39 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                 label
             };
             let mut destination = Pos2::ZERO;
+            let mut lane = Rect::from_min_max(
+                pos2(lane_l, cursor_y),
+                pos2(lane_r, seek_top - tokens::lane_margin()),
+            );
+            if mark {
+                // In landscape, line up the badges below a narrow crowd slot
+                // or flank the diagram when there's room on either side.
+                let pitch = if s.f.crowd {
+                    ((lane_w + 2. * tokens::lane_gap()) / count as f32).min(tokens::touch_size())
+                } else {
+                    tokens::touch_size()
+                };
+                let x = if s.f.crowd {
+                    cx + (index as f32 - (count as f32 - 1.) * 0.5) * pitch
+                } else if index == 0 {
+                    cx + pitch
+                } else {
+                    cx - pitch
+                };
+                lane.min.x = x - pitch * 0.5;
+                lane.max.x = x + pitch * 0.5;
+                lane.min.y = if s.f.crowd { marks_top } else { row_top };
+            }
             let row = StatusRow {
                 compact,
-                tight: compact && field.stacked,
+                tight: mark || (compact && field.stacked),
                 destination: pending.contains(&st.id).then_some(&mut destination),
                 frag: &frag,
                 label: &label,
                 control_id: &control_id,
-                unit_cx: if field.stacked
+                unit_cx: if mark {
+                    lane.center().x
+                } else if field.stacked
                     && lane_r == screen.right() - tokens::lane_margin()
                     && orb_bot < field.center.y
                 {
@@ -918,18 +959,21 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                 } else {
                     cx
                 },
-                lane: Rect::from_min_max(
-                    pos2(lane_l, cursor_y),
-                    pos2(lane_r, seek_top - tokens::lane_margin()),
-                ),
-                node_r: if compact {
+                lane,
+                node_r: if mark {
+                    tokens::min_resting_radius()
+                } else if compact {
                     status_node_r
                         .min(lane_w * 0.24)
                         .max(tokens::min_resting_radius())
                 } else {
                     status_node_r
                 },
-                font_sz: name_font_sz,
+                font_sz: if mark {
+                    tokens::resting_status_name_font_phone()
+                } else {
+                    name_font_sz
+                },
                 text_col,
                 fade_alpha,
                 is_spent,
@@ -1102,7 +1146,10 @@ fn paint_resting_status_row(
         tokens::resting_status_icon_text_gap()
     };
 
-    let nat = graph::tiny_natural_size(frag, node_r);
+    let mut nat = graph::tiny_natural_size(frag, node_r);
+    if tight && frag.nodes.len() == 1 {
+        nat.x = nat.x.min((lane_w - text_sz.x).max(node_r * 2.));
+    }
     let inline_w = nat.x + gap + text_sz.x + pad_x * 2.0;
 
     // Prefer side-by-side `[tiny graph] Name` whenever it fits inside this unit's non-overlapping lane;
@@ -1775,6 +1822,19 @@ mod tests {
                             );
                         } else {
                             strip.clone_from(&probe.exchange);
+                            let resting = probe.controls.iter().filter(|(key, ..)| {
+                                key.starts_with("unit-graph-")
+                                    || key.starts_with("status-")
+                                    || key.starts_with("spent-")
+                            });
+                            for ((key, ..), metric) in resting.zip(&probe.resting_graphs) {
+                                if let Some(id) = key.strip_prefix("unit-graph-") {
+                                    let graph = s.f.graph(SourceId(id.parse().unwrap()));
+                                    if graph.nodes.len() == 2 {
+                                        assert_eq!(metric.nodes, 2, "{key} at {w} beat {beat}");
+                                    }
+                                }
+                            }
                             for (i, g) in probe.graphs.iter().enumerate() {
                                 let [l, t, r, b] = g.bounds;
                                 for other in &probe.graphs[i + 1..] {

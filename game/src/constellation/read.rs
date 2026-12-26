@@ -29,16 +29,6 @@ pub fn trigger_sentence(key: &str) -> &'static str {
     }
 }
 
-fn moment_order(moment: &str) -> u8 {
-    match moment {
-        "" => 0,
-        "at once" => 1,
-        "on block" | "on hit" => 2,
-        "after hit" | "on HP loss" => 3,
-        _ => 4,
-    }
-}
-
 fn dir_wave_order(dir: Direction) -> u8 {
     match dir {
         Direction::Up => 0,
@@ -49,7 +39,7 @@ fn dir_wave_order(dir: Direction) -> u8 {
 }
 
 /// Structured lines for hanging-indent rendering, generated breadth-first in firing order.
-/// Siblings sharing a `(parent, moment)` wave are grouped with `"together"`.
+/// Only nodes in the same firing wave are described as "together".
 pub fn describe_lines(g: &Graph, status_root: bool) -> Vec<ReadLine> {
     let Some(root) = g.nodes.first() else {
         return Vec::new();
@@ -135,14 +125,14 @@ pub fn describe_graph(g: &Graph, status_root: bool) -> String {
         .join("\n")
 }
 
-/// A wave settles every parent before it schedules its children. Resolve
-/// immediate continuations before waiting for a later hit or block.
+/// Immediate branches of the current wave run together. Each later event
+/// belongs to one parent, even if its caption matches another parent's.
+/// Resolve a missile already in flight before waiting for a future hit.
 pub fn waves(g: &Graph) -> Vec<Vec<usize>> {
-    let mut groups = vec![vec![0]];
-    let mut index = 0;
-    while index < groups.len() {
-        let mut next = BTreeMap::<_, Vec<usize>>::new();
-        for &parent in &groups[index] {
+    let mut groups = Vec::new();
+    let mut pending = BTreeMap::from([((0, 0, ""), vec![0])]);
+    while let Some((_, wave)) = pending.pop_first() {
+        for &parent in &wave {
             let node = &g.nodes[parent];
             let mut children = g
                 .nodes
@@ -155,17 +145,16 @@ pub fn waves(g: &Graph) -> Vec<Vec<usize>> {
                 .collect::<Vec<_>>();
             children.sort_by_key(|(dir, _)| dir_wave_order(*dir));
             for (dir, i) in children {
-                let moment = captions::words(&node.key, dir).0;
-                let rank = if rules::entry_spec(&node.key).is_some_and(|e| e.is_trigger) {
-                    0
-                } else {
-                    moment_order(moment)
+                let port = rules::port_spec(&node.key, dir).unwrap();
+                let event = match port.moment.as_str() {
+                    "" | "on application" => (0, 0, ""),
+                    "on impact" => (1, parent, port.moment.as_str()),
+                    when => (2, parent, when),
                 };
-                next.entry(rank).or_default().push(i);
+                pending.entry(event).or_default().push(i);
             }
         }
-        groups.extend(next.into_values());
-        index += 1;
+        groups.push(wave);
     }
     groups
 }
@@ -231,14 +220,13 @@ mod tests {
     use crate::rules::Draft;
     use arena_core::constellation::{NodeId, SourceId};
 
-    #[test]
-    fn parallel_preview_matches_combat() {
+    fn compare_combat(code: &str) -> String {
         use arena_core::constellation::{
             ReplayId,
             combat::{self, Battle, Fighter, Kind},
         };
         let f = crate::model::Fixture::load();
-        let draft = Draft::parse_code("wound R0shield U1thorn D1heal L0expose U4shot").unwrap();
+        let draft = Draft::parse_code(code).unwrap();
         let g = f.editor(&draft).unwrap().graph().clone();
         let fighter = |graph| Fighter {
             graph,
@@ -282,11 +270,92 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(preview, actual);
-        let text = describe_graph(&g, false);
+        describe_graph(&g, false)
+    }
+
+    #[test]
+    fn parallel_preview_matches_combat() {
+        let text = compare_combat("wound R0shield U1thorn D1heal L0expose U4shot");
         assert!(text.contains("Shield at once ↑ Thorns"));
         assert!(
             text.find("Expose at once ↑ Missile").unwrap() < text.find("Shield on block").unwrap()
         );
+    }
+
+    #[test]
+    fn missile_impact_precedes_a_later_block() {
+        let text = compare_combat("wound R0shield R1thorn R2heal L0shot U4expose");
+        assert!(text.find("Missile on hit").unwrap() < text.find("Shield on block").unwrap());
+        assert_eq!(text.matches("together").count(), 1);
+    }
+
+    #[test]
+    fn every_legal_draft_keeps_unrelated_events_separate() {
+        let f = crate::model::Fixture::load();
+        for (trigger, expected) in [
+            ("wound", [1, 15, 136, 837, 3076, 5008]),
+            ("hurt", [1, 10, 72, 390, 1288, 1874]),
+        ] {
+            let mut drafts = vec![Draft::empty(trigger)];
+            let mut counts = [0; 6];
+            while let Some(d) = drafts.pop() {
+                let editor = f.editor(&d).unwrap();
+                let g = editor.graph();
+                counts[d.edges.len()] += 1;
+                // Enumerate once in breadth-first order, breaking sibling ties
+                // by direction. Core placement checks occupancy and recipients.
+                for slot in d.open_and_blocked().0 {
+                    if d.edges.last().is_some_and(|(p, dir, _)| {
+                        (*p, dir_wave_order(*dir)) >= (slot.parent, dir_wave_order(slot.dir))
+                    }) {
+                        continue;
+                    }
+                    for key in d.remaining(&rules::STUDY_ABILITIES) {
+                        if let Ok(next) = d.attach_single(slot.parent, slot.dir, key) {
+                            drafts.push(next);
+                        }
+                    }
+                }
+                let groups = waves(g);
+                let mut fired = BTreeMap::new();
+                let lines = describe_lines(g, false);
+                let mut rules = lines.iter().skip(1);
+                for (step, group) in groups.iter().enumerate() {
+                    let mut events = std::collections::BTreeSet::new();
+                    if group.len() > 1 {
+                        assert!(rules.next().unwrap().text.contains("together"), "{d:?}");
+                    }
+                    for &i in group {
+                        let n = &g.nodes[i];
+                        assert!(fired.insert(n.id, step).is_none());
+                        let Some((id, dir)) = n.parent else { continue };
+                        let parent = &g.nodes[d.edges[i - 1].0];
+                        // Independent of the wording in the study port table.
+                        let event = match (parent.key.as_str(), dir) {
+                            ("hurt" | "wound", _) | ("shield" | "expose", Direction::Up) => {
+                                (fired[&id], None)
+                            }
+                            ("shield", _) => (fired[&id], Some((id, 0))),
+                            _ => (fired[&id], Some((id, dir_wave_order(dir)))),
+                        };
+                        events.insert(event);
+                        let line = &rules.next().unwrap().text;
+                        assert!(
+                            line.contains(&format!(
+                                "{} {}",
+                                crate::rules::dir_arrow(dir),
+                                card::name(&n.key, n.amount)
+                            )),
+                            "{d:?} {line}"
+                        );
+                    }
+                    assert!(events.len() <= 1, "{d:?} {lines:?}");
+                }
+                assert_eq!(fired.len(), g.nodes.len());
+                assert!(d.edges.is_empty() || rules.next().is_none());
+            }
+            assert_eq!(counts, expected, "{trigger} by ability count");
+        }
     }
 
     #[test]

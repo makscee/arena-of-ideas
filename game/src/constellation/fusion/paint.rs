@@ -267,13 +267,22 @@ impl Board {
                 ui.painter()
                     .rect_filled(shelf, 0., fade(t::gold(), t::tree_shelf_alpha()));
             }
-            ui.painter().line_segment(
-                [
-                    shelf.left_top() + vec2(t::tree_gap(), 0.),
-                    shelf.right_top() - vec2(t::tree_gap(), 0.),
-                ],
-                Stroke::new(t::thin(), if shelving { t::gold() } else { t::hover_bg() }),
-            );
+            if nodes.iter().all(|n| {
+                let radius = if n.parent.is_none() {
+                    grid.diamond
+                } else {
+                    grid.radius
+                };
+                grid.at(n.x, n.y).y + radius < shelf.top()
+            }) {
+                ui.painter().line_segment(
+                    [
+                        shelf.left_top() + vec2(t::tree_gap(), 0.),
+                        shelf.right_top() - vec2(t::tree_gap(), 0.),
+                    ],
+                    Stroke::new(t::thin(), if shelving { t::gold() } else { t::hover_bg() }),
+                );
+            }
             if page.size > 0 {
                 theme::paint_text(
                     ui,

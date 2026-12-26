@@ -1870,6 +1870,27 @@ async function landscape(origin, width, height) {
     await resize(height, width);
     for (const scene of ['wound','crowd']) {
       await h.open(scene, 'Battle');
+      const { focus, total } = (await h.state()).battle_view;
+      let inspected = 0;
+      for (const time of [...focus, total]) {
+        if ((await h.state()).battle_time < time - 0.005) await h.press('next-beat');
+        const snap = await h.state();
+        assert.ok(Math.abs(snap.battle_time - time) < 0.005, scene + ' checkpoint ' + time);
+        for (const [id, bearer] of snap.battle_view.status_ids) {
+          const label = scene + ' at ' + time + ' status ' + id;
+          assert.ok(snap.controls.some(([key]) => key === 'status-' + id), 'Missing mark ' + label);
+          await h.press('unit-' + bearer);
+          const {control_rects} = await h.state();
+          const chip = control_rects.find(([key]) => key === 'application-' + id);
+          const close = control_rects.find(([key]) => key === 'close-inspect');
+          assert.ok(chip && close && (chip[2] >= close[4] + 2 || chip[3] <= close[1] - 2), 'Obstructed chip ' + label);
+          await h.press('application-' + id);
+          assert.equal((await h.state()).battle_view.inspect_status, id, label);
+          await h.press('close-inspect');
+          inspected++;
+        }
+      }
+      console.log(height + 'x' + width, scene, inspected, 'live statuses opened');
       await h.press('replay');
       await h.waitState(() => window.arenaReview.playing, null, 'real-time replay');
       await h.waitState(() => {

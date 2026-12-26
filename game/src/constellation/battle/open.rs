@@ -451,6 +451,11 @@ pub(super) fn paint_exchange(
                     stem.actor != actor && stem.crosses(rect.expand(tokens::crowd_gap()))
                 })
             {
+                // Cross-row projectiles pass behind these labels during flight.
+                if field.stacked {
+                    ui.painter()
+                        .rect_filled(rect.expand(1.), 2., Color32::from_black_alpha(235));
+                }
                 let painted =
                     theme::paint_text(ui, probe, center, Align2::CENTER_CENTER, text, font, color);
                 #[cfg(test)]
