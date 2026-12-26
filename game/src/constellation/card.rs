@@ -181,6 +181,9 @@ impl Card<'_> {
             top += t::card_title();
         }
         if self.statuses.len() > 1 || (self.stats.is_some() && !self.statuses.is_empty()) {
+            if !small {
+                top = top.max(close.bottom() + t::card_tab_gap());
+            }
             // Keep the landscape sheet's close target clear without taking
             // any more height from the scrollable diagram.
             let right = if r.width() > r.height() && top < close.bottom() + t::card_tab_gap() {
@@ -225,9 +228,17 @@ impl Card<'_> {
                         } else {
                             t::battle_sub()
                         };
+                        // Edge chips remain visible as scroll cues. Only expose
+                        // completely reachable targets to automation.
+                        let mut partial = Probe::default();
+                        let probe = if visible.expand(0.5).contains_rect(chip) {
+                            &mut *p
+                        } else {
+                            &mut partial
+                        };
                         if theme::hud_button(
                             ui,
-                            p,
+                            probe,
                             chip,
                             &format!("application-{}", st.id.0),
                             &label,

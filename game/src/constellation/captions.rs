@@ -53,6 +53,8 @@ pub fn words(key: &str, dir: Direction) -> (&'static str, &'static str) {
         "the unit that cast Revive" => "rescuer",
         "the unit that summoned it" => "summoner",
         "the ally who stole HP" => "thief",
+        "the neighbor" => "neighbour",
+        "the neighbor hit" => "neighbour hit",
         "the opponent it struck" => "its opponent",
         other => other.trim_start_matches("the "),
     };
@@ -71,7 +73,7 @@ pub fn recipient(parent: &str, dir: Direction, who: &'static str) -> &'static st
     match (parent, dir) {
         ("wound" | "hurt", Direction::Up) => "self",
         ("shield" | "thorn", Direction::Right) => {
-            if who == "attacker" {
+            if matches!(who, "attacker" | "opponent" | "its opponent") {
                 "its attacker"
             } else {
                 "attacker"

@@ -559,28 +559,21 @@ pub fn paint(
         }
     }
     let mut filled_nodes = vec![];
-    for n in g.nodes.iter().rev() {
+    for (i, n) in g.nodes.iter().enumerate().rev() {
         let k = &n.key;
         let at = scene.at[k];
         let a = alpha(k);
         if view.hide == Some(k) {
             continue;
         }
-        let style = NodeStyle {
-            compact: false,
-            filled: spec.active.contains(&n.id),
-            live: spec.armed.contains(&n.id),
-            spent: spec.spent.contains(&n.id),
-            use_colour: spec.use_colour,
-            color: ink(k),
-            idle: t::tree_idle(),
-            alpha: if spec.spent.contains(&n.id) {
-                t::spent_node_alpha()
-            } else {
-                a
-            },
-            global_alpha: a,
+        let opacity = if spec.spent.contains(&n.id) {
+            t::spent_node_alpha()
+        } else if spec.fired_muted.contains(&n.id) {
+            t::fired_muted_alpha()
+        } else {
+            1.
         };
+        let style = spec.node_style(i, ink(k), t::tree_idle(), a * opacity, a);
         if icon(ui, p, assets, k, at, radius(k), style) {
             filled_nodes.push(n.id.0);
         }

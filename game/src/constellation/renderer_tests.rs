@@ -320,7 +320,7 @@ fn dense_bearer_only_paints_visible_application_tabs() {
         assert!(chips.len() >= 3 && chips.len() <= 15);
         for (i, (key, x, _, r, _)) in chips.iter().enumerate() {
             assert_eq!(key, &format!("application-{i}"));
-            assert!(r - x >= 40.);
+            assert!(r - x >= 40. && *x >= 0. && *r <= w);
         }
     }
 }
@@ -330,7 +330,28 @@ fn hidden_parent_does_not_move_a_firing_grandchild_or_invent_a_link() {
     let mut g = graph(&rules::study().scale[0]);
     let missile = g.nodes.last().unwrap().id;
     let coords = graph::compute_coords(&g);
+    let ctx = Context::default();
+    let _ = ctx.run(RawInput::default(), theme::ensure_fonts);
+    let area = Rect::from_min_size(Pos2::ZERO, vec2(320., 360.));
+    let full = graph::layout_graph(area, &GraphSpec::full(&g));
+    let pinned = full.centers[&missile];
     graph::retain_firing(&mut g, &[missile]);
+    let mut p = theme::Probe::default();
+    let _ = ctx.run(RawInput::default(), |ctx| {
+        CentralPanel::default().show(ctx, |ui| {
+            graph::paint_graph_with_layout(
+                ui,
+                &mut p,
+                &mut theme::AssetCache::default(),
+                area,
+                &GraphSpec::full(&g),
+                full.clone(),
+            );
+        });
+    });
+    let (_, x, y, _) = p.node_circles.iter().find(|(k, ..)| k == "shot").unwrap();
+    assert_eq!(Pos2::new(*x, *y), pinned);
+    assert_eq!(p.graphs[0].painted_edges, 0);
     assert_eq!(g.nodes.len(), 2);
     assert_eq!(g.nodes[1].parent, None);
     assert_eq!(coords[&g.nodes[1].id], vec2(2., -1.));
@@ -382,5 +403,33 @@ fn narrow_inspection_keeps_the_fifth_column_and_its_text_in_view() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn status_ring_yields_to_firing_or_spent_in_both_views() {
+    let source = graph("strike R0shield R1shot");
+    assert_eq!(
+        captions::recipient(
+            "shield",
+            arena_core::constellation::Direction::Right,
+            "opponent"
+        ),
+        "its attacker"
+    );
+    let id = source.nodes[1].id;
+    let g = rules::fragment_graph(&source, id, &[]);
+    let color = theme::key_color("shield");
+    for mut spec in [GraphSpec::full(&g), GraphSpec::compact(&g)] {
+        spec.status_root = true;
+        let style = |s: &GraphSpec| s.node_style(0, color, color, 1., 1.);
+        assert!(style(&spec).live);
+        spec.armed = std::slice::from_ref(&id);
+        spec.active = std::slice::from_ref(&id);
+        assert!(style(&spec).filled && !style(&spec).live);
+        spec.active = &[];
+        spec.spent = std::slice::from_ref(&id);
+        assert!(style(&spec).spent && !style(&spec).live);
+        assert_ne!(style(&spec).color, color);
     }
 }

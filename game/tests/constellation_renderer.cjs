@@ -28,6 +28,7 @@ module.exports = async function checkRenderer(h) {
       const rules = (await h.state()).text_rects.map(([s]) => s).join(' ');
       assert.match(rules, /Missile 3 to attacker/);
       assert.match(rules, /Shield 3 to that ally/);
+      await h.check('wide-rules');
       await h.shot('wide-rules');
     }
     await h.press('close-inspect');
@@ -41,5 +42,15 @@ module.exports = async function checkRenderer(h) {
     for (const label of ['Curse 2', 'Bomb 4', 'Missile 3', 'Heal 1'])
       assert.ok(labels.includes(label), 'missing ' + label);
     await h.shot('houses-' + cols);
+    if (cols === 5) {
+      await h.press('inspect-well-66');
+      await h.waitState(() => window.arenaReview.controls.some(([k]) => k === 'inspect-heal'),
+        null, 'open House example');
+      await h.press('inspect-heal');
+      await h.waitState(() => window.arenaReview.card_key === 'heal', null, 'read blast target');
+      await h.check('houses-wide-inspect');
+      await h.shot('houses-wide-inspect');
+      await h.press('close-inspect');
+    }
   }
 };
