@@ -325,6 +325,12 @@ pub struct GraphMetric {
 /// Read-only probe exported every frame to `window.arenaReview`.
 #[derive(Serialize, Default)]
 pub struct Probe {
+    #[cfg(test)]
+    #[serde(skip)]
+    pub cast_stems: Vec<(u32, Pos2, Pos2)>,
+    #[cfg(test)]
+    #[serde(skip)]
+    pub cast_labels: Vec<(u32, Rect)>,
     pub orbs: Vec<(f32, f32, f32)>,
     pub numbers: Vec<(u32, String, f32, f32, f32)>,
     pub exchange: Vec<(String, f32, f32, f32)>,

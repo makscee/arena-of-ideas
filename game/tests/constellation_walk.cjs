@@ -346,14 +346,15 @@ async function createHelpers(page, origin, device, phone) {
     const t0 = Date.now();
     await page.waitForFunction(
       // The first frames can still publish Bevy's 1280×720 startup layout.
-      // Let the canvas warm up and publish hit centres in the real viewport
-      // before the first press, even when all browsers start together.
-      (screen) => {
+      // Let the first WebGL pipelines finish warming up before a mouse
+      // press. Under parallel load a stall around frame 15 can keep the
+      // pointer down past egui's click threshold.
+      ([screen, warmup]) => {
         const s = window.arenaReview;
-        return s?.state.screen === screen && s.app_frames >= 8 &&
+        return s?.state.screen === screen && s.app_frames >= warmup &&
           s.viewport[0] === window.innerWidth && s.viewport[1] === window.innerHeight;
       },
-      screen,
+      [screen, phone ? 8 : 24],
       { timeout: 25000 },
     );
     recordWait(`ready:${screen}`, t0);
@@ -1704,11 +1705,19 @@ async function main() {
       { device: 'se', size: { width: 375, height: 667 }, phone: true, fullSuite: false },
       { device: 'tiny', size: { width: 320, height: 568 }, phone: true, fullSuite: false },
     ];
+    // Keep mouse presses out of the initial WebGL startup burst. Start
+    // each mouse case as a shorter case finishes, even if that case fails.
+    const keyboard = runKeyboardFusion(origin);
+    const after = (first, next) => first.then(next, next);
+    const runs = new Map(viewports.map(vp => {
+      const start = () => walk(origin, vp);
+      return [vp.device, vp.phone ? start() : after(keyboard, start)];
+    }));
     const results = await Promise.allSettled([
-      ...viewports.map((vp) => walk(origin, vp)),
-      runKeyboardFusion(origin),
-      runPauseWaveProof(origin),
-      runWideBattle(origin),
+      ...runs.values(),
+      keyboard,
+      after(runs.get('phone2x'), () => runWideBattle(origin)),
+      after(runs.get('tiny'), () => runPauseWaveProof(origin)),
     ]);
     const failures = results.filter((r) => r.status === 'rejected');
     if (failures.length) {

@@ -35,12 +35,12 @@ struct Panel {
     anchor: Pos2,
 }
 
-fn panels(s: &Session, index: usize, field: &Field, area: Rect) -> Vec<Panel> {
+fn panels(s: &Session, index: usize, field: &Field, area: Rect) -> (Vec<Panel>, bool) {
     let actions = &s.battle.actions;
     let start = actions[..=index].iter().rposition(|a| a.strike).unwrap();
     let cfg = &s.battle.settings;
     let mut placed: Vec<Panel> = Vec::new();
-    let gap = tokens::crowd_gap();
+    let mut compact = false;
     for (i, action) in actions.iter().enumerate().take(index + 1).skip(start) {
         placed.retain(|p| action.casts.iter().any(|c| c.actor == p.actor));
         let mut casts: Vec<_> = action.casts.iter().collect();
@@ -59,6 +59,7 @@ fn panels(s: &Session, index: usize, field: &Field, area: Rect) -> Vec<Panel> {
                 }
             }
         }
+        let fixed = placed.len();
         casts.sort_by_key(|c| {
             (
                 c.application.is_some(),
@@ -105,7 +106,7 @@ fn panels(s: &Session, index: usize, field: &Field, area: Rect) -> Vec<Panel> {
                     .min((area.height() / 10.).max(tokens::exchange_min_radius()))
             };
             let side = if medium {
-                radius + tokens::exchange_label_gap()
+                radius + tokens::crowd_gap()
             } else {
                 tokens::exchange_right_pad()
             };
@@ -132,49 +133,7 @@ fn panels(s: &Session, index: usize, field: &Field, area: Rect) -> Vec<Panel> {
                 rise.min((area.height() - top - bottom) / span.y.max(1.)),
             );
             let size = span * step + vec2(side * 2., top + bottom);
-            let x = anchor
-                .x
-                .clamp(area.left() + size.x / 2., area.right() - size.x / 2.);
-            let mut xs = vec![
-                x,
-                area.center().x,
-                area.left() + size.x / 2.,
-                area.right() - size.x / 2.,
-            ];
-            let mut ys = vec![area.bottom(), area.top() + size.y];
-            for r in &placed {
-                // Short neighbours share a column when a second tier keeps
-                // them nearer their launch points.
-                xs.extend([
-                    r.area.left() - gap - size.x / 2.,
-                    r.area.right() + gap + size.x / 2.,
-                ]);
-                ys.extend([r.area.top() - gap, r.area.bottom() + gap + size.y]);
-            }
-            let mut best = None;
-            for &y in &ys {
-                for &cx in &xs {
-                    let r = Rect::from_center_size(pos2(cx, y - size.y / 2.), size);
-                    if !area.expand(0.1).contains_rect(r)
-                        || placed.iter().any(|p| p.area.expand(gap / 2.).intersects(r))
-                    {
-                        continue;
-                    }
-                    let crossing = placed
-                        .iter()
-                        .any(|p| (cx - p.area.center().x) * (anchor.x - p.anchor.x) < 0.);
-                    let cost = (cx - x).abs()
-                        + (area.bottom() - y) * 0.45
-                        + if crossing { area.width() } else { 0. };
-                    if best.is_none_or(|(c, _)| cost < c) {
-                        best = Some((cost, r));
-                    }
-                }
-            }
-            let rect = best.map_or_else(
-                || Rect::from_center_size(pos2(x, area.center().y), size),
-                |v| v.1,
-            );
+            let rect = Rect::from_min_size(pos2(0., area.bottom() - size.y), size);
             let origin = rect.min + vec2(side, top) - lo * step;
             placed.push(Panel {
                 area: rect,
@@ -185,9 +144,110 @@ fn panels(s: &Session, index: usize, field: &Field, area: Rect) -> Vec<Panel> {
                 anchor,
             });
         }
+
+        // The stems fan out below a single row in formation order. Reserve
+        // room to the right for the later units before placing each new tree.
+        // Continuing actors keep their exact positions, even across a change
+        // between a trigger-only view and their full graph.
+        let mut order: Vec<_> = (0..placed.len()).collect();
+        order.sort_by(|&a, &b| placed[a].anchor.x.total_cmp(&placed[b].anchor.x));
+        let width: f32 = placed.iter().map(|p| p.area.width()).sum();
+        compact = action.casts.len() >= 4 || width > area.width();
+        if width > area.width() {
+            // Reserve enough columns for nodes that open on the next beat.
+            // Only tighten the pitch of new trees, never move an open one.
+            let columns: f32 = placed[fixed..]
+                .iter()
+                .map(|p| (p.area.width() - 2. * (p.radius + tokens::crowd_gap())) / p.step.x)
+                .sum();
+            if columns > 0. {
+                let trim = (width - area.width()) / columns;
+                for p in &mut placed[fixed..] {
+                    let side = p.radius + tokens::crowd_gap();
+                    let ratio = (1. - trim / p.step.x).max(0.);
+                    p.origin.x = side + (p.origin.x - side) * ratio;
+                    p.area.max.x = side * 2. + (p.area.width() - side * 2.) * ratio;
+                    p.step.x *= ratio;
+                }
+            }
+        }
+        let total: f32 = placed.iter().map(|p| p.area.width()).sum();
+        let gap = ((area.width() - total) / (placed.len().saturating_sub(1).max(1) as f32))
+            .clamp(0., tokens::exchange_label_gap() * 2. - tokens::crowd_gap());
+        let mut right = area.right();
+        for &j in order.iter().rev() {
+            let p = &mut placed[j];
+            if j >= fixed {
+                p.translate(right - p.area.width());
+            }
+            right = p.area.left() - gap;
+        }
+        let mut left = area.left();
+        for (rank, j) in order.into_iter().enumerate() {
+            let p = &mut placed[j];
+            if j >= fixed {
+                let x = (p.anchor.x - p.area.width() * 0.5)
+                    .min(p.area.left())
+                    .max(left);
+                p.translate(x - p.area.left());
+                // Leave air between neighbouring trigger diamonds when even
+                // the compact row has used up the horizontal gutters.
+                if compact && gap < tokens::crowd_gap() && rank % 2 == 1 {
+                    let rise = (p.step.y * 0.75).min(p.area.top() - area.top());
+                    p.area = p.area.translate(vec2(0., -rise));
+                    p.origin.y -= rise;
+                }
+            }
+            left = p.area.right() + gap;
+        }
     }
     placed.retain(|p| actions[index].casts.iter().any(|c| c.actor == p.actor));
-    placed
+    (placed, compact)
+}
+
+impl Panel {
+    fn translate(&mut self, dx: f32) {
+        self.area = self.area.translate(vec2(dx, 0.));
+        self.origin.x += dx;
+    }
+}
+
+struct Stem {
+    actor: SourceId,
+    from: Pos2,
+    to: Pos2,
+}
+
+impl Stem {
+    fn crosses(&self, rect: Rect) -> bool {
+        let d = self.to - self.from;
+        Rect::from_two_pos(self.from, self.to).intersects(rect)
+            && rect.intersects_ray(self.from, d.normalized())
+            && rect.intersects_ray(self.to, -d.normalized())
+    }
+}
+
+// A branch returning from the bearer to its source lights the new stem
+// through the existing flight. Derive this from the clock so seeking agrees.
+fn handoff(s: &Session, m: &BattleMoment, actor: SourceId) -> f32 {
+    let actions = &s.battle.actions;
+    let a = &actions[m.beat_index];
+    if s.reduced_motion || a.strike || a.land <= a.launch || m.time >= a.land {
+        return 0.;
+    }
+    let previous = &actions[m.beat_index - 1].casts;
+    let changed = a.casts.iter().any(|cast| {
+        cast.actor == actor
+            && previous
+                .iter()
+                .any(|old| old.source == cast.source && old.actor != actor)
+            && !previous.iter().any(|old| old.actor == actor)
+    });
+    if changed {
+        (1. - (m.time - a.launch) / (a.land - a.launch)).sqrt()
+    } else {
+        0.
+    }
 }
 
 pub(super) fn paint_exchange(
@@ -201,7 +261,7 @@ pub(super) fn paint_exchange(
     if m.active.is_empty() {
         return None;
     }
-    let panels = panels(
+    let (panels, compact) = panels(
         s,
         m.beat_index,
         field,
@@ -217,7 +277,7 @@ pub(super) fn paint_exchange(
     for p in panels {
         let cast = action.casts.iter().find(|c| c.actor == p.actor).unwrap();
         let mut g = cast.graph(&s.f, &s.battle, m.beat_index);
-        if action.casts.len() >= 4 {
+        if compact {
             let root = g.nodes[0].id;
             g.nodes
                 .retain(|n| n.id == root || cast.nodes.contains(&n.id));
@@ -252,7 +312,14 @@ pub(super) fn paint_exchange(
             })
             .unwrap()
             .1;
-        stems.push((pos2(x, bottom + tokens::crowd_gap()), p.anchor));
+        let from = pos2(x, bottom + tokens::crowd_gap());
+        stems.push(Stem {
+            actor: p.actor,
+            from,
+            to: p.anchor,
+        });
+        #[cfg(test)]
+        probe.cast_stems.push((p.actor.0, from, p.anchor));
         for (n, (_, x, y, r)) in g.nodes.iter().zip(circles) {
             if let Some((id, _)) = n.parent {
                 let j = g.nodes.iter().position(|v| v.id == id).unwrap();
@@ -288,7 +355,7 @@ pub(super) fn paint_exchange(
             }
             let color = theme::key_ink(&n.key);
             let text = crate::card::name(&n.key, n.amount);
-            titles.push((center, *r, color, text));
+            titles.push((p.actor, center, *r, color, text));
             if let Some((parent, dir)) = n.parent
                 && !quiet.contains(&n.id)
             {
@@ -302,12 +369,13 @@ pub(super) fn paint_exchange(
                     "falls" => "ally death",
                     _ => crate::captions::words(key, dir).0,
                 };
-                words.push((mid, *x == px, color, word));
+                words.push((p.actor, mid, *x == px, color, word));
             }
         }
     }
     // Reserve all names before considering optional arrow captions.
-    let mut label = |at: Pos2,
+    let mut label = |actor: SourceId,
+                     at: Pos2,
                      offsets: &[Vec2],
                      text: &str,
                      font: bevy_egui::egui::FontId,
@@ -323,19 +391,25 @@ pub(super) fn paint_exchange(
                 .shrink2(size * 0.5 + vec2(tokens::lane_margin(), 0.))
                 .clamp(center);
             let rect = Rect::from_center_size(center, size);
-            if !obstacles.iter().any(|r| r.intersects(rect)) {
-                obstacles.push(
-                    theme::paint_text(ui, probe, center, Align2::CENTER_CENTER, text, font, color)
-                        .expand(1.),
-                );
+            if !obstacles.iter().any(|r| r.intersects(rect))
+                && !stems.iter().any(|stem| {
+                    stem.actor != actor && stem.crosses(rect.expand(tokens::crowd_gap()))
+                })
+            {
+                let painted =
+                    theme::paint_text(ui, probe, center, Align2::CENTER_CENTER, text, font, color);
+                #[cfg(test)]
+                probe.cast_labels.push((actor.0, painted));
+                obstacles.push(painted.expand(1.));
                 break;
             }
         }
     };
-    for (pos, r, color, name) in titles {
+    for (actor, pos, r, color, name) in titles {
         let d = 1. + r / (cfg.label_size * 0.5);
         let h = 1. + r / (name.len() as f32 * cfg.label_size * 0.3);
         label(
+            actor,
             pos,
             &[
                 vec2(0., d),
@@ -352,9 +426,10 @@ pub(super) fn paint_exchange(
             color,
         );
     }
-    for (mid, vertical, color, word) in words {
+    for (actor, mid, vertical, color, word) in words {
         let v = if vertical { Vec2::X } else { -Vec2::Y };
         label(
+            actor,
             mid,
             &[v, -v],
             word,
@@ -362,7 +437,10 @@ pub(super) fn paint_exchange(
             color,
         );
     }
-    for (from, to) in stems {
+    for Stem { actor, from, to } in stems {
+        let flash = handoff(s, m, actor);
+        let color = theme::with_alpha(theme::muted(), tokens::inactive_unit_alpha())
+            .lerp_to_gamma(theme::text(), flash);
         let delta = to - from;
         for i in 0..(delta.length() / tokens::crowd_gap()) as usize {
             let at = from + delta.normalized() * i as f32 * tokens::crowd_gap();
@@ -370,13 +448,118 @@ pub(super) fn paint_exchange(
                 .iter()
                 .any(|r| r.expand(tokens::crowd_gap()).contains(at))
             {
-                ui.painter().circle_filled(
-                    at,
-                    tokens::thin(),
-                    theme::with_alpha(theme::muted(), tokens::inactive_unit_alpha()),
-                );
+                ui.painter()
+                    .circle_filled(at, tokens::thin() * (1. + 0.5 * flash), color);
             }
         }
     }
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy_egui::egui::{CentralPanel, Context, Frame, RawInput};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn stems_clear_other_trees_and_continuing_nodes_stay_put() {
+        for (w, h) in [
+            (320., 568.),
+            (375., 667.),
+            (390., 720.),
+            (960., 600.),
+            (1280., 760.),
+        ] {
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
+            let ctx = Context::default();
+            let raw = RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            let _ = ctx.run(raw.clone(), theme::ensure_fonts);
+            for case in ["wound", "crowd"] {
+                let mut s = Session::new(case, "");
+                let mut last = BTreeMap::new();
+                for beat in 0..s.f.beats().len() {
+                    s.battle_time = s.battle.beat_focus_time(beat);
+                    let mut probe = Probe::default();
+                    let _ = ctx.run(raw.clone(), |ctx| {
+                        CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                            probe = Probe::default();
+                            probe.push_panel(screen);
+                            show_battle(ui, &mut s, &mut probe, screen);
+                        });
+                    });
+                    let at = format!("{case} {w} beat {}", beat + 1);
+                    assert_eq!(
+                        probe.cast_stems.len(),
+                        s.battle.actions[beat].casts.len(),
+                        "{at}"
+                    );
+                    let mut positions = BTreeMap::new();
+                    let mut nodes = probe.exchange.iter();
+                    for (&(actor, _, _), g) in probe.cast_stems.iter().zip(&probe.graphs) {
+                        for (key, x, y, r) in nodes.by_ref().take(g.nodes) {
+                            let center = pos2(*x, *y);
+                            let id = (actor, key.clone());
+                            if let Some(old) = last.get(&id) {
+                                assert_eq!(old, &center, "{at} moved {id:?}");
+                            }
+                            positions.insert(id, center);
+                            for &(other, from, to) in &probe.cast_stems {
+                                if other == actor {
+                                    continue;
+                                }
+                                let delta = to - from;
+                                let along =
+                                    ((center - from).dot(delta) / delta.length_sq()).clamp(0., 1.);
+                                assert!(
+                                    center.distance(from + delta * along) > r + tokens::crowd_gap(),
+                                    "{at} line {other} crosses {actor} {key}"
+                                );
+                            }
+                        }
+                    }
+                    assert!(nodes.next().is_none());
+                    for &(actor, from, to) in &probe.cast_stems {
+                        assert!(to.y > from.y, "{at} owner {actor}");
+                        for &(other, rect) in &probe.cast_labels {
+                            if actor == other {
+                                continue;
+                            }
+                            // Test the whole segment, including the spaces between dots.
+                            let r = rect.expand(tokens::thin() * 2.);
+                            let start = ((r.top() - from.y) / (to.y - from.y)).max(0.);
+                            let end = ((r.bottom() - from.y) / (to.y - from.y)).min(1.);
+                            if start <= end {
+                                let segment =
+                                    Rect::from_two_pos(from.lerp(to, start), from.lerp(to, end));
+                                assert!(
+                                    !segment.intersects(r),
+                                    "{at} line {actor} crosses label of {other}"
+                                );
+                            }
+                        }
+                    }
+                    last = positions;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_change_of_owner_pulses_during_the_flight() {
+        let mut s = Session::new("wound", "");
+        let last = s.battle.actions.last().unwrap();
+        let launch = last.launch;
+        let land = last.land;
+        let strength = |s: &Session, t| handoff(s, &s.battle.moment_at(t), s.f.build.owner);
+        assert_eq!(strength(&s, s.battle.actions[1].launch), 0.);
+        assert_eq!(strength(&s, launch), 1.);
+        assert!((0.0..1.0).contains(&strength(&s, (launch + land) * 0.5)));
+        assert_eq!(strength(&s, land), 0.);
+        s.reduced_motion = true;
+        assert_eq!(strength(&s, launch), 0.);
+    }
 }
