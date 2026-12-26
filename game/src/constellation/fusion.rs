@@ -132,7 +132,7 @@ fn paint_fusion_parts(
     conf_r: Rect,
     wide: bool,
 ) {
-    // 1. Trigger choice segments (`strike` and `wound`)
+    // 1. Trigger choice segments (`hurt` and `wound`)
     paint_trigger_choice(ui, s, probe, trig_r);
 
     // 2. Compute active draft (if dragging a placed node, preview with its branch removed)
@@ -1098,10 +1098,7 @@ fn paint_fusion_parts(
 fn paint_trigger_choice(ui: &mut Ui, s: &mut Session, probe: &mut Probe, r: Rect) {
     let gap = 6.0;
     let seg_w = (r.width() - gap) * 0.5;
-    let items = [
-        ("strike", "After Strike", false),
-        ("wound", "Ally Hurt", true),
-    ];
+    let items = [("hurt", "Hurt", false), ("wound", "Ally Hurt", true)];
     for (i, (id, label, is_ally)) in items.iter().enumerate() {
         let seg = Rect::from_min_size(
             pos2(r.left() + i as f32 * (seg_w + gap), r.top()),
@@ -1163,7 +1160,12 @@ fn paint_trigger_choice(ui: &mut Ui, s: &mut Session, probe: &mut Probe, r: Rect
             theme::font_bold(if seg.width() < 155.0 { 12.0 } else { 13.5 }),
             if chosen { theme::GOLD } else { theme::TEXT },
         );
-        let sub = if chosen { "kept" } else { "discarded on fuse" };
+        let sub = match (*is_ally, chosen) {
+            (true, true) => "Protector · kept",
+            (true, false) => "Protector · lost",
+            (false, true) => "Digger · kept",
+            (false, false) => "Digger · lost",
+        };
         theme::paint_text(
             ui,
             probe,
@@ -1835,7 +1837,7 @@ fn show_read_overlay(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Re
 }
 
 /// Fusion result screen (`Screen::Ready`): full-size captioned graph at every width,
-/// plus Support full compact build and Front ally Shield 2 + separate Thorns 1 fragments.
+/// plus Support full compact build and Front ally Shield 3 + separate Thorns 3 fragments.
 pub fn show_ready(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) {
     let g = s.run.graph(&s.f);
     let can_fight = s.run.matches_recorded(&s.f);
@@ -1876,8 +1878,13 @@ pub fn show_ready(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
             pos2(left.right() - 14.0, left.top() + 22.0),
             Align2::RIGHT_CENTER,
             format!(
-                "{} · Support · ATK 4 · HP 1",
-                rules::display_name(&g.nodes[0].key)
+                "{} · {}",
+                rules::display_name(&g.nodes[0].key),
+                if s.run.ally {
+                    "Protector · 2/3"
+                } else {
+                    "Digger · 1/5"
+                }
             ),
             theme::font_regular(13.0),
             theme::TEXT,
@@ -2099,7 +2106,7 @@ fn paint_ready_unit_previews(
         probe,
         pos2(left.center().x, left.top() + 10.0),
         Align2::CENTER_CENTER,
-        "Support",
+        if s.run.ally { "Protector" } else { "Digger" },
         theme::font_bold(12.5),
         theme::MUTED,
     );
@@ -2139,7 +2146,7 @@ fn paint_ready_unit_previews(
         probe,
         pos2(right.center().x, right.top() + 10.0),
         Align2::CENTER_CENTER,
-        "Front ally",
+        "Morbid",
         theme::font_bold(12.0),
         theme::MUTED,
     );
@@ -2171,7 +2178,7 @@ fn paint_ready_unit_previews(
             probe,
             pos2(right.center().x, cap_y),
             Align2::CENTER_CENTER,
-            "Shield 2",
+            format!("Shield {}", frag.nodes[0].amount),
             theme::font_regular(11.5),
             theme::key_ink("shield"),
         );

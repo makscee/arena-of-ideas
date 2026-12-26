@@ -600,7 +600,7 @@ pub fn paint_graph_with_layout(
     // 2. Precompute node label rectangles so edge captions never collide with ANY node label.
     let mut node_label_rects: Vec<Rect> = Vec::new();
     let label_text_for = |n: &arena_core::constellation::Node| -> String {
-        let base = if n.amount > 0 {
+        let base = if n.amount > 0 && !is_trigger_key(&n.key) {
             format!("{} {}", rules::display_name(&n.key), n.amount)
         } else {
             rules::display_name(&n.key).into()

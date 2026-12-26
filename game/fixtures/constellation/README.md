@@ -7,12 +7,14 @@ choose one command. Each opens a fresh self-contained HTML page.
 
 | Command | Seed 177 starting state |
 |---|---|
-| `./scripts/arena-review shop --case shield-counter` | 2 gold, two copies, Missile 1, two prepared units |
-| `./scripts/arena-review fusion --case shield-counter` | Purchased, After Strike selected, triple available |
-| `./scripts/arena-review battle --case shield-counter --beat wound` | Paused after the front ally loses 1 HP |
-| `./scripts/arena-review battle --case shield-counter --beat grant` | Paused with Shield 2 and Thorns 1 on the front ally |
-| `./scripts/arena-review battle --case shield-counter --beat block` | Paused after Shield blocks 1, before Missile |
-| `./scripts/arena-review battle --case shield-counter --beat impact` | Paused after Missile hits for 4, shown as Hit |
+| `./scripts/arena-review shop --case shield-counter` | 2 gold, two Passers, Missile 2, two prepared units |
+| `./scripts/arena-review fusion --case shield-counter` | Purchased, Hurt selected, triple available |
+| `./scripts/arena-review battle --case shield-counter --beat wound` | Morbid and Redirector each lose 2 HP |
+| `./scripts/arena-review battle --case shield-counter --beat shield` | Ally Hurt gives Morbid Shield 3 |
+| `./scripts/arena-review battle --case shield-counter --beat grant` | Morbid gains Thorns 3 |
+| `./scripts/arena-review battle --case shield-counter --beat absorb` | Shield absorbs 2 and Redirector drops to 1 HP |
+| `./scripts/arena-review battle --case shield-counter --beat block` | Heal 1 and Expose 3 land together |
+| `./scripts/arena-review battle --case shield-counter --beat impact` | Expose doubles Missile 3 to 6, killing Redirector |
 | `./scripts/arena-review scale --case shield-counter` | Full build, square 132, 96 and 66 px wells, 30/22/18/15 px size strip and status fragments, with words and colour switches |
 | `./scripts/arena-review reset` | Fresh first shop, also available via Reset in every screen |
 
@@ -26,18 +28,17 @@ with Thorns above and Heal below. Drag Expose to On block · attacker, right of
 Shield, or tap the two in turn. Put Missile on On apply above Expose. Tapping a
 placed circle lists its outputs and offers Return. A placement that would leave an
 ability with nowhere to go is refused with the reason. Fuse, fight, pause, step
-and inspect Shield and Thorns. After the hit, replay, visit the next shop, reload and replay again. The attacker has 2 HP,
-the front ally has 3 HP, Shield 1 and Thorns 1. No kill or win is implied.
+and inspect Shield and Thorns. After the hit, replay, visit the next shop, reload and replay again. Morbid survives with 3 HP, Shield 1 and Thorns 3.
 
 At 1× the recorded fight uses normal game motion with a short hold after
-each strike and each wave. Tune adjusts both holds independently. M toggles
+each strike and each wave. Tune adjusts both holds independently, along with badge size and the times for pop, hold and drop. M toggles
 sound. Hover or tap a unit or status to inspect it. Click to keep a card open,
 select a node for its effect, or open Rules for the whole tree. Esc closes it.
-The recording supplies stats and actions. Its three battle portraits use
-Protector, Caster and Bat from the playtest roster.
+The page simulates the roster fight on load. The timeline samples the same
+report on each replay, even after the next shop upgrades Missile.
 
 With Node and Playwright Chromium available, `./scripts/arena-review walk` runs the
-desktop (960×600), phone (390×720 at 1× and 2×, 375×667, 320×568),
+desktop (960×600 and 1280×760 with reduced motion), phone (390×720 at 1× and 2×, 375×667, 320×568),
 keyboard-only and mid-wave pause checks in parallel through real mouse, touch
 and keyboard input. Each press is sent once, and
 the walk waits for the review build's input and frame counters before it asserts
@@ -57,15 +58,17 @@ slug in the review entry. Unregistered combinations fail rather than opening a s
   starting at trigger 0. These indices are local to the reader. The 35 examples,
   30 single-use placements, 11 rejections and three/five-column scale examples
   describe geometry and roles only.
-- `shield-counter.json` v1 supplies the fixed offer, donor, target build and four
-  recorded beats. Amounts are examples independent of copy levels and balance.
-  Its full graph is `wound R0shield U1thorn D1heal R1expose U4shot`.
-  Unit instances 1/2/3/4 are support, front ally, attacker and After Strike donor.
+- `shield-counter.json` v1 remains a core test fixture. The review builds
+  Protector ×3 with Rose ×3 and Nurse ×1, then Digger ×3 with Passer ×2.
+  Buying the third Passer upgrades Missile to 3. The guided fusion is
+  `wound R0shield U1thorn D1heal R1expose U4shot`. The page runs
+  `combat::simulate` with Morbid in front of Protector against Redirector.
+  Checkpoint version 3 separates this six-beat fight from earlier saves.
 - `arena_core::constellation` contains the shared serializable views. Within a
   replay, use IDs across edits and playback. Graph nodes are parent-first.
   Status.root and remaining reference the source graph. Event.cause links across
   waves. Each consumed application records its own status ID, charges and damage
-  absorbed separately from HP change. Applications 11 and 13 spend on events 4 and 7.
+  absorbed separately from HP change. Shield spends two charges on the second strike. Expose doubles the last hit.
   Change the fixture version or replay ID when replacing the recording.
 
 ## Replacement owners
@@ -73,9 +76,9 @@ slug in the review entry. Unregistered combinations fail rather than opening a s
 | Temporary behavior behind the switch | Mission slice |
 |---|---|
 | One guided graph, a draft retained on switch, donor and triple flags | 3 rules, 7 editor |
-| Recorded wave snapshots and fixed four-beat timing | 4 combat, 8 battle and replay |
+| Timeline adapter for the guided fight | 4 combat, 8 battle and replay |
 | Study-only graph painter and layout in `game/src/constellation` | 6 renderer |
-| Prepared units and example amounts | 9 roster |
+| Prepared roster lineup | 9 roster |
 | URL checkpoint, fixed offers, direct advance after impact, no tower | 10 run and persistence, 11 shop surfaces |
 | Standalone entry and remaining fixture wiring | 12 integration |
 

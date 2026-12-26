@@ -547,7 +547,7 @@ fn draw(
                 &mut probe,
                 pos2(mid_x, header_r.center().y),
                 Align2::CENTER_CENTER,
-                format!("Study · {}", s.f.seed),
+                format!("Study · {}", s.f.report.replay.seed),
                 theme::font_regular(13.0),
                 theme::MUTED,
             );
@@ -628,6 +628,7 @@ fn draw(
             "card_rules": s.card_rules,
             "card": s.battle_inspect_rect.map(|r| [r.left(), r.top(), r.right(), r.bottom()]),
             "numbers": probe.numbers,
+            "orbs": probe.orbs,
             "exchange": probe.exchange,
             "muted": s.muted,
             "tune": s.tune,

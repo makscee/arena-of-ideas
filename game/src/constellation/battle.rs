@@ -14,11 +14,11 @@ use arena::{
     unit_visual::{self, BADGE_OFFSET, BADGE_RADIUS, rarity_linear},
 };
 use arena_core::{
-    constellation::{Graph, NodeId, SourceId, Status, StatusId},
+    constellation::{Graph, NodeId, SourceId, Status, StatusId, combat::Kind, roster},
     director::BattleConfig,
     duel::{self, Outcome, Teams},
     tier_one::{Board, Effect, Reaction, Round, Slot, State, Status as CoreStatus, Wave},
-    timeline::{ActiveCurve, BattleTimeline, BeatKind, StrikeSpec, TextKind, UnitSample},
+    timeline::{ActiveCurve, BattleTimeline, BeatKind, StrikeSpec, UnitSample},
 };
 use bevy::prelude::Vec2 as BevyVec2;
 use bevy_egui::egui::{
@@ -33,17 +33,14 @@ pub struct UnitSlotInfo {
     pub slot: Slot,
     pub hero_name: &'static str,
     pub label: &'static str,
-    pub power: u16,
-    pub max_hp: u16,
 }
 
 impl UnitSlotInfo {
+    pub fn entry(&self) -> &'static roster::Entry {
+        roster::lab::entry(self.hero_name)
+    }
     pub fn ability(&self) -> &'static str {
-        arena_core::constellation::roster::POOL
-            .iter()
-            .find(|e| e.hero == self.hero_name)
-            .expect("recorded hero must belong to the playtest roster")
-            .ability
+        self.entry().ability
     }
 }
 
@@ -51,26 +48,20 @@ pub const BATTLE_UNITS: [UnitSlotInfo; 3] = [
     UnitSlotInfo {
         source_id: SourceId(2),
         slot: Slot(0, 0),
-        hero_name: "Caster",
+        hero_name: "Morbid",
         label: "Front ally",
-        power: 2,
-        max_hp: 3,
     },
     UnitSlotInfo {
         source_id: SourceId(1),
         slot: Slot(0, 1),
         hero_name: "Protector",
         label: "Support",
-        power: 4,
-        max_hp: 1,
     },
     UnitSlotInfo {
         source_id: SourceId(3),
         slot: Slot(1, 0),
-        hero_name: "Bat",
+        hero_name: "Redirector",
         label: "Attacker",
-        power: 1,
-        max_hp: 6,
     },
 ];
 
@@ -88,7 +79,7 @@ pub enum InspectTarget {
 pub struct BattleMoment {
     pub time: f32,
     pub beat_index: usize,
-    pub wave_index: usize,
+
     pub hp: Vec<(SourceId, u16)>,
     pub statuses: Vec<Status>,
     pub spent_statuses: Vec<Status>,
@@ -120,42 +111,53 @@ pub struct BattleEngine {
     pub spec: StrikeSpec,
     pub config: BattleConfig,
     pub total_duration: f32,
-    pub beat_focus: [f32; 4],
-    pub r0_contact_t: f32,
-    pub r0_w0_flight_t: f32,
-    pub r0_w0_impact_t: f32,
-    pub r0_w1_flight_t: f32,
-    pub r0_end_t: f32,
-    pub r1_start_t: f32,
-    pub r1_contact_t: f32,
-    pub r1_w0_flight_t: f32,
-    pub r1_w0_impact_t: f32,
-    pub r1_w1_flight_t: f32,
-    pub r1_w1_impact_t: f32,
-    pub r1_w1_end_t: f32,
-    applications: Vec<(f32, Applications)>,
+    actions: Vec<Action>,
 }
 
-#[derive(Clone, Default)]
-struct Applications {
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Badge {
+    Hp(i16),
+    Gain(NodeId, u16, StatusId),
+    Block(NodeId, u16),
+    Double(NodeId),
+}
+
+#[derive(Default)]
+struct Action {
+    launch: f32,
+    land: f32,
+    end: f32,
+    focus: f32,
+    strike: bool,
+    label: &'static str,
+    active: Vec<NodeId>,
+    blocking: Vec<NodeId>,
+    units: Vec<SourceId>,
     live: Vec<Status>,
     spent: Vec<Status>,
+    badges: Vec<(SourceId, Badge)>,
 }
 
-/// Translate the recording, not the sandbox combat rules. Each strike opens a
-/// round. All effects within one recorded wave use the same starting board.
-fn recorded_rounds(f: &Fixture) -> (Teams, Vec<Round>, Vec<Applications>) {
+impl Action {
+    fn deposit(&self, cfg: &Settings) -> f32 {
+        (self.land + cfg.punch + cfg.badge_hold + cfg.drop_time).min(self.end - 0.02)
+    }
+}
+
+/// Each report beat is one simultaneous wave. Only this lineup's effects
+/// need translation to the ordinary game’s animation vocabulary.
+fn recorded_rounds(f: &Fixture) -> (Teams, Vec<Round>, Vec<Action>) {
     let teams: Teams = [0, 1].map(|side| {
         BATTLE_UNITS
             .iter()
             .filter(|u| u.slot.0 == side)
-            .map(|u| duel::Unit::plain(u.slot.1, u.power, u.max_hp))
+            .map(|u| duel::Unit::plain(u.slot.1, u.entry().power, u.entry().health))
             .collect()
     });
-    let mut hp = BATTLE_UNITS.map(|u| u.max_hp);
-    let mut applications = Vec::new();
+    let mut hp = BATTLE_UNITS.map(|u| u.entry().health);
+    let mut actions: Vec<Action> = Vec::new();
     let mut statuses: Vec<Status> = Vec::new();
-    let mut spent = Vec::new();
+
     let snapshot = |hp: [u16; 3], statuses: &[Status]| {
         let mut units = [Vec::new(), Vec::new()];
         for (u, health) in BATTLE_UNITS.iter().zip(hp) {
@@ -169,7 +171,10 @@ fn recorded_rounds(f: &Fixture) -> (Teams, Vec<Round>, Vec<Applications>) {
                 }
             }
             units[u.slot.0].push(State::from_chain_snapshot(
-                u.power, u.max_hp, health, effects,
+                u.entry().power,
+                u.entry().health,
+                health,
+                effects,
             ));
         }
         Board {
@@ -181,91 +186,129 @@ fn recorded_rounds(f: &Fixture) -> (Teams, Vec<Round>, Vec<Applications>) {
     };
     let mut board = snapshot(hp, &statuses);
     let mut rounds: Vec<Round> = Vec::new();
-    for beat in &f.beats {
-        for events in &beat.waves {
-            let mut reactions = Vec::new();
-            for event in events {
-                let idx = BATTLE_UNITS
-                    .iter()
-                    .position(|u| u.source_id == event.target)
-                    .unwrap();
-                hp[idx] = hp[idx].checked_add_signed(event.hp_delta).unwrap();
-                for cost in &event.consumed {
-                    let st = statuses.iter_mut().find(|s| s.id == cost.status).unwrap();
-                    if st.charges == cost.charges {
-                        spent.push(st.clone());
-                    }
-                    st.charges -= cost.charges;
+    for beat in f.beats() {
+        let mut reactions = Vec::new();
+        let mut action = Action {
+            live: beat.statuses.iter().cloned().collect(),
+            ..Default::default()
+        };
+        for event in beat.waves.iter().flatten() {
+            let detail = &f.report.details[&event.id];
+            let target = event.target;
+            if event.hp_delta != 0 {
+                action.badges.push((target, Badge::Hp(event.hp_delta)));
+            }
+            for cost in &event.consumed {
+                let st = statuses.iter().find(|s| s.id == cost.status).unwrap();
+                if cost.absorbed > 0 {
+                    action.active.push(st.root);
+                    action.blocking.push(st.root);
+                    action
+                        .badges
+                        .push((target, Badge::Block(st.root, cost.absorbed)));
+                } else {
+                    action.badges.push((target, Badge::Double(st.root)));
+                    action.spent.push(st.clone());
                 }
-                statuses.retain(|st| st.charges != 0);
-                if let Some(id) = event.node {
+            }
+            for id in &detail.granted {
+                let st = action.live.iter().find(|st| st.id == *id).unwrap();
+                action
+                    .badges
+                    .push((st.bearer, Badge::Gain(st.root, st.charges, *id)));
+            }
+            match detail.kind {
+                Kind::Strike => {
+                    action.strike = true;
+                    action.units.extend([event.source, target]);
+                }
+                Kind::Activate => {
+                    // Show the cause at contact before its first trail leaves.
+                    let strike = actions.last_mut().expect("activation follows strike");
+                    strike.active.push(event.node.unwrap());
+                    strike.units.push(event.source);
+                    strike.units.sort();
+                }
+                Kind::Death => {} // Zero HP schedules the native dissolve and cue.
+                Kind::Grant | Kind::Heal | Kind::Hit => {
+                    let id = event.node.unwrap();
+                    action.active.push(id);
                     let node = f.node(id);
-                    statuses.extend(
-                        beat.statuses
-                            .iter()
-                            .filter(|s| s.root == id && s.bearer == event.target)
-                            .cloned(),
-                    );
-                    // The Shield bearer launches its two block responses. The
-                    // recording retains the original caster as their source.
-                    let owner = if beat.key == "block" {
-                        beat.waves[0][0].target
-                    } else {
-                        event.source
-                    };
-                    let effect = match node.key.as_str() {
-                        "shield" => Effect::Shield(node.amount),
-                        "thorn" => Effect::Thorns(node.amount),
-                        "heal" => Effect::Mend(node.amount),
-                        "expose" => Effect::Expose(node.amount),
-                        "shot" => Effect::MagicMissile(node.amount),
+                    // The Shield bearer launches block responses. Other trails
+                    // leave the caster, including the on-grant Thorns wave.
+                    let owner = detail
+                        .application
+                        .and_then(|id| statuses.iter().find(|st| st.id == id))
+                        .filter(|st| {
+                            actions
+                                .last()
+                                .is_some_and(|a| a.blocking.contains(&st.root))
+                        })
+                        .map_or(event.source, |st| st.bearer);
+                    action.units.extend([owner, target]);
+                    let (label, effect) = match node.key.as_str() {
+                        "shield" => ("Shield", Effect::Shield(node.amount)),
+                        "thorn" => ("Grant", Effect::Thorns(node.amount)),
+                        "heal" => ("Block", Effect::Mend(node.amount)),
+                        "expose" => ("Block", Effect::Expose(node.amount)),
+                        "shot" => ("Hit", Effect::MagicMissile(node.amount)),
                         _ => unreachable!("unknown recorded ability"),
                     };
+                    action.label = label;
                     reactions.push(Reaction {
                         owner: slot_for_source(owner),
                         target: slot_for_source(event.target),
                         effect,
                     });
                 }
+                other => unreachable!("unexpected event in shield counter: {other:?}"),
             }
-            applications.push(Applications {
-                live: statuses.clone(),
-                spent: spent.clone(),
-            });
-            let after = snapshot(hp, &statuses);
-            if reactions.is_empty() {
-                let pair = |b: &Board| [b[0][0].stats(), b[1][0].stats()];
-                let before_pair = pair(&board);
-                let after_pair = pair(&after);
-                rounds.push(Round {
-                    front: [0, 0],
-                    outcome: Outcome {
-                        before: before_pair,
-                        after: after_pair,
-                        damage: [0, 1].map(|i| before_pair[i].health - after_pair[i].health),
-                        fell: after_pair.map(|u| u.health == 0),
-                        stepped_up: [false, false],
-                    },
-                    before: board,
-                    struck: after.clone(),
-                    waves: Vec::new(),
-                    stalled: false,
-                });
-            } else {
-                rounds.last_mut().unwrap().waves.push(Wave {
-                    reactions,
-                    after: after.clone(),
-                    shared_kill: false,
-                    summoned: Vec::new(),
-                    transformed: Vec::new(),
-                    fatigue_level: None,
-                    turn_end_tick: false,
-                });
-            }
-            board = after;
         }
+        if action.strike {
+            action.label = if action.blocking.is_empty() {
+                "Wound"
+            } else {
+                "Absorb"
+            };
+        }
+        action.units.sort();
+        action.units.dedup();
+        hp = BATTLE_UNITS.map(|u| beat.hp.iter().find(|(id, _)| *id == u.source_id).unwrap().1);
+        statuses.clone_from(&action.live);
+        actions.push(action);
+        let after = snapshot(hp, &statuses);
+        if reactions.is_empty() {
+            let pair = |b: &Board| [b[0][0].stats(), b[1][0].stats()];
+            let before_pair = pair(&board);
+            let after_pair = pair(&after);
+            rounds.push(Round {
+                front: [0, 0],
+                outcome: Outcome {
+                    before: before_pair,
+                    after: after_pair,
+                    damage: [0, 1].map(|i| before_pair[i].health - after_pair[i].health),
+                    fell: after_pair.map(|u| u.health == 0),
+                    stepped_up: [false, false],
+                },
+                before: board,
+                struck: after.clone(),
+                waves: Vec::new(),
+                stalled: false,
+            });
+        } else {
+            rounds.last_mut().unwrap().waves.push(Wave {
+                reactions,
+                after: after.clone(),
+                shared_kill: false,
+                summoned: Vec::new(),
+                transformed: Vec::new(),
+                fatigue_level: None,
+                turn_end_tick: false,
+            });
+        }
+        board = after;
     }
-    (teams, rounds, applications)
+    (teams, rounds, actions)
 }
 
 // The timeline stores native effect colours as pulse identifiers, including
@@ -289,80 +332,50 @@ impl BattleEngine {
     pub fn with_settings(f: &Fixture, settings: Settings) -> Self {
         let spec = StrikeSpec::default();
         let config = BattleConfig::default();
-        let (teams, rounds, waves) = recorded_rounds(f);
+        let (teams, rounds, mut actions) = recorded_rounds(f);
         let mut timeline = BattleTimeline::compile(&teams, BATTLE_LINEUP, &rounds, spec, config);
 
         for curve in &mut timeline.curves {
             curve.color = house_accent(curve.color);
         }
 
-        // The sandbox adds caster power to Mend and adds Expose to damage.
-        // Here the recording already supplies actual HP deltas. Preserve the
-        // engine's number slots, timing and animation, overriding only amounts.
-        let mut deltas = f
-            .beats
-            .iter()
-            .flat_map(|b| b.waves.iter().flatten())
-            .filter(|e| e.hp_delta != 0);
-        timeline.texts.retain_mut(|txt| {
-            let amount = match &mut txt.kind {
-                TextKind::Damage { amount } | TextKind::Heal { amount } if *amount > 0 => amount,
-                _ => return false,
-            };
-            let event = deltas.next().expect("recorded HP change");
-            assert_eq!(txt.slot, slot_for_source(event.target));
-            *amount = event.hp_delta.unsigned_abs();
-            true
-        });
-        assert!(deltas.next().is_none());
-
         let clock = Clock::new(&timeline.beats, &settings);
-        let find_beat = |round: usize, kind: BeatKind| {
-            clock
-                .beats
+        let mut landings = clock.beats.iter().filter(|b| {
+            matches!(
+                b.kind,
+                BeatKind::StrikeContact | BeatKind::WaveImpact { .. }
+            )
+        });
+        for action in &mut actions {
+            let hit = landings.next().expect("timeline landing for report beat");
+            action.land = hit.start;
+            let phase = |kind| {
+                clock
+                    .beats
+                    .iter()
+                    .find(|b| b.round == hit.round && b.kind == kind)
+                    .unwrap()
+            };
+            (action.launch, action.end) = match hit.kind {
+                BeatKind::StrikeContact => (hit.start, phase(BeatKind::StrikeRecoil).end),
+                BeatKind::WaveImpact { wave } => {
+                    (phase(BeatKind::WaveFlight { wave }).start, hit.end)
+                }
+                _ => unreachable!(),
+            };
+            assert_eq!(action.strike, hit.kind == BeatKind::StrikeContact);
+            action.focus = if action
+                .badges
                 .iter()
-                .find(|b| b.round == round && b.kind == kind)
-                .cloned()
-                .expect("compiled beat exists")
-        };
-
-        let r0_contact = find_beat(0, BeatKind::StrikeContact);
-        let r0_w0_flight = find_beat(0, BeatKind::WaveFlight { wave: 0 });
-        let r0_w0_impact = find_beat(0, BeatKind::WaveImpact { wave: 0 });
-        let r0_w1_flight = find_beat(0, BeatKind::WaveFlight { wave: 1 });
-        let r0_w1_impact = find_beat(0, BeatKind::WaveImpact { wave: 1 });
-
-        let r1_windup = find_beat(1, BeatKind::StrikeWindup);
-        let r1_contact = find_beat(1, BeatKind::StrikeContact);
-        let r1_w0_flight = find_beat(1, BeatKind::WaveFlight { wave: 0 });
-        let r1_w0_impact = find_beat(1, BeatKind::WaveImpact { wave: 0 });
-        let r1_w1_flight = find_beat(1, BeatKind::WaveFlight { wave: 1 });
-        let r1_w1_impact = find_beat(1, BeatKind::WaveImpact { wave: 1 });
-
-        let beat_focus = [
-            r0_contact.focus,
-            r0_w1_impact.focus,
-            r1_w0_impact.focus,
-            r1_w1_impact.focus,
-        ];
-
-        // Match every application and consumption to the strike or impact
-        // that caused it, including charges spent before a response flies.
-        let contacts: Vec<_> = clock
-            .beats
-            .iter()
-            .filter(|b| {
-                matches!(
-                    b.kind,
-                    BeatKind::StrikeContact | BeatKind::WaveImpact { .. }
-                )
-            })
-            .map(|b| b.start)
-            .collect();
-        assert_eq!(contacts.len(), waves.len());
-        let applications = contacts.into_iter().zip(waves).collect();
+                .any(|(_, b)| matches!(b, Badge::Gain(..)))
+            {
+                (action.deposit(&settings) + 0.01).min(action.end - 0.005)
+            } else {
+                hit.focus
+            };
+        }
+        assert!(landings.next().is_none());
         let total_duration = clock.presentation(timeline.total);
-
         Self {
             clock,
             settings,
@@ -370,37 +383,36 @@ impl BattleEngine {
             spec,
             config,
             total_duration,
-            beat_focus,
-            r0_contact_t: r0_contact.start,
-            r0_w0_flight_t: r0_w0_flight.start,
-            r0_w0_impact_t: r0_w0_impact.start,
-            r0_w1_flight_t: r0_w1_flight.start,
-            r0_end_t: r0_w1_impact.end,
-            r1_start_t: r1_windup.start,
-            r1_contact_t: r1_contact.start,
-            r1_w0_flight_t: r1_w0_flight.start,
-            r1_w0_impact_t: r1_w0_impact.start,
-            r1_w1_flight_t: r1_w1_flight.start,
-            r1_w1_impact_t: r1_w1_impact.start,
-            r1_w1_end_t: r1_w1_impact.end,
-            applications,
+            actions,
         }
     }
 
+    fn landing_at(&self, t: f32) -> Option<&Action> {
+        self.actions.iter().find(|a| a.land <= t && t < a.end)
+    }
+
+    fn pending_status(&self, t: f32) -> Option<StatusId> {
+        self.landing_at(t)
+            .filter(|a| t < a.deposit(&self.settings))
+            .and_then(|a| {
+                a.badges.iter().find_map(|(_, b)| match b {
+                    Badge::Gain(_, _, id) => Some(*id),
+                    _ => None,
+                })
+            })
+    }
+
     pub fn beat_focus_time(&self, beat_idx: usize) -> f32 {
-        self.beat_focus[beat_idx.min(3)]
+        self.actions[beat_idx].focus
     }
 
-    /// Timestamp mid-Grant (wave 0 in flight: Shield 2 firing, Thorns 1 not yet landed).
     #[cfg(any(test, target_arch = "wasm32"))]
-    pub fn mid_grant_time(&self) -> f32 {
-        (self.r0_w0_flight_t + self.r0_w0_impact_t) * 0.5
-    }
-
-    /// Timestamp mid-Block (wave 1 in flight: Shield blocked 1, Heal +1 & Expose 1 in flight, Front ally HP still 2).
-    #[cfg(any(test, target_arch = "wasm32"))]
-    pub fn mid_block_time(&self) -> f32 {
-        (self.r1_w0_flight_t + self.r1_w0_impact_t) * 0.5
+    fn mid_flight(&self) -> Vec<f32> {
+        self.actions
+            .iter()
+            .filter(|a| !a.strike)
+            .map(|a| (a.land + a.launch) * 0.5)
+            .collect()
     }
 
     pub fn sample_unit(&self, slot: Slot, t: f32) -> UnitSample {
@@ -450,73 +462,44 @@ impl BattleEngine {
     pub fn moment_at(&self, t: f32) -> BattleMoment {
         let t = t.clamp(0.0, self.total_duration);
 
-        let beat_index = if t < self.r0_w0_flight_t {
-            0
-        } else if t < self.r1_start_t {
-            1
-        } else if t < self.r1_w1_flight_t {
-            2
-        } else {
-            3
-        };
-
-        let wave_index = match beat_index {
-            0 => 0,
-            1 => usize::from(t >= self.r0_w1_flight_t),
-            2 => usize::from(t >= self.r1_w0_flight_t),
-            _ => 0,
-        };
-
-        // Sample live HP directly from the compiled BattleTimeline (exact parity with orbs!).
-        let hp: Vec<(SourceId, u16)> = [SourceId(1), SourceId(2), SourceId(3)]
+        let launched = self.actions.partition_point(|a| a.launch <= t);
+        let beat_index = launched.saturating_sub(1);
+        let action = &self.actions[beat_index];
+        let hp = [SourceId(1), SourceId(2), SourceId(3)]
             .into_iter()
-            .map(|sid| {
-                let slot = slot_for_source(sid);
-                let sample = self.sample_unit(slot, t);
-                (sid, sample.state.stats().health)
+            .map(|id| {
+                (
+                    id,
+                    self.sample_unit(slot_for_source(id), t)
+                        .state
+                        .stats()
+                        .health,
+                )
             })
             .collect();
-
-        let Applications {
-            live: statuses,
-            spent: spent_statuses,
-        } = self
-            .applications
-            .iter()
-            .rev()
-            .find(|(at, _)| *at <= t)
-            .map(|(_, a)| a.clone())
+        let landed = self.actions.iter().rev().find(|a| a.land <= t);
+        let statuses = landed.map(|a| a.live.clone()).unwrap_or_default();
+        let spent_statuses = landed
+            .filter(|a| t < a.end)
+            .map(|a| a.spent.clone())
             .unwrap_or_default();
-
-        // Keep the entire build in place. History belongs to the current
-        // exchange and resets during the interval before the next windup.
-        let (active, active_units, fired) = if t < self.r0_contact_t || t >= self.r1_w1_end_t {
-            (vec![], vec![], vec![])
-        } else if t < self.r0_w0_flight_t {
-            (vec![0], vec![3, 2, 1], vec![])
-        } else if t < self.r0_w1_flight_t {
-            (vec![1], vec![1, 2], vec![0])
-        } else if t < self.r0_end_t {
-            (vec![2], vec![1, 2], vec![0, 1])
-        } else if t < self.r1_start_t {
-            (vec![], vec![], vec![])
-        } else if t < self.r1_contact_t {
-            (vec![], vec![3, 2], vec![])
-        } else if t < self.r1_w0_flight_t {
-            (vec![1], vec![3, 2], vec![])
-        } else if t < self.r1_w1_flight_t {
-            (vec![3, 4], vec![2, 3], vec![1])
-        } else {
-            (vec![5], vec![1, 3], vec![1, 3, 4])
-        };
-        let active = active.into_iter().map(NodeId).collect();
-        let blocking = if t >= self.r1_contact_t && t < self.r1_w0_flight_t {
-            vec![NodeId(1)]
-        } else {
-            vec![]
-        };
-        let active_units = active_units.into_iter().map(SourceId).collect();
-        let fired = fired.into_iter().map(NodeId).collect();
+        let mut fired = Vec::new();
+        let mut active = Vec::new();
+        let mut active_units = Vec::new();
+        let mut blocking = Vec::new();
+        if launched > 0 && (t < action.end || self.actions.get(launched).is_some_and(|a| !a.strike))
+        {
+            active.clone_from(&action.active);
+            active_units.clone_from(&action.units);
+            blocking.clone_from(&action.blocking);
+            let start = self.actions[..=beat_index]
+                .iter()
+                .rposition(|a| a.strike)
+                .unwrap();
+            for a in &self.actions[start..beat_index] {
+                fired.extend_from_slice(&a.active);
+            }
+        }
         let mut armed = Vec::new();
         for st in &statuses {
             if !armed.contains(&st.root) {
@@ -528,7 +511,7 @@ impl BattleEngine {
         BattleMoment {
             time: t,
             beat_index,
-            wave_index,
+
             hp,
             statuses,
             spent_statuses,
@@ -545,14 +528,14 @@ impl BattleEngine {
     pub fn step_fixture_beat(&self, current_t: f32, forward: bool) -> (usize, f32) {
         let eps = tokens::BEAT_STEP_TOLERANCE;
         if forward {
-            for (idx, &ft) in self.beat_focus.iter().enumerate() {
+            for (idx, ft) in self.actions.iter().map(|a| a.focus).enumerate() {
                 if ft > current_t + eps {
                     return (idx, ft);
                 }
             }
-            (3, self.total_duration)
+            (self.actions.len() - 1, self.total_duration)
         } else {
-            for (idx, &ft) in self.beat_focus.iter().enumerate().rev() {
+            for (idx, ft) in self.actions.iter().map(|a| a.focus).enumerate().rev() {
                 if ft < current_t - eps {
                     return (idx, ft);
                 }
@@ -567,7 +550,7 @@ pub fn slot_for_source(id: SourceId) -> Slot {
         .iter()
         .find(|u| u.source_id == id)
         .map(|u| u.slot)
-        .unwrap_or(Slot(0, 0))
+        .expect("source in the simulated formation")
 }
 
 pub fn unit_info_for_slot(slot: Slot) -> Option<&'static UnitSlotInfo> {
@@ -627,11 +610,13 @@ pub fn probe_snapshot(s: &Session) -> serde_json::Value {
             "streak": BATTLE_UNITS.iter().any(|u| s.battle.pose_sample(u.slot, s.battle_time, s.reduced_motion).lunge_trail > 0.01)
         },
         "holds":[s.battle.settings.strike_hold,s.battle.settings.wave_hold],
-        "mid_flight": [s.battle.mid_grant_time(), s.battle.mid_block_time()],
+        "mid_flight": s.battle.mid_flight(),
         "reduced_motion": s.reduced_motion,
         "beat": m.beat_index,
-        "wave_index": m.wave_index,
+        "landings":s.battle.actions.iter().map(|a|a.land).collect::<Vec<_>>(),
+        "winner":s.f.report.winner,
         "hp": m.hp.iter().map(|(u, h)| [u.0, u32::from(*h)]).collect::<Vec<_>>(),
+        "pending":s.battle.pending_status(m.time).map(|id|id.0),
         "status_ids": m.statuses.iter().map(|st| [st.id.0, st.bearer.0, st.root.0, u32::from(st.charges)]).collect::<Vec<_>>(),
         "spent_status_ids": m.spent_statuses.iter().map(|st| [st.id.0, st.bearer.0, st.root.0]).collect::<Vec<_>>(),
         "active": m.active.iter().map(|n| n.0).collect::<Vec<_>>(),
@@ -770,6 +755,13 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
             let badge_alpha =
                 sample.stat_alpha * sample.alpha.clamp(tokens::MIN_BADGE_ALPHA, 1.0) * dim;
             unit_visual::paint_battle_stats(ui.painter(), pose, &sample, badge_alpha);
+            for p in pose.badge_centers() {
+                probe.orbs.push((
+                    p.x,
+                    p.y,
+                    pose.radius * BADGE_RADIUS * pose.stretch.max_element(),
+                ));
+            }
         }
 
         unit_hit_rects.push((
@@ -803,6 +795,9 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         };
         lane_for_unit.push((sid, cx, orb_bot, alpha, left, right));
     }
+
+    let pending = s.battle.pending_status(s.battle_time);
+    let mut destination = Pos2::ZERO;
 
     // 4. Resting under-unit tiny ability graphs + tiny status rows with >= 11px names.
     //    Also handle unit & status hover (desktop) and tap/click (all sizes).
@@ -949,6 +944,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                 )
             };
             let row = StatusRow {
+                destination: (pending == Some(st.id)).then_some(&mut destination),
                 frag: &frag,
                 label: &label,
                 control_id: &control_id,
@@ -976,14 +972,13 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         }
     }
 
-    paint_battle_hp_numbers(ui, s, probe, &unit_hit_rects);
+    exchange::paint_badges(ui, s, probe, &unit_hit_rects, destination);
+    // The ordinary impact rings use a minimum accent radius even on phones.
+    let bottom = field.center.y - field.radius.max(42.) * tokens::CHAIN_CLEARANCE;
+    let height = if screen.height() < 600. { 124. } else { 154. };
     let area = Rect::from_min_max(
-        pos2(screen.left(), header_bottom),
-        pos2(
-            screen.right(),
-            (field.center.y - field.radius * tokens::CHAIN_CLEARANCE)
-                .min(header_bottom + if screen.height() < 600. { 124. } else { 154. }),
-        ),
+        pos2(screen.left(), header_bottom.max(bottom - height)),
+        pos2(screen.right(), bottom),
     );
     paint_exchange(ui, probe, s, &moment, area);
 
@@ -1053,6 +1048,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
 }
 
 struct StatusRow<'a> {
+    destination: Option<&'a mut Pos2>,
     frag: &'a Graph,
     label: &'a str,
     control_id: &'a str,
@@ -1073,6 +1069,7 @@ fn paint_resting_status_row(
     moment: &BattleMoment,
 ) -> Option<(Rect, bool, bool)> {
     let StatusRow {
+        destination,
         frag,
         label,
         control_id,
@@ -1132,6 +1129,13 @@ fn paint_resting_status_row(
         (w, h, gr, tp, Align2::CENTER_CENTER, r_eff)
     };
 
+    if let Some(at) = destination {
+        let mut spec = GraphSpec::compact(frag);
+        spec.fixed_radius = Some(r_draw);
+        spec.allow_tiny = true;
+        *at = graph::layout_graph(graph_r, &spec).grid_to_screen(0., 0.);
+        return None;
+    }
     let cx = unit_cx.clamp(lane_l + row_w * 0.5, lane_r - row_w * 0.5);
     let row_rect = Rect::from_min_size(pos2(cx - row_w * 0.5, top_y), vec2(row_w, row_h));
     let hit_rect = Rect::from_center_size(
@@ -1184,7 +1188,7 @@ fn paint_resting_status_row(
 }
 
 mod exchange;
-use exchange::{paint_battle_hp_numbers, paint_exchange};
+use exchange::paint_exchange;
 
 fn step(s: &mut Session, forward: bool) {
     close_inspect(s);
@@ -1320,7 +1324,7 @@ fn paint_battle_header(
     ) {
         step(s, true);
     }
-    if s.battle_time >= s.battle.r1_w1_impact_t {
+    if s.battle_time >= s.battle.actions.last().unwrap().land {
         let shop = Rect::from_min_size(
             pos2(next.right() + gap, step_y),
             vec2(tokens::NEXT_WIDTH, h),
@@ -1336,7 +1340,7 @@ fn paint_battle_header(
         ) {
             close_inspect(s);
             s.playing = false;
-            s.run.beat = s.f.beats.len() - 1;
+            s.run.beat = s.f.beats().len() - 1;
             s.run.advance(&s.f);
         }
     }
@@ -1388,7 +1392,7 @@ fn paint_battle_seekbar(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen:
         &s.battle.clock.beats,
     );
     let beat = s.battle.moment_at(s.battle_time).beat_index;
-    let name = ["Wound", "Grant", "Block", "Hit"][beat];
+    let name = s.battle.actions[beat].label;
     let cy = (bar.top() + track.top()) * 0.5;
     theme::paint_text(
         ui,
@@ -1470,7 +1474,7 @@ fn paint_inspect_overlay(
     } else {
         let half = gap * 0.5;
         Rect::from_min_max(
-            pos2(half, strip_bottom + half),
+            pos2(half, (strip_bottom + half).min(screen.bottom() - 368.)),
             screen.max - Vec2::splat(half),
         )
     };
@@ -1509,9 +1513,9 @@ mod tests {
     fn heroes_use_the_house_of_their_roster_ability() {
         let f = Fixture::load();
         for (u, (hero, key)) in BATTLE_UNITS.iter().zip([
-            ("Caster", "shot"),
+            ("Morbid", "curse"),
             ("Protector", "shield"),
-            ("Bat", "feast"),
+            ("Redirector", "swap"),
         ]) {
             assert_eq!(u.hero_name, hero);
             assert!(arena::hero_visual::visual_index(hero).is_some());
@@ -1525,8 +1529,10 @@ mod tests {
                 row.trigger,
                 if u.source_id == f.build.owner {
                     "wound"
-                } else {
+                } else if hero == "Morbid" {
                     "falls"
+                } else {
+                    "move"
                 }
             );
             if u.source_id == f.build.owner {
@@ -1542,6 +1548,12 @@ mod tests {
         assert_eq!(engine.timeline.curves.len(), keys.len());
         for (curve, key) in engine.timeline.curves.iter().zip(keys) {
             assert_eq!(curve.color, theme::house_rgb(key));
+            let a = engine
+                .actions
+                .iter()
+                .find(|a| a.land == engine.clock.presentation(curve.impact_t))
+                .unwrap();
+            assert_eq!(a.launch, engine.clock.presentation(curve.launch_t));
         }
         let mut seen = std::collections::BTreeSet::new();
         for i in 0..(engine.total_duration * 120.) as usize {
@@ -1579,11 +1591,12 @@ mod tests {
                 ..Default::default()
             };
             let _ = ctx.run(raw.clone(), theme::ensure_fonts);
-            for beat in 0..4 {
-                s.battle_time = s.battle.beat_focus[beat];
+            for beat in 0..s.f.beats().len() {
+                s.battle_time = s.battle.beat_focus_time(beat);
                 let m = s.battle.moment_at(s.battle_time);
-                assert_eq!(m.hp, s.f.beats[beat].hp);
-                assert!(m.statuses.iter().eq(s.f.beats[beat].statuses.iter()));
+                assert_eq!(m.hp, s.f.beats()[beat].hp);
+                assert!(m.statuses.iter().eq(s.f.beats()[beat].statuses.iter()));
+                let mut strip = Vec::new();
                 let mut cases = vec![None];
                 cases.extend(BATTLE_UNITS.map(|u| Some(InspectTarget::Unit(u.source_id))));
                 cases.extend(
@@ -1611,6 +1624,13 @@ mod tests {
                     });
                     if let Some(card) = s.battle_inspect_rect {
                         assert!(screen.contains_rect(card), "{w} {case:?}: {card:?}");
+                        for (_, x, y, r) in &strip {
+                            let center = pos2(*x, *y);
+                            assert!(
+                                center.distance(card.clamp(center)) >= *r,
+                                "card covers strip at {w}"
+                            );
+                        }
                         assert!(
                             probe
                                 .graphs
@@ -1618,6 +1638,7 @@ mod tests {
                                 .all(|g| g.circle_d >= graph::MIN_CIRCLE_PX)
                         );
                     } else {
+                        strip.clone_from(&probe.exchange);
                         assert_eq!(
                             probe.resting_graphs.len(),
                             1 + m.statuses.len() + m.spent_statuses.len()
@@ -1659,139 +1680,101 @@ mod tests {
     }
 
     #[test]
-    fn compiled_battle_matches_fixture_outcomes_and_state_language() {
-        let f = Fixture::load();
-        let eng = BattleEngine::compile(&f);
-
-        // Beat 0 (wound): Front ally HP 3->2, Ally Hurt fires.
-        let m0 = eng.moment_at(eng.beat_focus[0]);
-        assert_eq!(m0.beat_index, 0);
-        assert_eq!(
-            m0.hp,
-            vec![(SourceId(1), 1), (SourceId(2), 2), (SourceId(3), 6)]
-        );
-        assert_eq!(m0.active, vec![NodeId(0)]);
-        assert!(m0.statuses.is_empty());
-
-        // Mid-Grant (Shield 2 in flight): Thorns 1 has NOT landed yet, Attacker dims.
-        let mg = eng.moment_at(eng.mid_grant_time());
-        assert_eq!(mg.beat_index, 1);
-        assert_eq!(mg.wave_index, 0);
-        assert_eq!(mg.active, vec![NodeId(1)]);
-        assert_eq!(mg.unit_dim_alpha(SourceId(3)), tokens::INACTIVE_UNIT_ALPHA);
-        assert_eq!(mg.unit_dim_alpha(SourceId(1)), 1.0);
-        assert_eq!(mg.unit_dim_alpha(SourceId(2)), 1.0);
-
-        // Beat 1 (grant settled): Shield 2 armed + Thorns 1 firing, HP [1, 2, 6].
-        let m1 = eng.moment_at(eng.beat_focus[1]);
-        assert_eq!(m1.beat_index, 1);
-        assert_eq!(
-            m1.hp,
-            vec![(SourceId(1), 1), (SourceId(2), 2), (SourceId(3), 6)]
-        );
-        assert_eq!(m1.statuses.len(), 2);
-        assert_eq!(m1.active, vec![NodeId(2)]);
-        assert!(m1.armed.contains(&NodeId(1)));
-
-        // Round 1 strike windup: center strip clears when next strike starts!
-        let windup = eng.moment_at(eng.r1_start_t + 0.02);
-        assert!(
-            windup.active.is_empty() && windup.fired.is_empty(),
-            "strip must clear when next strike starts"
-        );
-
-        // Contact: Shield blocks by itself. Its Ally Hurt arrow did not fire.
-        let contact = eng.moment_at(eng.r1_contact_t + 0.02);
-        assert_eq!(contact.active, vec![NodeId(1)]);
-        assert_eq!(contact.blocking, vec![NodeId(1)]);
-        assert!(mg.blocking.is_empty(), "a grant lights its trigger arrow");
-
-        // Mid-Block (Heal +1 & Expose 1 in flight): Front ally HP is STILL 2, Shield is 1!
-        let mb = eng.moment_at(eng.mid_block_time());
-        assert_eq!(mb.beat_index, 2);
-        assert_eq!(
-            mb.hp,
-            vec![(SourceId(1), 1), (SourceId(2), 2), (SourceId(3), 6)]
-        );
-        assert_eq!(mb.statuses.len(), 2);
-        assert_eq!(mb.statuses[0].charges, 1);
-        assert_eq!(mb.active, vec![NodeId(3), NodeId(4)]);
-
-        // Beat 2 (block impact): Front ally HP 2->3, Expose 1 lands on Attacker, Heal & Expose firing.
-        let m2 = eng.moment_at(eng.beat_focus[2]);
-        assert_eq!(m2.beat_index, 2);
-        assert_eq!(
-            m2.hp,
-            vec![(SourceId(1), 1), (SourceId(2), 3), (SourceId(3), 6)]
-        );
-        assert_eq!(m2.statuses.len(), 3);
-        assert_eq!(m2.active, vec![NodeId(3), NodeId(4)]);
-        assert_eq!(m2.fired, vec![NodeId(1)]);
-        // Beat 3 (impact / Hit): Attacker HP 6->2, Expose spent, Missile 2 firing, Front ally dims!
-        let m3 = eng.moment_at(eng.beat_focus[3]);
-        assert_eq!(m3.beat_index, 3);
-        assert_eq!(
-            m3.hp,
-            vec![(SourceId(1), 1), (SourceId(2), 3), (SourceId(3), 2)]
-        );
-        assert_eq!(m3.statuses.len(), 2);
-        assert_eq!(m3.spent_statuses.len(), 1);
-        assert_eq!(m3.spent, vec![NodeId(4)]);
-        assert_eq!(m3.active, vec![NodeId(5)]);
-        assert_eq!(m3.unit_dim_alpha(SourceId(2)), tokens::INACTIVE_UNIT_ALPHA);
-        assert_eq!(m3.unit_dim_alpha(SourceId(1)), 1.0);
-        assert_eq!(m3.unit_dim_alpha(SourceId(3)), 1.0);
-        assert_eq!(m3.fired, vec![NodeId(1), NodeId(3), NodeId(4)]);
-        // Post-battle settled rest: strip clears, all living units at full brightness.
-        let end = eng.moment_at(eng.total_duration);
-        assert!(end.fired.is_empty());
-        assert!(end.active.is_empty());
-        assert_eq!(end.unit_dim_alpha(SourceId(2)), 1.0);
-    }
-
-    #[test]
-    fn pause_and_resume_never_jump_waves_or_rewind_hp() {
-        let f = Fixture::load();
-        let eng = BattleEngine::compile(&f);
-
-        // Verify HP of Front ally during Block is monotonically 2 -> 3 across the entire round 1.
-        let mut prev_ally_hp = 2u16;
-        for step in 0..=200 {
-            let t = eng.r1_start_t + (eng.r1_w1_end_t - eng.r1_start_t) * (step as f32 / 200.0);
-            let m = eng.moment_at(t);
-            let ally_hp = m.hp.iter().find(|(u, _)| *u == SourceId(2)).unwrap().1;
-            assert!(
-                ally_hp >= prev_ally_hp,
-                "Front ally HP regressed from {prev_ally_hp} to {ally_hp} at t={t:.3}"
-            );
-            prev_ally_hp = ally_hp;
-        }
-        assert_eq!(prev_ally_hp, 3);
-
-        // Verify pure determinism: querying mid-Block repeatedly produces identical state.
-        let t_mid = eng.mid_block_time();
-        let a = eng.moment_at(t_mid);
-        let b = eng.moment_at(t_mid);
-        assert_eq!(a.hp, b.hp);
-        assert_eq!(a.active, b.active);
-        assert_eq!(a.statuses.len(), b.statuses.len());
-    }
-
-    #[test]
-    fn texts_keep_only_hp_numbers_matching_fixture() {
-        let f = Fixture::load();
-        let eng = BattleEngine::compile(&f);
-        let mut saw_minus_1 = false;
-        let mut saw_plus_1 = false;
-        let mut saw_minus_4 = false;
-        for txt in &eng.timeline.texts {
-            match txt.kind {
-                TextKind::Damage { amount: 1 } if txt.slot == Slot(0, 0) => saw_minus_1 = true,
-                TextKind::Heal { amount: 1 } if txt.slot == Slot(0, 0) => saw_plus_1 = true,
-                TextKind::Damage { amount: 4 } if txt.slot == Slot(1, 0) => saw_minus_4 = true,
-                ref other => panic!("unexpected non-HP floating text: {other:?}"),
+    fn badges_clear_each_other_and_stat_orbs_in_motion() {
+        use bevy_egui::egui::{CentralPanel, Context, Frame, RawInput};
+        for (w, h) in [
+            (320., 568.),
+            (375., 667.),
+            (390., 720.),
+            (960., 600.),
+            (1280., 760.),
+        ] {
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
+            let mut s = Session::new("wound", "");
+            let ctx = Context::default();
+            let raw = RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            let _ = ctx.run(raw.clone(), theme::ensure_fonts);
+            for (reduced, scale) in [(false, 1.), (false, 1.25), (true, 1.)] {
+                s.reduced_motion = reduced;
+                s.battle.settings.number_scale = scale;
+                for frame in 0..(s.battle.total_duration * 60.) as usize {
+                    s.battle_time = frame as f32 / 60.;
+                    let Some(a) = s.battle.landing_at(s.battle_time) else {
+                        continue;
+                    };
+                    let landed = s.battle_time >= a.deposit(&s.battle.settings);
+                    let count = a.live.len() + a.spent.len()
+                        - usize::from(
+                            !landed && a.badges.iter().any(|(_, b)| matches!(b, Badge::Gain(..))),
+                        );
+                    let mut probe = Probe::default();
+                    let _ = ctx.run(raw.clone(), |ctx| {
+                        CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                            probe = Probe::default();
+                            probe.push_panel(screen);
+                            show_battle(ui, &mut s, &mut probe, screen);
+                        });
+                    });
+                    assert_eq!(probe.resting_graphs.len(), 1 + count, "rows {w} {frame}");
+                    let mut circles = probe.orbs;
+                    for (_, label, x, y, r) in probe.numbers {
+                        for &(cx, cy, cr) in &circles {
+                            assert!(
+                                (x - cx).hypot(y - cy) >= r + cr,
+                                "{w} frame {frame} {label} ({x},{y},{r}) overlaps ({cx},{cy},{cr}) size {scale}"
+                            );
+                        }
+                        circles.push((x, y, r));
+                    }
+                }
             }
         }
-        assert!(saw_minus_1 && saw_plus_1 && saw_minus_4);
+    }
+
+    #[test]
+    fn frames_follow_report_through_contact_cast_and_death() {
+        use arena_core::timeline::TimelineCue;
+        let f = Fixture::load();
+        let eng = BattleEngine::compile(&f);
+        let mut previous = vec![(SourceId(1), 3), (SourceId(2), 4), (SourceId(3), 5)];
+        for (i, (a, b)) in eng.actions.iter().zip(f.beats()).enumerate() {
+            assert_eq!(eng.moment_at(a.land - 0.002).hp, previous);
+            for t in [a.land + 0.002, a.focus, a.end - 0.002] {
+                let m = eng.moment_at(t);
+                assert_eq!(m.hp, b.hp, "beat {i} at {t}");
+                assert!(m.statuses.iter().eq(b.statuses.iter()));
+                assert_eq!(m.beat_index, i);
+                assert_eq!(
+                    m.blocking.is_empty(),
+                    !b.waves
+                        .iter()
+                        .flatten()
+                        .any(|e| e.consumed.iter().any(|c| c.absorbed > 0))
+                );
+            }
+            previous.clone_from(&b.hp);
+        }
+        for t in eng.mid_flight() {
+            let m = eng.moment_at(t);
+            assert_eq!(m.hp, f.beats()[m.beat_index - 1].hp);
+            assert_eq!(eng.moment_at(t).active, m.active);
+        }
+        let death = eng
+            .clock
+            .beats
+            .iter()
+            .find(|b| b.kind == BeatKind::DeathDissolve)
+            .unwrap();
+        assert!(eng.sample_unit(Slot(1, 0), death.focus).dissolve > 0.);
+        assert!(!eng.sample_unit(Slot(1, 0), eng.total_duration).visible);
+        assert!(
+            eng.timeline
+                .cues_in(0., eng.timeline.total)
+                .iter()
+                .any(|c| matches!(c, TimelineCue::Death { .. }))
+        );
     }
 }

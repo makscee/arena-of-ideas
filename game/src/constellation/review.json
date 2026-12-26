@@ -4,6 +4,8 @@
     "wave_hold": 0.6,
     "speed": 1.0,
     "punch": 0.075,
+    "badge_hold": 0.46,
+    "drop_time": 0.18,
     "fade": 0.15,
     "number_scale": 1.0,
     "number_ink": "#092410",

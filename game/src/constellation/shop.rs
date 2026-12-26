@@ -82,9 +82,9 @@ fn paint_offer_column(
 
     // Keep the guide text directly below the offer card without an empty filler box.
     let guide = if bought {
-        "Triple unlocked. Fuse After Strike and Ally Hurt into one constellation, keeping one trigger and placing all five abilities."
+        "Triple unlocked. Fuse Hurt and Ally Hurt into one constellation, keeping one trigger and placing all five abilities."
     } else {
-        "Buy the third Missile copy to upgrade Missile from 1 to 2 and unlock fusion for your two prepared units."
+        "Buy the third Passer to upgrade Missile from 2 to 3 and unlock fusion for your two prepared units."
     };
     probe.push_panel(area);
     let text_r = theme::paint_wrapped(
@@ -198,7 +198,7 @@ fn paint_offer_card(
         if bought {
             "Fusion unlocked"
         } else {
-            "Third copy · Missile"
+            "Third copy · Passer"
         },
         theme::font_bold(if ultra {
             14.5
@@ -219,7 +219,7 @@ fn paint_offer_card(
         let sub = if bought {
             format!("{total}/3 copies · Missile {missile_amt} · ready")
         } else {
-            format!("{total}/3 copies · Missile {missile_amt} → 2")
+            format!("{total}/3 copies · Missile {missile_amt} → 3")
         };
         theme::paint_text(
             ui,
@@ -248,7 +248,7 @@ fn paint_offer_card(
             if bought {
                 "One ready triple"
             } else {
-                "Stack to upgrade Missile to 2"
+                "Stack to upgrade Missile to 3"
             },
             theme::font_regular(12.0),
             theme::MUTED,
@@ -284,8 +284,8 @@ fn paint_prepared_units(
         Rect::from_min_max(pos2(area.left(), area.top() + 22.0), area.max)
     };
     let pair = [
-        (s.f.donor(bought), "Expose + Missile"),
-        (s.f.support(), "Shield + Thorns + Heal"),
+        (s.f.donor(bought), "Digger · 1/5"),
+        (s.f.support(), "Protector · 2/3"),
     ];
 
     let show_headers = wide;
@@ -303,7 +303,7 @@ fn paint_prepared_units(
             paint_prepared_card(ui, s, probe, card, g, sub, show_headers);
         }
     } else {
-        // Uneven split: 2-row After Strike gets ~39%, 3-row Ally Hurt gets ~61% so every arrow
+        // Uneven split: 2-row Hurt gets ~39%, 3-row Ally Hurt gets ~61% so every arrow
         // and caption on both cards renders cleanly even at 320x568. Both cards match header state.
         let gap = if tiny { 4.0 } else { 6.0 };
         let ratio = if tiny { 0.40 } else { 0.39 };
@@ -326,6 +326,17 @@ fn paint_prepared_card(
 ) {
     theme::panel(ui, card, theme::FIELD_BG, theme::BORDER, 10.0);
     probe.push_panel(card);
+    if !show_header {
+        theme::paint_text(
+            ui,
+            probe,
+            card.left_top() + vec2(8., 7.),
+            Align2::LEFT_TOP,
+            sub,
+            theme::font_regular(11.),
+            theme::MUTED,
+        );
+    }
     if show_header {
         theme::paint_text(
             ui,
@@ -382,7 +393,7 @@ pub fn show_next(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
             probe,
             pos2(left.right() - 14.0, left.top() + 22.0),
             Align2::RIGHT_CENTER,
-            "Ally Hurt · Support · ATK 4 · HP 1",
+            "Ally Hurt · Protector · 2/3",
             theme::font_regular(13.0),
             theme::TEXT,
         );
@@ -405,7 +416,7 @@ pub fn show_next(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
             if s.run.fourth_copy {
                 "Fourth copy stacked · 0 gold"
             } else {
-                "Fourth copy · Missile"
+                "Fourth copy · Passer"
             },
             theme::font_bold(15.0),
             if s.run.fourth_copy {
@@ -433,9 +444,9 @@ pub fn show_next(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
             stack_btn,
             "stack-next",
             if s.run.fourth_copy {
-                "Missile stacked to 3"
+                "Missile stacked to 4"
             } else {
-                "Stack Missile to 3 · 2 gold"
+                "Stack Missile to 4 · 2 gold"
             },
             if s.run.fourth_copy {
                 theme::TEXT
@@ -469,7 +480,7 @@ pub fn show_next(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
             probe,
             pos2(replay_card.left() + 14.0, replay_card.top() + 44.0),
             replay_card.width() - 28.0,
-            "Missile 2 spent Expose 1 for 4 damage. Attacker left at 2 HP.",
+            "Missile 3 hit Redirector for 6.",
             theme::font_regular(13.0),
             theme::TEXT,
         );
@@ -511,7 +522,7 @@ pub fn show_next(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
             probe,
             pos2(bounds.center().x, bounds.top() + 34.0),
             Align2::CENTER_CENTER,
-            "Ally Hurt · Support · ATK 4 · HP 1",
+            "Ally Hurt · Protector · 2/3",
             theme::font_regular(12.0),
             theme::TEXT,
         );
@@ -542,7 +553,7 @@ pub fn show_next(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
             if s.run.fourth_copy {
                 "Fourth copy stacked · 0 gold"
             } else {
-                "Stack Missile to 3 · 2 gold"
+                "Stack Missile to 4 · 2 gold"
             },
             if s.run.fourth_copy {
                 theme::TEXT
@@ -559,7 +570,7 @@ pub fn show_next(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
             probe,
             pos2(bounds.center().x, summary_y),
             Align2::CENTER_CENTER,
-            "Last fight · Missile dealt 4 · 2 HP left",
+            "Last fight · Missile dealt 6",
             theme::font_regular(12.0),
             theme::MUTED,
         );

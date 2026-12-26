@@ -4,12 +4,12 @@
 //!   and "too small to read" below the 15 px minimum circle.
 //! - Compact "Smallest readable size" strip showing connected (Expose -> Missile)
 //!   at exact 30, 22, 18, and 15 px circle diameters.
-//! - Status fragments (Shield 1 live, Thorns 1 live, Expose 1 spent) using State Language B.
+//! - Status fragments (Shield 1 live, Thorns 3 live, Expose 1 spent) using State Language B.
 use super::Session;
 use super::graph::{self, GraphSpec};
 use super::rules::{self, Draft};
 use super::theme::{self, Probe};
-use arena_core::constellation::{NodeId, SourceId};
+use arena_core::constellation::SourceId;
 use bevy_egui::egui::{Align2, Color32, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 
 const SIZE_STRIP_DIAMETERS: [f32; 4] = [30.0, 22.0, 18.0, 15.0];
@@ -340,7 +340,11 @@ fn paint_size_strip(
         );
     }
 
-    let pair_graph = rules::fragment_graph(&s.f.build, NodeId(4), &[NodeId(5)]);
+    let pair_graph = rules::fragment_graph(
+        &s.f.build,
+        s.f.node_id_for_key("expose"),
+        &[s.f.node_id_for_key("shot")],
+    );
     let inner = Rect::from_min_max(
         pos2(area.left() + 6.0, area.top() + title_h + 2.0),
         pos2(area.right() - 6.0, area.bottom() - 4.0),
@@ -389,7 +393,7 @@ fn paint_size_strip(
 }
 
 /// Status fragments using unified State Language B:
-/// Shield 1 (live, double-ring), Thorns 1 (live, double-ring), Expose 1 (spent, slashed).
+/// Shield 1 (live, double-ring), Thorns 3 (live, double-ring), Expose 1 (spent, slashed).
 fn paint_fragments(
     ui: &mut Ui,
     s: &mut Session,
@@ -416,13 +420,24 @@ fn paint_fragments(
             },
         );
     }
-    let shield_frag =
-        rules::fragment_graph(&s.f.build, NodeId(1), &[NodeId(3), NodeId(4), NodeId(5)]);
-    let thorn_frag = rules::fragment_graph(&s.f.build, NodeId(2), &[]);
-    let expose_frag = rules::fragment_graph(&s.f.build, NodeId(4), &[NodeId(5)]);
+    let shield_frag = rules::fragment_graph(
+        &s.f.build,
+        s.f.node_id_for_key("shield"),
+        &[
+            s.f.node_id_for_key("heal"),
+            s.f.node_id_for_key("expose"),
+            s.f.node_id_for_key("shot"),
+        ],
+    );
+    let thorn_frag = rules::fragment_graph(&s.f.build, s.f.node_id_for_key("thorn"), &[]);
+    let expose_frag = rules::fragment_graph(
+        &s.f.build,
+        s.f.node_id_for_key("expose"),
+        &[s.f.node_id_for_key("shot")],
+    );
     let items: [(&arena_core::constellation::Graph, &str, Color32, bool); 3] = [
         (&shield_frag, "Shield 1", theme::key_ink("shield"), false),
-        (&thorn_frag, "Thorns 1", theme::key_ink("thorn"), false),
+        (&thorn_frag, "Thorns 3", theme::key_ink("thorn"), false),
         (&expose_frag, "Expose · spent", theme::MUTED, true),
     ];
     let gap = 5.0;
@@ -446,8 +461,8 @@ fn paint_fragments(
         let mut spec = GraphSpec::compact(frag);
         spec.status_root = true;
         spec.use_colour = use_colour;
-        let spent_arr = [NodeId(4)];
-        let fired_arr = [NodeId(5)];
+        let spent_arr = [s.f.node_id_for_key("expose")];
+        let fired_arr = [s.f.node_id_for_key("shot")];
         if *is_spent {
             spec.spent = &spent_arr;
             spec.fired_muted = &fired_arr;

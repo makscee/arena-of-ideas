@@ -1472,7 +1472,7 @@ does not retaliate. The support unit keeps its complete build.
 and how to distinguish several applications. The study sets no new
 limits on graph width or status count.
 
-### Reading the recorded battle · 2026-12-26
+### Reading the review battle · 2026-12-26
 
 (Maks, via T3) In the [review fight](https://github.com/makscee/games/issues/179),
 keep the ordinary strike, effects and sound at game speed. Leave time to
@@ -1486,11 +1486,19 @@ and the parent gradient on its frame. Triggers are neutral white diamonds.
 Medics use teal to distinguish Heal from Missile. Witches use a lighter
 violet to distinguish their effects from the Warlocks’ Bone and Bomb.
 
-For example, after a strike wounds Caster, Protector’s Ally Hurt lights
-white, then Shield pink and Thorns orange. On the next strike Shield
-blocks the hit. Heal and Expose light together, then Missile fires.
-Protector stays pink throughout. The green healing badge belongs to the
-HP change and the teal node belongs to Heal.
+Both fronts deal damage when they strike. Show the result in the middle
+of each unit. A status gain uses its House colour, icon and amount. After a
+short hold it shrinks into the row below, where the remaining charges stay
+visible. Show simultaneous results side by side, with the HP change first.
+Light each ability when its trail leaves the caster and hold it steady
+through the landing.
+
+In the guided fight, Morbid and Redirector each lose 2 HP. Protector’s
+Ally Hurt lights white, then Shield pink and Thorns orange. On the second
+strike, Morbid’s Shield absorbs 2. A broken ring distinguishes the block
+from a gain. Heal and Expose light together, then Missile fires. The
+green +1 marks HP restored by the teal Heal ability. Redirector shows
+−6 beside the Expose ×2 badge before dissolving.
 
 ### Constellation combat · 2026-12-25
 

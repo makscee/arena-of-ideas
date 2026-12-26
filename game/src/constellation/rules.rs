@@ -254,7 +254,8 @@ pub fn edge_caption_lines(parent_key: &str, dir: Direction) -> (&'static str, &'
         ("wound", Direction::Up) => ("self", ""),
         ("wound", Direction::Right) => ("hurt ally", ""),
         ("wound", Direction::Left) => ("attacker", ""),
-        ("strike", Direction::Up) => ("self", ""),
+        ("strike" | "hurt", Direction::Up) => ("self", ""),
+        ("hurt", Direction::Right) => ("attacker", ""),
         ("strike", Direction::Right) => ("opponent", ""),
         ("shield", Direction::Up) => ("on grant", ""),
         ("shield", Direction::Right) => ("on block", "attacker"),
@@ -274,7 +275,8 @@ pub fn pill_caption(parent_key: &str, dir: Direction) -> (&'static str, &'static
         ("wound", Direction::Up) => ("Self", ""),
         ("wound", Direction::Right) => ("Hurt ally", ""),
         ("wound", Direction::Left) => ("Attacker", ""),
-        ("strike", Direction::Up) => ("Self", ""),
+        ("strike" | "hurt", Direction::Up) => ("Self", ""),
+        ("hurt", Direction::Right) => ("Attacker", ""),
         ("strike", Direction::Right) => ("Opponent", ""),
         ("shield", Direction::Up) => ("On grant", "bearer"),
         ("shield", Direction::Right) => ("On block", "attacker"),
@@ -647,7 +649,7 @@ impl Draft {
             id: root_id,
             key: self.trigger.clone(),
             parent: None,
-            amount: 0,
+            amount: amount_of(&self.trigger),
         });
         for (p_idx, dir, key) in &self.edges {
             let parent_id = nodes[*p_idx].id;

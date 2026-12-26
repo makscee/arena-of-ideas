@@ -429,7 +429,7 @@ pub mod tokens {
     pub const RESTING_ROW_HOVER_BG: Color32 = rgba(28, 36, 50, 165);
 
     // Clearance between the exchange and the unit row.
-    pub const CHAIN_CLEARANCE: f32 = 1.18;
+    pub const CHAIN_CLEARANCE: f32 = 1.95;
     pub const ACTIVE_HALO_SCALE: f32 = 1.48;
     pub const SPENT_DESATURATION: f32 = 0.72;
     pub const TINY_GAP_RATIO: f32 = 0.8;
@@ -456,9 +456,8 @@ pub mod tokens {
 
 pub use tokens::*;
 
-pub const WALK_ICON_KEYS: [&str; 7] = [
-    "strike", "wound", "shield", "thorn", "heal", "expose", "shot",
-];
+pub const WALK_ICON_KEYS: [&str; 7] =
+    ["hurt", "wound", "shield", "thorn", "heal", "expose", "shot"];
 
 const FONT_REGULAR: &[u8] = include_bytes!("../../assets/fonts/SometypeMono-Regular.ttf");
 const FONT_BOLD: &[u8] = include_bytes!("../../assets/fonts/SometypeMono-Bold.ttf");
@@ -787,6 +786,7 @@ pub struct GraphMetric {
 /// Read-only probe exported every frame to `window.arenaReview`.
 #[derive(Serialize, Default)]
 pub struct Probe {
+    pub orbs: Vec<(f32, f32, f32)>,
     pub numbers: Vec<(u32, String, f32, f32, f32)>,
     pub exchange: Vec<(String, f32, f32, f32)>,
     pub controls: Vec<(String, f32, f32)>,

@@ -6,73 +6,83 @@ fn ink(hex: &str) -> Color32 {
     Color32::from_hex(hex).expect("review colour")
 }
 
-pub(super) fn paint_battle_hp_numbers(
+pub(super) fn paint_badges(
     ui: &Ui,
-    s: &Session,
+    s: &mut Session,
     probe: &mut Probe,
     units: &[(SourceId, Pos2, f32)],
+    destination: Pos2,
 ) {
-    let engine = &s.battle;
-    let cfg = &engine.settings;
+    let cfg = &s.battle.settings;
     let now = s.battle_time;
+    let Some(action) = s.battle.landing_at(now) else {
+        return;
+    };
+    let age = now - action.land;
+    let u = (age / cfg.punch).min(1.) - 1.;
+    let pop = if s.reduced_motion {
+        1.
+    } else {
+        (1. + 2.7 * u * u * u + 1.7 * u * u).max(0.65)
+    };
     for &(sid, center, radius) in units {
-        let slot = slot_for_source(sid);
-        let visible: Vec<_> = engine
-            .timeline
-            .texts
+        let on_body = |b: &Badge| !matches!(b, Badge::Gain(..)) || now < action.deposit(cfg);
+        let badges: Vec<_> = action
+            .badges
             .iter()
-            .filter_map(|text| {
-                if text.slot != slot {
-                    return None;
-                }
-                let start = engine.clock.presentation(text.spawn_t);
-                let end = engine
-                    .clock
-                    .beats
-                    .iter()
-                    .find(|beat| beat.start <= start && start < beat.end)
-                    .map(|beat| match beat.kind {
-                        BeatKind::StrikeContact => engine
-                            .clock
-                            .beats
-                            .iter()
-                            .find(|b| b.round == beat.round && b.kind == BeatKind::StrikeRecoil)
-                            .map_or(beat.end, |b| b.end),
-                        _ => beat.end,
-                    })?;
-                (start <= now && now < end).then_some((text, now - start, end - now))
-            })
+            .filter(|(id, b)| *id == sid && on_body(b))
             .collect();
-        for (i, (text, age, left)) in visible.iter().enumerate() {
-            let (label, bg, fg, heal) = match text.kind {
-                TextKind::Damage { amount } => (
-                    format!("−{amount}"),
+        for (i, (_, badge)) in badges.iter().copied().enumerate() {
+            let dark = ink(&cfg.number_ink);
+            let mut icon = None;
+            let (label, bg, fg) = match *badge {
+                Badge::Hp(delta) if delta < 0 => (
+                    format!("−{}", -delta),
                     theme::rgb(arena_core::director::COLOR_DAMAGE),
                     Color32::WHITE,
-                    false,
                 ),
-                TextKind::Heal { amount } => (
-                    format!("+{amount}"),
+                Badge::Hp(delta) => (
+                    format!("+{delta}"),
                     theme::rgb(arena_core::director::COLOR_HEAL),
-                    ink(&cfg.number_ink),
-                    true,
+                    dark,
                 ),
-                _ => continue,
+                Badge::Gain(id, ..) | Badge::Block(id, ..) | Badge::Double(id) => {
+                    let key = &s.f.node(id).key;
+                    icon = Some(key);
+                    let amount = match badge {
+                        Badge::Gain(_, n, _) => n.to_string(),
+                        Badge::Block(_, n) => format!("−{n}"),
+                        _ => "×2".to_string(),
+                    };
+                    (amount, theme::key_color(key), dark)
+                }
             };
-            let alpha = (left / cfg.fade).min(1.);
-            let scale = if s.reduced_motion {
-                1.
-            } else {
-                let u = (age / cfg.punch).min(1.) - 1.;
-                1. + 2.7 * u * u * u + 1.7 * u * u
-            };
-            let size = radius.max(26.) * cfg.number_scale;
-            let p = center + vec2((i as f32 - (visible.len() - 1) as f32 * 0.5) * size, 0.);
-            let r = size * 0.5 * scale.max(0.65);
+            let pair = badges.len() > 1;
+            let base = radius * if pair { 0.39 } else { 0.52 } * cfg.number_scale;
+            let mut p = center
+                + vec2(
+                    (i as f32 - (badges.len() - 1) as f32 * 0.5) * base * 2.48,
+                    if pair { -0.1 * radius } else { 0. },
+                );
+            let mut r = base * pop;
+            let fade_end = (action.land + cfg.punch + cfg.badge_hold + cfg.drop_time + cfg.fade)
+                .min(action.end);
+            let mut alpha = ((fade_end - now) / cfg.fade).clamp(0., 1.);
+            if alpha == 0. {
+                continue;
+            }
+            if matches!(badge, Badge::Gain(..)) && !s.reduced_motion {
+                let t = (1. - (action.deposit(cfg) - now) / cfg.drop_time).max(0.);
+                // Pass between the two orbs before turning toward the row.
+                let across = ((t - 0.58) / 0.42).max(0.);
+                p.x += (destination.x - p.x) * across;
+                p.y += (destination.y - p.y) * t;
+                r += (5. - r) * (t * 2.).min(1.);
+                alpha = 1.;
+            }
             let fill = theme::with_alpha(bg, alpha);
-            if heal {
-                ui.painter().circle_filled(p, r, fill);
-            } else {
+            let damage = matches!(badge, Badge::Hp(d) if *d < 0);
+            if damage {
                 // Build a concave star as a fan so the valleys stay crisp.
                 let mut mesh = bevy_egui::egui::Mesh::default();
                 mesh.colored_vertex(p, fill);
@@ -85,15 +95,48 @@ pub(super) fn paint_battle_hp_numbers(
                     mesh.add_triangle(0, j + 1, (j + 1) % 24 + 1);
                 }
                 ui.painter().add(Shape::mesh(mesh));
+            } else {
+                ui.painter().circle_filled(p, r, fill);
+            }
+            let text = theme::with_alpha(fg, alpha);
+            let mut at = p;
+            let mut size = r * 1.04;
+            if let Some(key) = icon {
+                if matches!(badge, Badge::Block(..)) {
+                    for j in 0..10 {
+                        let arc = (0..=4)
+                            .map(|k| {
+                                p + Vec2::angled(
+                                    (j as f32 + k as f32 * 0.16) * std::f32::consts::TAU / 10.,
+                                ) * r
+                                    * 0.89
+                            })
+                            .collect();
+                        ui.painter()
+                            .add(Shape::line(arc, Stroke::new(r * 0.11, text)));
+                    }
+                }
+                let used = !matches!(badge, Badge::Gain(..));
+                let (offset, icon_size) = if used {
+                    at.y += 0.33 * r;
+                    size = 0.86 * r;
+                    (vec2(0., -0.38 * r), 0.78 * r)
+                } else {
+                    at.x += 0.39 * r;
+                    (vec2(-0.33 * r, 0.), 0.98 * r)
+                };
+                theme::paint_icon(ui, &mut s.assets, p + offset, icon_size, key, true, text);
             }
             ui.painter().text(
-                p,
+                at,
                 Align2::CENTER_CENTER,
                 &label,
-                theme::font_bold(r * 1.04),
-                theme::with_alpha(fg, alpha),
+                theme::font_bold(size),
+                text,
             );
-            probe.numbers.push((sid.0, label, p.x, p.y, r));
+            probe
+                .numbers
+                .push((sid.0, label, p.x, p.y, if damage { r * 1.16 } else { r }));
         }
     }
 }
@@ -116,8 +159,7 @@ pub(super) fn paint_exchange(
     let mut layout = graph::layout_graph(area, &spec);
     let r = cfg.graph_radius.min((area.height() / 10.).max(12.));
     let step = vec2(
-        cfg.graph_pitch
-            .min(area.width() * if area.width() < 360. { 0.305 } else { 0.32 }),
+        cfg.graph_pitch.min(area.width() * 0.32),
         cfg.graph_rise
             .min((area.height() - 2. * r - 18.) * 0.5)
             .max(3. * r),
@@ -138,14 +180,14 @@ pub(super) fn paint_exchange(
         } else {
             ink(&cfg.waiting)
         };
-        let name = if n.amount == 0 {
+        let name = if n.parent.is_none() {
             rules::display_name(&n.key).into()
         } else {
             format!("{} {}", rules::display_name(&n.key), n.amount)
         };
         let (pos, align) = match n.key.as_str() {
             "thorn" | "heal" | "shot" => (at - vec2(r + 8., 0.), Align2::RIGHT_CENTER),
-            "shield" => (at + vec2(-7., r + 9.), Align2::RIGHT_CENTER),
+            "shield" => (at + vec2(-11., r + 9.), Align2::RIGHT_CENTER),
             _ => (at + vec2(0., r + 12.), Align2::CENTER_CENTER),
         };
         theme::paint_text(ui, probe, pos, align, name, font.clone(), color);
@@ -160,7 +202,7 @@ pub(super) fn paint_exchange(
                 (mid + vec2(7., 0.), Align2::LEFT_CENTER)
             } else {
                 (
-                    mid - vec2(0., if i == 0 { 19. } else { 11. }),
+                    mid - vec2(0., if i == 0 { 15. } else { 11. }),
                     Align2::CENTER_CENTER,
                 )
             };
@@ -175,7 +217,7 @@ pub(super) fn paint_exchange(
                 } else {
                     word
                 },
-                theme::font_regular(font.size.min(11.)),
+                theme::font_regular(font.size.min(if step.y < 39. { 10.5 } else { 11. })),
                 color,
             );
         }

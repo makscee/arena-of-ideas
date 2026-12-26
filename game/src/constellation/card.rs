@@ -28,7 +28,7 @@ pub struct Card<'a> {
 
 fn name(key: &str, n: u16) -> String {
     let title = rules::display_name(key);
-    if n == 0 {
+    if n == 0 || rules::entry_spec(key).is_some_and(|e| e.is_trigger) {
         title.into()
     } else {
         format!("{title} {n}")
@@ -55,7 +55,7 @@ fn detail(graph: &Graph, key: &str) -> &'static str {
             }
         }
         "wound" => "When another ally loses HP. Fully blocked hits do not count.",
-        "strike" => "After surviving a strike.",
+        "hurt" => "When this unit loses HP.",
         _ => rules::effect_sentence(key),
     }
 }
@@ -115,7 +115,7 @@ impl Card<'_> {
                 .unwrap()
                 .1;
             for (i, n, ring, ink, underline) in [
-                (0., self.info.power, ORB_PWR, ORB_PWR_TEXT, true),
+                (0., self.info.entry().power, ORB_PWR, ORB_PWR_TEXT, true),
                 (1., hp, ORB_HP, Color32::WHITE, false),
             ] {
                 paint_orb(
@@ -223,7 +223,7 @@ impl Card<'_> {
                 let lines = read::describe_lines_with_effects(
                     g,
                     g.nodes[0].parent.is_none()
-                        && !matches!(g.nodes[0].key.as_str(), "wound" | "strike"),
+                        && !matches!(g.nodes[0].key.as_str(), "wound" | "hurt"),
                 );
                 let mut sub = ui.new_child(egui::UiBuilder::new().max_rect(body.shrink(8.)));
                 egui::ScrollArea::vertical()
@@ -334,7 +334,7 @@ fn diagram(
     };
     let radius = if area.height() < 208. {
         15.
-    } else if area.width() >= 380. && area.height() > 250. {
+    } else if area.width() >= 380. && area.height() > 290. {
         22.
     } else if area.width() >= 300. {
         19.

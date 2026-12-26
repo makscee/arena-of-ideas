@@ -3,9 +3,13 @@ use super::rules::{Draft, STUDY_ABILITIES};
 use arena_core::constellation::*;
 use serde::{Deserialize, Serialize};
 
-pub const CHECKPOINT_VERSION: u8 = 2;
+use arena_core::constellation::{
+    combat::{self, Kind, Report},
+    graph::{Fusion, Unit},
+    roster::lab::entry,
+};
+pub const CHECKPOINT_VERSION: u8 = 3;
 
-#[derive(Deserialize)]
 pub struct Offer {
     pub node: NodeId,
     pub copies: u8,
@@ -13,25 +17,127 @@ pub struct Offer {
     pub amount_before: u16,
 }
 
-#[derive(Deserialize)]
 pub struct Fixture {
-    pub version: u8,
-    pub seed: u64,
-    pub replay: ReplayId,
     pub offer: Offer,
     pub other_parent: Graph,
     pub build: Graph,
-    pub beats: Vec<Beat>,
+    pub report: Report,
+}
+
+fn stack(name: &str, slot: u16, copies: usize) -> Unit {
+    let mut u = entry(name).unit(slot);
+    for _ in 1..copies {
+        u.stack(name).unwrap();
+    }
+    u
+}
+
+fn fuse(host: &Unit, donor: &Unit, edges: &[(&str, &str, Direction)]) -> Unit {
+    let mut draft = Fusion::new(host, donor).unwrap();
+    for &(child, parent, dir) in edges {
+        let node = donor.donor(child).unwrap().node;
+        let parent = host
+            .donor(parent)
+            .or_else(|| donor.donor(parent))
+            .unwrap()
+            .node;
+        draft.place(node, parent, dir).unwrap();
+    }
+    let unit = draft.confirm().unwrap();
+    unit.validate().unwrap();
+    unit
 }
 
 impl Fixture {
     pub fn load() -> Self {
-        let f: Self = serde_json::from_str(include_str!(
-            "../../fixtures/constellation/shield-counter.json"
-        ))
-        .unwrap();
-        assert_eq!(f.version, 1);
-        f
+        use Direction::*;
+        let host = fuse(
+            &stack("Protector", 1, 3),
+            &stack("Rose", 5, 3),
+            &[("Rose", "Protector", Up)],
+        );
+        let host = fuse(
+            &host,
+            &stack("Nurse", 6, 1),
+            &[("Nurse", "Protector", Down)],
+        );
+        let mut donor = fuse(
+            &stack("Digger", 4, 3),
+            &stack("Passer", 7, 2),
+            &[("Passer", "Digger", Up)],
+        );
+        let passer = donor.donor("Passer").unwrap();
+        let offer = Offer {
+            node: passer.node,
+            copies: passer.copies as u8,
+            amount_before: donor
+                .graph
+                .nodes
+                .iter()
+                .find(|n| n.id == passer.node)
+                .unwrap()
+                .amount,
+            cost: 2,
+        };
+        debug_assert!(!host.triple_ready() && !donor.triple_ready());
+        donor.stack("Passer").unwrap();
+        debug_assert!(donor.triple_ready());
+        let result = fuse(
+            &host,
+            &donor,
+            &[("Digger", "Protector", Right), ("Passer", "Digger", Up)],
+        );
+        let build = result.graph.clone();
+        let teams = [
+            vec![entry("Morbid").unit(2), result],
+            vec![entry("Redirector").unit(3)],
+        ];
+        let report = combat::simulate(combat::Battle {
+            id: ReplayId(17701),
+            seed: 177,
+            teams: teams.map(|team| {
+                team.into_iter()
+                    .map(|u| combat::Fighter {
+                        graph: u.graph,
+                        power: u.body.power,
+                        hp: u.body.health,
+                    })
+                    .collect()
+            }),
+        })
+        .expect("valid roster fight");
+        Self {
+            offer,
+            other_parent: donor.graph,
+            build,
+            report,
+        }
+    }
+
+    pub fn beats(&self) -> &[Beat] {
+        &self.report.replay.beats
+    }
+
+    /// Keep the original deep links, and expose each intermediate landing.
+    fn start_beat(&self, scenario: &str) -> usize {
+        self.beats()
+            .iter()
+            .position(|beat| {
+                beat.waves.iter().flatten().any(|e| match scenario {
+                    "wound" => self.report.details[&e.id].kind == Kind::Strike,
+                    "absorb" => e.consumed.iter().any(|c| c.absorbed > 0),
+                    other => e.node.is_some_and(|id| {
+                        self.node(id).key
+                            == match other {
+                                "grant" => "thorn",
+                                "block" => "heal",
+                                "impact" => "shot",
+                                _ => other,
+                            }
+                    }),
+                })
+            })
+            .expect("known battle start")
     }
 
     pub fn donor(&self, bought: bool) -> Graph {
@@ -71,8 +177,8 @@ impl Fixture {
     }
 
     pub fn amount_for_key(&self, key: &str, bought: bool, fourth_copy: bool) -> u16 {
-        if key == "strike" || key == "wound" {
-            return 0;
+        if key == "hurt" || key == "wound" {
+            return 1;
         }
         let base = self
             .build
@@ -111,7 +217,7 @@ pub struct Run {
     pub screen: Screen,
     pub bought: bool,
     pub ally: bool,
-    pub draft_strike: Draft,
+    pub draft_hurt: Draft,
     pub draft_wound: Draft,
     pub beat: usize,
     pub replaying: bool,
@@ -128,7 +234,7 @@ impl Run {
             screen: Screen::Shop,
             bought: false,
             ally: false,
-            draft_strike: Draft::from_graph(&f.donor(true)),
+            draft_hurt: Draft::from_graph(&f.donor(true)),
             draft_wound: Draft::from_graph(&f.support()),
             beat: 0,
             replaying: false,
@@ -150,14 +256,14 @@ impl Run {
             "scale" => {
                 r.screen = Screen::Scale;
             }
-            "wound" | "grant" | "block" | "impact" => {
+            "wound" | "shield" | "grant" | "absorb" | "block" | "impact" => {
                 r.buy();
                 r.edit(f);
                 r.ally = true;
                 r.draft_wound = Draft::from_graph(&f.build);
                 r.confirm();
                 r.fight(false);
-                r.beat = f.beats.iter().position(|b| b.key == scenario).unwrap_or(0);
+                r.beat = f.start_beat(scenario);
             }
             _ => {}
         }
@@ -170,13 +276,14 @@ impl Run {
         else {
             return fresh;
         };
-        if (version, seed, id) != (CHECKPOINT_VERSION, f.seed, f.replay) || r.beat >= f.beats.len()
+        if (version, seed, id) != (CHECKPOINT_VERSION, f.report.replay.seed, f.report.replay.id)
+            || r.beat >= f.beats().len()
         {
             return fresh;
         }
-        if r.draft_strike.trigger != "strike"
+        if r.draft_hurt.trigger != "hurt"
             || r.draft_wound.trigger != "wound"
-            || r.draft_strike.placed().is_err()
+            || r.draft_hurt.placed().is_err()
             || r.draft_wound.placed().is_err()
         {
             return fresh;
@@ -200,14 +307,20 @@ impl Run {
 
     #[cfg(any(test, target_arch = "wasm32"))]
     pub fn save(&self, f: &Fixture) -> String {
-        serde_json::to_string(&(CHECKPOINT_VERSION, f.seed, f.replay, self)).unwrap()
+        serde_json::to_string(&(
+            CHECKPOINT_VERSION,
+            f.report.replay.seed,
+            f.report.replay.id,
+            self,
+        ))
+        .unwrap()
     }
 
     pub fn current_draft(&self) -> &Draft {
         if self.ally {
             &self.draft_wound
         } else {
-            &self.draft_strike
+            &self.draft_hurt
         }
     }
 
@@ -215,7 +328,7 @@ impl Run {
         if self.ally {
             &mut self.draft_wound
         } else {
-            &mut self.draft_strike
+            &mut self.draft_hurt
         }
     }
 
@@ -229,7 +342,7 @@ impl Run {
         if self.screen == Screen::Shop && self.bought {
             self.screen = Screen::Fusion;
             self.ally = false;
-            self.draft_strike = Draft::from_graph(&f.donor(true));
+            self.draft_hurt = Draft::from_graph(&f.donor(true));
             self.draft_wound = Draft::from_graph(&f.support());
         }
     }
@@ -238,7 +351,7 @@ impl Run {
         if self.screen == Screen::Fusion {
             self.screen = Screen::Shop;
             self.ally = false;
-            self.draft_strike = Draft::from_graph(&f.donor(true));
+            self.draft_hurt = Draft::from_graph(&f.donor(true));
             self.draft_wound = Draft::from_graph(&f.support());
         }
     }
@@ -308,17 +421,11 @@ impl Run {
 
     #[cfg(any(test, target_arch = "wasm32"))]
     pub fn recording(&self, f: &Fixture) -> Option<Replay> {
-        matches!(self.screen, Screen::Battle | Screen::Next).then(|| Replay {
-            id: f.replay,
-            seed: f.seed,
-            // Later shop purchases cannot rewrite the recorded fight.
-            graphs: vec![f.build.clone()],
-            beats: f.beats.clone(),
-        })
+        matches!(self.screen, Screen::Battle | Screen::Next).then(|| f.report.replay.clone())
     }
 
     pub fn advance(&mut self, f: &Fixture) {
-        if self.screen == Screen::Battle && self.beat + 1 == f.beats.len() {
+        if self.screen == Screen::Battle && self.beat + 1 == f.beats().len() {
             self.screen = Screen::Next;
             self.advanced = true;
         }
@@ -331,11 +438,103 @@ mod tests {
     use crate::rules::STUDY_ABILITIES;
 
     #[test]
+    fn roster_fusion_and_simulated_fight() {
+        use Kind::*;
+        use graph::Error;
+        let f = Fixture::load();
+        let protector = stack("Protector", 1, 2);
+        let rose = stack("Rose", 5, 1);
+        let nurse = stack("Nurse", 6, 1);
+        for (a, b) in [(&protector, &rose), (&protector, &nurse), (&rose, &nurse)] {
+            assert_eq!(Fusion::new(a, b).unwrap_err(), Error::MissingTriple);
+        }
+        assert_eq!(
+            Fusion::new(&stack("Digger", 4, 1), &stack("Passer", 7, 2)).unwrap_err(),
+            Error::MissingTriple
+        );
+        for (graph, code, amounts) in [
+            (f.support(), "wound R0shield U1thorn D1heal", vec![3, 3, 1]),
+            (f.donor(false), "hurt R0expose U1shot", vec![3, 2]),
+            (f.donor(true), "hurt R0expose U1shot", vec![3, 3]),
+            (
+                f.build.clone(),
+                "wound R0shield U1thorn D1heal R1expose U4shot",
+                vec![3, 3, 1, 3, 3],
+            ),
+        ] {
+            assert!(Draft::parse_code(code).unwrap().matches_graph(&graph));
+            assert_eq!(
+                graph.nodes[1..]
+                    .iter()
+                    .map(|n| n.amount)
+                    .collect::<Vec<_>>(),
+                amounts
+            );
+        }
+        let blocked = &f.beats()[3].waves[0][0].consumed[0];
+        assert_eq!((blocked.charges, blocked.absorbed), (2, 2));
+        let exposed = &f.beats()[5].waves[0][0].consumed[0];
+        assert_eq!((exposed.charges, exposed.absorbed), (1, 0));
+        assert_eq!(f.report.winner, Some(0));
+        assert_eq!(f.report.replay.seed, 177);
+        let events: Vec<Vec<_>> = f
+            .beats()
+            .iter()
+            .map(|b| {
+                b.waves
+                    .iter()
+                    .flatten()
+                    .map(|e| {
+                        (
+                            f.report.details[&e.id].kind,
+                            e.target.0,
+                            e.node.map(|id| f.node(id).key.as_str()),
+                            e.hp_delta,
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            events,
+            [
+                vec![(Strike, 2, None, -2), (Strike, 3, None, -2)],
+                vec![
+                    (Activate, 1, Some("wound"), 0),
+                    (Grant, 2, Some("shield"), 0)
+                ],
+                vec![(Grant, 2, Some("thorn"), 0)],
+                vec![(Strike, 2, None, 0), (Strike, 3, None, -2)],
+                vec![(Heal, 2, Some("heal"), 1), (Grant, 3, Some("expose"), 0)],
+                vec![(Hit, 3, Some("shot"), -6), (Death, 3, Some("shot"), 0)],
+            ]
+        );
+        for (b, (front, foe)) in
+            f.beats()
+                .iter()
+                .zip([(2, 3), (2, 3), (2, 3), (2, 1), (3, 1), (3, 0)])
+        {
+            assert_eq!(
+                b.hp,
+                [(SourceId(1), 3), (SourceId(2), front), (SourceId(3), foe)]
+            );
+        }
+        assert_eq!(
+            f.beats()[4]
+                .statuses
+                .iter()
+                .map(|s| s.charges)
+                .collect::<Vec<_>>(),
+            [1, 3, 3]
+        );
+    }
+
+    #[test]
     fn switching_triggers_preserves_both_drafts() {
         let f = Fixture::load();
         let mut r = Run::start(&f, "fusion");
         assert!(!r.ally);
-        assert_eq!(r.current_draft().trigger, "strike");
+        assert_eq!(r.current_draft().trigger, "hurt");
         r.current_draft_mut().edges = r
             .current_draft()
             .try_place(0, Direction::Up, "heal", &STUDY_ABILITIES)
@@ -343,7 +542,7 @@ mod tests {
             .edges;
         assert!(r.current_draft().contains_key("heal"));
 
-        // Switch to Ally Hurt, place Expose, switch back -> Heal is still on After Strike.
+        // Switch to Ally Hurt, place Expose, switch back -> Heal is still on Hurt.
         r.ally = true;
         assert_eq!(r.current_draft().trigger, "wound");
         assert!(!r.current_draft().contains_key("expose"));
@@ -376,13 +575,16 @@ mod tests {
     #[test]
     fn each_spend_resolves_to_its_own_application() {
         let f = Fixture::load();
-        for (index, root, absorbed) in [(2, NodeId(1), 1), (3, NodeId(4), 0)] {
-            let beat = &f.beats[index];
+        for (index, root, absorbed) in [
+            (3, f.node_id_for_key("shield"), 2),
+            (5, f.node_id_for_key("expose"), 0),
+        ] {
+            let beat = &f.beats()[index];
             let hit = &beat.waves[0][0];
             let [spend] = hit.consumed.as_slice() else {
                 panic!("expected one application")
             };
-            let old = f.beats[index - 1]
+            let old = f.beats()[index - 1]
                 .statuses
                 .iter()
                 .find(|s| s.id == spend.status)
@@ -396,8 +598,12 @@ mod tests {
                 .iter()
                 .find(|s| s.id == old.id)
                 .map_or(0, |s| s.charges);
-            assert_eq!(old.charges - left, spend.charges);
-            assert_eq!(spend.charges, 1);
+            if absorbed > 0 {
+                assert_eq!(old.charges - left, spend.charges);
+            } else {
+                assert_eq!(spend.charges, 1);
+                assert_eq!(left, 0);
+            }
         }
     }
 
@@ -406,8 +612,8 @@ mod tests {
         let f = Fixture::load();
         let mut r = Run::start(&f, "block");
         let trace = r.recording(&f).unwrap();
-        assert_eq!(trace.graphs, std::slice::from_ref(&f.build));
-        assert_eq!(r.beat, 2);
+        assert!(trace.graphs.contains(&f.build));
+        assert_eq!(r.beat, 4);
         r.beat += 1;
         r.advance(&f);
         let saved = r.save(&f);
@@ -417,7 +623,7 @@ mod tests {
         assert_eq!(restored.recording(&f).unwrap(), trace);
         assert_eq!(Run::restore(&f, "shop", "bad").screen, Screen::Shop);
         // Old v1 checkpoint starts fresh.
-        let old = saved.replacen("[2,", "[1,", 1);
+        let old = saved.replacen("[3,", "[1,", 1);
         assert_eq!(Run::restore(&f, "shop", &old).screen, Screen::Shop);
     }
 }

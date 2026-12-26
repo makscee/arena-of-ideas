@@ -9,6 +9,8 @@ pub struct Settings {
     pub wave_hold: f32,
     pub speed: f32,
     pub punch: f32,
+    pub badge_hold: f32,
+    pub drop_time: f32,
     pub fade: f32,
     pub number_scale: f32,
     pub number_ink: String,
@@ -98,7 +100,7 @@ use bevy_egui::egui::{self, Align2, Rect, Ui, pos2, vec2};
 pub fn tune(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect) {
     let rect = Rect::from_center_size(
         screen.center(),
-        vec2((screen.width() - 20.).min(380.), 350.),
+        vec2((screen.width() - 20.).min(380.), 470.),
     );
     theme::panel(
         ui,
@@ -124,7 +126,10 @@ pub fn tune(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect) {
         ("Strike hold (s)", &mut settings.strike_hold, 0.0..=1.5),
         ("Wave hold (s)", &mut settings.wave_hold, 0.0..=1.5),
         ("Pace", &mut settings.speed, 0.5..=2.),
-        ("Number size", &mut settings.number_scale, 0.8..=1.25),
+        ("Badge pop (s)", &mut settings.punch, 0.02..=0.2),
+        ("Badge hold (s)", &mut settings.badge_hold, 0.1..=0.8),
+        ("Badge drop (s)", &mut settings.drop_time, 0.08..=0.4),
+        ("Badge size", &mut settings.number_scale, 0.8..=1.25),
         ("Volume", &mut s.volume, 0.0..=1.0),
     ] {
         let r = Rect::from_min_size(pos2(inner.left(), y), vec2(inner.width(), 40.));
@@ -169,9 +174,14 @@ pub fn tune(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect) {
         s.tune = false;
     }
     if changed {
-        let now = s.battle.clock.game(s.battle_time);
-        s.battle = BattleEngine::with_settings(&s.f, settings);
-        s.battle_time = s.battle.clock.presentation(now);
+        let tuned = BattleEngine::with_settings(&s.f, settings);
+        // All frames of a reading pause map to one game timestamp. Keep the
+        // exact presentation frame when tuning badges, pace or audio.
+        if tuned.clock.holds != s.battle.clock.holds {
+            let now = s.battle.clock.game(s.battle_time);
+            s.battle_time = tuned.clock.presentation(now);
+        }
+        s.battle = tuned;
     }
 }
 
