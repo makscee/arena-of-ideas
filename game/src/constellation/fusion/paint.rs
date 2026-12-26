@@ -133,7 +133,7 @@ impl Board {
             ..Default::default()
         };
         if let Some((time, looping)) = s.editor.playback {
-            let groups = crate::read::waves(g);
+            let groups = s.editor.preview.waves(g);
             let elapsed = ((now - time) / t::tree_replay() as f64) as f32;
             let index = (elapsed + 1. - t::tree_replay_first()).floor() as usize;
             if elapsed > groups.len() as f32 + 1.6 {

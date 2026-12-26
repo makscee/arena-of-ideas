@@ -469,8 +469,11 @@ fn footer_detail(
     );
 }
 pub fn rules_sheet(ui: &mut Ui, s: &mut Session, p: &mut Probe, r: Rect) {
-    let g = s.run.graph(&s.f);
-    let lines = read::describe_lines_with_effects(&g, false);
+    // Use the editor's exact placement order, even when the draft is
+    // equivalent to the recorded build with a different sibling order.
+    let editor = s.f.editor(s.run.current_draft()).unwrap();
+    let g = editor.graph();
+    let lines = s.editor.preview.rules(g);
     let wide = r.width() > t::editor_wide();
     let sheet = Rect::from_center_size(
         r.center(),
@@ -522,7 +525,7 @@ pub fn rules_sheet(ui: &mut Ui, s: &mut Session, p: &mut Probe, r: Rect) {
                 .min(t::shop_graph_height());
         text.min.y = well.bottom();
     }
-    crate::fusion::display(ui, s, p, well, &g);
+    crate::fusion::display(ui, s, p, well, g);
     scroll_rules(
         ui,
         p,

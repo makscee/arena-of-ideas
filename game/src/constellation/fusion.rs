@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 pub type Pointer = (String, f32, f32, bool);
 #[derive(Default)]
 pub struct Editor {
+    pub preview: crate::read::Preview,
     left: usize,
     pub probe: serde_json::Value,
     last_tap: Option<(String, f64)>,
