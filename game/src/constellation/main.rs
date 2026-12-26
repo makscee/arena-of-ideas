@@ -4,6 +4,7 @@ mod card;
 mod fusion;
 mod graph;
 mod model;
+mod ordinary;
 mod pace;
 mod read;
 mod rules;
@@ -63,7 +64,9 @@ struct BattleSpirit {
 
 #[derive(Resource)]
 pub struct Session {
+    pub ordinary: Option<ordinary::Host>,
     pub inspection: card::Inspection,
+    pub shop_inspect: Option<SourceId>,
     pub scale_inspect: bool,
     pub scale_houses: bool,
     pub tuning: serde_json::Value,
@@ -99,11 +102,15 @@ impl Session {
             Fixture::load()
         };
         let fusion_review = fusion::review::Review::new(scenario, &f);
-        let run = Run::restore(
-            &f,
-            scenario,
-            if fusion_review.is_some() { "" } else { save },
-        );
+        let ordinary = scenario
+            .strip_prefix("run-")
+            .and_then(|seed| seed.parse().ok())
+            .map(|seed| ordinary::Host::open(seed, save));
+        let run = if ordinary.is_some() || fusion_review.is_some() {
+            Run::fresh(&f)
+        } else {
+            Run::restore(&f, scenario, save)
+        };
         let battle = battle::BattleEngine::compile(&f);
         let battle_time = if run.screen == Screen::Battle && !(f.crowd && save.is_empty()) {
             battle.beat_focus_time(run.beat)
@@ -115,10 +122,12 @@ impl Session {
         #[cfg(not(target_arch = "wasm32"))]
         let reduced_motion = false;
         Self {
+            ordinary,
             f,
             run,
             battle,
             inspection: Default::default(),
+            shop_inspect: None,
             scale_inspect: false,
             scale_houses: scenario == "houses",
             volume: tuning["audio"]["volume"].as_f64().unwrap() as f32,
@@ -222,20 +231,33 @@ fn setup_battle_scene(
     ensure_fallback_spirit_shader(&mut shaders);
 
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
-    let units = if let Some(review) = &session.fusion_review {
+    let guided = session
+        .f
+        .units
+        .iter()
+        .copied()
+        .chain((!session.f.crowd).then_some(shop::DIGGER));
+    // Ordinary rows reuse one mesh per visible cell, including duplicate offers.
+    let cells = (0..ordinary::CELLS).map(|i| battle::UnitSlotInfo {
+        slot: Slot(0, i),
+        source_id: SourceId(i as u32),
+        hero_name: "",
+    });
+    let ordinary = session.ordinary.is_some();
+    let units = if ordinary {
+        cells.collect()
+    } else if let Some(review) = &session.fusion_review {
         review.spirits()
     } else {
-        session
-            .f
-            .units
-            .iter()
-            .copied()
-            .chain((!session.f.crowd).then_some(shop::DIGGER))
-            .collect()
+        guided.collect()
     };
     for info in units {
-        let (hero_idx, tint_and_facing) = portrait(&mut shaders, info.entry(), info.slot.0);
-        let ring = battle::unit_ring_linear(info.slot);
+        let (hero_idx, tint_and_facing, ring) = if ordinary {
+            (None, Vec4::ONE, [1.; 3])
+        } else {
+            let (hero, tint) = portrait(&mut shaders, info.entry(), info.slot.0);
+            (hero, tint, battle::unit_ring_linear(info.slot))
+        };
         commands.spawn((
             BattleSpirit {
                 slot: info.slot,
@@ -297,7 +319,10 @@ fn sync_battle_spirits(
             tf.rotation = Quat::IDENTITY;
             tf.scale = Vec3::new(4. * r, 4. * r, 1.);
             if let Some(mat) = materials.get_mut(&handle.0) {
-                if mat.hero.is_none() {
+                if let Some(host) = &session.ordinary {
+                    let entry = host.cells[unit.slot.1];
+                    (mat.hero, mat.tint_and_facing) = portrait(&mut shaders, entry, 0);
+                } else if mat.hero.is_none() {
                     mat.hero = ensure_tinted_hero_shader(
                         &mut shaders,
                         unit.hero_name,
@@ -318,7 +343,12 @@ fn sync_battle_spirits(
                     -1.,
                     0.,
                 );
-                mat.frame_color = Vec4::ONE;
+                // Shop tiles draw their own ring and stat orbs, including donor gradients.
+                mat.frame_color = if session.ordinary.is_some() {
+                    Vec4::ZERO
+                } else {
+                    Vec4::ONE
+                };
                 mat.status_a = Vec4::ZERO;
                 mat.status_b = Vec4::ZERO;
                 mat.accent = Vec4::ZERO;
@@ -493,6 +523,10 @@ fn draw(
             audio.stop_all();
         }
     }
+    if s.ordinary.is_some() {
+        ordinary::show(ctx, s, &mut probe, &counters);
+        return Ok(());
+    }
     if s.run.screen == Screen::Battle && s.playing && !s.tune && !s.credits_open {
         let step = time.delta_secs().min(tokens::max_frame_seconds())
             * s.battle.settings.speed
@@ -528,6 +562,8 @@ fn draw(
             s.tune = false;
         } else if s.credits_open {
             s.credits_open = false;
+        } else if s.shop_inspect.is_some() {
+            s.shop_inspect = None;
         } else if s.scale_inspect {
             s.scale_inspect = false;
         } else if s.battle_inspect.is_some() {

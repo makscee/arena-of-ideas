@@ -99,6 +99,12 @@ function checkGeometry(snap, context) {
         Math.abs(py0 - cy0) <= 2.5 &&
         Math.abs(px1 - cx1) <= 2.5 &&
         Math.abs(py1 - cy1) <= 2.5;
+      // The entire portrait and graph are one shop inspection target.
+      // Graph labels use the screen panel. Reject labels crossing the target
+      // edge, and keep checking every other control, circle and text pair.
+      const shopLabel = /^shop-(unit|graph)-[0-9]+$/.test(cid) &&
+        x0 >= cx0 - tol && y0 >= cy0 - tol && x1 <= cx1 + tol && y1 <= cy1 + tol;
+      if (shopLabel) continue;
       // A drop zone is an invisible hit area until a piece is carried.
       if (ownsText || cid.startsWith('slot-') || cid === 'return') continue;
       const overlap =
@@ -1952,29 +1958,19 @@ async function main() {
       { device: 'se', size: { width: 375, height: 667 }, phone: true, fullSuite: false },
       { device: 'tiny', size: { width: 320, height: 568 }, phone: true, fullSuite: false },
     ];
-    // On shared workers a GPU stall between mouse-down and mouse-up can
-    // turn the first click into a long press. Run each case once in isolation.
-    if (process.env.ARENA_WALK_SERIAL === '1') {
-      for (const vp of viewports) await walk(origin, vp);
-      await runKeyboardFusion(origin);
-      await runWideBattle(origin);
-      await runPauseWaveProof(origin);
-      return;
+    // More simultaneous WebGL starts can stall a mouse-down past egui's
+    // click threshold or skip the first replay beat between samples.
+    const cases = [
+      ...viewports.map(vp => () => walk(origin, vp)),
+      () => runKeyboardFusion(origin),
+      () => runWideBattle(origin),
+      () => runPauseWaveProof(origin),
+    ];
+    const results = [];
+    const parallelism = process.env.ARENA_WALK_SERIAL === '1' ? 1 : 2;
+    for (let i = 0; i < cases.length; i += parallelism) {
+      results.push(...await Promise.allSettled(cases.slice(i, i + parallelism).map(start => start())));
     }
-    // Keep mouse presses out of the initial WebGL startup burst. Start
-    // each mouse case as a shorter case finishes, even if that case fails.
-    const keyboard = runKeyboardFusion(origin);
-    const after = (first, next) => first.then(next, next);
-    const runs = new Map(viewports.map(vp => {
-      const start = () => walk(origin, vp);
-      return [vp.device, vp.phone ? start() : after(keyboard, start)];
-    }));
-    const results = await Promise.allSettled([
-      ...runs.values(),
-      keyboard,
-      after(runs.get('phone2x'), () => runWideBattle(origin)),
-      after(runs.get('tiny'), () => runPauseWaveProof(origin)),
-    ]);
     const failures = results.filter((r) => r.status === 'rejected');
     if (failures.length) {
       for (const f of failures) console.error(f.reason);
