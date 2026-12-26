@@ -163,18 +163,41 @@ function checkGeometry(snap, context) {
   }
   if (snap.battle_view.inspect_open) return;
   const bv = snap.battle_view;
-  assert.deepEqual(snap.exchange.map(n => n[0]), build.nodes.map(n => n.key));
-  assert.deepEqual(snap.graphs[0].filled_nodes, bv.active);
-  assert.deepEqual(bv.strip_nodes.filter(n => n.firing).map(n => n.key),
-    build.nodes.filter(n => bv.active.includes(n.id)).map(n => n.key));
-  checkBadges(snap.numbers, snap.orbs);
-  if (bv.pending != null) {
-    assert.ok(!snap.controls.some(([id]) => id === 'status-' + bv.pending), 'row appeared during drop');
+  const crowd = snap.replay.id === 17702;
+  assert.equal(snap.graphs.length, bv.casts.length, 'One graph per actor in ' + context);
+  assert.equal(snap.exchange.length, snap.graphs.reduce((sum,g) => sum + g.nodes,0));
+  const lit = snap.graphs.flatMap(g => g.filled_nodes).sort((a,b) => a-b);
+  assert.deepEqual(lit, [...bv.active].sort((a,b) => a-b), 'Active nodes in ' + context);
+  if (!crowd) {
+    assert.deepEqual(bv.strip_nodes.filter(n => n.firing).map(n => n.key),
+      build.nodes.filter(n => bv.active.includes(n.id)).map(n => n.key));
+    if (lit.length) {
+      const fragment = [3,4].includes(bv.beat);
+      assert.deepEqual(snap.exchange.map(n => n[0]), fragment
+        ? ['shield','heal','expose','shot'] : build.nodes.map(n => n.key));
+      assert.equal(bv.casts[0][0], fragment ? 2 : 1, 'Launch from caster or Shield bearer');
+    }
   }
-
-  assert.equal(resting.length, 1 + bv.status_ids.length + bv.spent_status_ids.length - Number(bv.pending != null),
+  checkBadges(snap.numbers, snap.orbs);
+  for (const id of bv.pending_ids) {
+    assert.ok(!snap.controls.some(([k]) => k === 'status-' + id || k === 'spent-' + id),
+      'row appeared during drop');
+  }
+  for (const [i,g] of snap.graphs.entries()) {
+    const [x0,y0,x1,y1] = g.bounds;
+    for (const other of snap.graphs.slice(i+1)) {
+      const [l,t,r,b] = other.bounds;
+      assert.ok(x1 <= l || r <= x0 || y1 <= t || b <= y0, 'Open graphs collide in ' + context);
+    }
+    for (const [k,l,t,r,b] of rects) {
+      assert.ok(x1 <= l || r <= x0 || y1 <= t || b <= y0, 'Open graph covers ' + k + ' in ' + context);
+    }
+  }
+  const owners = snap.controls.filter(([k])=>k.startsWith('unit-graph-'));
+  assert.equal(owners.length,snap.controls.filter(([k])=>/^unit-\d/.test(k)).length, 'Each body retains its graph');
+  assert.equal(resting.length, owners.length + bv.status_ids.length + bv.spent_status_ids.length - bv.pending_ids.length,
     `Missing ability or application in ${context}`);
-  assert.deepEqual(resting[0].filled_nodes, bv.active, `Wrong ability lit in ${context}`);
+  if (!crowd && bv.time < bv.total) assert.deepEqual(resting[0].filled_nodes, bv.active, `Wrong ability lit in ${context}`);
   for (const [i, g] of resting.entries()) {
     const [x0, y0, x1, y1] = g.bounds;
     assert.ok(x0 >= 0 && y0 >= 0 && x1 <= vw && y1 <= vh, `Graph #${i} outside ${context}`);
@@ -322,7 +345,14 @@ async function createHelpers(page, origin, device, phone) {
   const ready = async (screen) => {
     const t0 = Date.now();
     await page.waitForFunction(
-      (s) => window.arenaReview?.state.screen === s && (window.arenaReview?.app_frames ?? 0) > 0,
+      // The first frames can still publish Bevy's 1280×720 startup layout.
+      // Let the canvas warm up and publish hit centres in the real viewport
+      // before the first press, even when all browsers start together.
+      (screen) => {
+        const s = window.arenaReview;
+        return s?.state.screen === screen && s.app_frames >= 8 &&
+          s.viewport[0] === window.innerWidth && s.viewport[1] === window.innerHeight;
+      },
       screen,
       { timeout: 25000 },
     );
@@ -361,8 +391,17 @@ async function createHelpers(page, origin, device, phone) {
     const beforeRel = before?.pointer_releases ?? 0;
     const beforeFrames = before?.app_frames ?? 0;
     lastAction = `press(${id})`;
-    if (phone) await page.touchscreen.tap(x, y);
-    else await page.mouse.click(x, y, { delay: 60 });
+    if (phone) {
+      await page.touchscreen.tap(x, y);
+    } else {
+      // A busy renderer can receive both edges of a timed click in one frame.
+      // Let the game sample the hover and press before the single release.
+      await page.mouse.move(x, y);
+      await waitNextAppFrame((await state()).app_frames, 'hover ' + id);
+      await page.mouse.down();
+      await waitNextAppFrame((await state()).app_frames, 'down ' + id);
+      await page.mouse.up();
+    }
     await waitPointerRelease(id, beforeRel, beforeFrames);
   }
   async function pressKey(key, contextId) {
@@ -557,6 +596,40 @@ async function hoverBoard(page, h) {
   await h.waitState(() => !window.arenaReview?.card, null, 'left field');
 }
 
+async function crowdBattle(h) {
+  await h.open('crowd','Battle');
+  const start = await h.state();
+  assert.equal(start.replay.id,17702);
+  assert.equal(start.replay.seed,177);
+  assert.equal(start.battle_time,0);
+  assert.equal(start.battle_view.winner,0);
+  assert.equal(start.resting_graphs.length,10);
+  const actors = [[],[3,14,51,15],[2,3,51],[],[],[12,3,51],[51,15],[2,51],[],[2],[2,51],[]];
+  assert.equal(start.replay.beats.length, actors.length);
+  for (const [i,beat] of start.replay.beats.entries()) {
+    await h.press('next-beat');
+    const snap = await h.state(), b = snap.battle_view;
+    assert.equal(b.beat,i);
+    assert.deepEqual(b.hp,beat.hp);
+    assert.deepEqual(b.status_ids,beat.statuses.map(t=>[t.id,t.bearer,t.root,t.charges]));
+    assert.deepEqual(b.casts.map(c=>c[0]),actors[i]);
+    if (i===1) assert.equal(snap.exchange.length,7,'Four actors open just trigger and firing nodes');
+    if (i===2) assert.equal(snap.exchange.length,10,'Three actors show full graphs');
+    await h.check('crowd-'+i);
+    await h.shot('crowd-'+i);
+    if (i===1 || i===2) {
+      await h.press(i===1?'unit-1':'unit-14');
+      const text=(await h.state()).text_rects.map(t=>t[0]);
+      assert.ok(text.includes(i===1?'Wizard -3  →  Caster -3':'Caster -4  →  Wizard -2'), 'Hits in report order');
+      await h.check('crowd-hits-'+i);
+      await h.press('close-inspect');
+    }
+  }
+  await h.press('reset');
+  await h.waitState(()=>window.arenaReview?.battle_time===0,null,'reset crowd to initial formation');
+  assert.equal((await h.state()).resting_graphs.length,10);
+}
+
 async function runWideBattle(origin) {
   const size = { width: 1280, height: 760 };
   const browser = await chromium.launch({ args: windowArgs(size) });
@@ -586,6 +659,7 @@ async function runWideBattle(origin) {
       }
     }
     assert.deepEqual(errors, []);
+    await crowdBattle(h);
     console.log('wide (1280x760) reduced motion battle + cards OK');
   } finally {
     await browser.close();
@@ -626,7 +700,13 @@ async function runPauseWaveProof(origin) {
     const {samples, events} = trace;
     const duration = samples.at(-1).time;
     assert.ok(duration > 8 && duration < 10, 'normal speed and holds');
-    assert.ok(samples.every(row => JSON.stringify(row.exchange) === JSON.stringify(samples[0].exchange)), 'six fixed positions');
+    const positions = new Map();
+    for (const {exchange} of samples.filter(row=>row.exchange.length)) {
+      const root = exchange[0][0];
+      if (!positions.has(root)) positions.set(root, exchange);
+      assert.deepEqual(exchange, positions.get(root), 'fixed positions on ' + root);
+    }
+    assert.deepEqual([...positions.keys()], ['wound','shield']);
     assert.ok(samples.some(row => row.fx.streak));
     assert.ok(samples.some(row => row.fx.contact && row.fx.hitstop));
     for (const { time, numbers, orbs, hp, landings } of samples) {
@@ -754,12 +834,12 @@ async function runPauseWaveProof(origin) {
     assert.equal(maxAllyHp, 3, 'Resume reached Block wave 1 with Front ally HP 3');
     const landed = await h.state();
     const blockSettled = landed.battle_view;
-    assert.deepEqual(landed.resting_graphs[1].filled_nodes, [13, 9], 'Both Shield branches lit');
+    assert.deepEqual(landed.resting_graphs[2].filled_nodes, [13, 9], 'Both Shield branches lit');
     assert.deepEqual(blockSettled.active, [13, 9], 'Block wave 1 fires Heal and Expose, not Shield');
     assert.ok(
       blockSettled.strip_nodes.some((n) => n.key === 'heal' && n.firing) &&
         blockSettled.strip_nodes.some((n) => n.key === 'expose' && n.firing),
-      'Block wave 1 center strip shows Heal +1 and Expose 3 firing together',
+      'Block wave 1 carrier shows Heal +1 and Expose 3 firing together',
     );
 
     // Scrubbing seek bar deterministically jumps and stays paused
@@ -1353,7 +1433,7 @@ async function walk(origin, cfg) {
     assert.deepEqual(woundSnap.battle_view.active, [2], 'Wound fires Ally Hurt');
     assert.ok(
       woundSnap.battle_view.strip_nodes.some((n) => n.key === 'wound' && n.firing),
-      `${device}/battle-wound center strip shows Ally Hurt firing`,
+      `${device}/battle-wound carrier shows Ally Hurt firing`,
     );
     await h.check('battle-wound');
     await h.shot('wound');
@@ -1413,7 +1493,7 @@ async function walk(origin, cfg) {
     assert.ok(
       block.battle_view.strip_nodes.some((n) => n.key === 'heal' && n.firing) &&
         block.battle_view.strip_nodes.some((n) => n.key === 'expose' && n.firing),
-      `${device}/battle-block center strip shows Heal +1 and Expose 3 firing`,
+      `${device}/battle-block carrier shows Heal +1 and Expose 3 firing`,
     );
     const beat = block.replay.beats[4];
     assert.deepEqual(beat.statuses.map((st) => [st.root, st.charges, st.bearer, st.remaining]), [
@@ -1422,8 +1502,8 @@ async function walk(origin, cfg) {
       [9, 3, 3, []],
     ]);
 
-    assert.deepEqual(block.resting_graphs.map(g => g.nodes), [6, 4, 1, 1]);
-    assert.deepEqual(block.resting_graphs[1].filled_nodes, [13, 9]);
+    assert.deepEqual(block.resting_graphs.map(g => g.nodes), [6, 2, 4, 1, 2, 1]);
+    assert.deepEqual(block.resting_graphs[2].filled_nodes, [13, 9]);
     await h.check('battle-block');
     await h.shot('block');
     if (!phone) await hoverBoard(page, h);
@@ -1584,6 +1664,7 @@ async function walk(origin, cfg) {
     await h.press('reset');
     await h.ready('Shop');
     assert.equal((await h.state()).replay, null);
+    if (!dpr2) await crowdBattle(h);
     assert.deepEqual(errors, []);
     console.log(
       device,
@@ -1602,7 +1683,7 @@ async function walk(origin, cfg) {
 
 async function main() {
   const server = http.createServer((req, res) => {
-    if (!/^\/(shop|fusion|wound|shield|grant|absorb|block|impact|scale)\.html$/.test(req.url))
+    if (!/^\/(shop|fusion|wound|shield|grant|absorb|block|impact|crowd|scale)\.html$/.test(req.url))
       return res.writeHead(204).end();
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     fs.createReadStream(path.join(directory, req.url)).pipe(res);

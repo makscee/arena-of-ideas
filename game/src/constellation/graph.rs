@@ -188,7 +188,7 @@ pub fn tiny_natural_size(graph: &Graph, fixed_r: f32) -> Vec2 {
             fixed_r * 2.0 + t::tiny_graph_pad(),
         );
     }
-    let gap = (fixed_r * t::tiny_gap_ratio()).max(t::tiny_min_gap());
+    let gap = (fixed_r * t::tiny_gap_ratio()).max(t::tiny_min_gap().min(fixed_r * 1.5));
     let step = fixed_r * 2.0 + gap;
     let pad = fixed_r * 2.0 + t::tiny_graph_pad();
     vec2((max_x - min_x) * step + pad, (max_y - min_y) * step + pad)
@@ -253,7 +253,7 @@ pub fn layout_graph(area: Rect, spec: &GraphSpec<'_>) -> GraphLayout {
         if let Some(fixed_r) = spec.fixed_radius {
             if spec.allow_tiny {
                 // Resting battle tiny graph: tight step with sharp visible arrow gap.
-                let gap = (fixed_r * t::tiny_gap_ratio()).max(t::tiny_min_gap());
+                let gap = (fixed_r * t::tiny_gap_ratio()).max(t::tiny_min_gap().min(fixed_r * 1.5));
                 let step_d = fixed_r * 2.0 + gap;
                 (vec2(step_d, step_d), fixed_r, 0.0)
             } else {

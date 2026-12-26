@@ -64,6 +64,11 @@
     "graph_rise": 57,
     "graph_radius": 16,
     "label_size": 12,
+    "crowd_name_width": 88.0,
+    "crowd_full_rows_height": 720.0,
+    "crowd_pitch": 46.0,
+    "crowd_radius": 12.0,
+    "crowd_gap": 5.0,
     "exchange_min_clearance": 42.0,
     "exchange_tall_screen": 600.0,
     "exchange_short_height": 124.0,
@@ -77,11 +82,7 @@
     "exchange_min_radius": 12.0,
     "exchange_name_pad": 18.0,
     "exchange_label_gap": 8.0,
-    "exchange_near_gap": 11.0,
-    "exchange_shield_gap": 9.0,
     "exchange_caption_pad": 7.0,
-    "exchange_first_gap": 15.0,
-    "exchange_compact_rise": 39.0,
     "exchange_small_font": 10.5
   },
   "graph": {

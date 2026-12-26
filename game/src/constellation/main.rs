@@ -98,10 +98,14 @@ impl Session {
     pub fn new(scenario: &str, save: &str) -> Self {
         let tuning = tokens::defaults();
         tokens::install(&tuning);
-        let f = Fixture::load();
+        let f = if scenario == "crowd" {
+            Fixture::scenario(true)
+        } else {
+            Fixture::load()
+        };
         let run = Run::restore(&f, scenario, save);
         let battle = battle::BattleEngine::compile(&f);
-        let battle_time = if run.screen == Screen::Battle {
+        let battle_time = if run.screen == Screen::Battle && !(f.crowd && save.is_empty()) {
             battle.beat_focus_time(run.beat)
         } else {
             0.0
@@ -203,6 +207,7 @@ fn main() {
 }
 
 fn setup_battle_scene(
+    session: Res<Session>,
     mut commands: Commands,
     mut shaders: ResMut<Assets<Shader>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -213,7 +218,13 @@ fn setup_battle_scene(
     ensure_fallback_spirit_shader(&mut shaders);
 
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
-    for info in battle::BATTLE_UNITS.into_iter().chain([shop::DIGGER]) {
+    for info in session
+        .f
+        .units
+        .iter()
+        .copied()
+        .chain((!session.f.crowd).then_some(shop::DIGGER))
+    {
         let hero_idx = ensure_tinted_hero_shader(
             &mut shaders,
             info.hero_name,
@@ -310,7 +321,7 @@ fn sync_battle_spirits(
         return;
     }
     let size = window.size();
-    let field = battle::battle_field(size);
+    let field = session.battle.field(size);
     camera.translation.y = session
         .battle
         .impact_shake_y(session.battle_time, session.reduced_motion);
@@ -323,7 +334,7 @@ fn sync_battle_spirits(
     };
 
     for (unit, mat_handle, mut tf, mut vis) in &mut spirits {
-        if unit.source_id == shop::DIGGER.source_id {
+        if !session.f.crowd && unit.source_id == shop::DIGGER.source_id {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         }
@@ -351,7 +362,7 @@ fn sync_battle_spirits(
                 mat.hero = ensure_tinted_hero_shader(
                     &mut shaders,
                     unit.hero_name,
-                    Some(battle::unit_visual_srgb(unit.slot)),
+                    Some(theme::house_rgb(session.f.unit(unit.source_id).ability())),
                 );
             }
             let dim = moment.unit_dim_alpha(unit.source_id);
@@ -404,7 +415,7 @@ fn sync_battle_curves(
         session.battle.active_curves(session.battle_time)
     };
     let size = window.size();
-    let field = battle::battle_field(size);
+    let field = session.battle.field(size);
 
     sync_ribbons(
         size,

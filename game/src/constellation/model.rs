@@ -23,6 +23,8 @@ pub struct Fixture {
     pub other_parent: Graph,
     pub build: Graph,
     pub report: Report,
+    pub units: Vec<crate::battle::UnitSlotInfo>,
+    pub crowd: bool,
 }
 
 fn stack(name: &str, slot: u16, copies: usize) -> Unit {
@@ -51,20 +53,28 @@ fn fuse(host: &Unit, donor: &Unit, edges: &[(&str, &str, Direction)]) -> Unit {
 
 impl Fixture {
     pub fn load() -> Self {
+        Self::scenario(false)
+    }
+    pub fn scenario(crowd: bool) -> Self {
         use Direction::*;
+        let [protector, rose, nurse, digger, passer] = if crowd {
+            [51, 52, 53, 54, 55]
+        } else {
+            [1, 5, 6, 4, 7]
+        };
         let host = fuse(
-            &stack("Protector", 1, 3),
-            &stack("Rose", 5, 3),
+            &stack("Protector", protector, 3),
+            &stack("Rose", rose, 3),
             &[("Rose", "Protector", Up)],
         );
         let host = fuse(
             &host,
-            &stack("Nurse", 6, 1),
+            &stack("Nurse", nurse, 1),
             &[("Nurse", "Protector", Down)],
         );
         let mut donor = fuse(
-            &stack("Digger", 4, 3),
-            &stack("Passer", 7, 2),
+            &stack("Digger", digger, 3),
+            &stack("Passer", passer, 2),
             &[("Passer", "Digger", Up)],
         );
         let passer = donor.donor("Passer").unwrap();
@@ -89,12 +99,48 @@ impl Fixture {
             &[("Digger", "Protector", Right), ("Passer", "Digger", Up)],
         );
         let build = result.graph.clone();
-        let teams = [
-            vec![entry("Morbid").unit(2), result],
-            vec![entry("Redirector").unit(3)],
-        ];
+        let teams = if crowd {
+            [
+                vec![
+                    stack("Balista", 1, 1),
+                    stack("Caster", 2, 3),
+                    stack("Wizard", 3, 2),
+                    result,
+                    stack("Physician", 5, 2),
+                ],
+                vec![
+                    stack("Nurse", 11, 1),
+                    stack("Digger", 12, 2),
+                    stack("Gardener", 13, 1),
+                    stack("Wizard", 14, 3),
+                    stack("Caster", 15, 2),
+                ],
+            ]
+        } else {
+            [
+                vec![entry("Morbid").unit(2), result],
+                vec![entry("Redirector").unit(3)],
+            ]
+        };
+        let mut units = Vec::new();
+        for (side, team) in teams.iter().enumerate() {
+            for (index, u) in team.iter().enumerate() {
+                let hero = entry(&u.body.hero).hero;
+                let id = u.graph.owner;
+                units.push(crate::battle::UnitSlotInfo {
+                    source_id: id,
+                    slot: arena_core::tier_one::Slot(side, index),
+                    hero_name: hero,
+                    label: if crowd {
+                        hero
+                    } else {
+                        crate::battle::unit_info_for_source(id).unwrap().label
+                    },
+                });
+            }
+        }
         let report = combat::simulate(combat::Battle {
-            id: ReplayId(17701),
+            id: ReplayId(if crowd { 17702 } else { 17701 }),
             seed: 177,
             teams: teams.map(|team| {
                 team.into_iter()
@@ -113,7 +159,25 @@ impl Fixture {
             other_parent: donor.graph,
             build,
             report,
+            units,
+            crowd,
         }
+    }
+
+    pub fn unit(&self, id: SourceId) -> crate::battle::UnitSlotInfo {
+        *self
+            .units
+            .iter()
+            .find(|u| u.source_id == id)
+            .expect("roster unit")
+    }
+    pub fn graph(&self, id: SourceId) -> &Graph {
+        self.report
+            .replay
+            .graphs
+            .iter()
+            .find(|g| g.owner == id)
+            .expect("source graph")
     }
 
     pub fn beats(&self) -> &[Beat] {
@@ -188,7 +252,14 @@ impl Fixture {
     }
 
     pub fn node(&self, id: NodeId) -> &Node {
-        self.build.nodes.iter().find(|n| n.id == id).unwrap()
+        // Both roster fights use disjoint donor slots, hence disjoint node IDs.
+        self.report
+            .replay
+            .graphs
+            .iter()
+            .flat_map(|g| &g.nodes)
+            .find(|n| n.id == id)
+            .unwrap()
     }
 
     pub fn node_id_for_key(&self, key: &str) -> NodeId {
@@ -281,14 +352,16 @@ impl Run {
             "scale" => {
                 r.screen = Screen::Scale;
             }
-            "wound" | "shield" | "grant" | "absorb" | "block" | "impact" => {
+            "crowd" | "wound" | "shield" | "grant" | "absorb" | "block" | "impact" => {
                 r.buy();
                 r.edit(f);
                 r.ally = true;
                 r.draft_wound = Draft::from_graph(&f.build);
                 r.confirm();
                 r.fight(false);
-                r.beat = f.start_beat(scenario);
+                if !f.crowd {
+                    r.beat = f.start_beat(scenario);
+                }
             }
             _ => {}
         }
@@ -303,6 +376,7 @@ impl Run {
         };
         if (version, seed, id) != (CHECKPOINT_VERSION, f.report.replay.seed, f.report.replay.id)
             || r.beat >= f.beats().len()
+            || (f.crowd && r.screen != Screen::Battle)
         {
             return fresh;
         }

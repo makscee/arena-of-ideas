@@ -11,7 +11,7 @@ pub(super) fn paint_badges(
     s: &mut Session,
     probe: &mut Probe,
     units: &[(SourceId, Pos2, f32)],
-    destination: Pos2,
+    destinations: &std::collections::BTreeMap<StatusId, Pos2>,
 ) {
     let cfg = &s.battle.settings;
     let now = s.battle_time;
@@ -59,40 +59,67 @@ pub(super) fn paint_badges(
             };
             // A doubled hit keeps its number full size in the centre. The
             // multiplier sits on the rim, away from the stat orbs.
-            let doubled = badges.iter().any(|(_, b)| matches!(b, Badge::Double(_)));
-            let pair = badges.len() > 1 && !doubled;
-            let on_rim = matches!(badge, Badge::Double(_));
-            let share = match (pair, on_rim) {
-                (true, _) => 0.39,
-                (_, true) => 0.36,
-                _ => 0.52,
-            };
-            let base = radius * share * cfg.number_scale;
-            let mut p = center
-                + if on_rim {
-                    vec2(0.86, -0.76) * radius * cfg.number_scale
-                } else if pair {
-                    vec2(
-                        (i as f32 - (badges.len() - 1) as f32 * 0.5) * base * tokens::badge_pitch(),
-                        -0.1 * radius,
-                    )
-                } else {
-                    Vec2::ZERO
-                };
-            let mut r = base * pop;
+            let count = badges.len();
+            let scale = cfg.number_scale;
+            let crowded = s.f.crowd && radius < tokens::touch_size() * 0.5;
+            let mut p = center;
+            let mut r = match count {
+                1 => radius * if crowded { 0.64 } else { 0.52 } * scale,
+                2 if matches!(badges[1].1, Badge::Double(_)) => {
+                    if i == 1 {
+                        p += vec2(0.86, -0.76) * radius * scale;
+                        radius * 0.36 * scale
+                    } else {
+                        radius * 0.52 * scale
+                    }
+                }
+                2 => {
+                    let base = radius * if crowded { 0.62 } else { 0.39 } * scale.min(1.05);
+                    p += vec2((i as f32 - 0.5) * base * tokens::badge_pitch(), -base);
+                    base
+                }
+                _ => {
+                    let cols = (count as f32).sqrt().ceil();
+                    let base =
+                        radius * if crowded { 0.63 } else { 0.42 } * scale.min(1.05) * 2. / cols;
+                    if i > 0 {
+                        let j = (i - 1) as f32;
+                        let n = (count - 1) as f32;
+                        let width = cols.min(n - (j / cols).floor() * cols);
+                        p += vec2(j % cols - (width - 1.) * 0.5, -1. - (j / cols).floor())
+                            * base
+                            * tokens::badge_pitch();
+                    }
+                    base
+                }
+            } * pop;
+            if crowded && (count == 1 || count > 2 && i == 0) {
+                r = r.min(radius * 0.69);
+            }
             let fade_end = (action.land + cfg.punch + cfg.badge_hold + cfg.drop_time + cfg.fade)
                 .min(action.end);
             let mut alpha = ((fade_end - now) / cfg.fade).clamp(0., 1.);
             if alpha == 0. {
                 continue;
             }
-            if matches!(badge, Badge::Gain(..)) && !s.reduced_motion {
+            if let Badge::Gain(_, _, id) = badge
+                && !s.reduced_motion
+            {
+                let destination = destinations[id];
                 let t = (1. - (action.deposit(cfg) - now) / cfg.drop_time).max(0.);
-                // Pass between the two orbs before turning toward the row.
-                let across = ((t - 0.58) / 0.42).max(0.);
+                // Paired grants peel off on opposite sides, then turn into
+                // their own rows. Narrow channels between stat orbs admit a
+                // small spark, not a second full-size badge.
+                let side = if count == 1 || i == 0 { -1. } else { 1. };
+                let lane = center.x + radius * side * 2.;
+                let turn = (t / 0.22).min(1.);
+                let across = ((t - 0.8) / 0.2).max(0.);
+                p.x += (lane - p.x) * turn;
                 p.x += (destination.x - p.x) * across;
-                p.y += (destination.y - p.y) * t;
-                r += (tokens::badge_landing_radius() - r) * (t * 2.).min(1.);
+                p.y += (destination.y - p.y) * ((t - 0.22) / 0.58).clamp(0., 1.);
+                let spark = (radius * 0.17).min(tokens::badge_landing_radius());
+                r += (spark - r) * turn;
+                r += (tokens::badge_landing_radius() - r) * across;
                 alpha = 1.;
             }
             let fill = theme::with_alpha(bg, alpha);
@@ -115,7 +142,7 @@ pub(super) fn paint_badges(
             }
             let text = theme::with_alpha(fg, alpha);
             let mut at = p;
-            let mut size = r * 1.04;
+            let mut size = r * if crowded { 1.22 } else { 1.04 };
             if let Some(key) = icon {
                 if matches!(badge, Badge::Block(..)) {
                     for j in 0..10 {
@@ -152,117 +179,6 @@ pub(super) fn paint_badges(
             probe
                 .numbers
                 .push((sid.0, label, p.x, p.y, if damage { r * 1.16 } else { r }));
-        }
-    }
-}
-
-pub(super) fn paint_exchange(
-    ui: &Ui,
-    probe: &mut Probe,
-    s: &mut Session,
-    m: &BattleMoment,
-    area: Rect,
-) {
-    let cfg = &s.battle.settings;
-    let graph = &s.f.build;
-    let mut spec = GraphSpec::full(graph);
-    spec.active = &m.active;
-    spec.quiet_edges = &m.blocking;
-    spec.history = Some((&m.fired, ink(&cfg.waiting)));
-    spec.show_words = false;
-    spec.edge_captions = false;
-    let mut layout = graph::layout_graph(area, &spec);
-    let r = cfg
-        .graph_radius
-        .min((area.height() / 10.).max(tokens::exchange_min_radius()));
-    let step = vec2(
-        cfg.graph_pitch.min(area.width() * 0.32),
-        cfg.graph_rise
-            .min((area.height() - 2. * r - tokens::exchange_name_pad()) * 0.5)
-            .max(3. * r),
-    );
-    layout.step = step;
-    layout.radius = r;
-    layout.origin = area.center() - step;
-    layout.min_grid = vec2(0., -1.);
-    let start = probe.node_circles.len();
-    graph::paint_graph_with_layout(ui, probe, &mut s.assets, area, &spec, layout);
-    probe.exchange = probe.node_circles[start..].to_vec();
-    let font = theme::font_bold(cfg.label_size.min(step.x / tokens::exchange_label_gap()));
-    for (index, n) in graph.nodes.iter().enumerate() {
-        let (_, x, y, _) = probe.exchange[index];
-        let at = pos2(x, y);
-        let color = if m.active.contains(&n.id) || m.fired.contains(&n.id) {
-            theme::key_ink(&n.key)
-        } else {
-            ink(&cfg.waiting)
-        };
-        let name = if n.parent.is_none() {
-            rules::display_name(&n.key).into()
-        } else {
-            format!("{} {}", rules::display_name(&n.key), n.amount)
-        };
-        let (pos, align) = match n.key.as_str() {
-            "thorn" | "heal" | "shot" => (
-                at - vec2(r + tokens::exchange_label_gap(), 0.),
-                Align2::RIGHT_CENTER,
-            ),
-            "shield" => (
-                at + vec2(
-                    -tokens::exchange_near_gap(),
-                    r + tokens::exchange_shield_gap(),
-                ),
-                Align2::RIGHT_CENTER,
-            ),
-            _ => (
-                at + vec2(0., r + tokens::exchange_min_radius()),
-                Align2::CENTER_CENTER,
-            ),
-        };
-        theme::paint_text(ui, probe, pos, align, name, font.clone(), color);
-        if let Some((parent, dir)) = n.parent
-            && m.active.contains(&n.id)
-            && !m.blocking.contains(&n.id)
-        {
-            let i = graph.nodes.iter().position(|p| p.id == parent).unwrap();
-            let (_, px, py, _) = probe.exchange[i];
-            let mid = at.lerp(pos2(px, py), 0.5);
-            let (pos, align) = if x == px {
-                (
-                    mid + vec2(tokens::exchange_caption_pad(), 0.),
-                    Align2::LEFT_CENTER,
-                )
-            } else {
-                (
-                    mid - vec2(
-                        0.,
-                        if i == 0 {
-                            tokens::exchange_first_gap()
-                        } else {
-                            tokens::exchange_near_gap()
-                        },
-                    ),
-                    Align2::CENTER_CENTER,
-                )
-            };
-            let (word, _) = crate::captions::words(&graph.nodes[i].key, dir);
-            theme::paint_text(
-                ui,
-                probe,
-                pos,
-                align,
-                if word == "another ally loses HP" {
-                    "another ally\nloses HP"
-                } else {
-                    word
-                },
-                theme::font_regular(font.size.min(if step.y < tokens::exchange_compact_rise() {
-                    tokens::exchange_small_font()
-                } else {
-                    tokens::exchange_near_gap()
-                })),
-                color,
-            );
         }
     }
 }

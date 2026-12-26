@@ -12,6 +12,9 @@ pub fn words(key: &str, dir: Direction) -> (&'static str, &'static str) {
         "wound" => "another ally loses HP",
         "hurt" => "loses HP",
         "strike" => "after strike",
+        "shatter" => "Shield breaks",
+        "falls" => "ally dies",
+        "recovery" => "ally heals",
         "move" => "on move",
         "thorn" if dir == Direction::Down => "on HP loss",
         _ => {
@@ -26,7 +29,7 @@ pub fn words(key: &str, dir: Direction) -> (&'static str, &'static str) {
     let who = match port.recipient.as_str() {
         "the hurt ally" => "that ally",
         "the shield bearer" => "bearer",
-        "the attacker who hurt the ally" => "attacker",
+        "the attacker who hurt the ally" | "the attacker who broke the Shield" => "attacker",
         "the opponent just struck" => "opponent",
         "the living previous occupant" => "previous occupant",
         other => other.trim_start_matches("the "),

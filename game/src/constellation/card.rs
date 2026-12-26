@@ -60,6 +60,9 @@ fn detail(graph: Option<&Graph>, key: &str) -> &'static str {
         "wound" if graph.is_none() => "When another ally loses HP.",
         "wound" => "When another ally loses HP. Fully blocked hits do not count.",
         "hurt" => "When this unit loses HP.",
+        "falls" => "When another ally dies.",
+        "recovery" => "When another ally regains HP.",
+        "shatter" => "When another ally loses its last Shield point.",
         _ => rules::effect_sentence(key),
     }
 }
@@ -167,6 +170,34 @@ impl Card<'_> {
             );
         }
         let mut top = head.bottom();
+        if self.unit {
+            let beat = &s.f.beats()[self.moment.beat_index];
+            let hits = beat
+                .waves
+                .iter()
+                .flatten()
+                .filter(|e| e.target == self.info.source_id && e.hp_delta != 0)
+                .map(|e| {
+                    let actor = s.f.report.details[&e.id].actor.unwrap_or(e.source);
+                    format!("{} {:+}", s.f.unit(actor).hero_name, e.hp_delta)
+                })
+                .collect::<Vec<_>>();
+            if !matches!(s.battle_inspect, Some(InspectTarget::Cast(_)))
+                && !hits.is_empty()
+                && s.battle.landed(self.moment.beat_index, s.battle_time)
+            {
+                theme::paint_text(
+                    ui,
+                    p,
+                    pos2(inner.left(), top),
+                    Align2::LEFT_TOP,
+                    hits.join("  →  "),
+                    theme::font_regular(t::note_size()),
+                    t::battle_ink(),
+                );
+                top += t::card_title();
+            }
+        }
         if self.statuses.len() > 1 {
             let w = inner.width() / self.statuses.len() as f32;
             for (i, st) in self.statuses.iter().enumerate() {
@@ -247,8 +278,7 @@ impl Card<'_> {
             if s.card_rules {
                 let lines = read::describe_lines_with_effects(
                     g,
-                    g.nodes[0].parent.is_none()
-                        && !matches!(g.nodes[0].key.as_str(), "wound" | "hurt"),
+                    !rules::entry_spec(&g.nodes[0].key).is_some_and(|e| e.is_trigger),
                 );
                 scroll_rules(ui, p, body, &lines, t::inspect_rule_font());
             } else {

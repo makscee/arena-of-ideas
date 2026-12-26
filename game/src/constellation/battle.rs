@@ -65,11 +65,10 @@ pub const BATTLE_UNITS: [UnitSlotInfo; 3] = [
     },
 ];
 
-pub const BATTLE_LINEUP: [usize; 2] = [2, 1];
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InspectTarget {
     Unit(SourceId),
+    Cast(SourceId),
     Status(StatusId),
     SpentStatus(StatusId),
 }
@@ -103,7 +102,7 @@ impl BattleMoment {
     }
 }
 
-/// Compiled `BattleTimeline` + extracted keyframe timestamps for the guided shield-counter fight.
+/// Native timeline and presentation timestamps for the selected fight.
 pub struct BattleEngine {
     pub clock: Clock,
     pub settings: Settings,
@@ -112,6 +111,8 @@ pub struct BattleEngine {
     pub config: BattleConfig,
     pub total_duration: f32,
     actions: Vec<Action>,
+    units: Vec<UnitSlotInfo>,
+    lineup: [usize; 2],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -129,6 +130,8 @@ struct Action {
     end: f32,
     focus: f32,
     strike: bool,
+    shift: bool,
+    casts: Vec<Cast>,
     label: &'static str,
     active: Vec<NodeId>,
     blocking: Vec<NodeId>,
@@ -144,172 +147,8 @@ impl Action {
     }
 }
 
-/// Each report beat is one simultaneous wave. Only this lineup's effects
-/// need translation to the ordinary game’s animation vocabulary.
-fn recorded_rounds(f: &Fixture) -> (Teams, Vec<Round>, Vec<Action>) {
-    let teams: Teams = [0, 1].map(|side| {
-        BATTLE_UNITS
-            .iter()
-            .filter(|u| u.slot.0 == side)
-            .map(|u| duel::Unit::plain(u.slot.1, u.entry().power, u.entry().health))
-            .collect()
-    });
-    let mut hp = BATTLE_UNITS.map(|u| u.entry().health);
-    let mut actions: Vec<Action> = Vec::new();
-    let mut statuses: Vec<Status> = Vec::new();
-
-    let snapshot = |hp: [u16; 3], statuses: &[Status]| {
-        let mut units = [Vec::new(), Vec::new()];
-        for (u, health) in BATTLE_UNITS.iter().zip(hp) {
-            let mut effects = CoreStatus::default();
-            for st in statuses.iter().filter(|st| st.bearer == u.source_id) {
-                match f.node(st.root).key.as_str() {
-                    "shield" => effects.shield += st.charges,
-                    "thorn" => effects.thorns += st.charges,
-                    "expose" => effects.expose += st.charges,
-                    _ => unreachable!("unknown recorded status"),
-                }
-            }
-            units[u.slot.0].push(State::from_chain_snapshot(
-                u.entry().power,
-                u.entry().health,
-                health,
-                effects,
-            ));
-        }
-        Board {
-            units,
-            order: [vec![0, 1], vec![0]],
-            summons_created: 0,
-            summons_created_by_side: [0, 0],
-        }
-    };
-    let mut board = snapshot(hp, &statuses);
-    let mut rounds: Vec<Round> = Vec::new();
-    for beat in f.beats() {
-        let mut reactions = Vec::new();
-        let mut action = Action {
-            live: beat.statuses.iter().cloned().collect(),
-            ..Default::default()
-        };
-        for event in beat.waves.iter().flatten() {
-            let detail = &f.report.details[&event.id];
-            let target = event.target;
-            if event.hp_delta != 0 {
-                action.badges.push((target, Badge::Hp(event.hp_delta)));
-            }
-            for cost in &event.consumed {
-                let st = statuses.iter().find(|s| s.id == cost.status).unwrap();
-                if cost.absorbed > 0 {
-                    action.active.push(st.root);
-                    action.blocking.push(st.root);
-                    action
-                        .badges
-                        .push((target, Badge::Block(st.root, cost.absorbed)));
-                } else {
-                    action.badges.push((target, Badge::Double(st.root)));
-                    action.spent.push(st.clone());
-                }
-            }
-            for id in &detail.granted {
-                let st = action.live.iter().find(|st| st.id == *id).unwrap();
-                action
-                    .badges
-                    .push((st.bearer, Badge::Gain(st.root, st.charges, *id)));
-            }
-            match detail.kind {
-                Kind::Strike => {
-                    action.strike = true;
-                    action.units.extend([event.source, target]);
-                }
-                Kind::Activate => {
-                    // Show the cause at contact before its first trail leaves.
-                    let strike = actions.last_mut().expect("activation follows strike");
-                    strike.active.push(event.node.unwrap());
-                    strike.units.push(event.source);
-                    strike.units.sort();
-                }
-                Kind::Death => {} // Zero HP schedules the native dissolve and cue.
-                Kind::Grant | Kind::Heal | Kind::Hit => {
-                    let id = event.node.unwrap();
-                    action.active.push(id);
-                    let node = f.node(id);
-                    // The Shield bearer launches block responses. Other trails
-                    // leave the caster, including the on-grant Thorns wave.
-                    let owner = detail
-                        .application
-                        .and_then(|id| statuses.iter().find(|st| st.id == id))
-                        .filter(|st| {
-                            actions
-                                .last()
-                                .is_some_and(|a| a.blocking.contains(&st.root))
-                        })
-                        .map_or(event.source, |st| st.bearer);
-                    action.units.extend([owner, target]);
-                    let (label, effect) = match node.key.as_str() {
-                        "shield" => ("Shield", Effect::Shield(node.amount)),
-                        "thorn" => ("Grant", Effect::Thorns(node.amount)),
-                        "heal" => ("Block", Effect::Mend(node.amount)),
-                        "expose" => ("Block", Effect::Expose(node.amount)),
-                        "shot" => ("Hit", Effect::MagicMissile(node.amount)),
-                        _ => unreachable!("unknown recorded ability"),
-                    };
-                    action.label = label;
-                    reactions.push(Reaction {
-                        owner: slot_for_source(owner),
-                        target: slot_for_source(event.target),
-                        effect,
-                    });
-                }
-                other => unreachable!("unexpected event in shield counter: {other:?}"),
-            }
-        }
-        if action.strike {
-            action.label = if action.blocking.is_empty() {
-                "Wound"
-            } else {
-                "Absorb"
-            };
-        }
-        action.units.sort();
-        action.units.dedup();
-        hp = BATTLE_UNITS.map(|u| beat.hp.iter().find(|(id, _)| *id == u.source_id).unwrap().1);
-        statuses.clone_from(&action.live);
-        actions.push(action);
-        let after = snapshot(hp, &statuses);
-        if reactions.is_empty() {
-            let pair = |b: &Board| [b[0][0].stats(), b[1][0].stats()];
-            let before_pair = pair(&board);
-            let after_pair = pair(&after);
-            rounds.push(Round {
-                front: [0, 0],
-                outcome: Outcome {
-                    before: before_pair,
-                    after: after_pair,
-                    damage: [0, 1].map(|i| before_pair[i].health - after_pair[i].health),
-                    fell: after_pair.map(|u| u.health == 0),
-                    stepped_up: [false, false],
-                },
-                before: board,
-                struck: after.clone(),
-                waves: Vec::new(),
-                stalled: false,
-            });
-        } else {
-            rounds.last_mut().unwrap().waves.push(Wave {
-                reactions,
-                after: after.clone(),
-                shared_kill: false,
-                summoned: Vec::new(),
-                transformed: Vec::new(),
-                fatigue_level: None,
-                turn_end_tick: false,
-            });
-        }
-        board = after;
-    }
-    (teams, rounds, actions)
-}
+mod report;
+use report::{Cast, recorded_rounds};
 
 // The timeline stores native effect colours as pulse identifiers, including
 // a separate id for a Mend arrival. Resolve the visible colour from the House.
@@ -333,8 +172,24 @@ impl BattleEngine {
         let spec = StrikeSpec::default();
         let config = BattleConfig::default();
         let (teams, rounds, mut actions) = recorded_rounds(f);
-        let mut timeline = BattleTimeline::compile(&teams, BATTLE_LINEUP, &rounds, spec, config);
+        let lineup = [teams[0].len(), teams[1].len()];
+        let mut timeline = BattleTimeline::compile(&teams, lineup, &rounds, spec, config);
 
+        for i in 0..timeline.curves.len() {
+            let curve = &timeline.curves[i];
+            let incoming = timeline
+                .curves
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.impact_t == curve.impact_t && c.to == curve.to)
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>();
+            if incoming.len() > 1 {
+                let rank = incoming.iter().position(|&x| x == i).unwrap();
+                timeline.curves[i].arch_offset =
+                    (rank as f32 - (incoming.len() - 1) as f32 * 0.5) * 0.75;
+            }
+        }
         for curve in &mut timeline.curves {
             curve.color = house_accent(curve.color);
         }
@@ -343,7 +198,7 @@ impl BattleEngine {
         let mut landings = clock.beats.iter().filter(|b| {
             matches!(
                 b.kind,
-                BeatKind::StrikeContact | BeatKind::WaveImpact { .. }
+                BeatKind::StrikeContact | BeatKind::WaveImpact { .. } | BeatKind::StepUp
             )
         });
         for action in &mut actions {
@@ -358,11 +213,13 @@ impl BattleEngine {
             };
             (action.launch, action.end) = match hit.kind {
                 BeatKind::StrikeContact => (hit.start, phase(BeatKind::StrikeRecoil).end),
+                BeatKind::StepUp => (hit.start, hit.end),
                 BeatKind::WaveImpact { wave } => {
                     (phase(BeatKind::WaveFlight { wave }).start, hit.end)
                 }
                 _ => unreachable!(),
             };
+            assert_eq!(action.shift, hit.kind == BeatKind::StepUp);
             assert_eq!(action.strike, hit.kind == BeatKind::StrikeContact);
             action.focus = if action
                 .badges
@@ -384,22 +241,29 @@ impl BattleEngine {
             config,
             total_duration,
             actions,
+            units: f.units.clone(),
+            lineup,
         }
     }
 
+    pub fn landed(&self, index: usize, time: f32) -> bool {
+        time >= self.actions[index].land
+    }
     fn landing_at(&self, t: f32) -> Option<&Action> {
         self.actions.iter().find(|a| a.land <= t && t < a.end)
     }
 
-    fn pending_status(&self, t: f32) -> Option<StatusId> {
+    fn pending_statuses(&self, t: f32) -> Vec<StatusId> {
         self.landing_at(t)
             .filter(|a| t < a.deposit(&self.settings))
-            .and_then(|a| {
-                a.badges.iter().find_map(|(_, b)| match b {
+            .into_iter()
+            .flat_map(|a| {
+                a.badges.iter().filter_map(|(_, b)| match b {
                     Badge::Gain(_, _, id) => Some(*id),
                     _ => None,
                 })
             })
+            .collect()
     }
 
     pub fn beat_focus_time(&self, beat_idx: usize) -> f32 {
@@ -410,7 +274,7 @@ impl BattleEngine {
     fn mid_flight(&self) -> Vec<f32> {
         self.actions
             .iter()
-            .filter(|a| !a.strike)
+            .filter(|a| !a.strike && !a.shift)
             .map(|a| (a.land + a.launch) * 0.5)
             .collect()
     }
@@ -465,18 +329,17 @@ impl BattleEngine {
         let launched = self.actions.partition_point(|a| a.launch <= t);
         let beat_index = launched.saturating_sub(1);
         let action = &self.actions[beat_index];
-        let hp = [SourceId(1), SourceId(2), SourceId(3)]
-            .into_iter()
-            .map(|id| {
+        let mut hp: Vec<_> = self
+            .units
+            .iter()
+            .map(|u| {
                 (
-                    id,
-                    self.sample_unit(slot_for_source(id), t)
-                        .state
-                        .stats()
-                        .health,
+                    u.source_id,
+                    self.sample_unit(u.slot, t).state.stats().health,
                 )
             })
             .collect();
+        hp.sort_by_key(|u| u.0);
         let landed = self.actions.iter().rev().find(|a| a.land <= t);
         let statuses = landed.map(|a| a.live.clone()).unwrap_or_default();
         let spent_statuses = landed
@@ -487,7 +350,13 @@ impl BattleEngine {
         let mut active = Vec::new();
         let mut active_units = Vec::new();
         let mut blocking = Vec::new();
-        if launched > 0 && (t < action.end || self.actions.get(launched).is_some_and(|a| !a.strike))
+        if launched > 0
+            && !action.shift
+            && (t < action.end
+                || self
+                    .actions
+                    .get(launched)
+                    .is_some_and(|a| !a.strike && !a.shift))
         {
             active.clone_from(&action.active);
             active_units.clone_from(&action.units);
@@ -545,32 +414,28 @@ impl BattleEngine {
     }
 }
 
-pub fn slot_for_source(id: SourceId) -> Slot {
-    BATTLE_UNITS
-        .iter()
-        .find(|u| u.source_id == id)
-        .map(|u| u.slot)
-        .expect("source in the simulated formation")
-}
-
-pub fn unit_info_for_slot(slot: Slot) -> Option<&'static UnitSlotInfo> {
-    BATTLE_UNITS.iter().find(|u| u.slot == slot)
-}
-
 pub fn unit_info_for_source(id: SourceId) -> Option<&'static UnitSlotInfo> {
     BATTLE_UNITS.iter().find(|u| u.source_id == id)
-}
-
-pub fn unit_visual_srgb(slot: Slot) -> [u8; 3] {
-    theme::house_rgb(unit_info_for_slot(slot).expect("recorded hero").ability())
 }
 
 pub fn unit_ring_linear(_slot: Slot) -> [f32; 3] {
     rarity_linear(0)
 }
 
-pub fn battle_field(stage: BevyVec2) -> Field {
-    Field::new(stage, &Lineup(BATTLE_LINEUP))
+impl BattleEngine {
+    pub fn field(&self, stage: BevyVec2) -> Field {
+        if self.lineup[0] <= 2 {
+            return Field::new(stage, &Lineup(self.lineup));
+        }
+        // Keep both teams on one baseline so every actor has open space above.
+        use arena::field_layout::{MARGIN, PITCH};
+        let span = 2. * (arena_core::timeline::HOME + MARGIN + (self.lineup[0] - 1) as f32 * PITCH);
+        Field::row(
+            stage * BevyVec2::new(0.5, 0.56),
+            stage.x * 0.97 / span,
+            self.lineup,
+        )
+    }
 }
 
 /// Build a status's remaining fragment graph (keeping exact node positions & directions).
@@ -607,7 +472,7 @@ pub fn probe_snapshot(s: &Session) -> serde_json::Value {
         "fx": {
             "hitstop": impact.in_hitstop && !s.reduced_motion,
             "contact": impact.active && !s.reduced_motion,
-            "streak": BATTLE_UNITS.iter().any(|u| s.battle.pose_sample(u.slot, s.battle_time, s.reduced_motion).lunge_trail > 0.01)
+            "streak": s.f.units.iter().any(|u| s.battle.pose_sample(u.slot, s.battle_time, s.reduced_motion).lunge_trail > 0.01)
         },
         "holds":[s.battle.settings.strike_hold,s.battle.settings.wave_hold],
         "mid_flight": s.battle.mid_flight(),
@@ -616,7 +481,11 @@ pub fn probe_snapshot(s: &Session) -> serde_json::Value {
         "landings":s.battle.actions.iter().map(|a|a.land).collect::<Vec<_>>(),
         "winner":s.f.report.winner,
         "hp": m.hp.iter().map(|(u, h)| [u.0, u32::from(*h)]).collect::<Vec<_>>(),
-        "pending":s.battle.pending_status(m.time).map(|id|id.0),
+        "pending":s.battle.pending_statuses(m.time).first().map(|id|id.0),
+        "pending_ids":s.battle.pending_statuses(m.time),
+        "casts": s.battle.actions[m.beat_index].casts.iter().filter(|_|!m.active.is_empty()).map(|c| (c.actor,c.source,&c.nodes)).collect::<Vec<_>>(),
+        "launches":s.battle.actions.iter().map(|a|a.launch).collect::<Vec<_>>(),
+        "focus":s.battle.actions.iter().map(|a|a.focus).collect::<Vec<_>>(),
         "status_ids": m.statuses.iter().map(|st| [st.id.0, st.bearer.0, st.root.0, u32::from(st.charges)]).collect::<Vec<_>>(),
         "spent_status_ids": m.spent_statuses.iter().map(|st| [st.id.0, st.bearer.0, st.root.0]).collect::<Vec<_>>(),
         "active": m.active.iter().map(|n| n.0).collect::<Vec<_>>(),
@@ -693,7 +562,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
     }
 
     let stage = BevyVec2::new(screen.width(), screen.height());
-    let field = battle_field(stage);
+    let field = s.battle.field(stage);
 
     let wide = screen.width() >= tokens::wide_layout();
 
@@ -711,7 +580,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
     let mut unit_hit_rects: Vec<(SourceId, Pos2, f32)> = Vec::new();
     let mut unit_resting_x: Vec<(SourceId, f32, f32, f32)> = Vec::new();
     if !s.reduced_motion {
-        for info in BATTLE_UNITS.iter().filter(|u| u.slot.1 == 0) {
+        for info in &s.f.units {
             let sample = s.battle.sample_unit(info.slot, s.battle_time);
             if let Some(pose) = field.pose_for_sample(info.slot.0, &sample, s.battle.spec.weight) {
                 strike_fx::lunge(
@@ -736,7 +605,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         );
     }
 
-    for info in BATTLE_UNITS {
+    for info in &s.f.units {
         let sample = s
             .battle
             .pose_sample(info.slot, s.battle_time, s.reduced_motion);
@@ -777,7 +646,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         unit_resting_x.push((info.source_id, rest.x, orb_bottom, fade_alpha));
     }
 
-    // Compute non-overlapping Voronoi horizontal lanes for the 3 resting slots so under-unit graphs
+    // Compute non-overlapping Voronoi horizontal lanes for the moving slots so under-unit graphs
     // and status rows NEVER collide with neighbors or leave the screen at 320..1280.
     unit_resting_x.sort_by(|a, b| a.1.total_cmp(&b.1));
     let mut lane_for_unit: Vec<(SourceId, f32, f32, f32, f32, f32)> = Vec::new();
@@ -796,8 +665,8 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         lane_for_unit.push((sid, cx, orb_bot, alpha, left, right));
     }
 
-    let pending = s.battle.pending_status(s.battle_time);
-    let mut destination = Pos2::ZERO;
+    let pending = s.battle.pending_statuses(s.battle_time);
+    let mut destinations = std::collections::BTreeMap::new();
 
     // 4. Resting under-unit tiny ability graphs + tiny status rows with >= 11px names.
     //    Also handle unit & status hover (desktop) and tap/click (all sizes).
@@ -825,7 +694,6 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         }
     }
 
-    let full_build = s.run.graph(&s.f);
     let top_gap = if wide {
         tokens::resting_status_top_gap_desktop()
     } else {
@@ -853,15 +721,22 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         }
         let lane_w = lane_r - lane_l;
         let mut cursor_y = orb_bot + top_gap;
+        if s.f.crowd {
+            cursor_y = cursor_y.max(field.center.y + tokens::touch_size() * 0.5 + top_gap);
+        }
 
         // 4a. Every unit that owns an ability shows its own tiny nodes under its resting slot.
-        if full_build.owner == sid {
-            let owned_graph = &full_build;
-            let nat = graph::tiny_natural_size(owned_graph, unit_node_r);
-            let scale = (lane_w / nat.x).min(1.0);
-            let r_eff = (unit_node_r * scale).max(tokens::min_resting_radius());
+        {
+            let owned_graph = s.f.graph(sid);
+            let mut r_eff = unit_node_r;
+            while graph::tiny_natural_size(owned_graph, r_eff).x > lane_w && r_eff > 1.0 {
+                r_eff -= 0.25;
+            }
             let sz = graph::tiny_natural_size(owned_graph, r_eff);
-            let gx = cx.clamp(lane_l + sz.x * 0.5, lane_r - sz.x * 0.5);
+            let gx = cx.clamp(
+                lane_l + sz.x.min(lane_w) * 0.5,
+                lane_r - sz.x.min(lane_w) * 0.5,
+            );
             let area = Rect::from_min_size(pos2(gx - sz.x * 0.5, cursor_y), sz);
             if area.bottom() <= seek_top - tokens::lane_margin() {
                 let box_r = area.expand2(vec2(
@@ -919,7 +794,13 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         let live = moment.statuses.iter().map(|st| (st, false));
         let spent = moment.spent_statuses.iter().map(|st| (st, true));
         for (st, is_spent) in live.chain(spent).filter(|(st, _)| st.bearer == sid) {
-            let frag = status_fragment_graph(&full_build, st, is_spent);
+            let mut frag = status_fragment_graph(s.f.graph(st.source), st, is_spent);
+            let compact = s.f.crowd
+                && (lane_w < tokens::crowd_name_width()
+                    || screen.height() < tokens::crowd_full_rows_height());
+            if compact {
+                frag.nodes.truncate(1);
+            }
             let key = s.f.node(st.root).key.as_str();
             let name = rules::display_name(key);
             let (label, text_col, target, control_id) = if is_spent {
@@ -943,8 +824,19 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                     format!("status-{}", st.id.0),
                 )
             };
+            let label = if compact {
+                if is_spent {
+                    "×".to_string()
+                } else {
+                    st.charges.to_string()
+                }
+            } else {
+                label
+            };
+            let mut destination = Pos2::ZERO;
             let row = StatusRow {
-                destination: (pending == Some(st.id)).then_some(&mut destination),
+                compact,
+                destination: pending.contains(&st.id).then_some(&mut destination),
                 frag: &frag,
                 label: &label,
                 control_id: &control_id,
@@ -953,7 +845,11 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                     pos2(lane_l, cursor_y),
                     pos2(lane_r, seek_top - tokens::lane_margin()),
                 ),
-                node_r: status_node_r,
+                node_r: if compact {
+                    status_node_r.min(lane_w * 0.24)
+                } else {
+                    status_node_r
+                },
                 font_sz: name_font_sz,
                 text_col,
                 fade_alpha,
@@ -963,6 +859,10 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                 paint_resting_status_row(ui, probe, &mut s.assets, row, &moment)
             {
                 cursor_y = row_rect.bottom() + tokens::resting_status_row_gap();
+                if pending.contains(&st.id) {
+                    destinations.insert(st.id, destination);
+                    continue;
+                }
                 if clicked {
                     clicked_target = Some(target);
                 } else if wide && hovered {
@@ -972,11 +872,13 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         }
     }
 
-    exchange::paint_badges(ui, s, probe, &unit_hit_rects, destination);
+    exchange::paint_badges(ui, s, probe, &unit_hit_rects, &destinations);
     // The ordinary impact rings use a minimum accent radius even on phones.
     let bottom = field.center.y
         - field.radius.max(tokens::exchange_min_clearance()) * tokens::chain_clearance();
-    let height = if screen.height() < tokens::exchange_tall_screen() {
+    let height = if s.f.crowd {
+        bottom - header_bottom
+    } else if screen.height() < tokens::exchange_tall_screen() {
         tokens::exchange_short_height()
     } else {
         tokens::exchange_height()
@@ -985,7 +887,16 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         pos2(screen.left(), header_bottom.max(bottom - height)),
         pos2(screen.right(), bottom),
     );
-    paint_exchange(ui, probe, s, &moment, area);
+    if let Some((actor, key, pin)) = paint_exchange(ui, probe, s, &moment, area, &field) {
+        let target = InspectTarget::Cast(actor);
+        if pin || wide {
+            open_inspect(s, target, pin);
+            s.card_key = Some(key);
+            if !pin {
+                hovered_any_target = Some(target);
+            }
+        }
+    }
 
     // 7. Hover (desktop) / click / tap inspection state machine.
     if let Some(target) = clicked_target {
@@ -1037,7 +948,6 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
             &mut overlay,
             target,
             &moment,
-            &full_build,
             screen,
             header_bottom,
             seek_top,
@@ -1053,6 +963,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
 }
 
 struct StatusRow<'a> {
+    compact: bool,
     destination: Option<&'a mut Pos2>,
     frag: &'a Graph,
     label: &'a str,
@@ -1074,6 +985,7 @@ fn paint_resting_status_row(
     moment: &BattleMoment,
 ) -> Option<(Rect, bool, bool)> {
     let StatusRow {
+        compact,
         destination,
         frag,
         label,
@@ -1093,9 +1005,17 @@ fn paint_resting_status_row(
     let text_sz = ui
         .fonts_mut(|f| f.layout_no_wrap(label.into(), font.clone(), text_col))
         .size();
-    let pad_x = tokens::resting_status_row_pad_x();
+    let pad_x = if compact {
+        0.
+    } else {
+        tokens::resting_status_row_pad_x()
+    };
     let pad_y = tokens::resting_status_row_pad_y();
-    let gap = tokens::resting_status_icon_text_gap();
+    let gap = if compact {
+        0.
+    } else {
+        tokens::resting_status_icon_text_gap()
+    };
 
     let nat = graph::tiny_natural_size(frag, node_r);
     let inline_w = nat.x + gap + text_sz.x + pad_x * 2.0;
@@ -1139,7 +1059,11 @@ fn paint_resting_status_row(
         spec.fixed_radius = Some(r_draw);
         spec.allow_tiny = true;
         *at = graph::layout_graph(graph_r, &spec).grid_to_screen(0., 0.);
-        return None;
+        return Some((
+            Rect::from_min_size(pos2(lane_l, top_y), vec2(row_w, row_h)),
+            false,
+            false,
+        ));
     }
     let cx = unit_cx.clamp(lane_l + row_w * 0.5, lane_r - row_w * 0.5);
     let row_rect = Rect::from_min_size(pos2(cx - row_w * 0.5, top_y), vec2(row_w, row_h));
@@ -1193,7 +1117,8 @@ fn paint_resting_status_row(
 }
 
 mod exchange;
-use exchange::paint_exchange;
+mod open;
+use open::paint_exchange;
 
 fn step(s: &mut Session, forward: bool) {
     close_inspect(s);
@@ -1252,7 +1177,7 @@ fn paint_battle_header(
         tokens::battle_sub(),
         !wide,
     ) {
-        *s = Session::new("shop", "");
+        *s = Session::new(if s.f.crowd { "crowd" } else { "shop" }, "");
         return reset.bottom();
     }
     let tune = place(if wide {
@@ -1345,7 +1270,7 @@ fn paint_battle_header(
     ) {
         step(s, true);
     }
-    if s.battle_time >= s.battle.actions.last().unwrap().land {
+    if !s.f.crowd && s.battle_time >= s.battle.actions.last().unwrap().land {
         let shop = Rect::from_min_size(
             pos2(next.right() + gap, step_y),
             vec2(tokens::next_width(), h),
@@ -1444,7 +1369,6 @@ fn paint_inspect_overlay(
     probe: &mut Probe,
     target: InspectTarget,
     moment: &BattleMoment,
-    full: &Graph,
     screen: Rect,
     header: f32,
     seek_top: f32,
@@ -1452,9 +1376,9 @@ fn paint_inspect_overlay(
     strip_bottom: f32,
     wide: bool,
 ) -> Rect {
-    let unit = matches!(target, InspectTarget::Unit(_));
+    let unit = matches!(target, InspectTarget::Unit(_) | InspectTarget::Cast(_));
     let sid = match target {
-        InspectTarget::Unit(id) => id,
+        InspectTarget::Unit(id) | InspectTarget::Cast(id) => id,
         InspectTarget::Status(id) | InspectTarget::SpentStatus(id) => {
             moment
                 .statuses
@@ -1465,7 +1389,7 @@ fn paint_inspect_overlay(
                 .bearer
         }
     };
-    let info = unit_info_for_source(sid).unwrap();
+    let info = &s.f.unit(sid);
     let statuses: Vec<_> = moment
         .statuses
         .iter()
@@ -1473,19 +1397,46 @@ fn paint_inspect_overlay(
         .filter(|st| st.bearer == sid)
         .collect();
     let current = match target {
-        InspectTarget::Unit(_) => statuses.first().copied(),
+        InspectTarget::Unit(_) | InspectTarget::Cast(_) => statuses.first().copied(),
         InspectTarget::Status(id) | InspectTarget::SpentStatus(id) => {
             statuses.iter().find(|st| st.id == id).copied()
         }
     };
-    let owned = unit && full.owner == sid;
-    let graph = if owned {
-        Some(full.clone())
+    let graph = if let InspectTarget::Cast(actor) = target {
+        s.battle.actions[moment.beat_index]
+            .casts
+            .iter()
+            .find(|c| c.actor == actor)
+            .map(|cast| {
+                let mut g = cast.graph(&s.f, &s.battle, moment.beat_index);
+                if cast.application.is_some()
+                    && let Some(n) = g.nodes.iter().find(|n| n.key == "thorn")
+                {
+                    // Retaliation and the Shield fragment are separate grants.
+                    if s.card_key.as_deref() == Some("thorn") {
+                        return rules::fragment_graph(&g, n.id, &[]);
+                    }
+                    g.nodes.retain(|n| n.key != "thorn");
+                }
+                g
+            })
+    } else if unit {
+        Some(s.f.graph(sid).clone())
     } else {
-        current.map(|st| status_fragment_graph(full, st, moment.spent_statuses.contains(st)))
+        current.map(|st| {
+            status_fragment_graph(s.f.graph(st.source), st, moment.spent_statuses.contains(st))
+        })
     };
     let gap = tokens::hud_gap();
-    let rect = if wide {
+    let rect = if wide && s.f.crowd {
+        let w = tokens::inspect_card_width_desktop();
+        let x = if info.slot.0 == 0 {
+            screen.right() - gap - w
+        } else {
+            screen.left() + gap
+        };
+        Rect::from_min_max(pos2(x, header + gap), pos2(x + w, seek_top - gap))
+    } else if wide {
         let left =
             (right + gap * 2.).max(screen.right() - tokens::inspect_card_width_desktop() - gap);
         Rect::from_min_max(
@@ -1497,7 +1448,10 @@ fn paint_inspect_overlay(
         Rect::from_min_max(
             pos2(
                 half,
-                (strip_bottom + half).min(screen.bottom() - tokens::phone_inspect_height()),
+                (strip_bottom + half).clamp(
+                    header + gap,
+                    screen.bottom() - tokens::phone_inspect_height(),
+                ),
             ),
             screen.max - Vec2::splat(half),
         )
@@ -1543,7 +1497,7 @@ mod tests {
         ]) {
             assert_eq!(u.hero_name, hero);
             assert!(arena::hero_visual::visual_index(hero).is_some());
-            assert_eq!(unit_visual_srgb(u.slot), theme::house_rgb(key));
+            assert_eq!(theme::house_rgb(u.ability()), theme::house_rgb(key));
             assert_eq!(u.ability(), key);
             let row = arena_core::constellation::roster::POOL
                 .iter()
@@ -1608,93 +1562,131 @@ mod tests {
             (1280., 760.),
         ] {
             let screen = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
-            let mut s = Session::new("block", "");
-            let ctx = Context::default();
-            let raw = RawInput {
-                screen_rect: Some(screen),
-                ..Default::default()
-            };
-            let _ = ctx.run(raw.clone(), theme::ensure_fonts);
-            for beat in 0..s.f.beats().len() {
-                s.battle_time = s.battle.beat_focus_time(beat);
-                let m = s.battle.moment_at(s.battle_time);
-                assert_eq!(m.hp, s.f.beats()[beat].hp);
-                assert!(m.statuses.iter().eq(s.f.beats()[beat].statuses.iter()));
-                let mut strip = Vec::new();
-                let mut cases = vec![None];
-                cases.extend(BATTLE_UNITS.map(|u| Some(InspectTarget::Unit(u.source_id))));
-                cases.extend(
-                    m.statuses
-                        .iter()
-                        .map(|st| Some(InspectTarget::Status(st.id))),
-                );
-                cases.extend(
-                    m.spent_statuses
-                        .iter()
-                        .map(|st| Some(InspectTarget::SpentStatus(st.id))),
-                );
-                for case in cases {
-                    s.card_key = None;
-                    s.battle_inspect = case;
-                    s.battle_inspect_pinned = case.is_some();
-                    let mut probe = Probe::default();
-                    let _ = ctx.run(raw.clone(), |ctx| {
-                        theme::ensure_fonts(ctx);
-                        CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
-                            probe = Probe::default();
-                            probe.push_panel(screen);
-                            show_battle(ui, &mut s, &mut probe, screen);
+            for scenario in ["block", "crowd"] {
+                let mut s = Session::new(scenario, "");
+                let ctx = Context::default();
+                let raw = RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                };
+                let _ = ctx.run(raw.clone(), theme::ensure_fonts);
+                for beat in 0..s.f.beats().len() {
+                    s.battle_time = s.battle.beat_focus_time(beat);
+                    let m = s.battle.moment_at(s.battle_time);
+                    assert_eq!(m.hp, s.f.beats()[beat].hp);
+                    assert!(m.statuses.iter().eq(s.f.beats()[beat].statuses.iter()));
+                    let mut strip = Vec::new();
+                    let mut cases = vec![None];
+                    cases.extend(
+                        s.f.units
+                            .iter()
+                            .map(|u| Some(InspectTarget::Unit(u.source_id))),
+                    );
+                    cases.extend(
+                        s.battle.actions[beat]
+                            .casts
+                            .iter()
+                            .map(|c| Some(InspectTarget::Cast(c.actor))),
+                    );
+                    cases.extend(
+                        m.statuses
+                            .iter()
+                            .map(|st| Some(InspectTarget::Status(st.id))),
+                    );
+                    cases.extend(
+                        m.spent_statuses
+                            .iter()
+                            .map(|st| Some(InspectTarget::SpentStatus(st.id))),
+                    );
+                    for case in cases {
+                        s.card_key = None;
+                        s.battle_inspect = case;
+                        s.battle_inspect_pinned = case.is_some();
+                        let mut probe = Probe::default();
+                        let _ = ctx.run(raw.clone(), |ctx| {
+                            theme::ensure_fonts(ctx);
+                            CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                                probe = Probe::default();
+                                probe.push_panel(screen);
+                                show_battle(ui, &mut s, &mut probe, screen);
+                            });
                         });
-                    });
-                    if let Some(card) = s.battle_inspect_rect {
-                        assert!(screen.contains_rect(card), "{w} {case:?}: {card:?}");
-                        for (_, x, y, r) in &strip {
-                            let center = pos2(*x, *y);
+                        if let Some(card) = s.battle_inspect_rect {
+                            assert!(screen.contains_rect(card), "{w} {case:?}: {card:?}");
+                            for (_, x, y, r) in strip.iter().filter(|_| !s.f.crowd) {
+                                let center = pos2(*x, *y);
+                                assert!(
+                                    center.distance(card.clamp(center)) >= *r,
+                                    "card covers strip at {w}"
+                                );
+                            }
                             assert!(
-                                center.distance(card.clamp(center)) >= *r,
-                                "card covers strip at {w}"
+                                probe
+                                    .graphs
+                                    .iter()
+                                    .all(|g| g.circle_d >= graph::min_circle_px())
+                            );
+                        } else {
+                            strip.clone_from(&probe.exchange);
+                            for (i, g) in probe.graphs.iter().enumerate() {
+                                let [l, t, r, b] = g.bounds;
+                                for other in &probe.graphs[i + 1..] {
+                                    let [x, y, a, z] = other.bounds;
+                                    assert!(
+                                        r <= x || a <= l || b <= y || z <= t,
+                                        "overlap {w} {beat}"
+                                    );
+                                }
+                            }
+                            for &id in &m.active {
+                                let n = s.f.node(id);
+                                if n.parent.is_some() {
+                                    let name = crate::card::name(&n.key, n.amount);
+                                    assert!(probe.text_rects.iter().any(|(label,_,y,..)|label==&name && *y<h*0.5),"missing {name} {w} beat {beat} {:?}",probe.exchange);
+                                }
+                            }
+                            assert_eq!(
+                                probe.resting_graphs.len(),
+                                s.f.units
+                                    .iter()
+                                    .filter(|u| s.battle.sample_unit(u.slot, s.battle_time).visible)
+                                    .count()
+                                    + m.statuses.len()
+                                    + m.spent_statuses.len()
                             );
                         }
-                        assert!(
-                            probe
-                                .graphs
-                                .iter()
-                                .all(|g| g.circle_d >= graph::min_circle_px())
-                        );
-                    } else {
-                        strip.clone_from(&probe.exchange);
-                        assert_eq!(
-                            probe.resting_graphs.len(),
-                            1 + m.statuses.len() + m.spent_statuses.len()
-                        );
-                    }
-                    for (label, x, y, x1, y1, l, t, r, b) in &probe.text_rects {
-                        let bounds = Rect::from_min_max(pos2(*x, *y), pos2(*x1, *y1));
-                        let panel = Rect::from_min_max(pos2(*l, *t), pos2(*r, *b));
-                        if !panel.expand(1.5).contains_rect(bounds) || !screen.contains_rect(bounds)
-                        {
-                            panic!("clipped {w} {label:?} {bounds:?} in {panel:?}");
-                        }
-                        for (other, a, b, c, d, ..) in &probe.text_rects {
-                            let other_rect = Rect::from_min_max(pos2(*a, *b), pos2(*c, *d));
-                            if bounds != other_rect && bounds.shrink(0.5).intersects(other_rect) {
-                                panic!(
-                                    "collision {w} {label:?} {bounds:?} {other:?} {other_rect:?}"
-                                );
+                        for (label, x, y, x1, y1, l, t, r, b) in &probe.text_rects {
+                            let bounds = Rect::from_min_max(pos2(*x, *y), pos2(*x1, *y1));
+                            let panel = Rect::from_min_max(pos2(*l, *t), pos2(*r, *b));
+                            if !panel.expand(1.5).contains_rect(bounds)
+                                || !screen.contains_rect(bounds)
+                            {
+                                panic!("clipped {w} {label:?} {bounds:?} in {panel:?}");
                             }
-                        }
-                        for (key, cx, cy, radius) in &probe.node_circles {
-                            let center = pos2(*cx, *cy);
-                            if (center - bounds.clamp(center)).length() < radius - 1.0 {
-                                panic!(
-                                    "overlaps {w} {label:?} {bounds:?} {key} {center:?} {radius}"
-                                );
+                            for (other, a, b, c, d, ..) in &probe.text_rects {
+                                let other_rect = Rect::from_min_max(pos2(*a, *b), pos2(*c, *d));
+                                if bounds != other_rect && bounds.shrink(0.5).intersects(other_rect)
+                                {
+                                    panic!(
+                                        "collision {w} {scenario} {beat} {case:?} {label:?} {bounds:?} {other:?} {other_rect:?}"
+                                    );
+                                }
                             }
-                        }
-                        for (key, a, b, c, d) in &probe.control_rects {
-                            let ctl = Rect::from_min_max(pos2(*a, *b), pos2(*c, *d));
-                            if ctl != panel && bounds.shrink(0.6).intersects(ctl) {
-                                panic!("overlaps control {w} {label:?} {bounds:?} {key} {ctl:?}");
+                            for (key, cx, cy, radius) in &probe.node_circles {
+                                let center = pos2(*cx, *cy);
+                                if (center - bounds.clamp(center)).length() < radius - 1.0 {
+                                    panic!(
+                                        "overlaps {w} {scenario} {beat} {case:?} {label:?} {bounds:?} {key} {center:?} {radius}"
+                                    );
+                                }
+                            }
+                            for (key, a, b, c, d) in &probe.control_rects {
+                                let ctl = Rect::from_min_max(pos2(*a, *b), pos2(*c, *d));
+                                if ctl != panel && bounds.shrink(0.6).intersects(ctl) {
+                                    panic!(
+                                        "overlaps control {w} {label:?} {bounds:?} {key} {ctl:?}"
+                                    );
+                                }
                             }
                         }
                     }
@@ -1702,7 +1694,6 @@ mod tests {
             }
         }
     }
-
     #[test]
     fn badges_clear_each_other_and_stat_orbs_in_motion() {
         use bevy_egui::egui::{CentralPanel, Context, Frame, RawInput};
@@ -1714,50 +1705,68 @@ mod tests {
             (1280., 760.),
         ] {
             let screen = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
-            let mut s = Session::new("wound", "");
-            let ctx = Context::default();
-            let raw = RawInput {
-                screen_rect: Some(screen),
-                ..Default::default()
-            };
-            let _ = ctx.run(raw.clone(), theme::ensure_fonts);
-            for (reduced, scale) in [(false, 1.), (false, 1.25), (true, 1.)] {
-                s.reduced_motion = reduced;
-                s.battle.settings.number_scale = scale;
-                for frame in 0..(s.battle.total_duration * 60.) as usize {
-                    s.battle_time = frame as f32 / 60.;
-                    let Some(a) = s.battle.landing_at(s.battle_time) else {
-                        continue;
-                    };
-                    let landed = s.battle_time >= a.deposit(&s.battle.settings);
-                    let count = a.live.len() + a.spent.len()
-                        - usize::from(
-                            !landed && a.badges.iter().any(|(_, b)| matches!(b, Badge::Gain(..))),
-                        );
-                    let mut probe = Probe::default();
-                    let _ = ctx.run(raw.clone(), |ctx| {
-                        CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
-                            probe = Probe::default();
-                            probe.push_panel(screen);
-                            show_battle(ui, &mut s, &mut probe, screen);
+            for scenario in ["wound", "crowd"] {
+                let mut s = Session::new(scenario, "");
+                let ctx = Context::default();
+                let raw = RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                };
+                let _ = ctx.run(raw.clone(), theme::ensure_fonts);
+                for (reduced, scale) in [(false, 1.), (false, 1.25), (true, 1.)] {
+                    s.reduced_motion = reduced;
+                    s.battle.settings.number_scale = scale;
+                    for frame in 0..(s.battle.total_duration * 240.) as usize {
+                        s.battle_time = frame as f32 / 240.;
+                        let Some(a) = s.battle.landing_at(s.battle_time) else {
+                            continue;
+                        };
+
+                        let count = a.live.len() + a.spent.len()
+                            - s.battle.pending_statuses(s.battle_time).len();
+                        let mut probe = Probe::default();
+                        let _ = ctx.run(raw.clone(), |ctx| {
+                            CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                                probe = Probe::default();
+                                probe.push_panel(screen);
+                                show_battle(ui, &mut s, &mut probe, screen);
+                            });
                         });
-                    });
-                    assert_eq!(probe.resting_graphs.len(), 1 + count, "rows {w} {frame}");
-                    let mut circles = probe.orbs;
-                    for (_, label, x, y, r) in probe.numbers {
-                        for &(cx, cy, cr) in &circles {
-                            assert!(
-                                (x - cx).hypot(y - cy) >= r + cr,
-                                "{w} frame {frame} {label} ({x},{y},{r}) overlaps ({cx},{cy},{cr}) size {scale}"
-                            );
+                        assert_eq!(
+                            probe.resting_graphs.len(),
+                            probe
+                                .controls
+                                .iter()
+                                .filter(|(k, _, _)| k.starts_with("unit-graph-"))
+                                .count()
+                                + count,
+                            "rows {w} {frame}"
+                        );
+                        let mut circles = probe.orbs;
+                        circles.extend(probe.node_circles.iter().map(|(_, x, y, r)| (*x, *y, *r)));
+                        for (_, label, x, y, r) in probe.numbers {
+                            for (txt, l, top, right, bottom, ..) in &probe.text_rects {
+                                let area =
+                                    Rect::from_min_max(pos2(*l, *top), pos2(*right, *bottom));
+                                let center = pos2(x, y);
+                                assert!(
+                                    center.distance(area.clamp(center)) >= r,
+                                    "{w} {scenario} frame {frame} {label} {center:?} covers {txt} {area:?}"
+                                );
+                            }
+                            for &(cx, cy, cr) in &circles {
+                                assert!(
+                                    (x - cx).hypot(y - cy) >= r + cr,
+                                    "{w} frame {frame} {label} ({x},{y},{r}) overlaps ({cx},{cy},{cr}) size {scale}"
+                                );
+                            }
+                            circles.push((x, y, r));
                         }
-                        circles.push((x, y, r));
                     }
                 }
             }
         }
     }
-
     #[test]
     fn frames_follow_report_through_contact_cast_and_death() {
         use arena_core::timeline::TimelineCue;

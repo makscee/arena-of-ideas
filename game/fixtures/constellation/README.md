@@ -1,4 +1,4 @@
-# Shield counter · UI direction
+# Constellation review
 
 This fixture runs only in the Arena package's opt-in `arena-review` binary.
 Use the normal Arena web prerequisites (Rust with wasm32-unknown-unknown,
@@ -15,6 +15,7 @@ choose one command. Each opens a fresh self-contained HTML page.
 | `./scripts/arena-review battle --case shield-counter --beat absorb` | Shield absorbs 2 and Redirector drops to 1 HP |
 | `./scripts/arena-review battle --case shield-counter --beat block` | Heal 1 and Expose 3 land together |
 | `./scripts/arena-review battle --case shield-counter --beat impact` | Expose doubles Missile 3 to 6, killing Redirector |
+| `./scripts/arena-review battle --case crowd` | Paused at time zero with both five-unit teams at full HP |
 | `./scripts/arena-review scale --case shield-counter` | Full build, square 132, 96 and 66 px wells, 30/22/18/15 px size strip and status fragments, with words and colour switches |
 | `./scripts/arena-review reset` | Fresh first shop, also available via Reset in Shop, Team, Scale and Battle |
 
@@ -54,9 +55,45 @@ select a node for its effect, or open Rules for the whole tree. Esc closes it.
 The page simulates the roster fight on load. The timeline samples the same
 report on each replay, even after the next shop upgrades Missile.
 
+## Replay the two fights
+
+Both fights use seed 177, with lineups listed front to back. The finished
+Protector combines Protector ×3, Rose ×3, Nurse ×1, Digger ×3 and Passer ×3.
+It has 2 power and 3 HP. No statuses are present before the opening strike.
+
+- `./scripts/arena-review battle --case shield-counter --beat wound` opens
+  paused on contact. Morbid ×1 (2/4) stands ahead of the finished Protector
+  against Redirector ×1 (2/5). Contact leaves Morbid at 2 HP and Redirector
+  at 3. Reset returns to the first shop. Reopen the command for contact.
+- `./scripts/arena-review battle --case crowd` opens paused before contact.
+  Your team is Balista ×1 (3/3), Caster ×3 (3/2), Wizard ×2 (2/3), the
+  finished Protector and Physician ×2 (2/3). The enemy has Nurse ×1 (2/3),
+  Digger ×2 (1/5), Gardener ×1 (2/4), Wizard ×3 (2/3) and Caster ×2 (3/2).
+  Reset restores this formation at time zero. Protector and Physician survive.
+
+Replay or Space runs the current fight from the beginning. P pauses and
+resumes. Use the bracket keys or the Beat buttons to step. Each number
+below counts distinct units with an open constellation. A plain strike
+or a gap closing alone opens none. A trigger can light even if its target
+has died. The bearer opens the fragment for a block or retaliation.
+
+| Fight | Turn | Open constellations in beat order |
+|---|---|---|
+| Shield counter | 1 | 1, 1, 1 (contact, Shield, Thorns) |
+| Shield counter | 2 | 1, 1, 1 (block, Heal and Expose together, Missile) |
+| Crowd | 1 | 0, 4, 3, 0 (strike, two reactions, close gaps) |
+| Crowd | 2 | 0, 3, 2, 2, 0 (strike, three reactions, close gaps) |
+| Crowd | 3 | 1, 2, 0 (block, retaliation and trigger, close gaps) |
+
+An HP badge sums the wave’s HP changes on one unit, including overkill.
+Inspect that unit to read the individual hits in report order. Each grant
+has its own badge and row. A grant lost on the same landing appears spent
+until the unit dissolves. Narrow lanes show the icon and charges. Tap the
+row for the full name and remaining branch.
+
 With Node and Playwright Chromium available, `./scripts/arena-review walk` runs the
 desktop (960×600 and 1280×760 with reduced motion), phone (390×720 at 1× and 2×, 375×667, 320×568),
-keyboard-only and mid-wave pause checks in parallel through real mouse, touch
+both fights, keyboard-only and mid-wave pause checks in parallel through real mouse, touch
 and keyboard input. The walk checks previews against committed drafts, blocked
 ports, branch returns, swaps, cancellation and impossible drafts. Scale leaves
 a dashed well empty when its graph would require circles below 15 px. Each press is sent once, and

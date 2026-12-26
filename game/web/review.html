@@ -17,6 +17,10 @@ p{position:absolute;top:44%;width:100%;text-align:center;font:16px system-ui}
   // starts fresh, even in a sandbox without access to origin storage.
   const prefix = '#arena-review-v2=';
   globalThis.arenaReviewScenario = () => 'REVIEW_START';
+  if (arenaReviewScenario() === 'crowd') {
+    document.title = 'Arena of Ideas · Crowd';
+    document.querySelector('#arena').setAttribute('aria-label', document.title);
+  }
   globalThis.arenaReviewReducedMotion = () =>
     Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
   globalThis.arenaReviewLoad = () => {

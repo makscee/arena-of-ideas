@@ -126,11 +126,7 @@ profile! {
 
     battle {
         exchange_small_font: f32,
-        exchange_compact_rise: f32,
-        exchange_first_gap: f32,
         exchange_caption_pad: f32,
-        exchange_shield_gap: f32,
-        exchange_near_gap: f32,
         exchange_label_gap: f32,
         exchange_name_pad: f32,
         exchange_min_radius: f32,
@@ -143,6 +139,11 @@ profile! {
         exchange_height: f32,
         exchange_short_height: f32,
         exchange_tall_screen: f32,
+        crowd_name_width:f32,
+        crowd_full_rows_height:f32,
+        crowd_pitch:f32,
+        crowd_radius:f32,
+        crowd_gap:f32,
         exchange_min_clearance: f32,
         battle_bar_bg: Color32,
         battle_bar_border: Color32,
