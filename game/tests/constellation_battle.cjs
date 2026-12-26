@@ -143,8 +143,8 @@ async function play(browser, width, height) {
       await press('close-inspect');
     }
     if (width === 960) {
-      for (const [w, h] of [[960, 600], [800, 600], [810, 600], [820, 600],
-        [900, 600], [930, 600], [1024, 640], [640, 600], [790, 600]]) {
+      for (const w of [960, 800, 810, 820, 900, 930, 1024, 640, 790, 799, 801]) {
+        const h = w === 1024 ? 640 : 600;
         await page.setViewportSize({ width: w, height: h });
         s = await wait((await read()).app_frames);
         const missile = node('shot');
@@ -178,6 +178,10 @@ async function play(browser, width, height) {
         for (const [, label, cx, , r] of s.numbers) clear(cx - r, cx + r, label);
         assert.equal(pinned.graphs[0].nodes, 2);
         await press('close-inspect');
+        const closed = await wait((await read()).app_frames);
+        assert.deepEqual(closed.exchange, s.exchange);
+        assert.deepEqual(closed.orbs, s.orbs);
+        assert.equal(closed.battle_time, s.battle_time);
       }
       await page.setViewportSize({ width, height });
     }
