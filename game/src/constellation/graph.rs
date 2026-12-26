@@ -109,8 +109,6 @@ pub struct GraphLayout {
     pub node_bounds: Rect,
     /// Number of connections painted (always `nodes.len().saturating_sub(1)`).
     pub painted_edges: usize,
-    /// True when `edge_captions && show_words` could not fit cleanly at `>= 10.5px`.
-    pub captions_omitted: bool,
 }
 
 impl GraphLayout {
@@ -359,7 +357,6 @@ pub fn layout_graph(area: Rect, spec: &GraphSpec<'_>) -> GraphLayout {
         visual_bounds: Rect::NOTHING,
         node_bounds: Rect::NOTHING,
         painted_edges: 0,
-        captions_omitted: false,
     }
 }
 
@@ -383,7 +380,7 @@ pub fn paint_graph_with_layout(
     spec: &GraphSpec<'_>,
     mut layout: GraphLayout,
 ) -> GraphLayout {
-    if !spec.compact && spec.show_words {
+    if !spec.compact && spec.history.is_none() {
         let grid = grid::Grid::display(area, spec.graph);
         let scene = tree::paint(ui, probe, assets, spec, &grid, &Default::default());
         layout.radius = grid.radius;
@@ -589,7 +586,6 @@ pub fn paint_graph_with_layout(
     layout.visual_bounds = visual_bounds;
     layout.node_bounds = node_bounds;
     layout.painted_edges = painted_edges;
-    layout.captions_omitted = false;
     layout
 }
 

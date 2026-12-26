@@ -99,9 +99,9 @@ impl Board {
         let nodes = shown.placed_unchecked();
         let (open, mut blocked) = shown.open_and_blocked();
         blocked.retain(|b| {
-            !nodes[b.parent]
+            nodes[b.parent]
                 .parent
-                .is_some_and(|(i, _)| nodes[i].key == b.blocker_key)
+                .is_none_or(|(i, _)| nodes[i].key != b.blocker_key)
         });
         let falling = if preview.is_some() {
             self.d.falling(shown)
@@ -164,7 +164,7 @@ impl Board {
         if let Some((time, looping)) = s.editor.playback {
             let groups = steps(shown);
             let elapsed = ((now - time) / t::tree_replay() as f64) as f32;
-            let index = (elapsed + 0.4).floor() as usize;
+            let index = (elapsed + 1. - t::tree_replay_first()).floor() as usize;
             if elapsed > groups.len() as f32 + 1.6 {
                 s.editor.playback = looping.then_some((now, true));
             } else if elapsed >= 0. && index < groups.len() {
@@ -199,12 +199,18 @@ impl Board {
             view.spots = &spots;
         }
         if let Some(Target::Port(o)) = &target {
+            view.alternate = spots.iter().find(|q| q.x == o.x && q.y == o.y && *q != o);
+            if view.alternate.is_some() {
+                view.spots = &spots;
+            }
+
             view.positions
                 .insert(key.unwrap().into(), grid.slot(o, &spots).center());
         }
         view.snapped = preview.is_some();
         view.focus = if view.snapped { key } else { focus };
         view.hide = invalid.and(key);
+        view.rejected = invalid.and_then(|_| target.as_ref().and_then(Target::key));
         if s.editor
             .settle
             .as_ref()
@@ -226,7 +232,7 @@ impl Board {
         if let Some(k) = key
             && self.d.contains_key(k)
             && !swap
-            && shown != &self.d
+            && (invalid.is_some() || shown != &self.d)
         {
             let at = self
                 .targets
@@ -238,7 +244,8 @@ impl Board {
             tree::dotted(ui, at, grid.radius, fade(theme::key_color(k), 0.6), true);
         }
         let moving = self.d.falling(&rest);
-        let note = if shelving {
+        s.editor.left = STUDY_ABILITIES.len() - shown.edges.len();
+        let mut note = if shelving {
             if moving.len() > 1 {
                 format!("let go to shelve {}", moving.len())
             } else {
@@ -256,10 +263,38 @@ impl Board {
         } else {
             String::new()
         };
+        if page.size == 2
+            && let Some(Target::Board(other)) = &target
+            && let Some(k) = key
+            && swap
+        {
+            for (p, dir, child) in &self.d.edges {
+                if !falling.contains(&child.as_str()) || *p == 0 {
+                    continue;
+                }
+                let parent = &self.d.edges[*p - 1].2;
+                let new_parent = if parent == other {
+                    k
+                } else if parent == k {
+                    other
+                } else {
+                    continue;
+                };
+                if rules::port_spec(new_parent, *dir).is_none() {
+                    note += &format!(
+                        ": {} has no {}",
+                        display_name(new_parent),
+                        rules::dir_arrow(*dir)
+                    );
+                    break;
+                }
+            }
+        }
         if drag.is_some() || !self.shelf.is_empty() {
             let shelf = page.shelf;
             if shelving {
-                ui.painter().rect_filled(shelf, 0., fade(t::gold(), 0.07));
+                ui.painter()
+                    .rect_filled(shelf, 0., fade(t::gold(), t::tree_shelf_alpha()));
             }
             ui.painter().line_segment(
                 [
@@ -275,7 +310,7 @@ impl Board {
                     shelf.min + vec2(10., 16.),
                     Align2::LEFT_CENTER,
                     "Shelf",
-                    theme::font_bold(t::heading_size()),
+                    theme::font_bold(t::tree_shelf_title()),
                     t::tree_white(),
                 );
             }
@@ -315,7 +350,9 @@ impl Board {
             };
             icon(ui, s, p, k, at, r, a);
             scene.at.insert(k.into(), at);
-            if falling.contains(&k) || focus == Some(k) {
+            if doomed.contains(&k) {
+                tree::ring(ui, at, r, t::tree_red());
+            } else if falling.contains(&k) || focus == Some(k) {
                 tree::ring(
                     ui,
                     at,
@@ -334,11 +371,7 @@ impl Board {
                 at + vec2(0., r + t::tree_ring()),
                 Align2::CENTER_TOP,
                 label,
-                theme::font_bold(if page.size == 0 {
-                    10.5
-                } else {
-                    t::tree_font()[page.size]
-                }),
+                theme::font_bold(t::tree_shelf_font()[page.size]),
                 fade(theme::key_color(k), a),
             );
         }
@@ -351,7 +384,7 @@ impl Board {
                 let mark = at + vec2(1., if up { 1. } else { -1. }) * r * 0.95;
                 ui.painter().circle_filled(
                     mark,
-                    t::tree_marker() * if page.size == 2 { 1. } else { 0.8 },
+                    t::tree_marker() * t::tree_marker_scale()[page.size],
                     t::gold(),
                 );
                 ui.painter().text(
@@ -380,9 +413,26 @@ impl Board {
                     } else {
                         why.clone()
                     };
-                    let size = vec2(label.chars().count() as f32 * 7.4 + 16., 23.);
+                    let size = vec2(
+                        ui.painter()
+                            .layout_no_wrap(
+                                label.clone(),
+                                theme::font_bold(t::tree_when()[1]),
+                                t::tree_red(),
+                            )
+                            .size()
+                            .x
+                            + t::tree_gap() * 2.,
+                        t::tree_reason_height(),
+                    );
                     let rect = page.board.shrink2(size * 0.5);
+                    let low = drag.is_touch && dest.y > grid.at(0, 0).y;
                     let center = [
+                        if low {
+                            dest - vec2(size.x / 2. + r + t::tree_detail_pad(), 0.)
+                        } else {
+                            dest - vec2(0., r + t::tree_reason_height())
+                        },
                         dest + vec2(0., r + 24.),
                         dest - vec2(0., r + 24.),
                         dest - vec2(size.x / 2. + r + 10., 0.),
@@ -416,7 +466,9 @@ impl Board {
                     let home = self.d.placed_unchecked();
                     let origin = &home[drag.from_board_idx.unwrap()];
                     let position = |n: &PlacedNode| {
-                        at + vec2((n.x - origin.x) as f32, (n.y - origin.y) as f32) * r * 1.9
+                        at + vec2((n.x - origin.x) as f32, (n.y - origin.y) as f32)
+                            * r
+                            * t::tree_branch_step()
                     };
                     for n in home
                         .iter()
@@ -427,11 +479,11 @@ impl Board {
                             [c, position(&home[n.parent.unwrap().0])],
                             Stroke::new(t::tree_arrow(), t::tree_grey()),
                         );
-                        icon(ui, s, p, &n.key, c, r * 0.62, 1.);
+                        icon(ui, s, p, &n.key, c, r * t::tree_child(), 1.);
                         scene.at.insert(n.key.clone(), c);
                     }
                 }
-                icon(ui, s, p, k, at, r * 1.12, 1.);
+                icon(ui, s, p, k, at, r * t::tree_carried(), 1.);
                 scene.at.insert(k.clone(), at);
                 if invalid.is_some() {
                     let mark = at + vec2(1., -1.) * r * 0.95;
@@ -486,21 +538,21 @@ fn details(
             "Can also go".into()
         }
     } else {
-        card::effect(k, n)
+        rules::effect_sentence(k, n)
     };
     rows.push((summary, t::tree_white()));
-    if k == "shield"
-        && on.is_some()
-        && d.edges
+    if let Some(line) = card::together(
+        k,
+        d.edges
             .iter()
-            .filter(|(p, dir, _)| Some(*p) == on && *dir != Direction::Up)
-            .count()
-            == 2
-    {
-        rows.push(("On block, ↓ and → fire together.".into(), t::tree_note()));
+            .filter(|(p, _, _)| Some(*p) == on)
+            .map(|(_, dir, _)| *dir),
+    ) {
+        rows.push((line.into(), t::tree_note()));
     }
     if doomed {
         rows.push(("no place left".into(), t::tree_red()));
+        return rows;
     }
     let (open, blocked) = d.open_and_blocked();
     for dir in rules::DIRS {
@@ -561,7 +613,12 @@ fn callout(
     let mut lines = Vec::new();
     let obstacles = scene
         .obstacles()
-        .map(|(key, r)| (keep.iter().any(|a| a == key), r))
+        .map(|(key, r)| {
+            (
+                matches!(key, "wound" | "hurt") || keep.iter().any(|a| a == key),
+                r,
+            )
+        })
         .collect::<Vec<_>>();
     for columns in [
         if page.size == 2 {
@@ -576,7 +633,7 @@ fn callout(
         for (text, c) in rows {
             let mut line = String::new();
             for w in text.split_whitespace() {
-                if line.len() + w.len() > columns && !line.is_empty() {
+                if line.chars().count() + w.chars().count() > columns && !line.is_empty() {
                     wrapped.push((line, *c));
                     line = String::new();
                 }
@@ -591,14 +648,14 @@ fn callout(
             .iter()
             .map(|(line, _)| {
                 ui.painter()
-                    .layout_no_wrap(line.clone(), theme::font_regular(size), col)
+                    .layout_no_wrap(line.clone(), theme::font_bold(size), col)
                     .size()
                     .x
             })
             .fold(0., f32::max);
         let dim = vec2(
             width + pad * 2.,
-            pad * 1.6 + (size + 4.) * wrapped.len() as f32,
+            pad * 1.6 + (size + t::tree_hint_gap()) * wrapped.len() as f32,
         );
         let range = area.shrink2(dim * 0.5);
         if !range.is_positive() {
@@ -656,13 +713,216 @@ fn callout(
         theme::paint_text(
             ui,
             p,
-            best.min + vec2(pad, pad * 0.8 + (i as f32 + 0.5) * (size + 4.)),
+            best.min
+                + vec2(
+                    pad,
+                    pad * 0.8 + (i as f32 + 0.5) * (size + t::tree_hint_gap()),
+                ),
             Align2::LEFT_CENTER,
             line,
-            theme::font_regular(size),
+            if *c == t::tree_white() {
+                theme::font_bold(size)
+            } else {
+                theme::font_regular(size)
+            },
             *c,
         );
     }
     p.pop_panel();
     best
+}
+
+#[cfg(test)]
+mod sweep {
+    use super::*;
+    use bevy_egui::egui::{CentralPanel, Context, Frame, RawInput};
+
+    fn sample(seed: &mut u64) -> Draft {
+        let mut pick = |count: usize| {
+            *seed = *seed * 16807 % 2147483647;
+            (*seed as usize * count) / 2147483647
+        };
+        let mut d = Draft::empty(if pick(10) < 6 { "wound" } else { "hurt" });
+        for _ in 0..2 + pick(4) {
+            let mut candidates = Vec::new();
+            for o in d.open_and_blocked().0 {
+                for k in d.remaining(&STUDY_ABILITIES) {
+                    if let Ok(next) = d.attach_single(o.parent, o.dir, k) {
+                        candidates.push(next);
+                    }
+                }
+            }
+            if candidates.is_empty() {
+                break;
+            }
+            d = candidates.swap_remove(pick(candidates.len()));
+        }
+        d
+    }
+    #[derive(Debug, Default)]
+    struct Counts {
+        trees: usize,
+        hovers: usize,
+        holds: usize,
+        rim: usize,
+        lab: usize,
+        off: usize,
+        far: usize,
+        cover: usize,
+        arr: usize,
+        hold: usize,
+    }
+    fn overlaps(a: Rect, b: Rect) -> bool {
+        a.intersect(b).size().min_elem() > 2.
+    }
+    fn check(s: &mut Session, ui: &Ui, page: &Page, d: &Draft, c: &mut Counts) {
+        c.trees += 1;
+        let nodes = d.placed_unchecked();
+        let grid = Grid::editor(page.board, page.size, d, &d.open_and_blocked().0);
+        let mut paint = |draft: &Draft, hold: Option<&str>| {
+            let mut p = Probe::default();
+            p.push_panel(page.screen);
+            let e = s.f.editor(draft).unwrap();
+            let (open, mut blocked) = draft.open_and_blocked();
+            blocked.retain(|b| {
+                b.parent == 0
+                    || draft.index_of_key(&b.blocker_key) != Some(draft.edges[b.parent - 1].0)
+            });
+            let view = tree::View {
+                blocked: &blocked,
+                spots: if hold.is_some() { &open } else { &[] },
+                carry: hold,
+                ..Default::default()
+            };
+            tree::paint(
+                ui,
+                &mut p,
+                &mut s.assets,
+                &graph::GraphSpec::full(e.graph()),
+                &grid,
+                &view,
+            )
+        };
+        let scene = paint(d, None);
+        let moment_hits = |g: &tree::Scene| {
+            let mut hits = 0;
+            for (i, (_, r)) in g.moments.iter().enumerate() {
+                if g.icons.iter().any(|(_, b)| overlaps(*b, *r))
+                    || g.labels.values().any(|b| overlaps(*b, *r))
+                    || g.moments[..i].iter().any(|(_, b)| overlaps(*b, *r))
+                    || !page.board.expand(0.5).contains_rect(*r)
+                {
+                    hits += 1;
+                }
+            }
+            hits
+        };
+        c.arr += moment_hits(&scene);
+        for k in STUDY_ABILITIES {
+            let rest = if let Some(i) = d.index_of_key(k) {
+                if d.edges.iter().any(|(p, _, _)| *p == i) {
+                    continue;
+                }
+                d.remove_branch(i)
+            } else {
+                d.clone()
+            };
+            c.holds += 1;
+            c.hold += moment_hits(&paint(&rest, Some(k)));
+        }
+        for (k, r) in &scene.labels {
+            if !page.board.expand(0.5).contains_rect(*r) {
+                c.off += 1;
+            }
+            if scene.icons.iter().any(|(_, b)| overlaps(*b, *r))
+                || scene
+                    .labels
+                    .iter()
+                    .any(|(other, b)| other > k && overlaps(*b, *r))
+            {
+                c.lab += 1;
+            }
+        }
+        assert_eq!(scene.shafts.len(), d.edges.len());
+        assert_eq!(scene.labels.len(), nodes.len());
+        assert!(grid.radius >= 15.);
+        for n in nodes.iter().skip(1) {
+            let parent = n.parent.unwrap().0;
+            let at = scene.at[&n.key];
+            let gap = at.distance(scene.at[&nodes[parent].key])
+                - grid.radius
+                - if parent == 0 {
+                    grid.diamond
+                } else {
+                    grid.radius
+                };
+            if gap < 15. {
+                c.rim += 1;
+            }
+            c.hovers += 1;
+            let keep = focus_path(&nodes, &n.key);
+            let rows = details(
+                d,
+                &scene,
+                &n.key,
+                s.f.amount_for_key(&n.key, true, false),
+                false,
+            );
+            let mut probe = Probe::default();
+            probe.push_panel(page.screen);
+            let rect = callout(ui, &mut probe, page, &scene, &n.key, &keep, &rows);
+            if !rect.is_positive() || !page.screen.contains_rect(rect) {
+                c.off += 1;
+            }
+            if rect.distance_to_pos(at) - grid.radius > 60. {
+                c.far += 1;
+            }
+            if scene
+                .obstacles()
+                .any(|(key, b)| keep.iter().any(|k| k == key) && overlaps(rect, b))
+            {
+                c.cover += 1;
+            }
+        }
+    }
+
+    #[test]
+    fn seeded_editor_geometry() {
+        let mut seed = 7;
+        for (w, h) in [(390., 720.), (960., 600.), (320., 568.)] {
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
+            let page = Page::new(screen);
+            let mut s = Session::new("fusion", "");
+            let ctx = Context::default();
+            let input = RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            let _ = ctx.run(input.clone(), theme::ensure_fonts);
+            let mut c = Counts::default();
+            for _ in 0..160 {
+                let draft = sample(&mut seed);
+                let _ = ctx.run(input.clone(), |ctx| {
+                    theme::ensure_fonts(ctx);
+                    CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                        check(&mut s, ui, &page, &draft, &mut c);
+                    });
+                });
+            }
+            println!("{w} {c:?}");
+            assert_eq!(c.trees, 160);
+            assert_eq!(c.lab + c.arr + c.hold + c.cover + c.off + c.rim, 0, "{c:?}");
+            assert!(
+                c.far
+                    <= if w == 960. {
+                        0
+                    } else if w == 390. {
+                        9
+                    } else {
+                        24
+                    },
+                "{c:?}"
+            );
+        }
+    }
 }

@@ -237,17 +237,22 @@ pub fn display_name(key: &str) -> &'static str {
 
 /// One shared effect sentence per ability, checked against `arena_core::constellation::combat`,
 /// used across Fusion inspect, picked-ability preview, Read, and Battle inspect.
-pub fn effect_sentence(key: &str) -> &'static str {
-    match key {
-        "shield" => "Blocks 1 damage per charge. Each block fires the attached block branches.",
-        "thorn" => "Returns its number in damage only when the bearer loses HP.",
-        "heal" => "Restores up to its number in missing HP.",
-        "expose" => "Doubles one hit per charge.",
-        "shot" => "Deals its number in direct damage.",
-        _ => "",
+pub fn effect_sentence(k: &str, n: u16) -> String {
+    match k {
+        "shield" => format!("Blocks the next {n} damage."),
+        "thorn" => format!("Deals {n} back on HP loss."),
+        "heal" => format!("Restores up to {n} missing HP."),
+        "expose" if n == 1 => "Doubles the next hit.".into(),
+        "expose" => format!("Doubles the next {n} hits."),
+        "shot" => format!("Deals {n} damage."),
+        "wound" => "When another ally loses HP. Fully blocked hits do not count.".into(),
+        "hurt" => "When this unit loses HP.".into(),
+        "falls" => "When another ally dies.".into(),
+        "recovery" => "When another ally regains HP.".into(),
+        "shatter" => "When another ally loses its last Shield point.".into(),
+        _ => String::new(),
     }
 }
-
 pub fn entry_spec(key: &str) -> Option<&'static EntrySpec> {
     study().entries.get(key)
 }
@@ -928,5 +933,81 @@ fn expose_three_doubles_exactly_three_hits() {
         })
         .collect::<Vec<_>>();
     assert_eq!(hits, [(-2, 1), (-2, 1), (-2, 1), (-1, 0)]);
-    assert_eq!(crate::card::effect("expose", 3), "Doubles the next 3 hits.");
+    assert_eq!(effect_sentence("expose", 3), "Doubles the next 3 hits.");
+}
+
+#[test]
+fn shield_spends_damage_and_thorns_waits_for_hp_loss() {
+    use arena_core::constellation::{
+        ReplayId,
+        combat::{Battle, Fighter, Kind, simulate},
+    };
+    let fighter = |owner, power, hp, code: &str| {
+        let draft = Draft::parse_code(code).unwrap();
+        Fighter {
+            graph: draft.to_graph(
+                SourceId(owner),
+                |k| NodeId(draft.index_of_key(k).unwrap() as u32),
+                |k| match k {
+                    "shield" | "thorn" | "shot" => 3,
+                    _ => 1,
+                },
+            ),
+            power,
+            hp,
+        }
+    };
+    let report = simulate(Battle {
+        id: ReplayId(1),
+        seed: 1,
+        teams: [
+            vec![
+                fighter(1, 0, 10, "falls"),
+                fighter(3, 0, 10, "wound R0shield U1thorn D1heal R1shot"),
+            ],
+            vec![fighter(2, 2, 20, "falls")],
+        ],
+    })
+    .unwrap();
+    let mut effects = vec![];
+    for e in report
+        .replay
+        .beats
+        .iter()
+        .flat_map(|b| b.waves.iter().flatten())
+    {
+        let kind = report.details[&e.id].kind;
+        if e.target == SourceId(1) && kind == Kind::Strike {
+            effects.push((
+                "strike",
+                e.hp_delta,
+                e.consumed.iter().map(|c| c.absorbed).sum::<u16>(),
+            ));
+        } else if matches!(kind, Kind::Heal | Kind::Hit) {
+            effects.push((
+                report
+                    .replay
+                    .graphs
+                    .iter()
+                    .find(|g| g.owner == e.source)
+                    .unwrap()
+                    .nodes[e.node.unwrap().0 as usize]
+                    .key
+                    .as_str(),
+                e.hp_delta,
+                0,
+            ));
+        }
+    }
+    assert_eq!(
+        effects[..5],
+        [
+            ("strike", -2, 0),
+            ("strike", 0, 2),
+            ("heal", 1, 0),
+            ("shot", -3, 0),
+            ("strike", -1, 1)
+        ]
+    );
+    assert!(effects[5..8].contains(&("thorn", -3, 0)));
 }

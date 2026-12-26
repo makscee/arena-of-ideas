@@ -32,7 +32,18 @@ impl Grid {
             .values()
             .map(|c| [c.x as i32, c.y as i32])
             .collect::<Vec<_>>();
-        let mut grid = Self::fit(area, size(area).max(1), &cells, &[], &[], true);
+        let mut grid = Self::fit(
+            area,
+            if area.height() < t::scale_phone_min() {
+                0
+            } else {
+                size(area).max(1)
+            },
+            &cells,
+            &[],
+            &[],
+            true,
+        );
         if !is_trigger_key(&g.nodes[0].key) {
             grid.diamond = grid.radius;
         }
@@ -119,11 +130,16 @@ impl Grid {
                 )
             };
             let len = area.size()[i];
+            // Trade a little margin for a full shaft on long, narrow trees.
+            let span = *tracks.last().unwrap();
+            let reserve = (span * t::tree_well() - (len - lead - tail)).max(0.) * 0.5;
+            let lead = (lead - reserve).max(t::touch_size() * 0.5);
+            let tail = (tail - reserve).max(t::touch_size() * 0.5);
             let room = (len - lead - tail)
                 .max((hi - lo) as f32 * t::touch_size())
                 .min(len - t::touch_size())
                 .max(0.);
-            let span = *tracks.last().unwrap();
+
             pitch[i] = (room / span.max(1.)).min(limit).max(t::touch_size());
             let occupied = cells
                 .iter()
@@ -148,16 +164,16 @@ impl Grid {
             t::tree_radius()[size]
         };
         if vertical {
-            radius = radius.min((pitch.y - 32.) / 2.86)
+            radius = radius.min((pitch.y - t::tree_trigger_room()) / 2.86)
         } else if cells.iter().any(|p| p[1] != 0) {
             radius = radius.min((pitch.y - 40.) / 2.);
         }
         if horizontal {
-            radius = radius.min((pitch.x - 38.) / 2.);
+            radius = radius.min((pitch.x - t::tree_edge_room()) / 2.);
         }
         radius = radius.max(t::min_full_circle_px());
         let near = if vertical { pitch.min_elem() } else { pitch.x };
-        let diamond = (near - radius - 32.).clamp(
+        let diamond = (near - radius - t::tree_trigger_room()).clamp(
             radius * t::tree_diamond() * 1.02,
             radius * t::tree_diamond() * t::tree_start()[size],
         );
@@ -172,7 +188,15 @@ impl Grid {
             cells: cells.to_vec(),
         }
     }
-    pub fn fits(&self, next: &Self) -> bool {
+    pub fn retain_camera(&self, next: &mut Self) {
+        if self.fits(next) {
+            next.axes.clone_from(&self.axes);
+            next.pitch = self.pitch;
+            next.radius = self.radius;
+            next.diamond = self.diamond;
+        }
+    }
+    fn fits(&self, next: &Self) -> bool {
         self.area == next.area
             && self.size == next.size
             && (0..2).all(|i| {

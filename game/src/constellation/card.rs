@@ -34,47 +34,16 @@ pub fn name(key: &str, n: u16) -> String {
     }
 }
 
-pub fn effect(k: &str, n: u16) -> String {
-    match k {
-        "shield" => format!("Blocks the next {n} damage."),
-        "thorn" => format!("Deals {n} back on HP loss."),
-        "heal" => format!("Restores up to {n} missing HP."),
-        "expose" if n == 1 => "Doubles the next hit.".into(),
-        "expose" => format!("Doubles the next {n} hits."),
-        "shot" => format!("Deals {n} damage."),
-        _ => rules::effect_sentence(k).into(),
-    }
-}
-fn detail(graph: Option<&Graph>, key: &str) -> &'static str {
-    match key {
-        "shield" => {
-            let Some(graph) = graph else {
-                return "Blocks 1 damage per charge.";
-            };
-            let id = graph.nodes.iter().find(|n| n.key == key).unwrap().id;
-            let branches = graph
-                .nodes
-                .iter()
-                .filter(|n| {
-                    n.parent.is_some_and(|(p, d)| {
-                        p == id && d != arena_core::constellation::Direction::Up
-                    })
-                })
-                .count();
-            match branches {
-                0 => "Blocks 1 damage per charge.",
-                1 => "Blocks 1 damage per charge. Each block fires the remaining branch.",
-                _ => "Blocks 1 damage per charge. Each block fires both branches.",
-            }
-        }
-        "wound" if graph.is_none() => "When another ally loses HP.",
-        "wound" => "When another ally loses HP. Fully blocked hits do not count.",
-        "hurt" => "When this unit loses HP.",
-        "falls" => "When another ally dies.",
-        "recovery" => "When another ally regains HP.",
-        "shatter" => "When another ally loses its last Shield point.",
-        _ => rules::effect_sentence(key),
-    }
+pub fn together(
+    key: &str,
+    dirs: impl Iterator<Item = arena_core::constellation::Direction>,
+) -> Option<&'static str> {
+    (key == "shield"
+        && dirs
+            .filter(|d| *d != arena_core::constellation::Direction::Up)
+            .count()
+            == 2)
+        .then_some("On block, ↓ and → fire together.")
 }
 impl Card<'_> {
     pub fn paint(&self, ui: &mut Ui, p: &mut Probe, s: &mut Session, r: Rect) -> Action {
@@ -309,12 +278,7 @@ impl Card<'_> {
                 .iter()
                 .find(|n| n.key == *selected)
                 .unwrap_or(&g.nodes[first]);
-            Ability {
-                key: &node.key,
-                amount: node.amount,
-                graph: Some(g),
-            }
-            .paint(ui, p, footer, small, None);
+            footer_detail(ui, p, footer, small, node, g);
         } else {
             theme::paint_text(
                 ui,
@@ -348,7 +312,17 @@ fn diagram(
             let (view, _) = ui.allocate_exact_size(vec2(width, area.height()), Sense::hover());
             let grid = graph::grid::Grid::display(view, spec.graph);
             let radius = grid.radius;
-            let scene = graph::tree::paint(ui, p, assets, spec, &grid, &Default::default());
+            let scene = graph::tree::paint(
+                ui,
+                p,
+                assets,
+                spec,
+                &grid,
+                &graph::tree::View {
+                    interactive: true,
+                    ..Default::default()
+                },
+            );
             for node in &spec.graph.nodes {
                 let at = scene.at[&node.key];
                 let hit = Rect::from_center_size(at, Vec2::splat(t::touch_size().max(radius * 2.)));
@@ -388,98 +362,48 @@ fn scroll_rules(ui: &mut Ui, p: &mut Probe, body: Rect, lines: &[read::ReadLine]
         });
 }
 
-/// A node on the shelf has no graph yet. Only placed nodes get contextual rule text.
-pub struct Ability<'a> {
-    pub key: &'a str,
-    pub amount: u16,
-    pub graph: Option<&'a Graph>,
-}
-impl Ability<'_> {
-    pub fn paint(&self, ui: &Ui, p: &mut Probe, r: Rect, small: bool, outputs: Option<&str>) {
-        let key = self.key;
-        let label = name(key, self.amount);
-        let rule = detail(self.graph, key);
-        if let Some(list) = outputs {
-            theme::panel(
-                ui,
-                r,
-                t::inspect_card_bg(),
-                theme::with_alpha(theme::key_color(key), t::preview_alpha()),
-                t::corner(),
-            );
-            let inner = r.shrink2(vec2(t::card_pad(), t::slot_pad()));
-            let title = theme::paint_text(
-                ui,
-                p,
-                inner.left_top(),
-                Align2::LEFT_TOP,
-                label,
-                theme::title_font(if small {
-                    t::body_size()
-                } else {
-                    t::unit_title()
-                }),
-                theme::key_ink(key),
-            );
-            let size = if small {
-                t::note_size()
-            } else {
-                t::hint_size()
-            };
-            let line = theme::paint_wrapped(
-                ui,
-                p,
-                if small {
-                    title.right_top() + vec2(t::section_gap(), 0.)
-                } else {
-                    title.left_bottom() + vec2(0., t::section_gap())
-                },
-                if small {
-                    inner.right() - title.right() - t::section_gap()
-                } else {
-                    inner.width()
-                },
-                rule,
-                theme::font_regular(size),
-                t::paper(),
-            );
-            theme::paint_wrapped(
-                ui,
-                p,
-                pos2(
-                    inner.left(),
-                    line.bottom().max(title.bottom()) + t::slot_pad(),
-                ),
-                inner.width(),
-                list,
-                theme::font_regular(size),
-                t::quiet(),
-            );
-            return;
-        }
-        theme::paint_text(
-            ui,
-            p,
-            r.left_top() + vec2(0., t::ability_title_y()),
-            Align2::LEFT_CENTER,
-            label,
-            theme::font_bold(t::primary_size()),
-            theme::key_ink(key),
-        );
-        theme::paint_wrapped(
-            ui,
-            p,
-            r.left_top() + vec2(0., t::ability_rule_y()),
-            r.width(),
-            rule,
-            theme::font_regular(if small || r.width() < t::narrow_card() {
-                t::note_size()
-            } else {
-                t::hint_size()
-            }),
-            t::battle_ink(),
-        );
+fn footer_detail(
+    ui: &Ui,
+    p: &mut Probe,
+    r: Rect,
+    small: bool,
+    node: &arena_core::constellation::Node,
+    g: &Graph,
+) {
+    let key = &node.key;
+    let label = name(key, node.amount);
+    let mut rule = rules::effect_sentence(key, node.amount);
+    if let Some(line) = together(
+        key,
+        g.nodes
+            .iter()
+            .filter_map(|n| n.parent.filter(|(id, _)| *id == node.id).map(|(_, d)| d)),
+    ) {
+        rule.push(' ');
+        rule += line;
     }
+    theme::paint_text(
+        ui,
+        p,
+        r.left_top() + vec2(0., t::ability_title_y()),
+        Align2::LEFT_CENTER,
+        label,
+        theme::font_bold(t::primary_size()),
+        theme::key_ink(key),
+    );
+    theme::paint_wrapped(
+        ui,
+        p,
+        r.left_top() + vec2(0., t::ability_rule_y()),
+        r.width(),
+        rule,
+        theme::font_regular(if small || r.width() < t::narrow_card() {
+            t::note_size()
+        } else {
+            t::hint_size()
+        }),
+        t::battle_ink(),
+    );
 }
 pub fn rules_sheet(ui: &mut Ui, s: &mut Session, p: &mut Probe, r: Rect) {
     let g = s.run.graph(&s.f);
@@ -529,7 +453,10 @@ pub fn rules_sheet(ui: &mut Ui, s: &mut Session, p: &mut Probe, r: Rect) {
         well.max.x = body.center().x;
         text.min.x = body.center().x;
     } else {
-        well.max.y = well.min.y + (body.height() * 0.38).min(t::shop_graph_height());
+        well.max.y = well.min.y
+            + (body.height() * 0.43)
+                .max(t::scale_short_min())
+                .min(t::shop_graph_height());
         text.min.y = well.bottom();
     }
     crate::fusion::display(ui, s, p, well, &g);

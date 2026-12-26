@@ -95,7 +95,6 @@ pub fn show_scale(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
     let body_h = (bounds.bottom() - body_top).max(theme::scale_min_height());
 
     // Top panel: Full build large (ALWAYS full-size for both 3 and 5 columns at every viewport!).
-    // Fixed 16px footer reserved inside full_panel so toggling Words never shifts or resizes the graph.
     let full_h = if wide {
         (body_h * 0.51).clamp(theme::scale_wide_min(), theme::scale_wide_max())
     } else if tiny {
@@ -114,7 +113,6 @@ pub fn show_scale(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
     );
     probe.push_panel(full_panel);
 
-    let footer_h = theme::scale_footer();
     let pad = if tiny {
         theme::scale_inset()
     } else {
@@ -122,30 +120,12 @@ pub fn show_scale(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
     };
     let full_inner = Rect::from_min_max(
         pos2(full_panel.left() + pad, full_panel.top() + pad),
-        pos2(full_panel.right() - pad, full_panel.bottom() - footer_h),
+        pos2(full_panel.right() - pad, full_panel.bottom() - pad),
     );
     let mut full_spec = GraphSpec::full(&full_graph);
     full_spec.show_words = show_words;
     full_spec.use_colour = use_colour;
-    let top_layout = graph::paint_graph(ui, probe, &mut s.assets, full_inner, &full_spec);
-    if show_words && top_layout.captions_omitted {
-        theme::paint_text(
-            ui,
-            probe,
-            pos2(
-                full_panel.center().x,
-                full_panel.bottom() - theme::scale_note_offset(),
-            ),
-            Align2::CENTER_CENTER,
-            "Edge captions omitted at this width",
-            theme::font_regular(theme::scale_note_font()),
-            if use_colour {
-                theme::quiet()
-            } else {
-                theme::mono_ink()
-            },
-        );
-    }
+    graph::paint_graph(ui, probe, &mut s.assets, full_inner, &full_spec);
     probe.pop_panel();
 
     let lower_top = full_panel.bottom()

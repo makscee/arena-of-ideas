@@ -102,11 +102,11 @@ pub fn describe_lines(g: &Graph, status_root: bool) -> Vec<ReadLine> {
             depth: 0,
             text: format!("{}{amt}", rules::display_name(&root.key)),
         });
-        let eff = rules::effect_sentence(&root.key);
+        let eff = rules::effect_sentence(&root.key, root.amount);
         if !eff.is_empty() {
             lines.push(ReadLine {
                 depth: 0,
-                text: eff.into(),
+                text: eff,
             });
         }
     } else {
@@ -147,7 +147,7 @@ pub fn describe_lines_with_effects(g: &Graph, status_root: bool) -> Vec<ReadLine
         if seen.contains(&n.key.as_str()) {
             continue;
         }
-        let eff = rules::effect_sentence(&n.key);
+        let eff = rules::effect_sentence(&n.key, n.amount);
         if !eff.is_empty() {
             seen.push(&n.key);
             effect_rows.push(ReadLine {
@@ -307,9 +307,10 @@ When another ally loses HP
             .collect::<Vec<_>>()
             .join("\n");
         for key in rules::STUDY_ABILITIES {
-            let s = rules::effect_sentence(key);
+            let s =
+                rules::effect_sentence(key, g.nodes.iter().find(|n| n.key == key).unwrap().amount);
             assert!(!s.is_empty(), "missing effect sentence for {key}");
-            assert!(with_eff.contains(s), "Read missing effect for {key}");
+            assert!(with_eff.contains(&s), "Read missing effect for {key}");
         }
         for banned in ["application", "absorption", "amplified", "impact", "hit(s)"] {
             assert!(

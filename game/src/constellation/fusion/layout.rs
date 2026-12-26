@@ -29,7 +29,8 @@ impl Page {
         let step = t::tree_spacing()[self.size].min(self.shelf.width() / 5.);
         let at = self.shelf.min
             + vec2(
-                t::tree_tray_x()[self.size].min(self.shelf.width() - 4. * step - 30.)
+                t::tree_tray_x()[self.size]
+                    .min(self.shelf.width() - 4. * step - if self.size == 0 { 30. } else { 36. })
                     + step * i as f32,
                 t::tree_tray_y()[self.size],
             );
@@ -51,11 +52,17 @@ impl Page {
         let width = (self.screen.width() - gap * 3.) / 2.;
         let r = if phone {
             Rect::from_min_size(
-                pos2(gap + (gap + width) * i, [47., 66.][size]),
-                vec2(width, [43., 62.][size]),
+                pos2(gap + (gap + width) * i, t::tree_starter_y()[size]),
+                vec2(width, t::tree_starter_height()[size]),
             )
         } else {
-            Rect::from_min_size(pos2(12., 44. + i * 90.), vec2(196., 82.))
+            Rect::from_min_size(
+                pos2(
+                    t::tree_starter_inset()[size],
+                    t::tree_starter_y()[size] + i * (t::tree_starter_height()[size] + gap),
+                ),
+                vec2(t::tree_rail_width(), t::tree_starter_height()[size]),
+            )
         };
         let resp = theme::hit(ui, p, key, r, Sense::click());
         let on = ally == s.run.ally;
@@ -73,18 +80,36 @@ impl Page {
         theme::focus_ring(ui, r, t::tree_corner(), &resp);
         let iw = t::tree_sidebar()[size];
         let at = r.left_center() + vec2(5. + iw / 2., 0.);
-        s.portraits
-            .push((unit.source_id, at, iw * 0.49, if on { 1. } else { 0.7 }));
-        let tx = r.left() + iw + if phone { 10. } else { 14. };
-        let y = r.top() + [16., 33., 42.][size];
+        s.portraits.push((
+            unit.source_id,
+            at,
+            iw * t::tree_starter_scale(),
+            if on { 1. } else { 0.7 },
+        ));
+        shop::stats(ui, unit, at, iw * t::tree_starter_scale());
+        if !on {
+            ui.painter().rect_filled(
+                Rect::from_min_size(
+                    r.min + Vec2::splat(t::tree_arrow()),
+                    vec2(iw + gap, r.height() - 2. * t::tree_arrow()),
+                ),
+                t::tree_corner(),
+                theme::with_alpha(t::bg(), 0.45),
+            );
+        }
+        let tx = r.left() + iw + t::tree_starter_gap()[size];
+        let y = r.top() + t::tree_starter_line()[size];
         let col = if on { t::tree_white() } else { t::tree_note() };
-        let size_text = [11., 11.5, 12.5][size];
+        let size_text = t::tree_starter_font()[size];
         let font = if on {
             theme::font_bold(size_text)
         } else {
             theme::font_regular(size_text)
         };
-        let body = Rect::from_min_max(pos2(tx - gap, r.top() + 2.), r.max - vec2(2., 2.));
+        let body = Rect::from_min_max(
+            pos2(tx - t::tree_cross(), r.top() + 2.),
+            r.max - vec2(2., 2.),
+        );
         ui.painter().rect_filled(
             body,
             t::tree_corner(),
@@ -93,7 +118,7 @@ impl Page {
         graph::paint_diamond(
             ui,
             pos2(tx + 4., y),
-            6.,
+            t::tree_starter_mark(),
             if on {
                 t::tree_white()
             } else {
@@ -109,7 +134,7 @@ impl Page {
                 pos2(tx, r.top() + if phone { 15. } else { 19. }),
                 Align2::LEFT_CENTER,
                 title,
-                theme::title_font(if phone { 13.5 } else { 16. }),
+                theme::title_font(t::tree_starter_title()[size]),
                 theme::with_alpha(theme::key_color(unit.ability()), if on { 1. } else { 0.75 }),
             );
         }
@@ -147,11 +172,18 @@ impl Page {
     pub fn heading(&self, ui: &Ui, p: &mut Probe) {
         let size = self.size;
         let phone = size < 2;
-        let y = [23., 28., 23.][size];
+        let y = t::tree_header_y()[size];
         theme::paint_text(
             ui,
             p,
-            pos2(if phone { 10. } else { 228. }, y),
+            pos2(
+                if phone {
+                    t::tree_detail_pad()
+                } else {
+                    t::tree_rail() + t::tree_starter_inset()[size]
+                },
+                y,
+            ),
             Align2::LEFT_CENTER,
             "Fuse",
             theme::font_bold(t::tree_title()[size]),
@@ -172,7 +204,7 @@ impl Page {
             theme::paint_text(
                 ui,
                 p,
-                pos2(276., y),
+                pos2(t::tree_rail() + t::tree_main() + t::tree_gap() * 2., y),
                 Align2::LEFT_CENTER,
                 "Protector + Digger",
                 theme::font_regular(t::tree_button_font()),
@@ -192,28 +224,39 @@ impl Page {
         let phone = self.size < 2;
         let (w, h) = (self.screen.width(), self.screen.height());
         let main = id == "confirm";
-        let (x, y, width, height) = match (phone, id) {
-            (true, "confirm") => (172., h - 52., w - 180., t::tree_main()),
-            (true, "undo" | "clear") => (
-                if id == "undo" { 8. } else { 90. },
-                h - 52.,
-                74.,
-                t::tree_main(),
-            ),
-            (true, _) => (
-                if id == "cancel" { w - 82. } else { w - 160. },
-                if self.size == 0 { 9. } else { 13. },
-                if id == "cancel" { 74. } else { 72. },
-                28.,
-            ),
-            (false, "confirm") => (12., h - 56., 196., t::tree_main()),
-            (false, "undo" | "clear") => (if id == "undo" { 12. } else { 114. }, h - 98., 94., 34.),
-            (false, _) => (
-                if id == "cancel" { w - 90. } else { w - 176. },
-                6.,
-                80.,
-                34.,
-            ),
+        let gap = t::tree_gap();
+        let inset = t::tree_starter_inset()[self.size];
+        let main_y = h - inset - t::tree_main();
+        let small = t::tree_small_button()[self.size];
+        let nav = t::tree_nav_width()[self.size];
+        let nav_h = t::tree_nav_height()[self.size];
+        let x = inset + 2. * (small + gap);
+        let (x, y, width, height) = match id {
+            "confirm" if phone => (x, main_y, w - x - gap, t::tree_main()),
+            "confirm" => (inset, main_y, t::tree_rail_width(), t::tree_main()),
+            "undo" | "clear" => {
+                let x = if id == "undo" {
+                    inset
+                } else {
+                    inset + small + gap
+                };
+                if phone {
+                    (x, main_y, small, t::tree_main())
+                } else {
+                    (x, main_y - gap - nav_h, small, nav_h)
+                }
+            }
+            _ => {
+                let right = w - if phone { gap } else { t::tree_detail_pad() };
+                let (x, width) = if id == "cancel" {
+                    (right - nav, nav)
+                } else if phone {
+                    (right - 2. * nav - t::tree_cross(), nav - t::tree_arrow())
+                } else {
+                    (right - 2. * nav - t::tree_corner(), nav)
+                };
+                (x, t::tree_nav_y()[self.size], width, nav_h)
+            }
         };
         let r = Rect::from_min_size(pos2(x, y), vec2(width, height));
         let stroke = if main {
@@ -238,6 +281,8 @@ impl Page {
         } else {
             theme::font_regular(t::tree_button_font())
         };
+        let hit = Rect::from_center_size(r.center(), vec2(width, height.max(t::touch_size())));
+        p.push_panel(hit);
         theme::paint_text(
             ui,
             p,
@@ -251,6 +296,7 @@ impl Page {
                 t::paper()
             },
         );
+        p.pop_panel();
         if !enabled {
             return false;
         }

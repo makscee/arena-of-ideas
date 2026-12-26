@@ -124,15 +124,15 @@ pub fn tune(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect) {
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(controls));
     egui::ScrollArea::vertical().show(&mut child, |ui| {
         for (group, key, label, range) in [
-            ("editor", "node_size", "Node size", 32.0..=72.),
-            ("editor", "small_node_size", "Small node", 15.0..=42.),
-            ("editor", "name_size", "Name size", 10.0..=16.),
-            ("editor", "arrow_width", "Arrow width", 1.0..=3.),
-            ("editor", "ghost_alpha", "Dim level", 0.1..=0.75),
-            ("editor", "light_up_time", "Light-up (s)", 0.0..=0.4),
+            ("tree", "tree_arrow", "Arrow width", 1.0..=3.),
+            ("tree", "tree_first", "First arrow", 2.0..=5.),
+            ("tree", "tree_stroke", "Node outline", 1.0..=4.),
+            ("tree", "tree_dim", "Dim level", 0.1..=0.75),
+            ("tree", "tree_replay", "Replay step (s)", 0.2..=0.8),
+            ("tree", "tree_delay", "Replay delay (s)", 0.0..=1.),
             ("editor", "magnet_distance", "Magnet (cells)", 0.35..=0.85),
             ("editor", "touch_lift", "Touch lift", 0.0..=75.),
-            ("editor", "slot_faintness", "Slot opacity", 0.2..=1.),
+            ("editor", "settle_time", "Settle (s)", 0.04..=0.5),
             ("battle", "speed", "Battle speed", 0.5..=2.),
             ("battle", "strike_hold", "Strike hold (s)", 0.0..=1.5),
             ("battle", "wave_hold", "Wave hold (s)", 0.0..=1.5),

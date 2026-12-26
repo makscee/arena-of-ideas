@@ -8,7 +8,7 @@ use crate::{
 };
 use arena::unit_visual::{ORB_HP, ORB_PWR, ORB_PWR_TEXT, paint_orb};
 use arena_core::{constellation::SourceId, tier_one::Slot};
-use bevy_egui::egui::{Align2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use bevy_egui::egui::{Align2, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 pub const DIGGER: UnitSlotInfo = UnitSlotInfo {
     source_id: SourceId(4),
@@ -76,6 +76,24 @@ pub fn header(ui: &mut Ui, s: &mut Session, p: &mut Probe, body: Rect, screen: S
     Rect::from_min_max(pos2(body.left(), top.bottom() + t::section_gap()), body.max)
 }
 
+pub fn stats(ui: &Ui, unit: UnitSlotInfo, at: Pos2, radius: f32) {
+    for (sign, n, ring, ink, power) in [
+        (-1., unit.entry().power, ORB_PWR, ORB_PWR_TEXT, true),
+        (1., unit.entry().health, ORB_HP, t::mono_ink(), false),
+    ] {
+        let orb = t::small_size().min(radius * t::unit_orb_scale());
+        paint_orb(
+            ui.painter(),
+            at + vec2(sign, 1.) * radius * t::unit_orb_offset(),
+            orb,
+            ring,
+            &n.to_string(),
+            theme::font_bold(t::hint_size()),
+            ink,
+            power,
+        );
+    }
+}
 pub fn portrait(
     ui: &mut Ui,
     s: &mut Session,
@@ -123,22 +141,7 @@ pub fn portrait(
         r.center() - vec2(0., if choice.is_some() { pad } else { 0. })
     };
     s.portraits.push((unit.source_id, at, radius, alpha));
-    for (sign, n, ring, ink, power) in [
-        (-1., unit.entry().power, ORB_PWR, ORB_PWR_TEXT, true),
-        (1., unit.entry().health, ORB_HP, t::mono_ink(), false),
-    ] {
-        let orb = t::small_size().min(radius * t::unit_orb_scale());
-        paint_orb(
-            ui.painter(),
-            at + vec2(sign, 1.) * radius * t::unit_orb_offset(),
-            orb,
-            ring,
-            &n.to_string(),
-            theme::font_bold(t::hint_size()),
-            ink,
-            power,
-        );
-    }
+    stats(ui, unit, at, radius);
     let x = if narrow {
         (at.x + radius + r.right()) * 0.5
     } else {

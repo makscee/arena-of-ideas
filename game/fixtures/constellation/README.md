@@ -24,19 +24,27 @@ URL to restore its checkpoint. The URL fragment holds the draft, purchases, beat
 screen and replay identity. No credentials, account, ordinary save or server are used.
 Returning to the original link starts fresh. A restored fight is paused.
 
-Stack the third copy, choose Fuse and keep Protector’s Ally Hurt. Keep
+Stack the third copy, choose Fuse and switch to Protector’s Ally Hurt. Keep
 Shield with Thorns above and Heal below. Drag Expose to the block output
-right of Shield. Place Missile above Expose on apply. Fuse and Fight.
+right of Shield. Place Missile above Expose to fire at once. Fuse and Fight.
 Morbid survives with 3 HP, Shield 1 and Thorns 3. Other complete builds
 can be edited or replaced with the guided build on Team.
 
-- Hover or tap a circle to inspect it. A barred red arc marks a blocked
-  direction, including one facing the parent. Rules reads the entire build.
-- Drag a circle or select it and then select a destination. Dropping on
-  another ability swaps them. Children stay only where their connections
-  still work. Dropping outside a destination shelves the branch. Double-click
-  a placed circle to shelve it. Use Tab and Enter to pick and place, or
-  Delete to shelve a selection.
+- Follow the white diamond and its first arrows. The other arrows tell you
+  when a branch fires. Each circle names its recipient. Expose 3 doubles
+  the next three hits. In this fight the first one kills Redirector.
+- Hover or tap a piece for details beside it. A × marks a blocked direction
+  except the one back to its parent. Inspect the diamond for free directions
+  or to replay the firing order when no more starts are available. Completing
+  the tree plays it once. Rules reads the entire build.
+- Drag a circle to see dashed spots. On touch the circle sits 64 px above
+  your finger. Aim at one of two spots above Expose to choose the parent.
+  The spot from Thorns fires on hit. The spot from Expose fires at once.
+- Drop on another ability to swap. Gold rings show which children would
+  return to the shelf. A red × on the held piece means the swap cannot
+  work and release changes nothing. Drop elsewhere to shelve a whole
+  branch or double-click its root. You can also select a piece and then
+  its destination. Use Tab and Enter to pick and place, or Delete to shelve.
 - Escape, right-click, pointer cancellation, a second touch or leaving the
   window cancels a drag. Undo reverses a whole edit, including a trigger
   switch. Each parent keeps a separate draft. Cancel preserves the purchase.
@@ -95,7 +103,9 @@ With Node and Playwright Chromium available, `./scripts/arena-review walk` runs 
 desktop (960×600 and 1280×760 with reduced motion), phone (390×720 at 1× and 2×, 375×667, 320×568),
 both fights, keyboard-only and mid-wave pause checks in parallel through real mouse, touch
 and keyboard input. The walk checks previews against committed drafts, blocked
-ports, branch returns, swaps, cancellation and impossible drafts. Scale leaves
+ports, both shared spots, single-piece previews, branch returns, rejected swaps,
+swaps that shelve children, cancellation and impossible drafts. The native
+`seeded_editor_geometry` test also checks 160 legal trees at each of three sizes. Scale leaves
 a dashed well empty when its graph would require circles below 15 px. Each press is sent once, and
 the walk waits for the review build's input and frame counters before it asserts
 the exact state. It fails on text that leaves its panel or meets other text, a

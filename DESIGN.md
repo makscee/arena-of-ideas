@@ -1462,7 +1462,7 @@ constellation that can still fire. Test this alongside the complete
 constellation so the player can recognize the same branch in both places.
 
 **Worked example.** Ally Hurt grants Shield 2 to the wounded ally. Shield
-has ↑ Thorns, ↓ Heal and → Expose ↑ Missile. Thorns fires on grant and
+has ↑ Thorns, ↓ Heal and → Expose ↑ Missile. Thorns fires at once and
 becomes a separate status under the ally. The Shield there still shows
 ↓ Heal and → Expose ↑ Missile. A hit for 1 leaves Shield 1 with both
 responses available again. The ally lost no HP to that hit, so Thorns
@@ -1475,11 +1475,27 @@ limits on graph width or status count.
 ### Editing the review constellation · 2026-12-26
 
 (Maks, via T3) In [the playable study](https://github.com/makscee/games/issues/179),
-use the shop’s dashed slots for open directions and the shelf. Mark blocked
-outputs on their own rim with a red arc and a bar. Keep the board quiet until
-the player hovers, taps or drags. A preview shows who receives the effect and
-which branches would fall off. A drop on another ability swaps them. A drop
-away from a destination shelves the whole branch. Undo restores one gesture.
+start the tree with a solid white diamond and a caption explaining the
+trigger. Follow the thick white arrows to the first effects. Each circle
+names its ability and amount in its House colour, then the recipient in
+white. Later arrows name only the moment in the source ability’s colour.
+For example, Shield’s ↑ says “at once” and its ↓ and → both say “on block”.
+Expose 3 doubles the next three hits, spending one charge per hit.
+
+Hover or tap for details beside a piece. Keep the path from the trigger
+lit. Show unused directions on the trigger while more pieces can be placed.
+Otherwise the trigger replays the firing order. Finishing the tree plays
+it once. Effects on the same event light together.
+
+Lift a piece to see dashed destinations and recipients. A shared cell has
+a separate spot for each parent. A grey × marks a blocked direction and
+turns red during inspection or dragging. Skip the direction back to the
+parent. Hold the board still until release and move it only as needed.
+
+A drop on another ability swaps them. A gold ring marks each piece that
+would return to the shelf. An impossible swap explains why and leaves the
+tree intact. Dropping away from a destination shelves the whole branch.
+Both triggers keep a draft. Undo reverses one gesture or one trigger switch.
 
 For example, move Missile from the shelf onto Shield while Thorns and Heal
 are attached. Missile keeps Thorns above it, but has no downward output.

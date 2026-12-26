@@ -99,7 +99,8 @@ function checkGeometry(snap, context) {
         Math.abs(py0 - cy0) <= 2.5 &&
         Math.abs(px1 - cx1) <= 2.5 &&
         Math.abs(py1 - cy1) <= 2.5;
-      if (ownsText) continue;
+      // A drop zone is an invisible hit area until a piece is carried.
+      if (ownsText || cid.startsWith('slot-') || cid === 'return') continue;
       const overlap =
         x0 < cx1 - 0.5 && cx0 < x1 - 0.5 && y0 < cy1 - 0.5 && cy0 < y1 - 0.5;
       assert.ok(
@@ -428,7 +429,7 @@ async function createHelpers(page, origin, device, phone) {
       const t = i / steps;
       await cdpSession.send('Input.dispatchTouchEvent', {
         type: 'touchMove',
-        touchPoints: [{ x: x0 + (x1 - x0) * t, y: y0 + (y1 - y0) * t, id: 1 }],
+        touchPoints: [{ x: x0 + (x1 - x0) * t, y: y0 + (y1 + 64 - y0) * t, id: 1 }],
       });
     }
     const beforeEnd = await state();
@@ -907,10 +908,10 @@ async function runPauseWaveProof(origin) {
   }
 }
 
-// Derive occupied ports independently of the rendered red arcs, including
-// outputs pointing back at a parent and two ports leading to the same cell.
+// Derive occupied ports independently of the rendered red arcs, excluding
+// the output pointing back at the parent.
 function checkPorts(snapshot) {
-  const d = snapshot.editor.preview ?? draft(snapshot);
+  const d = snapshot.editor.shown;
   const delta = { U:[0,-1], R:[1,0], D:[0,1], L:[-1,0] };
   const ports = { wound:'URL', hurt:'UR', shield:'URD', thorn:'RD', heal:'', expose:'UD', shot:'U' };
   const nodes = [[d.trigger, 0, 0]];
@@ -924,7 +925,7 @@ function checkPorts(snapshot) {
       if (d.edges.some(([i,d]) => i === index && d[0] === dir)) continue;
       const [dx,dy] = delta[dir];
       const other = nodes.find(([,cx,cy]) => cx === x+dx && cy === y+dy);
-      if (other) expected.push([key,dir,other[0]]);
+      if (other && (index === 0 || nodes[d.edges[index - 1][0]][0] !== other[0])) expected.push([key,dir,other[0]]);
     }
   });
   assert.deepEqual(snapshot.editor.arcs.sort(), expected.sort(), 'Exactly the blocked directions have arcs');
@@ -939,20 +940,43 @@ async function exerciseEditor(page, h, phone, device) {
   const drag = async (id, dest, kind, cancel) => {
     const before = await h.state();
     const from = await h.at(id), to = typeof dest === 'string' ? await h.at(dest) : dest;
+    const heldKey = id.split('-')[1];
+    await page.evaluate(key => {
+      const trace = window.dragTrace = { errors: [], frames: 0 };
+      function sample() {
+        const { editor, node_circles, app_frames } = window.arenaReview;
+        if (editor.drag) {
+          trace.frames++;
+          const copies = node_circles.filter(([k]) => k === key).length;
+          if (copies !== 1) trace.errors.push({ key, copies, app_frames });
+        }
+        trace.pending = requestAnimationFrame(sample);
+      }
+      sample();
+    }, heldKey);
     if (phone) await touch('Start',from);
     else { await page.mouse.move(...from); await page.mouse.down(); }
     const move = xy => phone ? touch('Move',xy) : page.mouse.move(...xy);
     await move([from[0]+12,from[1]-15]);
     await h.waitState(() => window.arenaReview.editor.drag,null,'lift '+id);
-    if (kind === 'snapped') await h.shot('holding');
-    await move(to);
+    if (kind === 'snapped') await h.shot('holding-'+id);
+    const onePiece = s => assert.equal(s.node_circles.filter(([key]) => key === heldKey).length, 1, device+' duplicate '+heldKey);
+    const lifted = await h.state();
+    onePiece(lifted);
+    assert.deepEqual(lifted.editor.pitch,before.editor.pitch,'board remains still on lift');
+    // Aim off centre, including on the two independently reachable half-spots.
+    const aim = [to[0]+(typeof dest==='string'?5:0),to[1]+(phone?64:0)+4];
+    for (let step=1;step<=5;step++) {
+      await move(from.map((v,i)=>v+(aim[i]-v)*step/5));
+    }
     if (typeof dest === 'string') {
       await h.waitState(t => window.arenaReview.editor.target === t,dest,'preview '+dest);
     } else await h.waitNextAppFrame((await h.state()).app_frames,'off board');
     const over = await h.state();
+    onePiece(over);
     checkPorts(over);
     assert.deepEqual(draft(over),draft(before),'preview never mutates the draft');
-    if (kind) await h.shot(kind);
+    if (kind) await h.shot(kind === 'snapped' ? kind+'-'+id : kind);
     if (cancel === 'escape') await h.pressKey('Escape','cancel drag');
     if (cancel === 'pointer' && !phone) {
       await page.evaluate(() => document.querySelector('canvas').dispatchEvent(new PointerEvent('pointercancel',{bubbles:true})));
@@ -962,7 +986,19 @@ async function exerciseEditor(page, h, phone, device) {
     await h.waitState(() => !window.arenaReview.editor.drag,null,'release '+id);
     await h.waitNextAppFrame((await h.state()).app_frames,'settle '+id);
     const after = await h.state();
+    const trace = await page.evaluate(() => {
+      cancelAnimationFrame(window.dragTrace.pending);
+      return window.dragTrace;
+    });
+    assert.ok(trace.frames > 0, 'sampled drag '+id);
+    assert.deepEqual(trace.errors, [], 'each drag frame has one '+heldKey);
     checkPorts(after);
+    if (kind === 'impossible') {
+      assert.equal(over.editor.invalid,'Thorns has no ↑');
+      assert.deepEqual(after.state,before.state,'an impossible swap stays put');
+      assert.equal(after.undo,before.undo);
+      return;
+    }
     if (cancel || kind === 'miss') {
       assert.deepEqual(after.state,before.state,'cancel or missed shelf item');
       assert.equal(after.undo,before.undo);
@@ -975,6 +1011,11 @@ async function exerciseEditor(page, h, phone, device) {
     } else {
       assert.equal(over.editor.shelving, true);
       assert.deepEqual(after.placed, [], 'Shield and its whole branch return together');
+    }
+    if (kind === 'swap-lost') {
+      assert.deepEqual(over.editor.falling,['shot']);
+      assert.ok(over.text_rects.some(([line])=>line.includes('Shelves Missile')));
+      assert.deepEqual(after.placed.slice().sort(),['expose','heal','shield','thorn']);
     }
     if (kind === 'replace') {
       assert.deepEqual(over.editor.falling, ['shield']);
@@ -994,7 +1035,8 @@ async function exerciseEditor(page, h, phone, device) {
   await h.press('node-thorn');
   await h.waitSelected('thorn','inspect Thorns');
   await h.check('fusion-inspect');
-  assert.ok((await h.state()).text_rects.some(t=>t[0].includes('blocked by Shield')));
+  assert.ok((await h.state()).text_rects.some(t=>t[0].includes('Deals 3 back')));
+  assert.ok(!(await h.state()).text_rects.some(t=>t[0].includes('blocked by Shield')));
   await h.shot('hover');
   await h.pressKey('Escape','clear pick');
   if (['desktop','phone','tiny'].includes(device)) {
@@ -1167,7 +1209,7 @@ async function walk(origin, cfg) {
     for (const name of ['Protector','Digger','Shield 3','Thorns 3','Heal 1','Expose 3','Missile 2']) {
       assert.ok(shopTexts.includes(name), device+' shop missing '+name+' '+shopTexts);
     }
-    for (const word of ['attacker', 'grant', 'apply', 'that ally', 'block']) {
+    for (const word of ['attacker', 'once', 'that ally', 'block']) {
       assert.ok(shopTexts.includes(word), device + ' missing shop caption ' + word);
     }
     await h.shot('shop');
@@ -1292,6 +1334,18 @@ async function walk(origin, cfg) {
     await drag('item-expose','slot-shield-R','snapped');
     await h.waitPlaced(['shield','heal','thorn','expose'],'place Expose');
     assert.equal(await h.contains('confirm'),false);
+    if (['phone','desktop','tiny'].includes(device)) {
+      await drag('item-shot','slot-thorn-R','shared-hit');
+      await drag('item-shot','slot-expose-U','snapped');
+      assert.equal((await h.state()).can_fight,true);
+      for (const group of [[2],[3],[11],[13,9],[15]]) {
+        await h.waitState(ids=>JSON.stringify(arenaReview.editor.lit)===JSON.stringify(ids),group,'replay '+group);
+      }
+      await drag('node-shield','node-thorn','impossible');
+      await drag('node-heal','node-expose','swap-lost');
+      await h.press('undo');
+      await h.waitPlaced(['shield','heal','thorn','expose'],'undo shared cell');
+    }
     await h.check('fusion-4of5');
     await h.press('node-shield');
     await h.waitSelected('shield','inspect branch');
@@ -1370,17 +1424,17 @@ async function walk(origin, cfg) {
     await h.check('fusion-placed');
     const placedSnap = await h.state();
     const placedCaps = placedSnap.text_rects.map((r) => r[0]);
-    for (const label of ['Ally Hurt','Shield 3','Heal 1','Thorns 3','Missile 3','Expose 3']) {
+    for (const label of ['WHEN','another ally','loses HP','Shield 3','Heal 1','Thorns 3','Missile 3','Expose 3']) {
       assert.ok(placedCaps.includes(label),device+' missing '+label+': '+placedCaps);
     }
     assert.equal(placedSnap.controls.some(([id]) => id.startsWith('slot-')), false);
-    assert.ok(placedCaps.includes('grant') && placedCaps.includes('apply'));
-    assert.equal(placedCaps.filter(word => word === 'block').length, 2);
+    assert.equal(placedCaps.filter(word => word.endsWith('once')).length,2);
+    assert.equal(placedCaps.filter(word => word.endsWith('block')).length, 2);
     if (!phone) {
       const [l,t,r,b] = placedSnap.editor.board;
       const [x,y,x1,y1] = placedSnap.graphs[0].bounds;
       assert.ok(x>=l+12 && x1<=r-12 && y>=t+12 && y1<=b-12,'board margin');
-      assert.ok(Math.abs((x-l)-(r-x1))<=10,'centred build');
+      assert.ok((x1-x) >= 2*placedSnap.editor.pitch[0], 'three occupied columns');
     }
     await h.shot('placed');
     // Read states the rules a player needs before the fight, at every size.
@@ -1388,9 +1442,9 @@ async function walk(origin, cfg) {
     await h.check('fusion-read');
     const readText = (await h.state()).text_rects.map((r) => r[0]).join(' ').replace(/\s+/g, ' ');
     for (const rule of [
-      'Doubles the next hit, then leaves.',
-      'only when the bearer loses HP.',
-      'block branches fire again while charges remain.',
+      'Doubles the next 3 hits.',
+      'Deals 3 back on HP loss.',
+      'Blocks the next 3 damage.',
     ]) {
       assert.ok(readText.includes(rule), `${device}/fusion-read is missing the rule "${rule}" in: ${readText}`);
     }
@@ -1517,8 +1571,7 @@ async function walk(origin, cfg) {
     assert.ok(unitInsp.graphs.length >= 1 && unitInsp.graphs[0].circle_d >= 15.0, 'expanded unit graph >= 15px');
     checkCardPosition(block, unitInsp, phone);
     const labels = unitInsp.text_rects.map(([text]) => text.replace(/\s+/g,' '));
-    for (const label of ['another ally loses HP','to that ally','on block','to attacker',
-      'on grant','to bearer','on apply','to exposed unit']) assert.ok(labels.includes(label), label);
+    for (const label of ['WHEN','another ally','loses HP','that ally','attacker','block','once']) assert.ok(labels.includes(label), label);
     assert.equal(unitInsp.card_key,'shield');
     await h.check('battle-block-unit-inspect');
     await h.shot('block-unit-inspect');

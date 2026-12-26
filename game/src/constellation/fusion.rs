@@ -11,7 +11,7 @@ use crate::{
     shop,
     theme::{self, Probe, tokens as t},
 };
-use arena_core::constellation::{Direction, Graph, graph::Completion};
+use arena_core::constellation::{Graph, graph::Completion};
 use bevy_egui::egui::{Align2, Color32, Key, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use graph::{grid::Grid, tree};
 use layout::Page;
@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 pub type Pointer = (String, f32, f32, bool);
 #[derive(Default)]
 pub struct Editor {
+    left: usize,
     pub probe: serde_json::Value,
     last_tap: Option<(String, f64)>,
     settle: Option<(f64, BTreeMap<String, Pos2>)>,
@@ -69,13 +70,13 @@ impl Board {
         let grid = match &s.editor.camera {
             Some((prior, grid)) if *prior == d && grid.area == page.board => grid.clone(),
             prior => {
-                let next = Grid::editor(page.board, page.size, &d, &slots);
-                let grid = prior
-                    .as_ref()
-                    .filter(|(old, g)| {
-                        !d.edges.is_empty() && old.trigger == d.trigger && g.fits(&next)
-                    })
-                    .map_or(next, |(_, grid)| grid.clone());
+                let mut grid = Grid::editor(page.board, page.size, &d, &slots);
+                if let Some((old, previous)) = prior
+                    && old.trigger == d.trigger
+                    && !d.edges.is_empty()
+                {
+                    previous.retain_camera(&mut grid);
+                }
                 s.editor.camera = Some((d.clone(), grid.clone()));
                 grid
             }
@@ -367,13 +368,14 @@ impl Board {
             }
         }
         let count = self.shelf.len();
-        let primary = if count == 0 {
+        let left = s.editor.left;
+        let primary = if left == 0 {
             "Fuse".into()
         } else {
-            format!("{count} left to place")
+            format!("{left} left to place")
         };
         for (id, label, enabled) in [
-            ("confirm", primary.as_str(), count == 0),
+            ("confirm", primary.as_str(), left == 0),
             ("undo", "Undo", !s.undo.is_empty()),
             ("clear", "Clear", count < STUDY_ABILITIES.len()),
             ("read-build", "Rules", true),
@@ -382,7 +384,7 @@ impl Board {
             if page.button(ui, p, id, label, enabled) {
                 match id {
                     "confirm" => {
-                        if s.f.editor(&self.d).and_then(|e| e.confirm()).is_ok() {
+                        if count == 0 && s.f.editor(&self.d).and_then(|e| e.confirm()).is_ok() {
                             s.run.confirm();
                             s.clear_fusion_ephemeral();
                             s.undo.clear();

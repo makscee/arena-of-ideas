@@ -13,6 +13,7 @@ use theme::with_alpha as fade;
 
 #[derive(Default)]
 pub struct View<'a> {
+    pub interactive: bool,
     pub positions: BTreeMap<String, Pos2>,
     pub spots: &'a [OpenSlot],
     pub blocked: &'a [BlockedSlot],
@@ -21,6 +22,8 @@ pub struct View<'a> {
     pub dim: Vec<String>,
     pub future: Vec<String>,
     pub snapped: bool,
+    pub alternate: Option<&'a OpenSlot>,
+    pub rejected: Option<&'a str>,
     pub hide: Option<&'a str>,
 }
 pub struct Scene {
@@ -130,16 +133,28 @@ pub fn icon(
         } else {
             t::thin()
         };
-        paint_diamond(
-            ui,
-            at,
+        let diamond = |r: f32, fill, stroke| {
+            let cut = t::tree_corner_cut();
+            let corners = [-Vec2::Y, Vec2::X, Vec2::Y, -Vec2::X];
+            let points = corners
+                .into_iter()
+                .flat_map(|u| {
+                    let v = vec2(-u.y, u.x);
+                    let tip = at + u * (r - cut);
+                    [tip - v * cut, at + u * (r - cut * 0.4), tip + v * cut]
+                })
+                .collect();
+            ui.painter()
+                .add(Shape::convex_polygon(points, fill, stroke));
+        };
+        diamond(
             r + t::tree_ring(),
             Color32::TRANSPARENT,
             Stroke::new(width, fade(c, if style.filled { 1. } else { 0.35 })),
         );
-        paint_diamond(ui, at, r, c, Stroke::NONE);
+        diamond(r, c, Stroke::NONE);
         theme::paint_icon(ui, assets, at, r, k, false, fade(t::bg(), style.alpha));
-        p.record_circle(k, at, r);
+        p.record_circle(k, at, r / t::tree_diamond());
     } else {
         paint_node(ui, p, assets, k, at, r, style);
         if !style.filled {
@@ -209,7 +224,12 @@ impl Edge<'_> {
         let text = captions::words(self.parent, self.dir).0;
         let size = t::tree_sub()[grid.size];
         let u = direction(self.dir);
-        let mid = self.start.lerp(self.end, 0.5) - u * t::tree_cross();
+        let mid = self.start.lerp(self.end, 0.5)
+            - u * if grid.pitch.x < t::tree_split() && u.x != 0. {
+                0.
+            } else {
+                t::tree_cross()
+            };
         let short = grid.size != 2 || grid.bare;
         let parts = if short { text.rsplit_once(' ') } else { None };
         let (first, last) = parts.unwrap_or((text, ""));
@@ -327,16 +347,29 @@ pub fn paint(
         let r = radius(k);
         let rect = Rect::from_center_size(at, Vec2::splat(2. * r));
         scene.nodes = scene.nodes.union(rect);
-        scene.icons.push((
-            k.clone(),
-            rect.expand((t::touch_size() * 0.5 - r).max(
-                if view.focus == Some(k) || spec.armed.contains(&n.id) {
-                    t::tree_ring()
-                } else {
-                    t::thin()
-                },
-            )),
-        ));
+        let touch = if grid.bare && !view.interactive {
+            0.
+        } else {
+            t::touch_size() * 0.5
+        };
+        let extent = if view.focus == Some(k) || spec.armed.contains(&n.id) {
+            r + t::tree_ring()
+        } else {
+            r + t::thin()
+        };
+        if is_trigger_key(k) {
+            // A diamond's free corners can hold a neighbouring branch label.
+            for scale in [vec2(1., 0.22), vec2(0.7, 0.7), vec2(0.22, 1.)] {
+                scene
+                    .icons
+                    .push((k.clone(), Rect::from_center_size(at, scale * extent * 2.)));
+            }
+        } else {
+            scene.icons.push((
+                k.clone(),
+                Rect::from_center_size(at, Vec2::splat(touch.max(extent) * 2.)),
+            ));
+        }
         let who = if let Some((id, dir)) = n.parent {
             let parent = &g.nodes.iter().find(|a| a.id == id).unwrap().key;
             let source = scene.at[parent];
@@ -370,6 +403,9 @@ pub fn paint(
     }
     let mut spots = Vec::new();
     for o in view.spots {
+        if view.snapped && Some(o) != view.alternate {
+            continue;
+        }
         let parent = &o.parent_key;
         let a = scene.at[parent];
         let at = grid.slot(o, view.spots).center();
@@ -400,6 +436,12 @@ pub fn paint(
         e.line(ui, &mut scene);
     }
     for b in view.blocked {
+        if view
+            .alternate
+            .is_some_and(|o| o.parent_key == b.parent_key && o.dir == b.dir)
+        {
+            continue;
+        }
         let k = &b.parent_key;
         let at = scene.at[k];
         let u = direction(b.dir);
@@ -426,7 +468,7 @@ pub fn paint(
             .icons
             .push((k.clone(), Rect::from_two_pos(a, center).expand(z)));
     }
-    for e in &edges {
+    for e in edges.iter().filter(|_| spec.show_words) {
         e.words(ui, p, &mut scene, grid);
     }
     let sub = t::tree_sub()[grid.size];
@@ -477,6 +519,9 @@ pub fn paint(
         if view.focus == Some(k) && !is_trigger_key(k) {
             ring(ui, at, grid.radius, ink(k));
         }
+        if !spec.show_words || view.rejected == Some(k) {
+            continue;
+        }
         let r = radius(k);
         if is_trigger_key(k) {
             let lines = match k.as_str() {
@@ -496,7 +541,14 @@ pub fn paint(
             let sz = vec2(dim.x, dim.y * 3.);
             let dx = vec2(r * 0.45 + dim.x / 2., 0.);
             let dy = vec2(0., r * 0.7 + sz.y / 2.);
-            let down = at + vec2(0., r + t::tree_gap() + sz.y / 2.);
+            let shift = if grid.pitch.x < t::tree_label_clear()
+                && coords.values().any(|v| *v == Vec2::ONE)
+            {
+                t::tree_trigger_shift()[grid.size]
+            } else {
+                0.
+            };
+            let down = at + vec2(0., r + t::tree_gap() + sz.y / 2. + shift);
             let mut choices = vec![at - dx - dy, at + dx - dy, at - dx + dy, at + dx + dy];
             if !coords.values().any(|v| *v == Vec2::Y) {
                 choices.insert(0, down);
@@ -541,7 +593,9 @@ pub fn paint(
         let side = above && below;
         let mut choices = vec![at + dy, at + dy - dx, at + dy + dx];
         if side {
-            choices.swap(0, 1)
+            choices.swap(0, 1);
+            choices.insert(1, at + dy - dx + vec2(0., t::tree_cross()));
+            choices.insert(2, at + dy - dx + vec2(0., t::tree_gap()))
         }
         if !above && !below {
             choices.push(at - dy);
@@ -608,4 +662,41 @@ pub fn paint(
         bounds: [b.left(), b.top(), b.right(), b.bottom()],
     });
     scene
+}
+
+#[test]
+fn short_wells_keep_moments_and_names_separate() {
+    use bevy_egui::egui::{CentralPanel, Context, Frame, RawInput};
+    let mut s = crate::Session::new("scale", "");
+    let ctx = Context::default();
+    let _ = ctx.run(RawInput::default(), theme::ensure_fonts);
+    for (w, h) in [(296., 198.), (284., 206.), (300., 340.), (240., 191.)] {
+        let r = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
+        for code in &rules::study().scale {
+            let d = rules::Draft::parse_code(code).unwrap();
+            let graph = d.to_graph(
+                arena_core::constellation::SourceId(1),
+                |k| s.f.node_id_for_key(k),
+                |k| s.f.amount_for_key(k, true, false),
+            );
+            let _ = ctx.run(RawInput::default(), |ctx| {
+                theme::ensure_fonts(ctx);
+                CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                    let mut probe = Probe::default();
+                    probe.push_panel(r);
+                    super::paint_graph(ui, &mut probe, &mut s.assets, r, &GraphSpec::full(&graph));
+                    for (i, (a, x, y, x1, y1, ..)) in probe.text_rects.iter().enumerate() {
+                        let rect = Rect::from_min_max(pos2(*x, *y), pos2(*x1, *y1));
+                        for (b, l, t, right, bottom, ..) in &probe.text_rects[..i] {
+                            let other = Rect::from_min_max(pos2(*l, *t), pos2(*right, *bottom));
+                            assert!(
+                                !rect.shrink(0.5).intersects(other),
+                                "{w} {code} {a} {rect:?} {b} {other:?}"
+                            );
+                        }
+                    }
+                });
+            });
+        }
+    }
 }
