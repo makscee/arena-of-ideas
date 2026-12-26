@@ -197,3 +197,77 @@ fn missile_inspection_clears_the_entire_exchange_caption() {
         }
     }
 }
+
+#[test]
+fn recorded_shield_inspection_keeps_the_recipient_and_impacts_visible() {
+    let mut failures = Vec::new();
+    for w in [800., 960., 640., 820., 1024.] {
+        for beat in [4, 5] {
+            let case = "record-shield-counter";
+            let (field, _) = frame(case, beat, w, 600., false);
+            let mut s = Session::new(case, "");
+            s.battle_time = s.battle.beat_focus_time(beat);
+            let c = &s.battle.actions[beat].casts[0];
+            let target = InspectTarget::Cast(c.actor, c.source);
+            let graph = c.graph(&s.f, &s.battle, beat);
+            let nodes = graph.nodes.len();
+            let ctx = Context::default();
+            let _ = ctx.run(RawInput::default(), theme::ensure_fonts);
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(w, 600.));
+            open_inspect(&mut s, target, true);
+            s.inspection.key = Some("shot".into());
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                        let mut overlay = Probe::default();
+                        overlay.push_panel(screen);
+                        show_battle(ui, &mut s, &mut overlay, screen);
+                        assert!(
+                            overlay.graphs.iter().any(|g| g.nodes == nodes),
+                            "{w} {beat} {nodes} {:?}",
+                            overlay.graphs
+                        );
+                    });
+                },
+            );
+            let card = s.battle_inspect_rect.unwrap();
+            assert!(field.controls.iter().any(|c| c.0 == "unit-16"));
+            let mark = if beat == 4 { "status-3" } else { "spent-3" };
+            assert!(
+                field.controls.iter().any(|c| c.0 == mark),
+                "{w} missing {mark}"
+            );
+            for (_, rect) in &field.cast_labels {
+                assert!(
+                    !card.intersects(*rect),
+                    "{w} {beat} {rect:?} under {card:?}"
+                );
+            }
+            for &(x, y, r) in &field.orbs {
+                assert!(
+                    card.distance_to_pos(pos2(x, y)) > r,
+                    "{w} {beat} orb behind {card:?}"
+                );
+            }
+            for (id, l, t, r, b) in &field.control_rects {
+                if (id.starts_with("unit-")
+                    || id.starts_with("status-")
+                    || id.starts_with("spent-"))
+                    && card.intersects(Rect::from_min_max(pos2(*l, *t), pos2(*r, *b)))
+                {
+                    failures.push((w, beat, id.clone()));
+                }
+            }
+            for (_, label, x, y, r) in &field.numbers {
+                if card.distance_to_pos(pos2(*x, *y)) <= *r {
+                    failures.push((w, beat, label.clone()));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}

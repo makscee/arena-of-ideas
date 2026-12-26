@@ -227,6 +227,46 @@ async function play(browser, width, height) {
     for (let i = 0; i < 6; i++) {
       const beat = await key(']');
       assert.equal(beat.battle_view.casts.length, 1, 'Shield actor ' + i);
+      if (width === 960 && i >= 4) {
+        for (const w of [800, 960, 640, 820, 1024]) {
+          await page.setViewportSize({ width: w, height });
+          const field = await wait((await read()).app_frames);
+          const missile = field.exchange.find(([k]) => k === 'shot');
+          await shot('shield-field-' + w + '-' + i);
+          await page.mouse.move(missile[1], missile[2]);
+          const hover = await wait((await read()).app_frames);
+          assert.equal(hover.card_key, 'shot');
+          await shot('shield-hover-' + w + '-' + i);
+          const pinned = await tapNode(missile);
+          assert.ok(pinned.battle_view.inspect_pinned);
+          assert.deepEqual(pinned.card, hover.card);
+          await shot('shield-pin-' + w + '-' + i);
+          const [l, t, r, b] = pinned.card;
+          const clear = (x, label) => assert.ok(x < l, w + ' beat ' + i + ': ' + label + ' at ' + x + ' under ' + l);
+          for (const [id, , , right] of field.control_rects)
+            if (/^(unit|status|spent)-/.test(id)) clear(right, id);
+          for (const [x, , radius] of field.orbs) clear(x + radius, 'orb');
+          for (const [k, x, , radius] of field.exchange) clear(x + radius, k);
+          for (const [, label, x, , radius] of field.numbers) clear(x + radius, label);
+          assert.ok(field.controls.some(([id]) => id === 'unit-16'));
+          assert.ok(field.controls.some(([id]) => id === (i === 4 ? 'status-3' : 'spent-3')));
+          if (i === 5) assert.deepEqual(field.numbers.map((n) => n[1]), ['−6', '×2']);
+          for (const view of [hover, pinned]) {
+            const graph = view.graphs[0];
+            assert.equal(graph.nodes, i === 4 ? 4 : 6);
+            const [x0, y0, x1, y1] = graph.bounds;
+            assert.ok(x0 >= l && y0 >= t && x1 <= r && y1 <= b, w + ' clipped Shield tree ' + graph.bounds);
+            assert.match(words(view), /Missile 3/);
+          }
+          await press('close-inspect');
+          const closed = await wait((await read()).app_frames);
+          assert.deepEqual(closed.exchange, field.exchange);
+          assert.deepEqual(closed.orbs, field.orbs);
+          assert.equal(closed.battle_time, field.battle_time);
+        }
+        await page.setViewportSize({ width, height });
+        await wait((await read()).app_frames);
+      }
     }
     for (const i of [2, 4]) {
       const mid = await seek(landings[i] + 0.18);

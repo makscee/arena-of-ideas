@@ -283,7 +283,7 @@ mod tests {
         let wave = &f.beats()[1].waves[0];
         let wizard = &wave[0];
         assert_eq!(wizard.source, SourceId(3));
-        assert_eq!(change(&f, 1, wizard), "No Missile · attacker #11 fell");
+        assert_eq!(change(&f, 1, wizard), "No Missile · Enemy Nurse #11 fell");
         let mut ambiguous = wizard.clone();
         ambiguous.cause = None;
         assert_eq!(
