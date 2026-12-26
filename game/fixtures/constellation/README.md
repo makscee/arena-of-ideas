@@ -65,6 +65,52 @@ select a node for its effect, or open Rules for the whole tree. Esc closes it.
 The page simulates the roster fight on load. The timeline samples the same
 report on each replay, even after the next shop upgrades Missile.
 
+## Fusion scenarios
+
+Open any of the following from the repository root. Reload the page to reset.
+These sessions run in memory and ignore existing checkpoints. Confirm simulates
+the exact graph and shows the resulting diagram and beat count. The guided shop
+above keeps its single recorded battle.
+
+- `./scripts/arena-review fusion --case links` starts with Digger and Passer
+  on Hurt at seed 177. Select Protector, add Expose to Shield’s right and
+  put Missile above Expose. Expect six beats. Start again and place Missile
+  to the right of Thorns instead. Expect eight beats, with no Missile hit.
+  The two spots occupy the same square but have different parents.
+- `./scripts/arena-review fusion --case rescue` opens seed 372 on floor 3
+  after the third Victim purchase. Hurt cannot supply a corpse for Revive.
+  Clear it, try an invalid placement, then switch to Death. Keep Revive
+  below Death and put Heal to its right on the killer. Confirm and choose
+  Fuse with Planter. Place Treant left of Revive on the rescuer. Expect
+  22 and 24 beats. Each floor uses the ordinary purchases and reloads the
+  settled run before continuing.
+- `./scripts/arena-review fusion --case twins` gives Passer ×3 and Digger
+  the same Hurt trigger. Place Expose above Missile, switch to Digger, put
+  Missile above Expose and switch back. Each body keeps its own draft.
+
+Tap or lift a piece for named destinations. A red × rejects an incompatible
+recipient. A legal placement can still leave no room for the rest. Move a
+branch or switch bodies before confirming. The guided example order comes
+from a sample fight. In ordinary drafts, follow the conditions in Rules.
+A branch only fires if its event happens and has a valid target.
+
+For integration, keep a `fusion::Workspace::new(shop.draft(left, right)?)`
+until its `show(ui, probe, assets, screen, events, reduced_motion)` returns
+an outcome. Use the full screen and pass the queued review pointers once.
+Render `portraits()` by hero name, centre, radius and opacity. On
+`Outcome::Confirmed(graph)`, apply `Edit::Fuse { left, right, graph }` through
+the run. On `Outcome::Cancelled`, discard the workspace. Neither path writes
+to the run inside the editor.
+
+With Playwright installed, run the focused canvas checks on the three pages
+and the full seed 177 walk.
+
+```sh
+for scene in links rescue twins; do ./scripts/arena-review fusion --case "$scene" --no-open; done
+node game/tests/constellation_fusion.cjs "${CARGO_TARGET_DIR:-target}/arena-review"
+./scripts/arena-review walk
+```
+
 ## Replay the two fights
 
 Both fights use seed 177, with lineups listed front to back. The finished

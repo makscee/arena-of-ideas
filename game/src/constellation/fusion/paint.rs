@@ -300,7 +300,7 @@ impl Board {
         }
         if let Some(reason) = invalid.or(s.message.as_ref()) {
             note = reason.clone();
-        } else if preview_impossible || (preview.is_none() && impossible && note.is_empty()) {
+        } else if note.is_empty() && (preview_impossible || (preview.is_none() && impossible)) {
             note = if s.fusion.inventory().iter().any(|n| n.key == "revive")
                 && doomed.contains(&"revive")
             {
@@ -309,7 +309,7 @@ impl Board {
                 "No room · move a branch".into()
             };
         }
-        if note.is_empty() && s.editor.playback.is_some() {
+        if note.is_empty() && s.editor.playback.is_some() && self.shelf.is_empty() {
             note = if s.guided {
                 "Example order"
             } else {
@@ -401,13 +401,23 @@ impl Board {
                 );
             }
             let label = card::name(k, s.node(k).amount);
+            let mut font = theme::font_bold(t::tree_shelf_font()[page.size]);
+            let width = ui
+                .painter()
+                .layout_no_wrap(label.clone(), font.clone(), t::paper())
+                .size()
+                .x;
+            let space = (page.shelf_cell(1).center().x - page.shelf_cell(0).center().x)
+                .min(2. * (at.x - page.shelf.left()))
+                .min(2. * (page.shelf.right() - at.x));
+            font.size *= ((space - 3.) / width).clamp(0.65, 1.);
             theme::paint_text(
                 ui,
                 p,
                 at + vec2(0., r + t::tree_ring()),
                 Align2::CENTER_TOP,
                 label,
-                theme::font_bold(t::tree_shelf_font()[page.size]),
+                font,
                 fade(theme::key_ink(k), a),
             );
         }

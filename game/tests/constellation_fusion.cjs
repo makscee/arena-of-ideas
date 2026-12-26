@@ -1,0 +1,194 @@
+// Run against the three standalone pages produced by scripts/arena-review.
+// Pointer coordinates and assertions come from the read-only UI probe.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const {pathToFileURL} = require('node:url');
+const {chromium} = require('playwright');
+const [, , directory, shots] = process.argv;
+if (shots) fs.mkdirSync(shots, {recursive: true});
+
+async function exercise(browser, width, height) {
+  const phone = width < 700;
+  const page = await browser.newPage({viewport: {width,height}, hasTouch:phone, isMobile:phone});
+  const cdp = await page.context().newCDPSession(page);
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const state = () => page.evaluate(() => window.arenaReview);
+  const wait = (fn,arg) => page.waitForFunction(fn,arg,{timeout:10000});
+  const frames = async (count=2) => wait(n => arenaReview.app_frames >= n, (await state()).app_frames + count);
+  const open = async name => {
+    await page.goto(pathToFileURL(path.resolve(directory,name+'.html')).href);
+    await wait(n => window.arenaReview?.fusion?.case === n && arenaReview.app_frames > 3, name);
+    assert.deepEqual((await state()).viewport, [width,height]);
+  };
+  const at = async id => {
+    const row = (await state()).controls.find(([key]) => key === id);
+    assert.ok(row, width+' missing '+id);
+    return row.slice(1);
+  };
+  const press = async id => {
+    const point = await at(id);
+    const before = (await state()).pointer_releases;
+    if (phone) await page.touchscreen.tap(...point);
+    else {
+      await page.mouse.move(...point);
+      await frames(1);
+      await page.mouse.down();
+      await frames(1);
+      await page.mouse.up();
+    }
+    await wait(n => arenaReview.pointer_releases > n,before);
+    await frames();
+  };
+  const shot = async name => {
+    if (shots) await page.screenshot({path:path.join(shots,width+'-'+name+'.png')});
+  };
+  const check = async () => {
+    const s = await state();
+    for (const [label,x,y,r,b] of s.text_rects) {
+      assert.ok(x>=-1.5 && y>=-1.5 && r<=width+1.5 && b<=height+1.5, width+' clipped '+label);
+    }
+    assert.deepEqual(errors,[]);
+    return s;
+  };
+  const drag = async (from,to,cancel=false) => {
+    const start = await at(from), end = await at(to);
+    const touch = (type,p) => cdp.send('Input.dispatchTouchEvent',{
+      type:'touch'+type, touchPoints:p ? [{x:p[0],y:p[1],id:1}] : [],
+    });
+    const before = await state();
+    if (phone) {
+      await touch('Start',start);
+      for (let i=1;i<=8;i++) await touch('Move',start.map((v,j)=>v+(end[j]-v)*i/8));
+    } else {
+      await page.mouse.move(...start);
+      await page.mouse.down();
+      await page.mouse.move(...end,{steps:8});
+    }
+    await frames();
+    const over = await check();
+    assert.equal(over.editor.target,to,width+' snap to '+to);
+    assert.deepEqual(over.fusion.graph,before.fusion.graph);
+    assert.equal(over.node_circles.filter(([key])=>key===from.slice(5)).length,1);
+    await shot(to);
+    if (phone) await touch(cancel?'Cancel':'End');
+    else {
+      if (cancel) await page.keyboard.press('Escape');
+      await page.mouse.up();
+    }
+    await wait(()=>!arenaReview.editor.drag);
+    await frames();
+    const after = await state();
+    if (cancel || over.editor.invalid) {
+      assert.deepEqual(after.fusion,before.fusion);
+      assert.equal(after.undo,before.undo);
+    } else {
+      assert.deepEqual(after.fusion.graph,over.editor.graph);
+      assert.equal(after.undo,before.undo+1);
+    }
+    return over;
+  };
+  const confirm = async () => {
+    const before = await state();
+    await press('confirm');
+    const result = await check();
+    assert.equal(result.fusion.outcome,'confirmed');
+    assert.deepEqual(result.fusion.graph,before.fusion.graph);
+    return result.fusion;
+  };
+  try {
+    await open('rescue');
+    const start = await check();
+    assert.equal(start.fusion.hero,'Physician');
+    assert.ok(start.editor.impossible);
+    assert.ok(!start.controls.some(([key])=>key==='confirm'));
+    await shot('dead-end');
+    await press('clear');
+    assert.ok((await state()).editor.impossible);
+    const bad = await drag('item-revive','slot-hurt-R');
+    assert.equal(bad.editor.invalid,'Wrong recipient');
+    await press('cancel');
+    assert.equal((await state()).fusion.outcome,'cancelled');
+    await press('continue');
+    assert.deepEqual((await state()).fusion,start.fusion);
+    await press('death');
+    await press('item-heal');
+    await check();
+    await shot('killer');
+    await press('slot-death-R');
+    const first = await confirm();
+    assert.deepEqual(first.beats,[1,7,22]);
+    await shot('victim');
+    await press('continue');
+    const next = await state();
+    assert.deepEqual(next.fusion.graph,first.graph);
+    await press('item-summon');
+    await shot('rescuer');
+    await press('slot-revive-L');
+    await press('read-build');
+    assert.ok((await state()).text_rects.some(([line])=>line.includes('rescuer')));
+    await shot('rules');
+    await press('close-read');
+    const second = await confirm();
+    assert.deepEqual(second.beats,[1,7,22,24]);
+    assert.equal(second.floor,5);
+    assert.deepEqual(second.graph.nodes.at(-1).parent,[first.graph.nodes[1].id,'Left']);
+    assert.equal(second.graph.nodes.at(-1).amount,3);
+    await shot('two-fusions');
+
+    await open('twins');
+    await press('item-expose');
+    await press('slot-shot-U');
+    const passer = (await state()).fusion.graph;
+    await press('Digger');
+    await press('item-shot');
+    await press('slot-expose-U');
+    const digger = (await state()).fusion.graph;
+    assert.notEqual(passer.owner,digger.owner);
+    await press('Passer');
+    assert.deepEqual((await state()).fusion.graph,passer);
+    await press('undo');
+    assert.deepEqual((await state()).fusion.graph,digger);
+    await shot('same-trigger');
+    await confirm();
+
+    await open('links');
+    for (const [slot,parent,beats] of [['slot-expose-U',[9,'Up'],6],['slot-thorn-R',[11,'Right'],8]]) {
+      await press('wound');
+      await press('item-expose');
+      await press('slot-shield-R');
+      await drag('item-shot',slot,true);
+      const snap = await drag('item-shot',slot);
+      assert.deepEqual(snap.editor.graph.nodes.at(-1).parent,parent);
+      await press('undo');
+      await press('item-shot');
+      await shot('shared-cell');
+      await press(slot);
+      assert.deepEqual((await state()).fusion.graph,snap.editor.graph);
+      await press('hurt');
+      await press('wound');
+      assert.deepEqual((await state()).fusion.graph,snap.editor.graph);
+      assert.deepEqual((await confirm()).beats,[beats]);
+      await shot('result-'+beats);
+      await press('continue');
+    }
+    assert.deepEqual(errors,[]);
+    console.log(width+'×'+height,phone?'touch':'mouse','seed 372, same trigger, both seed 177 links OK');
+  } catch(e) {
+    await shot('failure');
+    const s = await state();
+    console.error(width, errors, s?.fusion, s?.editor?.target,s?.controls?.map(c=>c[0]));
+    throw e;
+  } finally { await page.context().close(); }
+}
+
+(async()=>{
+  const browser = await chromium.launch({args: process.platform==='darwin'
+    ? ['--use-gl=angle','--use-angle=metal','--enable-gpu']
+    : ['--use-gl=angle','--use-angle=swiftshader-webgl','--enable-unsafe-swiftshader']});
+  try {
+    const results = await Promise.allSettled([[320,568],[375,667],[390,720],[960,600]].map(size=>exercise(browser,...size)));
+    for (const r of results) if (r.status==='rejected') { console.error(r.reason); process.exitCode=1; }
+  } finally { await browser.close(); }
+})().catch(e=>{console.error(e);process.exitCode=1;});

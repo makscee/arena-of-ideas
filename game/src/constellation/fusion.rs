@@ -134,7 +134,14 @@ impl Board {
         let slots = rest.open_and_blocked().0;
         let distance = |at: Pos2| ((pos - at) / self.grid.pitch).length();
         let spots = slots.iter().filter_map(|o| {
-            let dist = distance(self.grid.slot(o, &slots).center());
+            let rect = self.grid.slot(o, &slots);
+            let mut dist = distance(rect.center());
+            // Touch normally aims with the lifted piece. A finger centred on
+            // a named port can also address it directly. Compare both before
+            // choosing a parent, including the two halves of a shared cell.
+            if drag.is_touch && rect.contains(drag.current_pos) {
+                dist = dist.min(((drag.current_pos - rect.center()) / self.grid.pitch).length());
+            }
             let target = Target::Port(o.clone());
             (dist < t::magnet_distance()).then_some((dist, target))
         });
@@ -288,6 +295,7 @@ impl Board {
             let pos = pos2(x, y);
             match phase.as_str() {
                 "down" => {
+                    s.message = None;
                     let Some(target) = self.hit(pos, held(s)) else {
                         s.picked = None;
                         s.selected_node = None;
