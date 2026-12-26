@@ -1,12 +1,11 @@
 //! An inspection sheet with fixed controls. Only the graph or rules can scroll.
 use super::{
-    Session,
     graph::{self, GraphSpec},
     read, rules,
     theme::{self, Probe, tokens as t},
 };
 use arena::unit_visual::{ORB_HP, ORB_PWR, ORB_PWR_TEXT, paint_orb};
-use arena_core::constellation::{Status, StatusId};
+use arena_core::constellation::{Graph, Status, StatusId};
 use bevy_egui::egui::{self, Align2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
 
 pub enum Action {
@@ -505,12 +504,15 @@ fn footer_detail(
         t::battle_ink(),
     );
 }
-pub fn rules_sheet(ui: &mut Ui, s: &mut Session, p: &mut Probe, r: Rect) {
-    // Use the editor's exact placement order, even when the draft is
-    // equivalent to the recorded build with a different sibling order.
-    let editor = s.f.editor(s.run.current_draft()).unwrap();
-    let g = editor.graph();
-    let lines = s.editor.preview.rules(g);
+pub fn rules_sheet(
+    ui: &mut Ui,
+    assets: &mut crate::theme::AssetCache,
+    p: &mut Probe,
+    r: Rect,
+    g: &Graph,
+    lines: &[read::ReadLine],
+    guided: bool,
+) -> bool {
     let wide = r.width() > t::editor_wide();
     let sheet = Rect::from_center_size(
         r.center(),
@@ -530,11 +532,15 @@ pub fn rules_sheet(ui: &mut Ui, s: &mut Session, p: &mut Probe, r: Rect) {
         p,
         head.left_center(),
         Align2::LEFT_CENTER,
-        "Rules",
+        if guided {
+            "Example order"
+        } else {
+            "Conditions"
+        },
         theme::font_bold(t::heading_size()),
         t::paper(),
     );
-    if theme::button(
+    let done = theme::button(
         ui,
         p,
         Rect::from_min_size(
@@ -546,9 +552,7 @@ pub fn rules_sheet(ui: &mut Ui, s: &mut Session, p: &mut Probe, r: Rect) {
         t::paper(),
         true,
         false,
-    ) {
-        s.read_open = false;
-    }
+    );
     let body = Rect::from_min_max(head.left_bottom(), inner.max);
     let mut well = body;
     let mut text = body;
@@ -562,14 +566,15 @@ pub fn rules_sheet(ui: &mut Ui, s: &mut Session, p: &mut Probe, r: Rect) {
                 .min(t::shop_graph_height());
         text.min.y = well.bottom();
     }
-    crate::fusion::display(ui, s, p, well, g);
+    crate::graph::paint_graph(ui, p, assets, well, &crate::graph::GraphSpec::full(g));
     scroll_rules(
         ui,
         p,
         text,
-        &lines,
+        lines,
         if wide { t::read_font() } else { t::note_size() },
     );
+    done
 }
 
 #[test]

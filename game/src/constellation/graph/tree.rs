@@ -16,6 +16,7 @@ use theme::with_alpha as fade;
 pub struct View<'a> {
     pub interactive: bool,
     pub positions: BTreeMap<String, Pos2>,
+    pub incompatible: Vec<OpenSlot>,
     pub spots: &'a [OpenSlot],
     pub blocked: &'a [BlockedSlot],
     pub carry: Option<&'a str>,
@@ -477,7 +478,11 @@ pub fn paint(
         let r = grid.radius * if at == grid.at(o.x, o.y) { 0.92 } else { 0.8 };
         let u = (at - a).normalized();
         let c = fade(
-            ink(view.carry.unwrap()),
+            if view.incompatible.contains(o) {
+                t::tree_red()
+            } else {
+                ink(view.carry.unwrap())
+            },
             if view.snapped { 0.4 } else { 1. },
         );
         edges.push(Edge {
@@ -541,6 +546,18 @@ pub fn paint(
         ui.painter().circle_filled(at, r, fade(c, 0.12));
         dotted(ui, at, r, c, false);
         if !view.snapped {
+            let sign = if view.incompatible.contains(o) {
+                "×"
+            } else {
+                "+"
+            };
+            ui.painter().text(
+                at,
+                Align2::CENTER_CENTER,
+                sign,
+                theme::font_bold(r * 1.3),
+                c,
+            );
             let who = captions::recipient(&o.parent_key, o.dir, scene.who[&o.parent_key]);
             let dim = measure(ui, who, sub);
             let dy = vec2(0., r + t::tree_cross() + dim.y * 0.5)

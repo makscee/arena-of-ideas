@@ -49,6 +49,7 @@ impl Grid {
         }
         grid
     }
+    #[cfg(test)]
     pub fn editor(area: Rect, size: usize, d: &Draft, slots: &[OpenSlot]) -> Self {
         Self::editor_with_inventory(area, size, d, slots, &rules::STUDY_ABILITIES)
     }

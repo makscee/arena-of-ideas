@@ -7,12 +7,22 @@ pub struct Page {
     pub board: Rect,
     pub shelf: Rect,
     pub size: usize,
+    columns: usize,
 }
 impl Page {
+    #[cfg(test)]
     pub fn new(screen: Rect) -> Self {
+        Self::with_shelf(screen, 5)
+    }
+    pub fn with_shelf(screen: Rect, count: usize) -> Self {
         let size = size(screen);
         let x = if size == 2 { t::tree_rail() } else { 0. };
-        let y = screen.height() - t::tree_shelf()[size];
+        let columns = (((screen.width() - x) / 62.) as usize)
+            .max(5)
+            .min(count.max(5));
+        let y = screen.height()
+            - t::tree_shelf()[size]
+            - (count.saturating_sub(1) / columns) as f32 * 60.;
         let board = Rect::from_min_max(pos2(x, t::tree_top()[size]), pos2(screen.width(), y));
         let shelf = Rect::from_min_max(
             board.left_bottom(),
@@ -20,32 +30,38 @@ impl Page {
         );
         Self {
             screen,
+            columns,
             board,
             shelf,
             size,
         }
     }
     pub fn shelf_cell(&self, i: usize) -> Rect {
-        let step = t::tree_spacing()[self.size].min(self.shelf.width() / 5.);
+        let step = t::tree_spacing()[self.size].min(self.shelf.width() / self.columns as f32);
         let at = self.shelf.min
             + vec2(
-                t::tree_tray_x()[self.size]
-                    .min(self.shelf.width() - 4. * step - if self.size == 0 { 30. } else { 36. })
-                    + step * i as f32,
-                t::tree_tray_y()[self.size],
+                t::tree_tray_x()[self.size].min(
+                    self.shelf.width()
+                        - (self.columns - 1) as f32 * step
+                        - if self.size == 0 { 30. } else { 36. },
+                ) + step * (i % self.columns) as f32,
+                t::tree_tray_y()[self.size] + (i / self.columns) as f32 * 60.,
             );
         Rect::from_center_size(
             at,
             Vec2::splat(t::touch_size().max(t::tree_shelf_radius()[self.size] * 2.)),
         )
     }
-    pub fn starter(&self, ui: &mut Ui, p: &mut Probe, s: &mut Session, ally: bool) -> bool {
-        let (key, title, unit, who) = if ally {
-            ("wound", "Protector", BATTLE_UNITS[1], "another ally")
-        } else {
-            ("hurt", "Digger", shop::DIGGER, "this unit")
+    pub fn starter(&self, ui: &mut Ui, p: &mut Probe, s: &mut Workspace, index: usize) -> bool {
+        let (owner, entry) = s.parents[index];
+        let key = entry.trigger;
+        let title = entry.hero;
+        let unit = crate::battle::UnitSlotInfo {
+            source_id: owner,
+            hero_name: title,
+            slot: arena_core::tier_one::Slot(0, index),
         };
-        let i = usize::from(!ally) as f32;
+        let i = index as f32;
         let size = self.size;
         let phone = size < 2;
         let gap = t::tree_gap();
@@ -64,8 +80,13 @@ impl Page {
                 vec2(t::tree_rail_width(), t::tree_starter_height()[size]),
             )
         };
-        let resp = theme::hit(ui, p, key, r, Sense::click());
-        let on = ally == s.run.ally;
+        let id = if s.parents[0].1.trigger == s.parents[1].1.trigger {
+            title
+        } else {
+            key
+        };
+        let resp = theme::hit(ui, p, id, r, Sense::click());
+        let on = owner == s.fusion.graph().owner;
         let border = if on {
             t::tree_white()
         } else {
@@ -81,7 +102,7 @@ impl Page {
         let iw = t::tree_sidebar()[size];
         let at = r.left_center() + vec2(5. + iw / 2., 0.);
         s.portraits.push((
-            unit.source_id,
+            title,
             at,
             iw * t::tree_starter_scale(),
             if on { 1. } else { 0.7 },
@@ -98,7 +119,12 @@ impl Page {
             );
         }
         let tx = r.left() + iw + t::tree_starter_gap()[size];
-        let y = r.top() + t::tree_starter_line()[size];
+        let y = r.top()
+            + if size == 0 && !s.guided {
+                30.
+            } else {
+                t::tree_starter_line()[size]
+            };
         let col = if on { t::tree_white() } else { t::tree_note() };
         let size_text = t::tree_starter_font()[size];
         let font = if on {
@@ -127,49 +153,76 @@ impl Page {
             Stroke::new(t::thin(), t::tree_white()),
         );
         p.push_panel(r);
-        if size != 0 {
+        if size != 0 || !s.guided {
             theme::paint_text(
                 ui,
                 p,
                 pos2(tx, r.top() + if phone { 15. } else { 19. }),
                 Align2::LEFT_CENTER,
                 title,
-                theme::title_font(t::tree_starter_title()[size]),
-                theme::with_alpha(theme::key_color(unit.ability()), if on { 1. } else { 0.75 }),
+                theme::title_font(if size == 0 {
+                    11.
+                } else {
+                    t::tree_starter_title()[size]
+                }),
+                theme::with_alpha(theme::key_ink(unit.ability()), if on { 1. } else { 0.75 }),
             );
         }
-        let text = if size > 0 {
-            who
-        } else if ally {
-            "ally"
+        let (first, second) = if s.guided {
+            (
+                match (key, size) {
+                    ("wound", 0) => "ally",
+                    ("wound", _) => "another ally",
+                    (_, 0) => "self",
+                    _ => "this unit",
+                },
+                "loses HP",
+            )
+        } else if size == 0 {
+            (display_name(key), "")
         } else {
-            "self"
+            match key {
+                "wound" => ("another ally", "loses HP"),
+                "hurt" => ("this unit", "survives HP loss"),
+                "death" => ("this unit", "dies"),
+                "strike" => ("survives", "a strike"),
+                "falls" => ("another ally", "dies"),
+                "slain" => ("an enemy", "dies"),
+                "join" => ("another ally", "is summoned"),
+                "arrive" => ("an enemy", "is summoned"),
+                "move" => ("this unit", "changes slots"),
+                "blood" => ("enemy hurt", "outside a strike"),
+                "recovery" => ("Heal restores", "an ally’s HP"),
+                "shatter" => ("ally loses", "last Shield"),
+                _ => (display_name(key), ""),
+            }
         };
-        theme::paint_text(
-            ui,
-            p,
-            pos2(tx + 16., y),
-            Align2::LEFT_CENTER,
-            text,
-            font.clone(),
-            col,
-        );
-        theme::paint_text(
-            ui,
-            p,
-            pos2(
-                tx + if size > 0 { 16. } else { 1. },
-                y + if phone { 14. } else { 16. },
-            ),
-            Align2::LEFT_CENTER,
-            "loses HP",
-            font,
-            col,
-        );
+        for (row, label) in [first, second].into_iter().enumerate() {
+            if label.is_empty() {
+                continue;
+            }
+            let x = tx + if row == 0 || size > 0 { 16. } else { 1. };
+            let measured = ui
+                .painter()
+                .layout_no_wrap(label.into(), font.clone(), col)
+                .size()
+                .x;
+            let mut fit = font.clone();
+            fit.size *= ((r.right() - x - 3.) / measured).min(1.);
+            theme::paint_text(
+                ui,
+                p,
+                pos2(x, y + row as f32 * if phone { 14. } else { 16. }),
+                Align2::LEFT_CENTER,
+                label,
+                fit,
+                col,
+            );
+        }
         p.pop_panel();
         resp.clicked() && !on
     }
-    pub fn heading(&self, ui: &Ui, p: &mut Probe) {
+    pub fn heading(&self, ui: &Ui, p: &mut Probe, s: &Workspace) {
         let size = self.size;
         let phone = size < 2;
         let y = t::tree_header_y()[size];
@@ -206,7 +259,7 @@ impl Page {
                 p,
                 pos2(t::tree_rail() + t::tree_main() + t::tree_gap() * 2., y),
                 Align2::LEFT_CENTER,
-                "Protector + Digger",
+                format!("{} + {}", s.parents[0].1.hero, s.parents[1].1.hero),
                 theme::font_regular(t::tree_button_font()),
                 t::tree_muted(),
             );

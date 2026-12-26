@@ -87,7 +87,7 @@ fn describe_lines(g: &Graph, reading: Reading, groups: &[Vec<usize>]) -> Vec<Rea
 // Battle cards can describe a status fragment with no trigger or combat
 // context. Walk the stored branches, keeping siblings on the same port
 // event together. Fusion supplies the actual combat waves instead.
-fn card_groups(g: &Graph) -> Vec<Vec<usize>> {
+pub(crate) fn card_groups(g: &Graph) -> Vec<Vec<usize>> {
     let mut groups = vec![vec![0]];
     for parent in &g.nodes {
         // A player can place two responses to the same event on either

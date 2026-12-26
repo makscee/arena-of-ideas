@@ -2,12 +2,13 @@
 //! Geometry is stable throughout a gesture, independent of the preview graph.
 mod layout;
 mod paint;
+pub mod review;
+mod workspace;
+#[cfg(test)]
+use crate::rules::STUDY_ABILITIES;
 use crate::{
-    DragState, Session,
-    battle::BATTLE_UNITS,
-    captions, card, graph,
-    model::Fixture,
-    rules::{self, Draft, OpenSlot, PlacedNode, STUDY_ABILITIES, display_name},
+    DragState, Session, captions, card, graph,
+    rules::{self, Draft, OpenSlot, PlacedNode, display_name},
     shop,
     theme::{self, Probe, tokens as t},
 };
@@ -16,6 +17,7 @@ use bevy_egui::egui::{Align2, Color32, Key, Pos2, Rect, Sense, Stroke, Ui, Vec2,
 use graph::{grid::Grid, tree};
 use layout::Page;
 use std::collections::BTreeMap;
+pub use workspace::{Outcome, Workspace};
 
 pub type Pointer = (String, f32, f32, bool);
 #[derive(Default)]
@@ -63,15 +65,16 @@ struct Board {
     shelf: Vec<&'static str>,
 }
 impl Board {
-    fn new(s: &mut Session, r: Rect) -> Self {
-        let d = s.run.current_draft().clone();
-        let shelf = d.remaining(&STUDY_ABILITIES);
+    fn new(s: &mut Workspace, r: Rect) -> Self {
+        let d = Draft::from_graph(s.fusion.graph());
+        let shelf = d.remaining(&s.keys());
         let (slots, _) = d.open_and_blocked();
-        let page = Page::new(r.expand(t::page_pad()));
+        let page = Page::with_shelf(r, s.pieces.len());
         let grid = match &s.editor.camera {
             Some((prior, grid)) if *prior == d && grid.area == page.board => grid.clone(),
             prior => {
-                let mut grid = Grid::editor(page.board, page.size, &d, &slots);
+                let mut grid =
+                    Grid::editor_with_inventory(page.board, page.size, &d, &slots, &shelf);
                 if let Some((old, previous)) = prior
                     && old.trigger == d.trigger
                     && !d.edges.is_empty()
@@ -124,15 +127,16 @@ impl Board {
             .find(|(t, r)| self.visible(t, held) && r.contains(pos))
             .map(|(t, _)| t)
     }
-    fn snap(&self, s: &Session, key: &str, pos: Pos2) -> Option<Target> {
+    fn snap(&self, drag: &DragState) -> Option<Target> {
+        let key = &drag.key;
+        let pos = tip(drag);
         let rest = self.detached(key);
         let slots = rest.open_and_blocked().0;
         let distance = |at: Pos2| ((pos - at) / self.grid.pitch).length();
         let spots = slots.iter().filter_map(|o| {
             let dist = distance(self.grid.slot(o, &slots).center());
             let target = Target::Port(o.clone());
-            (dist < t::magnet_distance() && self.change(&s.f, key, &target).is_ok())
-                .then_some((dist, target))
+            (dist < t::magnet_distance()).then_some((dist, target))
         });
         let swaps = self.targets.iter().filter_map(|(target, r)| {
             let dist = distance(r.center());
@@ -150,7 +154,7 @@ impl Board {
             .map(|i| self.d.remove_branch(i))
             .unwrap_or_else(|| self.d.clone())
     }
-    fn change(&self, f: &Fixture, key: &str, target: &Target) -> Result<Draft, String> {
+    fn change(&self, key: &str, target: &Target) -> Result<Draft, String> {
         let next = match target {
             Target::Port(o) => self.d.move_branch(key, &o.parent_key, o.dir)?,
             Target::Board(other) => self.d.swap(key, other)?,
@@ -160,25 +164,21 @@ impl Board {
                 .map(|i| self.d.remove_branch(i))
                 .unwrap_or_else(|| self.d.clone()),
         };
-        f.editor(&next)
-            .map_err(|why| format!("Cannot place here ({why:?})"))?;
         Ok(next)
     }
-    fn commit(&self, s: &mut Session, d: Draft, now: f64, keyboard: bool) {
+    fn commit(&self, s: &mut Workspace, d: Draft, now: f64, keyboard: bool) {
         if d != self.d {
-            s.undo.push(s.run.clone());
-            *s.run.current_draft_mut() = d;
+            s.undo.push(s.fusion.clone());
+            s.replace(&d);
             if !s.reduced_motion {
                 s.editor.settle = Some((now, s.editor.last_positions.clone()));
-                s.editor.playback = (self.d.edges.len() < STUDY_ABILITIES.len()
-                    && s.run.current_draft().edges.len() == STUDY_ABILITIES.len())
+                s.editor.playback = (self.d.edges.len() < s.pieces.len()
+                    && d.edges.len() == s.pieces.len())
                 .then_some((now + t::tree_delay() as f64, false));
             }
             if keyboard {
                 s.pending_focus = Some(
-                    s.run
-                        .current_draft()
-                        .remaining(&STUDY_ABILITIES)
+                    d.remaining(&s.keys())
                         .first()
                         .map(|k| format!("item-{k}"))
                         .unwrap_or_else(|| "confirm".into()),
@@ -190,7 +190,7 @@ impl Board {
         s.selected_node = None;
         s.message = None;
     }
-    fn tap(&self, s: &mut Session, target: &Target, now: f64, keyboard: bool) {
+    fn tap(&self, s: &mut Workspace, target: &Target, now: f64, keyboard: bool) {
         let id = target.id();
         let twice = !keyboard
             && s.editor
@@ -222,9 +222,9 @@ impl Board {
                 return;
             }
             if !matches!(target, Target::Item(_)) || self.d.contains_key(key) {
-                match self.change(&s.f, key, target) {
+                match self.change(key, target) {
                     Ok(d) => self.commit(s, d, now, keyboard),
-                    Err(why) => s.message = Some((why, true)),
+                    Err(why) => s.message = Some(why),
                 }
                 return;
             }
@@ -238,9 +238,7 @@ impl Board {
                     s.pending_focus = self
                         .targets
                         .iter()
-                        .find(|(t, _)| {
-                            matches!(t, Target::Port(_)) && self.change(&s.f, k, t).is_ok()
-                        })
+                        .find(|(t, _)| matches!(t, Target::Port(_)) && self.change(k, t).is_ok())
                         .map(|(t, _)| t.id());
                 }
             }
@@ -251,7 +249,7 @@ impl Board {
     fn input(
         &mut self,
         ui: &mut Ui,
-        s: &mut Session,
+        s: &mut Workspace,
         p: &mut Probe,
         events: Vec<Pointer>,
         now: f64,
@@ -285,7 +283,7 @@ impl Board {
         }
         self.pointers(s, events, now);
     }
-    fn pointers(&mut self, s: &mut Session, events: Vec<Pointer>, now: f64) {
+    fn pointers(&mut self, s: &mut Workspace, events: Vec<Pointer>, now: f64) {
         for (phase, x, y, touch) in events {
             let pos = pos2(x, y);
             match phase.as_str() {
@@ -327,9 +325,10 @@ impl Board {
                                 continue;
                             }
                             let key = &drag.key;
-                            let dest = self.snap(s, key, tip(&drag)).unwrap_or(Target::Shelf);
-                            if let Ok(next) = self.change(&s.f, key, &dest) {
-                                self.commit(s, next, now, false);
+                            let dest = self.snap(&drag).unwrap_or(Target::Shelf);
+                            match self.change(key, &dest) {
+                                Ok(next) => self.commit(s, next, now, false),
+                                Err(why) => s.message = Some(why),
                             }
                         } else if let Some(target) = self.hit(drag.start_pos, held(s))
                             && self
@@ -339,8 +338,8 @@ impl Board {
                             self.tap(s, target, now, false);
                         }
                         // A second gesture may already be queued for this frame.
-                        if *s.run.current_draft() != self.d {
-                            *self = Self::new(s, self.page.screen.shrink(t::page_pad()));
+                        if !self.d.matches_graph(s.fusion.graph()) {
+                            *self = Self::new(s, self.page.screen);
                         }
                     }
                 }
@@ -356,7 +355,7 @@ fn at_home(d: &DragState) -> bool {
 fn tip(d: &DragState) -> Pos2 {
     d.current_pos - vec2(0., if d.is_touch { t::touch_lift() } else { 0. })
 }
-fn held(s: &Session) -> Option<&str> {
+fn held(s: &Workspace) -> Option<&str> {
     s.drag
         .as_ref()
         .filter(|d| d.active && !at_home(d))
@@ -365,30 +364,50 @@ fn held(s: &Session) -> Option<&str> {
 }
 
 pub fn show_fusion(ui: &mut Ui, s: &mut Session, p: &mut Probe, r: Rect, events: Vec<Pointer>) {
-    let now = ui.input(|i| i.time);
-    let mut board = Board::new(s, r);
-    board.input(ui, s, p, events, now);
-    if *s.run.current_draft() != board.d {
-        board = Board::new(s, r);
+    if s.workspace
+        .as_ref()
+        .is_none_or(|w| !s.run.current_draft().matches_graph(w.fusion.graph()))
+    {
+        s.workspace = Some(Workspace::guided(s));
     }
-    board.paint(ui, s, p, now);
-    board.controls(ui, s, p, now);
+    let w = s.workspace.as_mut().unwrap();
+    let result = w.show(
+        ui,
+        p,
+        &mut s.assets,
+        r.expand(t::page_pad()),
+        events,
+        s.reduced_motion,
+    );
+    for (hero, at, radius, alpha) in w.portraits() {
+        let id = w.parents.iter().find(|(_, e)| e.hero == hero).unwrap().0;
+        s.portraits.push((id, at, radius, alpha));
+    }
+    s.run.ally = w.fusion.graph().owner == w.parents[0].0;
+    *s.run.current_draft_mut() = Draft::from_graph(w.fusion.graph());
+    if let Some(result) = result {
+        match result {
+            Outcome::Confirmed(_) => s.run.confirm(),
+            Outcome::Cancelled => s.run.cancel_fusion(&s.f),
+        }
+        s.clear_fusion_ephemeral();
+    }
 }
 pub fn display(ui: &Ui, s: &mut Session, p: &mut Probe, r: Rect, g: &Graph) {
     graph::paint_graph(ui, p, &mut s.assets, r, &graph::GraphSpec::full(g));
 }
 impl Board {
-    fn controls(&self, ui: &mut Ui, s: &mut Session, p: &mut Probe, now: f64) {
+    fn controls(&self, ui: &mut Ui, s: &mut Workspace, p: &mut Probe, now: f64) -> Option<Outcome> {
         let page = &self.page;
-        page.heading(ui, p);
-        for ally in [true, false] {
-            if page.starter(ui, p, s, ally) {
-                s.undo.push(s.run.clone());
-                s.run.ally = ally;
-                s.clear_fusion_ephemeral();
+        page.heading(ui, p, s);
+        for i in 0..2 {
+            if page.starter(ui, p, s, i) {
+                s.undo.push(s.fusion.clone());
+                s.fusion.switch();
+                s.reset_input();
+                return None;
             }
         }
-        let count = self.shelf.len();
         let left = s.editor.left;
         let primary = if left == 0 {
             "Fuse".into()
@@ -396,35 +415,32 @@ impl Board {
             format!("{left} left to place")
         };
         for (id, label, enabled) in [
-            ("confirm", primary.as_str(), left == 0),
+            (
+                "confirm",
+                primary.as_str(),
+                self.shelf.is_empty() && s.drag.is_none(),
+            ),
             ("undo", "Undo", !s.undo.is_empty()),
-            ("clear", "Clear", count < STUDY_ABILITIES.len()),
+            ("clear", "Clear", !self.d.edges.is_empty()),
             ("read-build", "Rules", true),
             ("cancel", "Cancel", true),
         ] {
             if page.button(ui, p, id, label, enabled) {
                 match id {
                     "confirm" => {
-                        if count == 0 && s.f.editor(&self.d).and_then(|e| e.confirm()).is_ok() {
-                            s.run.confirm();
-                            s.clear_fusion_ephemeral();
-                            s.undo.clear();
-                        }
+                        return s.fusion.confirm().ok().map(|u| Outcome::Confirmed(u.graph));
                     }
-                    "cancel" => {
-                        s.run.cancel_fusion(&s.f);
-                        s.clear_fusion_ephemeral();
-                        s.undo.clear();
-                    }
+                    "cancel" => return Some(Outcome::Cancelled),
                     "clear" => self.commit(s, Draft::empty(&self.d.trigger), now, false),
                     "read-build" => s.read_open = true,
                     _ => {
-                        s.run = s.undo.pop().unwrap();
-                        s.clear_fusion_ephemeral();
+                        s.fusion = s.undo.pop().unwrap();
+                        s.reset_input();
                     }
                 }
             }
         }
+        None
     }
 }
 
