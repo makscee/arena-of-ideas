@@ -433,3 +433,100 @@ fn status_ring_yields_to_firing_or_spent_in_both_views() {
         assert_ne!(style(&spec).color, color);
     }
 }
+
+#[test]
+fn rescue_follow_up_names_revive_outside_the_death_group() {
+    let g = graph("death D0revive R0heal L1summon");
+    let lines = read::describe_lines_with_effects(&g, false);
+    assert_eq!(lines[1].text, "together:");
+    assert!(lines[2].text.contains("Revive 3"));
+    assert!(lines[3].text.contains("Heal 3 to killer"));
+    assert_eq!(lines[4].text, "Revive on return ← Treant 3 to rescuer");
+    assert_eq!(
+        [
+            lines[1].depth,
+            lines[2].depth,
+            lines[3].depth,
+            lines[4].depth
+        ],
+        [0, 1, 1, 0]
+    );
+}
+
+#[test]
+fn five_column_follow_ups_cannot_nest_under_shield() {
+    let g = graph(&rules::study().scale[1]);
+    let lines = read::describe_lines_with_effects(&g, false);
+    assert_eq!(lines[1].text, "together:");
+    assert!(lines[2].text.contains("Missile 3"));
+    assert!(lines[3].text.contains("Shield 3"));
+    for (line, parent) in
+        lines[4..7]
+            .iter()
+            .zip(["Missile on hit", "Shield on block", "Thorns on hit"])
+    {
+        assert!(line.text.starts_with(parent), "{line:?}");
+        assert_eq!(line.depth, lines[1].depth, "{line:?}");
+    }
+}
+
+#[test]
+fn narrow_shield_timing_stays_with_its_arrow() {
+    let ctx = Context::default();
+    let _ = ctx.run(RawInput::default(), theme::ensure_fonts);
+    for (index, w, h, interactive) in [
+        (0, 296., 198., false),
+        (1, 304., 330., true),
+        (1, 359., 430., true),
+        (1, 374., 480., true),
+    ] {
+        let g = graph(&rules::study().scale[index]);
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                let mut probe = theme::Probe::default();
+                let area = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
+                let grid = graph::grid::Grid::display(area, &g);
+                let scene = graph::tree::paint(
+                    ui,
+                    &mut probe,
+                    &mut theme::AssetCache::default(),
+                    &GraphSpec::full(&g),
+                    &grid,
+                    &graph::tree::View {
+                        interactive,
+                        ..Default::default()
+                    },
+                );
+                let key = if index == 0 { "expose" } else { "thorn" };
+                let arrow = scene.shafts.iter().find(|(k, _)| k == key).unwrap().1;
+                let words: Vec<_> = scene
+                    .moments
+                    .iter()
+                    .filter(|(k, _)| k == key)
+                    .map(|(_, r)| *r)
+                    .collect();
+                assert_eq!(words.len(), 2);
+                for r in &words {
+                    assert!(
+                        arrow.x_range().contains(r.center().x),
+                        "{w} {arrow:?} {r:?}"
+                    );
+                    assert!(!arrow.intersects(*r));
+                }
+                if interactive {
+                    assert!(
+                        (words[1].top() - words[0].bottom()).abs() < 1.,
+                        "{w} {words:?}"
+                    );
+                } else {
+                    assert!(
+                        words
+                            .iter()
+                            .any(|r| r.distance_to_pos(arrow.center()) <= theme::tree_moment_gap()),
+                        "{w} {arrow:?} {words:?}"
+                    );
+                }
+            });
+        });
+    }
+}

@@ -79,8 +79,7 @@ fn describe_lines(g: &Graph, reading: Reading, groups: &[Vec<usize>]) -> Vec<Rea
         return lines;
     }
 
-    let first_depth = usize::from(status_root);
-    visit_groups(g, root, first_depth, groups, reading, &mut lines);
+    visit_groups(g, root, groups, reading, &mut lines);
     lines
 }
 
@@ -159,25 +158,23 @@ pub fn describe_graph(g: &Graph, status_root: bool) -> String {
 fn visit_groups(
     g: &Graph,
     root: &Node,
-    first_depth: usize,
     groups: &[Vec<usize>],
     reading: Reading,
     lines: &mut Vec<ReadLine>,
 ) {
-    let mut parents = BTreeMap::from([(
-        root.id,
-        (root, captions::root_recipient(&root.key), first_depth),
-    )]);
+    let mut parents = BTreeMap::from([(root.id, (root, captions::root_recipient(&root.key)))]);
+    let trigger = !matches!(reading, Reading::Card { status_root: true });
     for (step, wave) in groups.iter().enumerate().skip(1) {
         let together = wave.len() > 1;
         let mut children = Vec::new();
         for &i in wave {
             let child = &g.nodes[i];
             let (id, dir) = child.parent.unwrap();
-            let (parent, who, depth) = parents[&id];
-            let condition = if depth == 0 && step == 1 {
+            let (parent, who) = parents[&id];
+            let from_trigger = trigger && parent.id == root.id;
+            let condition = if from_trigger && step == 1 {
                 String::new()
-            } else if depth == 0 {
+            } else if from_trigger {
                 format!(
                     "{} ({})",
                     rules::display_name(&parent.key),
@@ -191,11 +188,11 @@ fn visit_groups(
                 )
             };
             let target = captions::recipient(&parent.key, dir, who);
-            children.push((condition, depth, dir, child, target));
+            children.push((condition, dir, child, target));
         }
-        // The heading belongs to the whole wave. Different branches can
-        // arrive at the same time from different depths in the tree.
-        let depth = children.iter().map(|c| c.1).min().unwrap();
+        // A wave can follow a different sibling than the last line above.
+        // Only indent members of a simultaneous group. Each new condition
+        // names its own parent and starts at the same margin as the trigger.
         let shared = reading != Reading::Fusion && children.iter().all(|c| c.0 == children[0].0);
         if together {
             let title = if shared && !children[0].0.is_empty() {
@@ -203,10 +200,12 @@ fn visit_groups(
             } else {
                 "together:".into()
             };
-            lines.push(ReadLine { depth, text: title });
+            lines.push(ReadLine {
+                depth: 0,
+                text: title,
+            });
         }
-        let depth = depth + usize::from(together);
-        for (condition, _, dir, child, target) in children {
+        for (condition, dir, child, target) in children {
             let prefix = if (shared && together) || condition.is_empty() {
                 String::new()
             } else {
@@ -215,10 +214,10 @@ fn visit_groups(
             let arrow = rules::dir_arrow(dir);
             let name = card::name(&child.key, child.amount);
             lines.push(ReadLine {
-                depth,
+                depth: usize::from(together),
                 text: format!("{prefix}{arrow} {name} to {target}"),
             });
-            parents.insert(child.id, (child, target, depth + 1));
+            parents.insert(child.id, (child, target));
         }
     }
 }
@@ -248,11 +247,11 @@ mod tests {
         let expected = "\
 When another ally loses HP
 → Shield 2 to that ally
-  Shield at once ↑ Thorns 1 to that ally
-  Shield on block (together):
-    ↓ Heal 1 to that ally
-    → Expose 1 to attacker
-      Expose at once ↑ Missile 2 to attacker";
+Shield at once ↑ Thorns 1 to that ally
+Shield on block (together):
+  ↓ Heal 1 to that ally
+  → Expose 1 to attacker
+Expose at once ↑ Missile 2 to attacker";
         assert_eq!(describe_graph(&g, false), expected);
 
         let status =

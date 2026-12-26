@@ -169,6 +169,10 @@ async function exercise(browser, width, height) {
     for (const line of ['Heal 1 to killer','Revive on return ← Treant 3 to rescuer','Death: When this unit dies.']) {
       assert.ok(rules.includes(line),width+' missing rule '+line);
     }
+    const rows = (await state()).text_rects;
+    const left = prefix => rows.find(([text]) => text.startsWith(prefix))[1];
+    assert.equal(left('Revive on return'), left('together:'), 'Treant must not nest under Heal');
+    assert.ok(left('→ Heal') > left('together:'));
     await shot('rules');
     await press('close-read');
     const second = await confirm();

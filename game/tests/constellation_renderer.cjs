@@ -28,6 +28,11 @@ module.exports = async function checkRenderer(h) {
       const rules = (await h.state()).text_rects.map(([s]) => s).join(' ');
       assert.match(rules, /Missile 3 to attacker/);
       assert.match(rules, /Shield 3 to that ally/);
+      const rows = (await h.state()).text_rects;
+      const left = prefix => rows.find(([text]) => text.startsWith(prefix))[1];
+      assert.ok(left('→ Shield') > left('together:'));
+      for (const prefix of ['Missile on hit', 'Shield on block', 'Thorns on hit'])
+        assert.equal(left(prefix), left('together:'), prefix + ' belongs outside the preceding group');
       await h.check('wide-rules');
       await h.shot('wide-rules');
     }

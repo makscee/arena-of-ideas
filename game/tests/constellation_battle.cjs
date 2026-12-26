@@ -94,6 +94,107 @@ async function play(browser, width, height) {
     assert.ok(s.exchange.some(([key]) => key === 'swap'));
     assert.ok(s.exchange.some(([key]) => key === 'expose'));
     await shot('two-branches');
+    // Protector's Shield was spent on the preceding hit. Wizard's
+    // remaining Shield is a separate application on the same bearer.
+    const node = (key) => s.exchange.find(([k]) => k === key);
+    const tapNode = async ([, x, y]) => {
+      const before = await read();
+      if (touch) await page.touchscreen.tap(x, y);
+      else await page.mouse.click(x, y);
+      return afterInput(before, 'pointer_releases');
+    };
+    const words = (card) => card.text_rects.map(([text]) => text).join(' ');
+    if (width === 320 || width === 390) {
+      const [, healX] = node('heal');
+      for (const word of ['Heal 3', 'on block'])
+        assert.ok(s.text_rects.some(([text, l, , r]) =>
+          text === word && Math.abs((l + r) / 2 - healX) < 1), word + ' drifted onto a different branch');
+    }
+    if (width === 390) {
+      const [, cx] = s.controls.find(([id]) => id === 'unit-1');
+      for (const [id, bearer] of s.battle_view.status_ids) {
+        if (bearer !== 1) continue;
+        const [, x] = s.controls.find(([k]) => k === 'status-' + id);
+        assert.ok(Math.abs(x - cx) < 4, 'Trickster chip at ' + x + ' vs ' + cx);
+      }
+    }
+    if (width === 320) {
+      const [, healX] = node('heal');
+      const shield = s.exchange.find(([k, x]) => k === 'shield' && Math.abs(x - healX) < 1);
+      const graph = await tapNode(shield);
+      await shot('spent-graph');
+      const rules = await press('card-rules');
+      await shot('spent-rules');
+      for (const card of [graph, rules]) {
+        assert.match(words(card), /Protector/);
+        assert.match(words(card), /Shield · spent/);
+        assert.match(words(card), /Heal/);
+        assert.doesNotMatch(words(card), /Blocks the next/);
+      }
+      const live = s.battle_view.status_ids.find(([, bearer]) => bearer === 1);
+      assert.ok(live);
+      await press('application-' + live[0]);
+      const current = await press('card-rules');
+      await shot('live-rules');
+      assert.match(words(current), /Wizard/);
+      assert.match(words(current), /Shield 1/);
+      assert.match(words(current), /Missile/);
+      assert.doesNotMatch(words(current), /Protector|Heal/);
+      await press('close-inspect');
+    }
+    if (width === 960) {
+      for (const [w, h] of [[960, 600], [820, 600], [900, 600], [930, 600], [1024, 640]]) {
+        await page.setViewportSize({ width: w, height: h });
+        s = await wait((await read()).app_frames);
+        const missile = node('shot');
+        const [, x, y] = missile;
+        await page.mouse.move(x, y);
+        const hover = await wait((await read()).app_frames);
+        const stable = await wait(hover.app_frames);
+        assert.equal(stable.card_key, 'shot');
+        assert.deepEqual(stable.card, hover.card);
+        const pinned = await tapNode(missile);
+        assert.ok(pinned.battle_view.inspect_pinned);
+        await shot('missile-' + w);
+        const [left, , right] = pinned.card;
+        const clear = (l, r) => assert.ok(r < left || l > right,
+          w + ' card ' + pinned.card + ' overlaps ' + [l, r]);
+        for (const [, cx, , r] of s.exchange) clear(cx - r, cx + r);
+        for (const [cx, , r] of s.orbs) clear(cx - r, cx + r);
+        for (const [id, l, , r] of s.control_rects)
+          if (/^unit-\d+$/.test(id)) clear(l, r);
+        await press('close-inspect');
+      }
+      await page.setViewportSize({ width, height });
+    }
+    if ([320, 375, 390, 960].includes(width)) {
+      await page.goto(pathToFileURL(path.join(root, 'crowd.html')).href);
+      await wait();
+      await key(']');
+      const wave = await key(']');
+      assert.equal(wave.exchange.length, 7);
+      assert.equal(wave.battle_view.casts.length, 4);
+      await shot('crowd-rest');
+      if (width === 320 || width === 390) {
+        const card = await press('unit-graph-51');
+        assert.ok(card.graphs.some((g) => g.nodes === 6), JSON.stringify(card.graphs));
+        await shot('protector');
+        await press('close-inspect');
+      }
+      const log = await press('event-log');
+      assert.match(words(log), /Scroll/);
+      await shot('crowd-log');
+      await page.mouse.move(width / 2, height / 2);
+      await page.mouse.wheel(0, 900);
+      await page.waitForFunction(() => arenaReview.text_rects.some(([t]) => t.includes('↑')));
+      await shot('crowd-scrolled');
+      await press('close-inspect');
+    }
+    if (width === 320) {
+      await page.goto(pathToFileURL(path.join(root, 'block.html')).href);
+      await wait();
+      await shot('block');
+    }
     s = await load('shield-counter');
     const { focus, landings } = s.battle_view;
     assert.equal(s.battle_time, 0);
@@ -151,7 +252,7 @@ async function play(browser, width, height) {
         seen.push(visible(step));
         if (name === 'crowd')
           assert.equal(step.battle_view.casts.length, [0, 4, 3, 0, 0, 3, 2, 2, 0, 1, 2, 0][i]);
-        if ([0, 1, 2].includes(i)) await shot(name + '-' + i);
+        if ([0, 1, 2].includes(i) || (name === 'effects' && i === 14)) await shot(name + '-' + i);
       }
       for (let i = n - 2; i >= 0; i--)
         assert.deepEqual(visible(await key('[')), seen[i], name + ' seek ' + i);
