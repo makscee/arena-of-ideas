@@ -44,6 +44,7 @@ async function play(browser, width, height) {
     if (touch) await page.touchscreen.tap(x, y);
     else {
       await page.mouse.move(x, y);
+      await advance(); // Let drag targets see the hover before the press.
       await page.mouse.down();
       await advance();
       await page.mouse.up();
