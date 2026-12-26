@@ -259,6 +259,37 @@ Inside the opt-in binary, use these interfaces in `game/src/constellation`.
   supplies each donor effect's own House. `theme::key_color` also handles
   neutral triggers. Use `key_ink` for text on dark backgrounds.
 
+## Run records
+
+Each page starts paused before the first strike. Tap Beat > to step, an acting
+graph for its cause, a body for its whole graph, or a status for that application.
+Swipe the application tabs to see more. Tap Log by the time bar (or press L)
+for the current wave in event order. Select a row to inspect the source.
+When summons grow either line beyond five, tap the rank range next to
+Beat > to pause and cycle through groups of five. Resume, step or seek
+returns to the front. Reset rewinds to the initial formation. Reload
+restores the saved beat paused.
+
+| Command | Seed | Focus |
+|---|---|---|
+| `./scripts/arena-review battle --case record-shield-counter` | 177 | Both blows, Shield spends 2, Missile deals 6 for 1 HP |
+| `./scripts/arena-review battle --case record-crowd` | 177 | Five per side, simultaneous actors and closing ranks |
+| `./scripts/arena-review battle --case record-sources` | 177 | Trickster carries Expose and two Shields that lead to Heal and Missile |
+| `./scripts/arena-review battle --case record-summon` | 177 | Treant, retaliation and sacrifice |
+| `./scripts/arena-review battle --case record-return` | 177 | Revive, displacement and Balista on both sides |
+| `./scripts/arena-review battle --case record-effects` | 177 | Prevention, Swap, Plague and Skeleton |
+| `./scripts/arena-review battle --case record-dense` | 9358 | Virus, Nurse and Gnat mirror, theft and fatigue |
+| `./scripts/arena-review battle --case record-historical` | 208 | Historical roster study, 179 beats with repeated summons |
+
+The last case uses its own historical pool on load. The other seven are
+built with the current roster. None changes the ordinary shop or its save.
+
+The host calls `Session::open_record(&record, replay, resume)` once per
+fight. Pass `None` to play or `Some(beat)` to restore paused. Use the
+existing Battle screen, read `session.run.beat` for the host checkpoint
+and handle `session.battle_exit` after drawing. Opening the next record
+clears the flag. The host owns returning to the team, settlement and saves.
+The recording page substitutes Reset for Exit.
 ## Ordinary shop
 
 Run `./scripts/arena-review run --seed 372` for a fresh local tower with

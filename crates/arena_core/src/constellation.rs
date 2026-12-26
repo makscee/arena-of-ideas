@@ -95,3 +95,5 @@ pub struct Replay {
 pub mod combat;
 pub mod roster;
 pub mod run;
+pub mod playback;
+pub mod showcase;

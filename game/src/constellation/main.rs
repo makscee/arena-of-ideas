@@ -79,6 +79,8 @@ pub struct Session {
     pub f: Fixture,
     pub run: Run,
     pub battle: battle::BattleEngine,
+    pub battle_exit: bool,
+    pub record_case: bool,
     pub battle_time: f32,
     pub battle_speed: f32,
     pub battle_inspect: Option<battle::InspectTarget>,
@@ -121,7 +123,9 @@ impl Session {
         let reduced_motion = arenaReviewReducedMotion();
         #[cfg(not(target_arch = "wasm32"))]
         let reduced_motion = false;
-        Self {
+        let mut session = Self {
+            battle_exit: false,
+            record_case: false,
             ordinary,
             f,
             run,
@@ -149,6 +153,54 @@ impl Session {
             reduced_motion,
             playing: false,
             assets: AssetCache::default(),
+        };
+        if let Some(case) = scenario.strip_prefix("record-")
+            && let Some(record) = arena_core::constellation::showcase::record(case)
+        {
+            let beat =
+                serde_json::from_str::<(u8, u64, arena_core::constellation::ReplayId, Run)>(save)
+                    .ok()
+                    .filter(|(version, seed, id, _)| {
+                        *version == model::CHECKPOINT_VERSION
+                            && *seed == record.report().replay.seed
+                            && *id == record.report().replay.id
+                    })
+                    .map(|(_, _, _, r)| r.beat);
+            session.open_record(&record, true, beat);
+            session.record_case = true;
+            session.playing = false;
+        }
+        session
+    }
+
+    /// The host owns Run, persistence and settlement. Neither opening nor
+    /// replaying a record applies a shop action.
+    pub fn open_record(
+        &mut self,
+        record: &arena_core::constellation::run::Record,
+        replay: bool,
+        resume: Option<usize>,
+    ) {
+        use arena_core::constellation::playback;
+        self.clear_fusion_ephemeral();
+        self.battle_exit = false;
+        self.record_case = false;
+        self.f.report = record.shared_report();
+        self.f.teams = record.teams().clone();
+        self.f.units = playback::bodies(&self.f.teams, &self.f.report);
+        self.f.live_record = true;
+        self.f.crowd = self
+            .f
+            .report
+            .frames
+            .iter()
+            .any(|frame| frame.lines.iter().any(|line| line.len() > 2));
+        self.battle = battle::BattleEngine::with_settings(&self.f, self.battle.settings.clone());
+        self.play(replay);
+        if let Some(i) = resume {
+            self.run.beat = i.min(self.f.beats().len() - 1);
+            self.battle_time = self.battle.beat_focus_time(self.run.beat);
+            self.playing = false;
         }
     }
 
@@ -202,7 +254,12 @@ fn main() {
         .add_systems(Startup, (setup_battle_scene, setup_curve_pool))
         .add_systems(
             EguiPrimaryContextPass,
-            (draw, (sync_battle_spirits, sync_battle_curves)).chain(),
+            (
+                draw,
+                refresh_lineup,
+                (sync_battle_spirits, sync_battle_curves),
+            )
+                .chain(),
         )
         .run();
 }
@@ -219,32 +276,43 @@ fn portrait(
     (hero, Vec4::new(r, g, b, if side == 0 { 1. } else { -1. }))
 }
 
-fn setup_battle_scene(
+fn setup_battle_scene(mut commands: Commands, mut shaders: ResMut<Assets<Shader>>) {
+    commands.spawn((MainCamera, Camera2d, Msaa::Off));
+    ensure_fallback_spirit_shader(&mut shaders);
+}
+
+fn refresh_lineup(
     session: Res<Session>,
     mut commands: Commands,
     mut shaders: ResMut<Assets<Shader>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut spirit_materials: ResMut<Assets<Spirit>>,
+    mut previous: Local<(bool, Vec<battle::UnitSlotInfo>)>,
+    spirits: Query<Entity, With<BattleSpirit>>,
 ) {
-    commands.spawn((MainCamera, Camera2d, Msaa::Off));
-
-    ensure_fallback_spirit_shader(&mut shaders);
-
+    let shop_cells = session.ordinary.is_some() && session.run.screen != Screen::Battle;
+    if previous.0 == shop_cells && previous.1 == session.f.units {
+        return;
+    }
+    previous.0 = shop_cells;
+    previous.1.clone_from(&session.f.units);
+    for entity in &spirits {
+        commands.entity(entity).despawn();
+    }
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
     let guided = session
         .f
         .units
         .iter()
         .copied()
-        .chain((!session.f.crowd).then_some(shop::DIGGER));
-    // Ordinary rows reuse one mesh per visible cell, including duplicate offers.
+        .chain((!session.f.crowd && !session.f.live_record).then_some(shop::DIGGER));
+    // The host keeps its shop when it hands a record to the battle field.
     let cells = (0..ordinary::CELLS).map(|i| battle::UnitSlotInfo {
         slot: Slot(0, i),
         source_id: SourceId(i as u32),
         hero_name: "",
     });
-    let ordinary = session.ordinary.is_some();
-    let units = if ordinary {
+    let units = if shop_cells {
         cells.collect()
     } else if let Some(review) = &session.fusion_review {
         review.spirits()
@@ -252,11 +320,22 @@ fn setup_battle_scene(
         guided.collect()
     };
     for info in units {
-        let (hero_idx, tint_and_facing, ring) = if ordinary {
-            (None, Vec4::ONE, [1.; 3])
+        let (hero_idx, tint_and_facing) = match info.hero_name {
+            "" => (None, Vec4::ONE),
+            "Treant" | "Skeleton" => {
+                let tint = theme::house_rgb(info.ability());
+                let [r, g, b] = visual_linear(tint);
+                (
+                    ensure_tinted_hero_shader(&mut shaders, info.hero_name, Some(tint)),
+                    Vec4::new(r, g, b, if info.slot.0 == 0 { 1. } else { -1. }),
+                )
+            }
+            _ => portrait(&mut shaders, info.entry(), info.slot.0),
+        };
+        let ring = if shop_cells {
+            [1.; 3]
         } else {
-            let (hero, tint) = portrait(&mut shaders, info.entry(), info.slot.0);
-            (hero, tint, battle::unit_ring_linear(info.slot))
+            battle::unit_ring_linear(info.slot)
         };
         commands.spawn((
             BattleSpirit {
@@ -319,7 +398,9 @@ fn sync_battle_spirits(
             tf.rotation = Quat::IDENTITY;
             tf.scale = Vec3::new(4. * r, 4. * r, 1.);
             if let Some(mat) = materials.get_mut(&handle.0) {
-                if let Some(host) = &session.ordinary {
+                if let Some(host) = &session.ordinary
+                    && session.run.screen != Screen::Battle
+                {
                     let entry = host.cells[unit.slot.1];
                     (mat.hero, mat.tint_and_facing) = portrait(&mut shaders, entry, 0);
                 } else if mat.hero.is_none() {
@@ -371,7 +452,7 @@ fn sync_battle_spirits(
     };
 
     for (unit, mat_handle, mut tf, mut vis) in &mut spirits {
-        if !session.f.crowd && unit.source_id == shop::DIGGER.source_id {
+        if !session.f.crowd && !session.f.live_record && unit.source_id == shop::DIGGER.source_id {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         }
@@ -399,7 +480,7 @@ fn sync_battle_spirits(
                 mat.hero = ensure_tinted_hero_shader(
                     &mut shaders,
                     unit.hero_name,
-                    Some(session.f.unit(unit.source_id).entry().tint()),
+                    Some(theme::house_rgb(session.f.unit(unit.source_id).ability())),
                 );
             }
             let dim = moment.unit_dim_alpha(unit.source_id);
@@ -523,7 +604,7 @@ fn draw(
             audio.stop_all();
         }
     }
-    if s.ordinary.is_some() {
+    if s.ordinary.is_some() && s.run.screen != Screen::Battle {
         ordinary::show(ctx, s, &mut probe, &counters);
         return Ok(());
     }
@@ -678,13 +759,17 @@ fn draw(
             "undo":w.map_or(0, |w| w.undo.len()),
             "message": w.and_then(|w| w.message.as_ref()),
             "can_fight": s.run.matches_recorded(&s.f),
-            "graph": s.run.graph(&s.f),
+            "graph": if s.f.live_record {s.f.report.replay.graphs[0].clone()} else {s.run.graph(&s.f)},
             "replay": s.run.recording(&s.f),
         });
-        let save = if s.fusion_review.is_none() {
-            s.run.save(&s.f)
-        } else {
+        // The unplayed formation and first contact both use beat zero.
+        // An empty fragment restores the unplayed start on these pages.
+        let at_start = (s.record_case || (s.f.crowd && !s.f.live_record))
+            && !s.battle.landed(0, s.battle_time);
+        let save = if at_start || s.ordinary.is_some() || s.fusion_review.is_some() {
             String::new()
+        } else {
+            s.run.save(&s.f)
         };
         arenaReviewFrame(&frame.to_string(), &save);
     }

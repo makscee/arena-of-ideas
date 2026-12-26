@@ -62,7 +62,7 @@ p{position:absolute;top:44%;width:100%;text-align:center;font:16px system-ui}
   let previous = '';
   globalThis.arenaReviewFrame = (frame, save) => {
     globalThis.arenaReview = JSON.parse(frame);
-    if (!save || save === previous) return;
+    if ((ordinary && !save) || save === previous) return;
     previous = save;
     const hash = prefix + encodeURIComponent(save);
     try { history.replaceState(null, '', hash); }
