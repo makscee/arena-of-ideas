@@ -94,6 +94,64 @@ async function play(browser, width, height) {
     assert.ok(s.exchange.some(([key]) => key === 'swap'));
     assert.ok(s.exchange.some(([key]) => key === 'expose'));
     await shot('two-branches');
+    // Protector's Shield was spent on the preceding hit. Wizard's
+    // remaining Shield is a separate application on the same bearer.
+    const node = (key) => s.exchange.find(([k]) => k === key);
+    const tapNode = async ([, x, y]) => {
+      const before = await read();
+      if (touch) await page.touchscreen.tap(x, y);
+      else await page.mouse.click(x, y);
+      return afterInput(before, 'pointer_releases');
+    };
+    const words = (card) => card.text_rects.map(([text]) => text).join(' ');
+    if (width === 320) {
+      const [, healX] = node('heal');
+      const shield = s.exchange.find(([k, x]) => k === 'shield' && Math.abs(x - healX) < 1);
+      const graph = await tapNode(shield);
+      await shot('spent-graph');
+      const rules = await press('card-rules');
+      await shot('spent-rules');
+      for (const card of [graph, rules]) {
+        assert.match(words(card), /Protector/);
+        assert.match(words(card), /Shield · spent/);
+        assert.match(words(card), /Heal/);
+        assert.doesNotMatch(words(card), /Blocks the next/);
+      }
+      const live = s.battle_view.status_ids.find(([, bearer]) => bearer === 1);
+      await press('application-' + live[0]);
+      const current = await press('card-rules');
+      await shot('live-rules');
+      assert.match(words(current), /Wizard/);
+      assert.match(words(current), /Shield 1/);
+      assert.match(words(current), /Missile/);
+      assert.doesNotMatch(words(current), /Protector|Heal/);
+      await press('close-inspect');
+    }
+    if (width === 960) {
+      for (const [w, h] of [[960, 600], [900, 600], [1024, 640]]) {
+        await page.setViewportSize({ width: w, height: h });
+        s = await wait((await read()).app_frames);
+        const missile = node('shot');
+        const [, x, y] = missile;
+        await page.mouse.move(x, y);
+        const hover = await wait(s.app_frames);
+        const stable = await wait(hover.app_frames);
+        assert.equal(stable.card_key, 'shot');
+        assert.deepEqual(stable.card, hover.card);
+        const pinned = await tapNode(missile);
+        assert.ok(pinned.battle_view.inspect_pinned);
+        await shot('missile-' + w);
+        const [left, , right] = pinned.card;
+        const clear = (l, r) => assert.ok(r < left || l > right,
+          w + ' card ' + pinned.card + ' overlaps ' + [l, r]);
+        for (const [, cx, , r] of [...s.exchange, ...s.orbs]) clear(cx - r, cx + r);
+        for (const [id, l, , r] of s.control_rects)
+          if (id === 'unit-1' || id.startsWith('unit-') && !id.includes('graph') && l > w / 2)
+            clear(l, r);
+        await press('close-inspect');
+      }
+      await page.setViewportSize({ width, height });
+    }
     s = await load('shield-counter');
     const { focus, landings } = s.battle_view;
     assert.equal(s.battle_time, 0);

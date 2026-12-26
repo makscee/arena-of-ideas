@@ -191,3 +191,20 @@ pub(super) fn paint(
     }
     rect
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explains_only_the_missed_missile() {
+        let f = Fixture::scenario(true);
+        let wave = &f.beats()[1].waves[0];
+        let wizard = &wave[0];
+        assert_eq!(wizard.source, SourceId(3));
+        assert_eq!(change(&f, wizard), "No Missile · attacker #11 fell");
+        // Wizard #14 has an actual Missile, and #3 casts normally next wave.
+        assert_eq!(change(&f, &wave[1]), "");
+        assert_eq!(change(&f, &f.beats()[2].waves[0][2]), "");
+    }
+}
