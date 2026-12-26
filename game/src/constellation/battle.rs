@@ -467,7 +467,7 @@ impl BattleEngine {
                     0.,
                 );
             }
-            if self.live_record && stage.x >= tokens::wide_layout() {
+            if stage.x >= tokens::wide_layout() {
                 // Compact formations have room for a full tree on the right.
                 // Use each team's actual depth rather than mirroring the
                 // longer team into empty space behind the shorter one.

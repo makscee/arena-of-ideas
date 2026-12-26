@@ -186,7 +186,13 @@ fn panels(s: &Session, index: usize, field: &Field, area: Rect, side: usize) -> 
                     tokens::exchange_caption_pad()
                 });
             let pitch = if field.stacked && simultaneous <= 2 {
-                tokens::crowd_pitch() * 1.5
+                // In short stacked rows, leave room for active names beside
+                // their circles when there is no vertical label space.
+                if area.width() + 2. * tokens::lane_margin() >= tokens::wide_layout() {
+                    tokens::crowd_pitch() * 2.
+                } else {
+                    tokens::crowd_pitch() * 1.5
+                }
             } else if medium {
                 tokens::crowd_pitch()
             } else {
