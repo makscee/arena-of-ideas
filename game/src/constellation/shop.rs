@@ -67,7 +67,6 @@ pub fn header(ui: &mut Ui, s: &mut Session, p: &mut Probe, body: Rect, screen: S
                 _ => {
                     s.shop_inspect = None;
                     s.run = crate::model::Run::fresh(&s.f);
-                    s.undo.clear();
                     s.clear_fusion_ephemeral();
                 }
             }
@@ -388,7 +387,6 @@ pub fn show(ui: &mut Ui, s: &mut Session, p: &mut Probe, area: Rect) {
             "use-recorded" => s.run.use_recorded_build(&s.f),
             "fuse" => {
                 s.run.edit(&s.f);
-                s.undo.clear();
                 s.clear_fusion_ephemeral();
             }
             _ => s.run.buy(),

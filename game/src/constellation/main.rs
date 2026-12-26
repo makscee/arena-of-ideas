@@ -70,7 +70,8 @@ pub struct Session {
     pub scale_inspect: bool,
     pub scale_houses: bool,
     pub tuning: serde_json::Value,
-    pub editor: fusion::Editor,
+    pub workspace: Option<fusion::Workspace>,
+    pub fusion_review: Option<fusion::review::Review>,
     pub portraits: Vec<(SourceId, Pos2, f32, f32)>,
     pub tune: bool,
     pub muted: bool,
@@ -86,17 +87,10 @@ pub struct Session {
     pub battle_inspect_pinned: bool,
     pub battle_was_playing_before_inspect: bool,
     pub battle_inspect_rect: Option<Rect>,
-    pub picked: Option<String>,
-    pub selected_node: Option<String>,
-    pub drag: Option<DragState>,
-    pub undo: Vec<Run>,
-    pub read_open: bool,
     pub credits_open: bool,
     pub scale_sizes_tab: bool,
     pub reduced_motion: bool,
     pub playing: bool,
-    pub message: Option<(String, bool)>,
-    pub pending_focus: Option<String>,
     pub assets: AssetCache,
 }
 
@@ -109,11 +103,12 @@ impl Session {
         } else {
             Fixture::load()
         };
+        let fusion_review = fusion::review::Review::new(scenario, &f);
         let ordinary = scenario
             .strip_prefix("run-")
             .and_then(|seed| seed.parse().ok())
             .map(|seed| ordinary::Host::open(seed, save));
-        let run = if ordinary.is_some() {
+        let run = if ordinary.is_some() || fusion_review.is_some() {
             Run::fresh(&f)
         } else {
             Run::restore(&f, scenario, save)
@@ -141,7 +136,8 @@ impl Session {
             scale_houses: scenario == "houses",
             volume: tuning["audio"]["volume"].as_f64().unwrap() as f32,
             tuning,
-            editor: Default::default(),
+            workspace: None,
+            fusion_review,
             portraits: Vec::new(),
             tune: false,
             muted: false,
@@ -152,17 +148,10 @@ impl Session {
             battle_inspect_pinned: false,
             battle_was_playing_before_inspect: false,
             battle_inspect_rect: None,
-            picked: None,
-            selected_node: None,
-            drag: None,
-            undo: Vec::new(),
-            read_open: false,
             credits_open: false,
             scale_sizes_tab: false,
             reduced_motion,
             playing: false,
-            message: None,
-            pending_focus: None,
             assets: AssetCache::default(),
         };
         if let Some(case) = scenario.strip_prefix("record-")
@@ -218,12 +207,7 @@ impl Session {
     pub fn clear_fusion_ephemeral(&mut self) {
         self.scale_inspect = false;
         self.inspection = Default::default();
-        self.editor = Default::default();
-        self.picked = None;
-        self.selected_node = None;
-        self.drag = None;
-        self.message = None;
-        self.read_open = false;
+        self.workspace = None;
     }
 
     pub fn play(&mut self, replay: bool) {
@@ -328,10 +312,14 @@ fn refresh_lineup(
         source_id: SourceId(i as u32),
         hero_name: "",
     });
-    for info in guided
-        .filter(|_| !shop_cells)
-        .chain(cells.filter(|_| shop_cells))
-    {
+    let units = if shop_cells {
+        cells.collect()
+    } else if let Some(review) = &session.fusion_review {
+        review.spirits()
+    } else {
+        guided.collect()
+    };
+    for info in units {
         let (hero_idx, tint_and_facing) = match info.hero_name {
             "" => (None, Vec4::ONE),
             "Treant" | "Skeleton" => {
@@ -419,7 +407,11 @@ fn sync_battle_spirits(
                     mat.hero = ensure_tinted_hero_shader(
                         &mut shaders,
                         unit.hero_name,
-                        Some(shop::info(unit.source_id).entry().tint()),
+                        Some(if session.fusion_review.is_some() {
+                            arena_core::constellation::roster::lab::entry(unit.hero_name).tint()
+                        } else {
+                            shop::info(unit.source_id).entry().tint()
+                        }),
                     );
                 }
                 mat.focus = Vec4::new(
@@ -602,7 +594,6 @@ fn draw(
     #[cfg(not(target_arch = "wasm32"))]
     let events = Vec::new();
     let mut probe = Probe::default();
-    probe.pending_focus = s.pending_focus.take();
 
     if saw_release || saw_key {
         audio.unlock();
@@ -652,19 +643,12 @@ fn draw(
             s.tune = false;
         } else if s.credits_open {
             s.credits_open = false;
-        } else if s.read_open {
-            s.read_open = false;
         } else if s.shop_inspect.is_some() {
             s.shop_inspect = None;
         } else if s.scale_inspect {
             s.scale_inspect = false;
         } else if s.battle_inspect.is_some() {
             battle::close_inspect(s);
-        } else if s.drag.is_some() {
-            s.drag = None;
-        } else {
-            s.picked = None;
-            s.selected_node = None;
         }
     }
 
@@ -675,6 +659,27 @@ fn draw(
         viewport = [screen.width(), screen.height()];
         probe.push_panel(screen);
 
+        if let Some(review) = &mut s.fusion_review {
+            review.show(
+                ui,
+                &mut probe,
+                &mut s.assets,
+                events,
+                s.reduced_motion,
+                &s.f,
+            );
+            for (hero, at, radius, alpha) in review.workspace.portraits() {
+                let id = review
+                    .spirits()
+                    .iter()
+                    .find(|u| u.hero_name == hero)
+                    .unwrap()
+                    .source_id;
+                s.portraits.push((id, at, radius, alpha));
+            }
+            probe.pop_panel();
+            return;
+        }
         if s.credits_open {
             theme::show_credits_modal(ui, &mut probe, screen, &mut s.credits_open);
             probe.pop_panel();
@@ -687,8 +692,6 @@ fn draw(
             if s.muted {
                 audio.stop_all();
             }
-        } else if s.read_open {
-            card::rules_sheet(ui, s, &mut probe, body);
         } else {
             match s.run.screen {
                 Screen::Battle => battle::show_battle(ui, s, &mut probe, screen),
@@ -703,9 +706,7 @@ fn draw(
                 }
             }
         }
-        if s.pending_focus.is_some() {
-            ctx.request_repaint();
-        }
+
         probe.pop_panel();
     });
 
@@ -719,8 +720,14 @@ fn draw(
             .map(|(_, _, k)| k.as_str())
             .collect();
         let battle_view = (s.run.screen == Screen::Battle).then(|| battle::probe_snapshot(s));
+        let w = s
+            .fusion_review
+            .as_ref()
+            .map(|r| &r.workspace)
+            .or(s.workspace.as_ref());
         let frame = serde_json::json!({
             "state": s.run,
+            "fusion": s.fusion_review.as_ref().map(|r| r.probe()),
             "app_frames": counters.app_frames,
             "pointer_releases": counters.pointer_releases,
             "key_presses": counters.key_presses,
@@ -745,12 +752,12 @@ fn draw(
             "exchange": probe.exchange,
             "muted": s.muted,
             "tune": s.tune,
-            "picked": s.picked,
-            "selected_node": s.selected_node,
+            "picked": w.and_then(|w| w.picked.as_ref()),
+            "selected_node": w.and_then(|w| w.selected_node.as_ref()),
             "placed": placed_keys,
-            "editor": s.editor.probe,
-            "undo":s.undo.len(),
-            "message": s.message.as_ref().map(|(m, _)| m),
+            "editor": w.map(|w| &w.editor.probe),
+            "undo":w.map_or(0, |w| w.undo.len()),
+            "message": w.and_then(|w| w.message.as_ref()),
             "can_fight": s.run.matches_recorded(&s.f),
             "graph": if s.f.live_record {s.f.report.replay.graphs[0].clone()} else {s.run.graph(&s.f)},
             "replay": s.run.recording(&s.f),
@@ -759,7 +766,7 @@ fn draw(
         // An empty fragment restores the unplayed start on these pages.
         let at_start = (s.record_case || (s.f.crowd && !s.f.live_record))
             && !s.battle.landed(0, s.battle_time);
-        let save = if at_start || s.ordinary.is_some() {
+        let save = if at_start || s.ordinary.is_some() || s.fusion_review.is_some() {
             String::new()
         } else {
             s.run.save(&s.f)

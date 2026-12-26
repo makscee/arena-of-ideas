@@ -1,11 +1,19 @@
 use super::*;
 use theme::with_alpha as fade;
 
-fn icon(ui: &Ui, s: &mut Session, p: &mut Probe, k: &str, at: Pos2, r: f32, alpha: f32) {
+fn icon(
+    ui: &Ui,
+    assets: &mut theme::AssetCache,
+    p: &mut Probe,
+    k: &str,
+    at: Pos2,
+    r: f32,
+    alpha: f32,
+) {
     tree::icon(
         ui,
         p,
-        &mut s.assets,
+        assets,
         k,
         at,
         r,
@@ -22,7 +30,7 @@ fn icon(ui: &Ui, s: &mut Session, p: &mut Probe, k: &str, at: Pos2, r: f32, alph
         },
     );
 }
-fn animated(s: &Session, key: &str, to: Pos2, now: f64) -> Pos2 {
+fn animated(s: &Workspace, key: &str, to: Pos2, now: f64) -> Pos2 {
     if let Some((then, from)) = &s.editor.settle
         && let Some(start) = from.get(key)
     {
@@ -48,25 +56,29 @@ fn focus_path(nodes: &[PlacedNode], k: &str) -> Vec<String> {
     keys
 }
 impl Board {
-    pub(super) fn paint(&self, ui: &mut Ui, s: &mut Session, p: &mut Probe, now: f64) {
+    pub(super) fn paint(
+        &self,
+        ui: &mut Ui,
+        s: &mut Workspace,
+        assets: &mut theme::AssetCache,
+        p: &mut Probe,
+        now: f64,
+    ) {
         let grid = &self.grid;
         let page = &self.page;
         let gesture = s.drag.as_ref().filter(|d| d.active);
         let home = gesture.is_some_and(at_home);
         let drag = gesture.filter(|_| !home).cloned();
         let key = drag.as_ref().map(|d| d.key.as_str());
-        let target = drag.as_ref().and_then(|d| self.snap(s, &d.key, tip(d)));
-        let proposal = key
-            .zip(target.as_ref())
-            .map(|(k, t)| self.change(&s.f, k, t));
+        let target = drag.as_ref().and_then(|d| self.snap(d));
+        let proposal = key.zip(target.as_ref()).map(|(k, t)| self.change(k, t));
         let invalid = proposal.as_ref().and_then(|r| r.as_ref().err());
         let preview = proposal.as_ref().and_then(|r| r.as_ref().ok());
         let swap = matches!(target, Some(Target::Board(_))) && preview.is_some();
         let shelving = key.is_some_and(|k| self.d.contains_key(k)) && target.is_none();
         let rest = key.map_or_else(|| self.d.clone(), |k| self.detached(k));
         let shown = preview.unwrap_or(if invalid.is_some() { &self.d } else { &rest });
-        let editor = s.f.editor(shown).unwrap();
-        let g = editor.graph();
+        let g = &s.graph(shown);
         let nodes = shown.placed_unchecked();
         let (open, mut blocked) = shown.open_and_blocked();
         blocked.retain(|b| {
@@ -79,21 +91,27 @@ impl Board {
         } else {
             Vec::new()
         };
-        let base = s.f.editor(&self.d).unwrap();
+        let base = &s.fusion;
         let impossible = base.completion() == Completion::Impossible;
+        let preview_impossible = preview.is_some() && {
+            let remaining = s
+                .pieces
+                .iter()
+                .filter(|n| !shown.contains_key(&n.key))
+                .cloned()
+                .collect::<Vec<_>>();
+            arena_core::constellation::graph::completion(g, &remaining)
+                == Ok(Completion::Impossible)
+        };
         let doomed = self
             .shelf
             .iter()
             .copied()
             .filter(|k| {
                 impossible
-                    && !self.slots.iter().any(|o| {
-                        base.preview(
-                            s.f.node_id_for_key(k),
-                            s.f.node_id_for_key(&o.parent_key),
-                            o.dir,
-                        )
-                        .is_ok()
+                    && !self.d.open_and_blocked().0.iter().any(|o| {
+                        base.preview(s.node(k).id, s.node(&o.parent_key).id, o.dir)
+                            .is_ok()
                     })
             })
             .collect::<Vec<_>>();
@@ -133,7 +151,13 @@ impl Board {
             ..Default::default()
         };
         if let Some((time, looping)) = s.editor.playback {
-            let groups = s.editor.preview.waves(g);
+            let branches;
+            let groups = if s.guided {
+                s.editor.preview.waves(g)
+            } else {
+                branches = crate::read::card_groups(g);
+                &branches
+            };
             let elapsed = ((now - time) / t::tree_replay() as f64) as f32;
             let index = (elapsed + 1. - t::tree_replay_first()).floor() as usize;
             if elapsed > groups.len() as f32 + 1.6 {
@@ -165,11 +189,16 @@ impl Board {
                 .collect();
         }
         let spots = rest.open_and_blocked().0;
-        view.carry = key;
+        view.carry = key.or(picked.as_deref());
+        if drag.is_none() && picked.is_some() {
+            view.spots = &self.slots;
+        }
         if drag.is_some() && target.is_none() {
             view.spots = &spots;
         }
-        if let Some(Target::Port(o)) = &target {
+        if invalid.is_some() && matches!(target, Some(Target::Port(_))) {
+            view.spots = &spots;
+        } else if let Some(Target::Port(o)) = &target {
             view.alternate = spots.iter().find(|q| q.x == o.x && q.y == o.y && *q != o);
             if view.alternate.is_some() {
                 view.spots = &spots;
@@ -178,10 +207,22 @@ impl Board {
             view.positions
                 .insert(key.unwrap().into(), grid.slot(o, &spots).center());
         }
+        if let Some(k) = view.carry {
+            view.incompatible = view
+                .spots
+                .iter()
+                .filter(|o| self.d.move_branch(k, &o.parent_key, o.dir).is_err())
+                .cloned()
+                .collect();
+        }
         view.snapped = preview.is_some();
         view.focus = if view.snapped { key } else { focus };
         view.hide = invalid.and(key);
-        view.rejected = invalid.and_then(|_| target.as_ref().and_then(Target::key));
+        if invalid.is_some()
+            && let Some(Target::Board(other)) = &target
+        {
+            view.rejected = Some(other);
+        }
         if s.editor
             .settle
             .as_ref()
@@ -199,7 +240,7 @@ impl Board {
         }
         let mut spec = graph::GraphSpec::full(g);
         spec.active = &active;
-        let mut scene = tree::paint(ui, p, &mut s.assets, &spec, grid, &view);
+        let mut scene = tree::paint(ui, p, assets, &spec, grid, &view);
         if let Some(k) = key
             && self.d.contains_key(k)
             && !swap
@@ -215,7 +256,7 @@ impl Board {
             tree::dotted(ui, at, grid.radius, fade(theme::key_color(k), 0.6), true);
         }
         let moving = self.d.falling(&rest);
-        s.editor.left = STUDY_ABILITIES.len() - shown.edges.len();
+        s.editor.left = s.pieces.len() - shown.edges.len();
         let mut note = if shelving {
             if moving.len() > 1 {
                 format!("let go to shelve {}", moving.len())
@@ -261,7 +302,26 @@ impl Board {
                 }
             }
         }
-        if drag.is_some() || !self.shelf.is_empty() {
+        if let Some(reason) = invalid.or(s.message.as_ref()) {
+            note = reason.clone();
+        } else if note.is_empty() && (preview_impossible || (preview.is_none() && impossible)) {
+            note = if s.fusion.inventory().iter().any(|n| n.key == "revive")
+                && doomed.contains(&"revive")
+            {
+                "Revive needs a corpse".into()
+            } else {
+                "No room · move a branch".into()
+            };
+        }
+        if note.is_empty() && s.editor.playback.is_some() && self.shelf.is_empty() {
+            note = if s.guided {
+                "Example order"
+            } else {
+                "Branches · timing depends on battle"
+            }
+            .into();
+        }
+        if drag.is_some() || !self.shelf.is_empty() || !note.is_empty() {
             let shelf = page.shelf;
             if shelving {
                 ui.painter()
@@ -283,8 +343,8 @@ impl Board {
                     Stroke::new(t::thin(), if shelving { t::gold() } else { t::hover_bg() }),
                 );
             }
-            if page.size > 0 {
-                theme::paint_text(
+            if page.size > 0 && !self.shelf.is_empty() {
+                let bounds = theme::paint_text(
                     ui,
                     p,
                     shelf.min + vec2(10., 16.),
@@ -293,26 +353,57 @@ impl Board {
                     theme::font_bold(t::tree_shelf_title()),
                     t::tree_white(),
                 );
+                scene
+                    .moments
+                    .push(("shelf".into(), bounds.expand(t::tree_cross())));
             }
             if !note.is_empty() {
-                let tiny = page.size == 0;
-                theme::paint_text(
-                    ui,
-                    p,
-                    if tiny {
-                        shelf.right_top() + vec2(-10., 30.)
-                    } else {
-                        shelf.min + vec2(64., 16.)
-                    },
-                    if tiny {
-                        Align2::RIGHT_CENTER
-                    } else {
-                        Align2::LEFT_CENTER
-                    },
-                    note,
-                    theme::font_bold(t::tree_when()[1]),
-                    t::gold(),
-                );
+                let font = theme::font_bold(t::tree_when()[1]);
+                let area = page.board.shrink(t::tree_cross());
+                let x = if self.shelf.is_empty() { 10. } else { 64. };
+                let dim = ui
+                    .painter()
+                    .layout(note.clone(), font.clone(), t::gold(), area.width())
+                    .size();
+                let bounds = if page.size > 0 && dim.x <= shelf.width() - x - 8. && dim.y <= 24. {
+                    theme::paint_text(
+                        ui,
+                        p,
+                        shelf.min + vec2(x, 16.),
+                        Align2::LEFT_CENTER,
+                        note,
+                        font,
+                        t::gold(),
+                    )
+                } else if page.size == 0
+                    && self.shelf.len() + falling.len() <= 2
+                    && dim.x <= shelf.width() - 150.
+                    && dim.y <= 24.
+                {
+                    theme::paint_text(
+                        ui,
+                        p,
+                        shelf.right_top() + vec2(-10., 30.),
+                        Align2::RIGHT_CENTER,
+                        note,
+                        font,
+                        t::gold(),
+                    )
+                } else {
+                    // Keep a crowded tray clear. Long lists of displaced children
+                    // can use more than one line in the free space on the board.
+                    let row = scene.place(
+                        area,
+                        dim,
+                        &[
+                            area.center_bottom(),
+                            area.right_bottom(),
+                            area.left_bottom(),
+                        ],
+                    );
+                    theme::paint_wrapped(ui, p, row.min, area.width(), note, font, t::gold())
+                };
+                scene.moments.push(("shelf".into(), bounds));
             }
         }
         let mut tray = self.shelf.clone();
@@ -328,7 +419,7 @@ impl Board {
             } else {
                 t::tree_dim()
             };
-            icon(ui, s, p, k, at, r, a);
+            icon(ui, assets, p, k, at, r, a);
             scene.at.insert(k.into(), at);
             if doomed.contains(&k) {
                 tree::ring(ui, at, r, t::tree_red());
@@ -344,16 +435,29 @@ impl Board {
                     },
                 );
             }
-            let label = card::name(k, s.f.amount_for_key(k, true, false));
-            theme::paint_text(
+            let label = card::name(k, s.node(k).amount);
+            let mut font = theme::font_bold(t::tree_shelf_font()[page.size]);
+            let width = ui
+                .painter()
+                .layout_no_wrap(label.clone(), font.clone(), t::paper())
+                .size()
+                .x;
+            let space = (page.shelf_cell(1).center().x - page.shelf_cell(0).center().x)
+                .min(2. * (at.x - page.shelf.left()))
+                .min(2. * (page.shelf.right() - at.x));
+            font.size *= ((space - 3.) / width).clamp(0.65, 1.);
+            let bounds = theme::paint_text(
                 ui,
                 p,
                 at + vec2(0., r + t::tree_ring()),
                 Align2::CENTER_TOP,
                 label,
-                theme::font_bold(t::tree_shelf_font()[page.size]),
-                fade(theme::key_color(k), a),
+                font,
+                fade(theme::key_ink(k), a),
             );
+            scene
+                .icons
+                .push((k.into(), page.shelf_cell(i).union(bounds)));
         }
         if let Some(drag) = &drag {
             let k = &drag.key;
@@ -462,11 +566,11 @@ impl Board {
                             [c, position(&home[n.parent.unwrap().0])],
                             Stroke::new(t::tree_arrow(), t::tree_grey()),
                         );
-                        icon(ui, s, p, &n.key, c, r * t::tree_child(), 1.);
+                        icon(ui, assets, p, &n.key, c, r * t::tree_child(), 1.);
                         scene.at.insert(n.key.clone(), c);
                     }
                 }
-                icon(ui, s, p, k, at, r * t::tree_carried(), 1.);
+                icon(ui, assets, p, k, at, r * t::tree_carried(), 1.);
                 scene.at.insert(k.clone(), at);
                 if invalid.is_some() {
                     let mark = at + vec2(1., -1.) * r * 0.95;
@@ -489,8 +593,9 @@ impl Board {
                 shown,
                 &scene,
                 k,
-                s.f.amount_for_key(k, true, false),
+                s.node(k).amount,
                 doomed.contains(&k),
+                s.pieces.len(),
             );
             callout(ui, p, page, &scene, k, &keep, &rows);
         }
@@ -499,7 +604,7 @@ impl Board {
             .map(|b| (&b.parent_key, rules::dir_code(b.dir), &b.blocker_key))
             .collect::<Vec<_>>();
         s.editor.probe = serde_json::json!({"preview":preview,"shown":shown,"arcs":arcs,"doomed":doomed,
-        "impossible":impossible,"drag":drag.is_some() || home,"home":home,"shelving":shelving,"swap":swap,"invalid":invalid,
+        "impossible":impossible,"preview_impossible":preview_impossible,"graph":g,"drag":drag.is_some() || home,"home":home,"shelving":shelving,"swap":swap,"invalid":invalid,
         "falling":falling,"target":target.map(|t|t.id()),"lit":active,"pitch":[grid.pitch.x,grid.pitch.y],
         "board":[grid.area.left(),grid.area.top(),grid.area.right(),grid.area.bottom()]});
         s.editor.last_positions = scene.at;
@@ -555,7 +660,14 @@ impl Detail {
     }
 }
 
-fn details(d: &Draft, scene: &tree::Scene, k: &str, n: u16, doomed: bool) -> Vec<Detail> {
+fn details(
+    d: &Draft,
+    scene: &tree::Scene,
+    k: &str,
+    n: u16,
+    doomed: bool,
+    total: usize,
+) -> Vec<Detail> {
     let mut rows = Vec::new();
     let on = d.index_of_key(k);
     let summary = if k == d.trigger {
@@ -601,9 +713,7 @@ fn details(d: &Draft, scene: &tree::Scene, k: &str, n: u16, doomed: bool) -> Vec
                 captions::recipient(k, dir, "same unit").into(),
                 t::tree_note(),
             )
-        } else if d.edges.len() < STUDY_ABILITIES.len()
-            && open.iter().any(|o| o.parent_key == k && o.dir == dir)
-        {
+        } else if d.edges.len() < total && open.iter().any(|o| o.parent_key == k && o.dir == dir) {
             (
                 format!("to {}", captions::recipient(k, dir, scene.who[k])),
                 t::tree_note(),
@@ -624,6 +734,9 @@ fn details(d: &Draft, scene: &tree::Scene, k: &str, n: u16, doomed: bool) -> Vec
     }
     rows
 }
+fn is_trigger(k: &str) -> bool {
+    rules::entry_spec(k).is_some_and(|e| e.is_trigger)
+}
 fn callout(
     ui: &Ui,
     p: &mut Probe,
@@ -634,7 +747,7 @@ fn callout(
     rows: &[Detail],
 ) -> Rect {
     let at = scene.at[k];
-    let col = if k == "hurt" || k == "wound" {
+    let col = if is_trigger(k) {
         t::tree_white()
     } else {
         theme::key_color(k)
@@ -642,15 +755,15 @@ fn callout(
     let pad = t::tree_detail_pad();
     let radius = if keep.is_empty() {
         t::tree_shelf_radius()[page.size]
-    } else if k == "wound" || k == "hurt" {
+    } else if is_trigger(k) {
         scene.icons[0].1.width() / 2.
     } else {
         t::tree_radius()[page.size]
     };
     let mut area = page.board.shrink(t::tree_cross());
-    if !keep.is_empty() {
-        area.max.y = page.shelf.bottom() - t::tree_cross();
-    }
+    // Also use vacant shelf space. A tall callout (e.g. Treant) would
+    // otherwise cover Revive's only destination and its rescuer label.
+    area.max.y = page.shelf.bottom() - t::tree_cross();
     let size = t::tree_hint()[page.size];
     let mut best = Rect::NOTHING;
     let mut score = f32::INFINITY;
@@ -659,11 +772,25 @@ fn callout(
         .obstacles()
         .map(|(key, r)| {
             (
-                matches!(key, "wound" | "hurt") || keep.iter().any(|a| a == key),
+                keep.is_empty()
+                    || key == "shelf"
+                    || is_trigger(key)
+                    || keep.iter().any(|a| a == key)
+                    || r.top() >= page.shelf.top(),
                 r,
             )
         })
         .collect::<Vec<_>>();
+    // A clear panel can still point straight through its neighbour on the shelf.
+    let crosses_icon = |panel: Rect| {
+        let end = panel.shrink(t::tree_cross()).clamp(at);
+        let span = Rect::from_two_pos(at, end);
+        let dir = (end - at).normalized();
+        scene
+            .icons
+            .iter()
+            .any(|(key, icon)| key != k && icon.intersects(span) && icon.intersects_ray(at, dir))
+    };
     for columns in [
         if page.size == 2 {
             36
@@ -727,8 +854,18 @@ fn callout(
                 if gap < radius + pad {
                     continue;
                 }
-                let mut cost = gap + at.distance(center) * 0.07 + wrapped.len() as f32 * 2.;
-                if k == "wound" || k == "hurt" {
+                // Keep the preview anchored even if that means covering a dimmed branch.
+                let distance_penalty = if gap <= radius + 60. {
+                    0.
+                } else if page.size == 0 {
+                    // A long stem can reach the empty shelf on a short phone.
+                    400.
+                } else {
+                    3000.
+                };
+                let mut cost =
+                    distance_penalty + gap + at.distance(center) * 0.07 + wrapped.len() as f32 * 2.;
+                if is_trigger(k) {
                     cost += (at.x - center.x).abs() * 0.25;
                 }
                 if cost >= score {
@@ -739,9 +876,12 @@ fn callout(
                         cost += if *lit {
                             10000. + r.intersect(*b).area()
                         } else {
-                            6.
+                            100. + r.intersect(*b).area()
                         };
                     }
+                }
+                if cost < score && crosses_icon(r) {
+                    cost += 2000.;
                 }
                 if cost < score {
                     best = r;
@@ -772,8 +912,10 @@ fn callout(
             point -= dir;
         }
     }
-    ui.painter()
-        .line_segment([start, end], Stroke::new(t::tree_arrow(), col));
+    if !crosses_icon(best) {
+        ui.painter()
+            .line_segment([start, end], Stroke::new(t::tree_arrow(), col));
+    }
     theme::panel(ui, best, t::tree_lift(), col, t::tree_corner());
     p.push_panel(best);
     let mut at = best.min + vec2(pad + t::thin(), pad + size * 0.5);
@@ -1008,6 +1150,7 @@ mod sweep {
                 &n.key,
                 s.f.amount_for_key(&n.key, true, false),
                 false,
+                STUDY_ABILITIES.len(),
             );
             let mut probe = Probe::default();
             probe.push_panel(page.screen);

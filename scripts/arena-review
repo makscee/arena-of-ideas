@@ -26,6 +26,9 @@ args = p.parse_args()
 starts = {
     ("shop", "shield-counter", None, None): "shop",
     ("fusion", "shield-counter", None, None): "fusion",
+    ("fusion", "rescue", None, None): "rescue",
+    ("fusion", "links", None, None): "links",
+    ("fusion", "twins", None, None): "twins",
     ("battle", "crowd", None, None): "crowd",
     ("battle", "shield-counter", "wound", None): "wound",
     ("battle", "shield-counter", "shield", None): "shield",
@@ -54,7 +57,7 @@ elif args.seed is not None:
     p.error("--seed is only available for run")
 scene = starts.get((args.scene, args.case, args.beat, args.tier))
 if scene is None:
-    p.error("unregistered scenario. Use shield-counter (with --beat wound|shield|grant|absorb|block|impact for battle), battle --case crowd|record-{shield-counter,crowd,sources,summon,return,effects,dense,historical}, scale --case houses, or roster --tier 2 --case same-effect")
+    p.error("unregistered scenario. Use shield-counter (with --beat wound|shield|grant|absorb|block|impact for battle), fusion --case rescue|links|twins, battle --case crowd|record-{shield-counter,crowd,sources,summon,return,effects,dense,historical}, scale --case houses, or roster --tier 2 --case same-effect")
 
 target = Path(os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
 out = target / "arena-review"

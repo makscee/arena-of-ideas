@@ -1967,8 +1967,9 @@ async function main() {
       () => runPauseWaveProof(origin),
     ];
     const results = [];
-    for (let i = 0; i < cases.length; i += 2) {
-      results.push(...await Promise.allSettled(cases.slice(i, i + 2).map(start => start())));
+    const parallelism = process.env.ARENA_WALK_SERIAL === '1' ? 1 : 2;
+    for (let i = 0; i < cases.length; i += parallelism) {
+      results.push(...await Promise.allSettled(cases.slice(i, i + parallelism).map(start => start())));
     }
     const failures = results.filter((r) => r.status === 'rejected');
     if (failures.length) {

@@ -16,6 +16,7 @@ use theme::with_alpha as fade;
 pub struct View<'a> {
     pub interactive: bool,
     pub positions: BTreeMap<String, Pos2>,
+    pub incompatible: Vec<OpenSlot>,
     pub spots: &'a [OpenSlot],
     pub blocked: &'a [BlockedSlot],
     pub carry: Option<&'a str>,
@@ -56,7 +57,7 @@ impl Scene {
                     .map(|(k, r)| (k.as_str(), r.expand2(vec2(self.label_gap, 0.)))),
             )
     }
-    fn place(&self, area: Rect, size: Vec2, choices: &[Pos2]) -> Rect {
+    pub(crate) fn place(&self, area: Rect, size: Vec2, choices: &[Pos2]) -> Rect {
         self.place_near(area, size, choices, None)
     }
     fn place_near(&self, area: Rect, size: Vec2, choices: &[Pos2], shaft: Option<Rect>) -> Rect {
@@ -279,6 +280,7 @@ impl Edge<'_> {
         let gap = t::tree_gap();
         let side = u.x != 0.;
         let split = side
+            && (!self.dashed || at_rest)
             && short
             && (grid.pitch.x < t::tree_split() || (!grid.bare && at_rest))
             && !last.is_empty();
@@ -365,6 +367,8 @@ pub fn paint(
         painted_edges: 0,
         label_gap: if grid.bare {
             t::tree_step() + t::thin()
+        } else if view.carry.is_some() && !view.snapped {
+            t::tree_cross()
         } else {
             0.
         },
@@ -477,7 +481,11 @@ pub fn paint(
         let r = grid.radius * if at == grid.at(o.x, o.y) { 0.92 } else { 0.8 };
         let u = (at - a).normalized();
         let c = fade(
-            ink(view.carry.unwrap()),
+            if view.incompatible.contains(o) {
+                t::tree_red()
+            } else {
+                ink(view.carry.unwrap())
+            },
             if view.snapped { 0.4 } else { 1. },
         );
         edges.push(Edge {
@@ -541,6 +549,18 @@ pub fn paint(
         ui.painter().circle_filled(at, r, fade(c, 0.12));
         dotted(ui, at, r, c, false);
         if !view.snapped {
+            let sign = if view.incompatible.contains(o) {
+                "×"
+            } else {
+                "+"
+            };
+            ui.painter().text(
+                at,
+                Align2::CENTER_CENTER,
+                sign,
+                theme::font_bold(r * 1.3),
+                c,
+            );
             let who = captions::recipient(&o.parent_key, o.dir, scene.who[&o.parent_key]);
             let dim = measure(ui, who, sub);
             let dy = vec2(0., r + t::tree_cross() + dim.y * 0.5)
@@ -668,7 +688,12 @@ pub fn paint(
             && coords.values().any(|a| *a == v + Vec2::X);
         let up = !above && (below || stagger || n.parent.is_some_and(|(_, d)| d == Direction::Up));
         let side = above && below;
-        let dy = vec2(0., r + t::tree_ring() + sz.y / 2.) * if up { -1. } else { 1. };
+        let ring_gap = if view.focus == Some(k) {
+            t::thin() * 2.
+        } else {
+            0.
+        };
+        let dy = vec2(0., r + t::tree_ring() + ring_gap + sz.y / 2.) * if up { -1. } else { 1. };
         let dx = vec2(sz.x / 2. + t::tree_gap(), 0.);
         let preferred = if side { at + dy - dx } else { at + dy };
         // Stay on the node axis. Only stacked nodes need a right-aligned
@@ -729,7 +754,9 @@ pub fn paint(
             best.1
         };
         if carry
-            && (scene.obstacles().any(|(_, b)| rect.intersects(b))
+            && (scene
+                .obstacles()
+                .any(|(_, b)| rect.intersect(b).is_positive())
                 || rect.center().distance(at) > r + sz.length())
         {
             continue;

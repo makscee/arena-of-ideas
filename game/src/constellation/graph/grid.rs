@@ -49,6 +49,7 @@ impl Grid {
         }
         grid
     }
+    #[cfg(test)]
     pub fn editor(area: Rect, size: usize, d: &Draft, slots: &[OpenSlot]) -> Self {
         Self::editor_with_inventory(area, size, d, slots, &rules::STUDY_ABILITIES)
     }
@@ -331,6 +332,14 @@ impl Grid {
                 (0.5, 1.)
             };
             at += (off * b - v * a) * (self.radius * 1.15).max(t::tree_spot());
+        }
+        // A compressed empty column may be only one touch target from the
+        // trigger. Leave space for the diamond tip and the dotted outline.
+        if o.parent == 0 {
+            let origin = self.at(0, 0);
+            let dir = direction(o.dir);
+            let clearance = self.diamond + self.radius + t::tree_gap();
+            at += dir * (clearance - (at - origin).dot(dir)).max(0.);
         }
         let pad = Vec2::splat(t::touch_size() * 0.5);
         Rect::from_center_size(self.slot_range().clamp(at), pad * 2.)
