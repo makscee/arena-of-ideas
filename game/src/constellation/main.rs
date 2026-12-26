@@ -33,6 +33,7 @@ unsafe extern "C" {
     fn arenaReviewPointers() -> String;
     fn arenaReviewLoad() -> String;
     fn arenaReviewFrame(frame: &str, save: &str);
+    fn arenaReviewCheckpoint(save: &str);
 }
 
 #[derive(Clone, Debug)]
@@ -604,8 +605,8 @@ fn draw(
             audio.stop_all();
         }
     }
-    if s.ordinary.is_some() && s.run.screen != Screen::Battle {
-        ordinary::show(ctx, s, &mut probe, &counters);
+    if s.ordinary.is_some() && s.run.screen != Screen::Battle && !s.enter_ordinary_battle(ctx) {
+        ordinary::show(ctx, s, &mut probe, &counters, events);
         return Ok(());
     }
     if s.run.screen == Screen::Battle && s.playing && !s.tune && !s.credits_open {
@@ -710,6 +711,19 @@ fn draw(
         probe.pop_panel();
     });
 
+    if let Some(host) = &mut s.ordinary {
+        if s.battle_exit {
+            audio.stop_all();
+            host.exit_battle();
+            #[cfg(target_arch = "wasm32")]
+            arenaReviewCheckpoint(host.checkpoint());
+            s.run.screen = Screen::Shop;
+            s.battle_exit = false;
+            ctx.request_repaint();
+            return Ok(());
+        }
+        host.checkpoint_battle(s.run.beat, s.battle_time, s.playing);
+    }
     #[cfg(target_arch = "wasm32")]
     {
         let placed_keys: Vec<&str> = s
@@ -766,12 +780,14 @@ fn draw(
         // An empty fragment restores the unplayed start on these pages.
         let at_start = (s.record_case || (s.f.crowd && !s.f.live_record))
             && !s.battle.landed(0, s.battle_time);
-        let save = if at_start || s.ordinary.is_some() || s.fusion_review.is_some() {
-            String::new()
+        let frame = frame.to_string();
+        if let Some(host) = &s.ordinary {
+            arenaReviewFrame(&frame, host.checkpoint());
+        } else if at_start || s.fusion_review.is_some() {
+            arenaReviewFrame(&frame, "");
         } else {
-            s.run.save(&s.f)
-        };
-        arenaReviewFrame(&frame.to_string(), &save);
+            arenaReviewFrame(&frame, &s.run.save(&s.f));
+        }
     }
     let _ = viewport;
     Ok(())

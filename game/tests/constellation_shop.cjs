@@ -74,6 +74,26 @@ async function play(browser, width, height) {
     await ready();
     assert.deepEqual((await state()).state, before);
   };
+  const watch = async (id, beats) => {
+    await press(id);
+    await page.waitForFunction(() => window.arenaReview?.battle_view);
+    assert.equal((await state()).battle_view.landings.length, beats);
+    assert.equal((await state()).state.replaying, id === 'replay');
+    assert.match(await labels(), id === 'replay' ? /Back/ : /Settle/);
+  };
+  const restoreBattle = async () => {
+    const before = await state();
+    assert(!before.playing);
+    const checkpoint = page.url();
+    await reload();
+    const after = await state();
+    assert(!after.playing);
+    assert.equal(after.battle_time, before.battle_time);
+    for (const field of ['beat', 'hp', 'status_ids', 'lines', 'winner', 'events', 'unit_names']) {
+      assert.deepEqual(after.battle_view[field], before.battle_view[field], field);
+    }
+    assert.equal(page.url(), checkpoint);
+  };
   if (guided) {
     await page.goto(pathToFileURL(path.resolve(guided)).href);
     await ready();
@@ -151,12 +171,18 @@ async function play(browser, width, height) {
         await page.setViewportSize({ width, height });
         await advance();
       }
+      assert((await state()).editor.impossible);
+      await press('clear');
+      await press('item-revive');
       assert(!(await has('confirm')));
+      await shot('impossible');
       await press('cancel');
       assert.deepEqual((await state()).state.team, start);
       await pair();
-      await press('switch');
-      await press('place-death-Right');
+      await press('death');
+      await press('item-heal');
+      await press('slot-death-R');
+      await shot('first-fusion');
       await press('confirm');
     }
     if (floor === 4) {
@@ -164,20 +190,12 @@ async function play(browser, width, height) {
       await press('fuse');
       await shot('partners');
       await member('Planter');
-      if (!touch) {
-        // Revive has no port until a later inventory item supplies one.
-        await press('switch');
-        await press('clear');
-        assert(!(await has('confirm')));
-        await press('piece');
-        await press('piece');
-        await press('place-strike-Right');
-        await press('place-summon-Down');
-        await press('place-strike-Up');
-        assert(await has('confirm'));
-        await press('switch');
-      }
-      await press('place-revive-Left');
+      await press('item-summon');
+      await press('slot-revive-L');
+      await press('read-build');
+      assert.match(await labels(), /rescuer/);
+      await shot('second-rules');
+      await press('close-read');
       await press('confirm');
       const team = (await state()).state.team;
       assert.deepEqual(
@@ -197,12 +215,23 @@ async function play(browser, width, height) {
       await shot('fused');
       await press('close-inspect');
     }
-    await press('fight');
-    assert.equal((await state()).state.beats, beats);
-    if (beats > 1) {
-      await press('next');
-      await reload();
-      await press('rewind');
+    await watch('fight', beats);
+    if (beats === 1) {
+      await page.waitForFunction(() => !arenaReview.playing);
+      assert.match(await labels(), /Victory|Defeat|Draw/);
+    } else {
+      await press('pause');
+      await press('next-beat');
+      await press('next-beat');
+      await press('event-log');
+      assert((await state()).battle_view.inspect_open);
+      await press('close-inspect');
+      await restoreBattle();
+      if (floor === 4) {
+        await restoreBattle();
+        await shot('battle');
+      }
+      await press('prev-beat');
     }
     await press('exit');
     await reload();
@@ -218,9 +247,24 @@ async function play(browser, width, height) {
   await press('close-inspect');
   await reload();
   assert.equal((await state()).state.team[1].body.hero, 'Bat');
-  await press('replay');
+  const saved = page.url();
+  await watch('replay', 24);
+  await press('seek');
+  await restoreBattle();
   await press('exit');
+  assert.equal(page.url(), saved);
   assert.equal((await state()).state.floor, 5);
+  await member('Bat');
+  await press('front');
+  await press('close-inspect');
+  await watch('fight', 25);
+  await press('exit');
+  await reload();
+  assert.equal((await state()).state.phase, 'Over');
+  assert.match(await labels(), /New run/);
+  await press('fight');
+  assert.equal((await state()).state.floor, 1);
+  assert.equal((await state()).state.lives, 4);
   await press('reset');
   await press('fresh');
   assert.equal((await state()).state.team.length, 0);

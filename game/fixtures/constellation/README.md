@@ -94,13 +94,8 @@ branch or switch bodies before confirming. The guided example order comes
 from a sample fight. In ordinary drafts, follow the conditions in Rules.
 A branch only fires if its event happens and has a valid target.
 
-For integration, keep a `fusion::Workspace::new(shop.draft(left, right)?)`
-until its `show(ui, probe, assets, screen, events, reduced_motion)` returns
-an outcome. Use the full screen and pass the queued review pointers once.
-Render `portraits()` by hero name, centre, radius and opacity. On
-`Outcome::Confirmed(graph)`, apply `Edit::Fuse { left, right, graph }` through
-the run. On `Outcome::Cancelled`, discard the workspace. Neither path writes
-to the run inside the editor.
+In an ordinary shop both parents keep their drafts while the editor is open.
+Cancel closes it without spending the triple. Only Fuse changes the team.
 
 With Playwright installed, run the focused canvas checks on the three pages
 and the full seed 177 walk.
@@ -198,15 +193,13 @@ slug in the review entry. Unregistered combinations fail rather than opening a s
   absorbed separately from HP change. Shield spends two charges on the second strike. Expose doubles the last hit.
   Change the fixture version or replay ID when replacing the recording.
 
-## Replacement owners
+## Guided and ordinary games
 
-| Temporary behavior behind the switch | Mission slice |
-|---|---|
-| One guided graph, a draft retained on switch, donor and triple flags | 3 rules, 7 editor |
-| Timeline adapter for the guided fight | 4 combat, 8 battle and replay |
-| Prepared roster lineup | 9 roster |
-| URL checkpoint, fixed offers, direct advance after impact, no tower | 10 run and persistence, 11 shop surfaces |
-| Standalone entry and remaining fixture wiring | 12 integration |
+The guided shop fixes two parents and the next offer so the Shield
+interaction is always available. Its next shop tests replay after a stack.
+Use the ordinary shop below for a full tower. Each climb uses the active five,
+validates both teams and plays the generated report. The reserve stays in
+the shop. The two pages use separate checkpoints.
 
 Icons and their credits come from `game/assets/icons/constellation`. Unit cards and the battle use the game's live spirit renderer.
 
@@ -284,12 +277,11 @@ restores the saved beat paused.
 The last case uses its own historical pool on load. The other seven are
 built with the current roster. None changes the ordinary shop or its save.
 
-The host calls `Session::open_record(&record, replay, resume)` once per
-fight. Pass `None` to play or `Some(beat)` to restore paused. Use the
-existing Battle screen, read `session.run.beat` for the host checkpoint
-and handle `session.battle_exit` after drawing. Opening the next record
-clears the flag. The host owns returning to the team, settlement and saves.
-The recording page substitutes Reset for Exit.
+Recording pages use Reset to return to time zero. An ordinary fight starts
+automatically. Use Settle to apply its result once, including if you skip the
+animation. Replay from the shop opens the last fight with its original teams.
+Back returns to the current shop.
+
 ## Ordinary shop
 
 Run `./scripts/arena-review run --seed 372` for a fresh local tower with
@@ -300,19 +292,21 @@ the donor's new amount. On the team, select an ability to see which hero
 upgrades it. Move a unit with Back or Front in its card. The first five
 fight. Use the row arrows for more offers or reserves.
 
-Reload the current tab to resume committed actions and the selected beat.
+Reload the current tab to restore committed actions. A running fight resumes
+paused at its last saved beat. Pause or seek to save that exact moment.
 An unconfirmed draft is discarded. Reset → Start fresh resets the tower.
 New run after a loss keeps the tower. A damaged checkpoint stays untouched
 until an explicit fresh start. The guided shop uses a different URL fragment.
 
 For a reproducible pair of fusions, buy these slots counted from the right.
-Choose Climb, Settle and reload after each floor. The ordinary host shows a
-steppable report until the general playback and editor are connected.
+Choose Climb and watch each fight. Pause, step with the Beat buttons and
+open Log to check the hits. At the end look for Victory, Defeat or Draw.
+Choose Settle and reload after each floor.
 
 1. Physician (1). Leave 1 gold.
 2. Spore (1), Victim (2). Leave 1 gold.
 3. Victim (3, 4), Planter (1). Inspect Physician, choose Fuse, then Victim.
-   Revive cannot fit on Hurt. Switch to Death and put Heal to the right
+   Revive cannot fit on Hurt, even after Clear. Switch to Death and put Heal to the right
    toward the killer. Fuse. Leave 0 gold.
 4. Planter (1, 2), Bat (3). Fuse Victim with Planter and put Treant left
    of Revive on the rescuer. Leave 0 gold.

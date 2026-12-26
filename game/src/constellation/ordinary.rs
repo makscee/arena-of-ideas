@@ -1,14 +1,14 @@
 //! Ordinary tower behind the review switch. Only committed Run actions persist.
 mod market;
-mod transitions;
+mod playback;
 use crate::{
-    ReviewCounters, Session, card,
+    ReviewCounters, Session, card, fusion,
     graph::GraphSpec,
     theme::{self, Probe, tokens as t},
 };
 use arena_core::constellation::{
     Graph,
-    graph::{Fusion, Unit},
+    graph::Unit,
     roster::{self, Entry, lab::entry},
     run::{Action, Edit, Fight, Phase, Run},
 };
@@ -35,29 +35,39 @@ pub struct Host {
     subject: Option<Subject>,
     inspection: card::Inspection,
     partner_for: Option<usize>,
-    draft: Option<Fusion>,
+    workspace: Option<fusion::Workspace>,
     pages: [usize; 2],
     team_tab: bool,
     swipe: f32,
     touch_drag: bool,
-    piece: usize,
+    playhead: Option<(usize, f32)>,
+    entry_pointer: Option<egui::Pos2>,
     reset: bool,
 }
 
 impl Host {
     pub fn open(seed: u64, save: &str) -> Self {
         let pool = roster::pool().expect("approved roster");
+        let (playhead, data) = playback::split(save);
         let restored = Run::open_local(true, pool.clone(), seed, "en", |_| {
-            (!save.is_empty()).then(|| save.to_owned())
-        });
-        let failed = restored.is_err();
+            (!save.is_empty()).then(|| data.to_owned())
+        })
+        .map(|run| run.filter(|r| playhead.is_none() || r.last().is_some()));
+        let failed = !matches!(restored, Ok(Some(_)));
         let run = restored
             .ok()
             .flatten()
             .unwrap_or_else(|| Run::start(pool, seed, "en").unwrap());
         Self {
-            viewing: run.phase() == Phase::Battle,
-            checkpoint: if failed { String::new() } else { run.save() },
+            viewing: !failed && (playhead.is_some() || run.phase() == Phase::Battle),
+            checkpoint: if failed {
+                String::new()
+            } else if playhead.is_some() {
+                save.to_owned()
+            } else {
+                run.save()
+            },
+            playhead: playhead.filter(|_| !failed).map(|time| (run.beat(), time)),
             run,
             seed,
             failed,
@@ -65,13 +75,13 @@ impl Host {
             subject: None,
             inspection: Default::default(),
             partner_for: None,
-            draft: None,
+            workspace: None,
             pages: [0; 2],
             team_tab: false,
             swipe: 0.,
             touch_drag: false,
-            piece: 0,
             reset: false,
+            entry_pointer: None,
             message: None,
             cells: [&roster::POOL[0]; CELLS],
         }
@@ -102,20 +112,7 @@ impl Host {
         {
             self.edit(Edit::Fuse { left, right, graph });
         }
-        self.draft = None;
-        self.piece = 0;
-    }
-    pub fn seek(&mut self, i: usize) {
-        if self.run.seek(i).is_ok() {
-            self.checkpoint = self.run.save();
-        }
-    }
-    pub fn exit_battle(&mut self) {
-        if self.run.phase() == Phase::Battle {
-            self.apply(Action::Settle);
-        } else {
-            self.viewing = false;
-        }
+        self.workspace = None;
     }
     fn inspect(&mut self, subject: Subject) {
         self.inspection = Default::default();
@@ -126,10 +123,6 @@ impl Host {
             self.reset = false;
         } else if self.subject.is_some() {
             self.subject = None;
-        } else if self.pair.is_some() {
-            self.finish_fusion(None);
-        } else if self.viewing && self.run.phase() != Phase::Battle {
-            self.exit_battle();
         } else {
             self.partner_for = None;
             self.message = None;
@@ -165,9 +158,15 @@ fn button(ui: &mut Ui, p: &mut Probe, r: Rect, id: &str, name: &str, on: bool) -
     theme::button(ui, p, r, id, name, t::paper(), on, false)
 }
 
-pub fn show(ctx: &egui::Context, s: &mut Session, p: &mut Probe, _counters: &ReviewCounters) {
+pub fn show(
+    ctx: &egui::Context,
+    s: &mut Session,
+    p: &mut Probe,
+    _counters: &ReviewCounters,
+    events: Vec<fusion::Pointer>,
+) {
     let h = s.ordinary.as_mut().unwrap();
-    if ctx.input(|i| i.key_pressed(Key::Escape)) {
+    if h.workspace.is_none() && ctx.input(|i| i.key_pressed(Key::Escape)) {
         if s.credits_open {
             s.credits_open = false;
         } else {
@@ -211,10 +210,20 @@ pub fn show(ctx: &egui::Context, s: &mut Session, p: &mut Probe, _counters: &Rev
                 {
                     *h = Host::open(h.seed, "");
                 }
-            } else if h.viewing {
-                transitions::battle(ui, p, h, r);
-            } else if h.pair.is_some() {
-                transitions::fusion(ui, p, h, &mut s.assets, r);
+            } else if let Some(editor) = &mut h.workspace {
+                p.pop_panel();
+                p.push_panel(screen);
+                let result = editor.show(ui, p, &mut s.assets, screen, events, s.reduced_motion);
+                for (i, (hero, center, radius, alpha)) in editor.portraits().enumerate() {
+                    h.cells[i] = entry(hero);
+                    s.portraits
+                        .push((crate::SourceId(i as u32), center, radius, alpha));
+                }
+                match result {
+                    Some(fusion::Outcome::Confirmed(graph)) => h.finish_fusion(Some(graph)),
+                    Some(fusion::Outcome::Cancelled) => h.finish_fusion(None),
+                    None => {}
+                }
             } else if let Some(subject) = h.subject {
                 market::inspect(ui, p, h, &mut s.assets, r, subject);
             } else {
@@ -240,6 +249,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session, p: &mut Probe, _counters: &Rev
             "beat":h.run.beat(),"beats":h.run.last().map(|r|r.report().frames.len()),"viewing":h.viewing,"pair":h.pair,
             "failed":h.failed,"phase":format!("{:?}",h.run.phase())},
             "controls":p.controls,"control_rects":p.control_rects,"text_rects":p.text_rects,"focused":p.focused,
+            "editor":h.workspace.as_ref().map(|w| &w.editor.probe),
             "graphs":p.graphs,"card_rules":h.inspection.rules,"card_key":h.inspection.key,
             "portraits":s.portraits.iter().map(|(id,_,_,_)|{let e=h.cells[id.0 as usize];(e.hero,e.house(),e.tint())}).collect::<Vec<_>>(),
         });

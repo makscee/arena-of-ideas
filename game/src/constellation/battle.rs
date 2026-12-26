@@ -738,6 +738,10 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
 
     // 4. Resting under-unit tiny ability graphs + tiny status rows with >= 11px names.
     //    Also handle unit & status hover (desktop) and tap/click (all sizes).
+    let hover = wide
+        && s.ordinary
+            .as_mut()
+            .is_none_or(|host| host.can_hover(ui.ctx().pointer_hover_pos()));
     let mut hovered_any_target: Option<InspectTarget> = None;
     let mut clicked_target: Option<InspectTarget> = None;
 
@@ -1106,7 +1110,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
     let caption_start = probe.text_rects.len();
     if let Some((actor, source, key, pin)) = paint_exchange(ui, probe, s, &moment, area, &field) {
         let target = InspectTarget::Cast(actor, source);
-        if pin || (wide && !s.battle_inspect_pinned) {
+        if pin || (hover && !s.battle_inspect_pinned) {
             open_inspect(s, target, pin);
             s.inspection.key = Some(key);
             if !pin {
@@ -1122,7 +1126,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         } else {
             open_inspect(s, target, true);
         }
-    } else if wide && !s.battle_inspect_pinned {
+    } else if hover && !s.battle_inspect_pinned {
         if let Some(target) = hovered_any_target {
             open_inspect(s, target, false);
         } else if s.battle_inspect.is_some() {
@@ -1403,9 +1407,13 @@ fn paint_battle_header(
         ui,
         probe,
         reset,
-        "reset",
-        if s.f.live_record && !s.record_case {
-            "Exit"
+        if s.ordinary.is_some() {
+            "exit"
+        } else {
+            "reset"
+        },
+        if s.ordinary.is_some() {
+            if s.run.replaying { "Back" } else { "Settle" }
         } else {
             "Reset"
         },
@@ -1628,7 +1636,16 @@ fn paint_battle_seekbar(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen:
         .actions
         .partition_point(|a| a.cast <= s.battle_time)
         .saturating_sub(1);
-    let name = format!("{} · Log", s.battle.actions[beat].label);
+    let label = if s.ordinary.is_some() && s.battle_time >= total {
+        match s.f.report.winner {
+            Some(0) => "Victory",
+            Some(_) => "Defeat",
+            None => "Draw",
+        }
+    } else {
+        &s.battle.actions[beat].label
+    };
+    let name = format!("{label} · Log");
     let log = Rect::from_min_max(
         pos2(track.left(), bar.top()),
         pos2(track.right() - 113., track.top()),
