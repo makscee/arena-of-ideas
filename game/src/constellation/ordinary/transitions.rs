@@ -2,10 +2,7 @@
 //! Both handoffs use the real draft / immutable report. Neither predicts a result.
 use super::*;
 use crate::{captions, rules::display_name};
-use arena_core::constellation::{
-    Direction,
-    graph::{Completion, outputs},
-};
+use arena_core::constellation::graph::{Completion, outputs};
 
 pub(super) fn fusion(
     ui: &mut Ui,
@@ -92,12 +89,7 @@ pub(super) fn fusion(
                         egui::Sense::hover(),
                     );
                     for (i, (node, dir)) in options.iter().enumerate() {
-                        let arrow = match dir {
-                            Direction::Left => "←",
-                            Direction::Right => "→",
-                            Direction::Up => "↑",
-                            Direction::Down => "↓",
-                        };
+                        let arrow = crate::rules::dir_arrow(*dir);
                         let (_, who) = captions::words(&node.key, *dir);
                         let rect = column(strip, i, options.len());
                         let id = format!("place-{}-{dir:?}", node.key);

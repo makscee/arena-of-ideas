@@ -50,12 +50,7 @@ pub(super) fn preview(shop: &Shop, i: usize) -> Preview {
         card::name(&ability, amount)
     };
     let recipient = if let Some(j) = purchase.target {
-        format!(
-            "{} {} · {hero} ×{count} → ×{}",
-            position(shop, j),
-            unit.body.hero,
-            count + 1
-        )
+        format!("{} · {hero} ×{count} → ×{}", position(shop, j), count + 1)
     } else if shop.active().len() == arena_core::duel::CAPACITY {
         "New reserve".into()
     } else {
@@ -145,7 +140,7 @@ pub(super) fn show(
             ui,
             p,
             menu(2),
-            format!("Streak {} · Saves {}", h.run.streak(), h.run.recoveries()),
+            format!("Streak {} · Regen {}", h.run.streak(), h.run.recoveries()),
             t::quiet(),
             13.,
         );
@@ -365,7 +360,7 @@ pub(super) fn show(
             let e = entry(&unit.body.hero);
             h.cells[index] = e;
             p.push_panel(r);
-            let compact = r.height() < 165.;
+            let compact = r.height() < 156.;
             let content = r.shrink(4.);
             let accent = theme::key_ink(e.ability);
             label(ui, p, band(content, 0., 20.), e.hero, accent, 16.);
@@ -398,10 +393,27 @@ pub(super) fn show(
                 )
             };
             let lower = content.height() - 38.;
-            let radius = ((lower - 24.) * 0.24)
+            let radius = ((lower - 24.) * 0.22)
                 .clamp(14., 38.)
                 .min(content.width() * 0.27);
-            let at = pos2(content.center().x, content.top() + 22. + radius);
+            let header = if r.height() >= 220. {
+                label(
+                    ui,
+                    p,
+                    band(content, 20., 16.),
+                    format!(
+                        "{} · {}",
+                        e.house(),
+                        ["I", "II", "III", "IV"][e.tier as usize - 1]
+                    ),
+                    t::quiet(),
+                    12.,
+                );
+                40.
+            } else {
+                22.
+            };
+            let at = pos2(content.center().x, content.top() + header + radius);
             portraits.push((SourceId(index as u32), at, radius, 1.));
             shop::stats(
                 ui,
@@ -414,14 +426,31 @@ pub(super) fn show(
                 radius,
             );
             let top = at.y + radius + 7.;
+            let footer = content.top() + lower;
+            let name_h = if footer - top > 65. || compact {
+                18.
+            } else {
+                0.
+            };
+            if name_h > 0. {
+                label(
+                    ui,
+                    p,
+                    band(content, lower - name_h, name_h),
+                    display_name(&unit.graph.nodes[0].key),
+                    t::quiet(),
+                    12.,
+                );
+            }
             let well = Rect::from_min_max(
                 pos2(content.left(), top),
-                pos2(content.right(), content.top() + lower),
+                pos2(content.right(), footer - name_h),
             );
             if !compact && well.height() >= 40. {
-                let spec = GraphSpec::compact(&unit.graph);
+                let mut spec = GraphSpec::compact(&unit.graph);
+                spec.max_compact_scale = 1.4;
                 let layout = graph::layout_graph(well, &spec);
-                if layout.radius >= 7.5 && well.expand(1.).contains_rect(layout.node_bounds) {
+                if layout.radius * 2. >= graph::min_circle_px() {
                     graph::paint_graph_with_layout(ui, p, assets, well, &spec, layout);
                 } else {
                     label(ui, p, well, "View graph", t::quiet(), 12.);
@@ -456,7 +485,19 @@ pub(super) fn show(
                 && let Some(pt) = resp.interact_pointer_pos()
                 && let Some(to) = (0..count.min(len - start)).find(|&k| cell(k).contains(pt))
             {
-                label(ui, p, band(cell(to), 0., 20.), "↓", t::choice(), 18.);
+                let dest = cell(to);
+                ui.painter().rect_stroke(
+                    dest,
+                    t::corner(),
+                    Stroke::new(2., t::choice()),
+                    StrokeKind::Inside,
+                );
+            }
+            if resp.drag_started() {
+                h.swipe = 0.;
+            }
+            if let Some(delta) = resp.total_drag_delta() {
+                h.swipe = delta.x;
             }
             if resp.drag_stopped() {
                 if team && !over && h.partner_for.is_none() && !ui.input(|k| k.has_touch_screen()) {
@@ -470,8 +511,8 @@ pub(super) fn show(
                             to: start + to,
                         }));
                     }
-                } else if resp.drag_delta().x.abs() > 30. {
-                    *page = if resp.drag_delta().x > 0. {
+                } else if h.swipe.abs() > 30. {
+                    *page = if h.swipe > 0. {
                         (*page + 1).min(last)
                     } else {
                         page.saturating_sub(1)
@@ -503,9 +544,22 @@ pub(super) fn inspect(
 ) {
     let shop = h.run.shop();
     let r = Rect::from_center_size(area.center(), vec2(area.width().min(760.), area.height()));
-    let row = band(r, r.height() - 40., 40.);
+    let landscape = r.height() < 360. && r.width() >= 510.;
     let mut bounds = r;
-    bounds.max.y = row.top() - 6.;
+    let row = if landscape {
+        bounds.max.x -= 164.;
+        Rect::from_min_max(pos2(bounds.right() + 8., r.top()), r.max)
+    } else {
+        bounds.max.y -= 76.;
+        band(r, r.height() - 40., 40.)
+    };
+    let control = |i: usize, n: usize| {
+        if landscape {
+            band(row, row.height() - (n - i) as f32 * 46., 40.)
+        } else {
+            column(row, i, n)
+        }
+    };
     let mut edit = None;
     let mut pair = false;
     let projected;
@@ -523,7 +577,7 @@ pub(super) fn inspect(
             if button(
                 ui,
                 p,
-                column(row, 0, 2),
+                control(0, 2),
                 "freeze",
                 if o.frozen { "Unfreeze" } else { "Freeze" },
                 h.run.phase() == Phase::Shop,
@@ -533,7 +587,7 @@ pub(super) fn inspect(
             if theme::button(
                 ui,
                 p,
-                column(row, 1, 2),
+                control(1, 2),
                 "buy",
                 &format!("{buy} · {}", a.price),
                 t::choice(),
@@ -547,7 +601,11 @@ pub(super) fn inspect(
                 .get_or_insert_with(|| projected.ability.clone());
             (
                 &projected.unit,
-                projected.recipient.clone(),
+                format!(
+                    "{} · {}",
+                    projected.recipient,
+                    entry(&projected.unit.body.hero).house()
+                ),
                 format!("{} · {remaining}", projected.change),
             )
         }
@@ -558,21 +616,21 @@ pub(super) fn inspect(
             if button(
                 ui,
                 p,
-                column(row, 0, 4),
+                control(0, 4),
                 "back",
                 "← Back",
                 live && i + 1 < shop.team.len(),
             ) {
                 edit = Some(Edit::Reorder { from: i, to: i + 1 });
             }
-            if button(ui, p, column(row, 1, 4), "front", "Front →", live && i > 0) {
+            if button(ui, p, control(1, 4), "front", "Front →", live && i > 0) {
                 edit = Some(Edit::Reorder { from: i, to: i - 1 });
             }
-            pair = button(ui, p, column(row, 2, 4), "fuse", "Fuse", live && can_pair);
+            pair = button(ui, p, control(2, 4), "fuse", "Fuse", live && can_pair);
             if button(
                 ui,
                 p,
-                column(row, 3, 4),
+                control(3, 4),
                 "sell",
                 &format!("Sell +{}", ChainEconomy::default().sell_refund),
                 live && shop.can_sell(i),
@@ -589,7 +647,12 @@ pub(super) fn inspect(
                         .iter()
                         .any(|n| n.id == d.node && Some(&n.key) == h.inspection.key.as_ref())
                 })
-                .unwrap_or(&u.donors[0]);
+                .unwrap_or_else(|| {
+                    u.donors
+                        .iter()
+                        .find(|d| d.node == u.graph.nodes[1].id)
+                        .unwrap()
+                });
             let level = u.graph.nodes.iter().find(|n| n.id == donor.node).unwrap();
             (
                 u,
@@ -606,9 +669,26 @@ pub(super) fn inspect(
         }
     };
     let e = entry(&unit.body.hero);
-    let summary_rect = band(bounds, bounds.height() - 26., 26.);
-    label(ui, p, summary_rect, summary, t::choice(), 14.);
-    bounds.max.y = summary_rect.top() - 4.;
+    if landscape {
+        theme::paint_wrapped(
+            ui,
+            p,
+            row.min + vec2(0., 8.),
+            row.width(),
+            summary,
+            theme::font_bold(14.),
+            t::choice(),
+        );
+    } else {
+        label(
+            ui,
+            p,
+            band(r, r.height() - 74., 26.),
+            summary,
+            t::choice(),
+            14.,
+        );
+    }
     let card = card::Card {
         title: e.hero,
         ink: theme::key_ink(e.ability),

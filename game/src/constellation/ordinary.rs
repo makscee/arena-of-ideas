@@ -38,6 +38,7 @@ pub struct Host {
     draft: Option<Fusion>,
     pages: [usize; 2],
     team_tab: bool,
+    swipe: f32,
     reset: bool,
 }
 
@@ -65,6 +66,7 @@ impl Host {
             draft: None,
             pages: [0; 2],
             team_tab: false,
+            swipe: 0.,
             reset: false,
             message: None,
             cells: [&roster::POOL[0]; CELLS],

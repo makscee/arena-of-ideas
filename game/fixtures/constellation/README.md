@@ -209,3 +209,45 @@ Inside the opt-in binary, use these interfaces in `game/src/constellation`.
   host's shader and its uniform on either team. `roster::ability_house`
   supplies each donor effect's own House. `theme::key_color` also handles
   neutral triggers. Use `key_ink` for text on dark backgrounds.
+
+## Ordinary shop
+
+Run `./scripts/arena-review run --seed 372` for a fresh local tower with
+4 gold. The seed changes the real draws, never the rules. Offers start on
+the right. Tap or click a portrait to inspect, or use Tab and Enter. Rules
+reads the same graph. Stack shows the **result** on the recipient, including
+the donor's new amount. On the team, select an ability to see which hero
+upgrades it. Move a unit with Back or Front in its card. The first five
+fight. Use the row arrows for more offers or reserves.
+
+Reload the current tab to resume committed actions and the selected beat.
+An unconfirmed draft is discarded. Reset → Start fresh resets the tower.
+New run after a loss keeps the tower. A damaged checkpoint stays untouched
+until an explicit fresh start. The guided shop uses a different URL fragment.
+
+For a reproducible pair of fusions, buy these slots counted from the right.
+Choose Climb, Settle and reload after each floor. The ordinary host shows a
+steppable report until the general playback and editor are connected.
+
+1. Physician (1). Leave 1 gold.
+2. Spore (1), Victim (2). Leave 1 gold.
+3. Victim (3, 4), Planter (1). Inspect Physician, choose Fuse, then Victim.
+   Revive cannot fit on Hurt. Switch to Death and put Heal to the right
+   toward the killer. Fuse. Leave 0 gold.
+4. Planter (1, 2), Bat (3). Fuse Victim with Planter and put Treant left
+   of Revive on the rescuer. Leave 0 gold.
+
+Expect 1, 7, 22 and 24 beats. Shop 05 has one life and Bat, Spore and Victim.
+Victim keeps Death with Revive 3, Heal 1 and Treant 3. Replay returns to
+the same shop without settling twice. To check reserves, open
+`./scripts/arena-review run --seed 1` and buy every affordable offer from
+right to left, climbing each floor. After buying on floor 5 move Nurse
+from reserve to the field and reload.
+
+With Playwright and its Chromium installed, run the ordinary canvas check
+from the repository root before the guided walk.
+
+```sh
+node game/tests/constellation_shop.cjs "$(./scripts/arena-review run --seed 372 --no-open)" "$TMPDIR/ordinary-shots"
+./scripts/arena-review walk
+```
