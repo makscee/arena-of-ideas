@@ -134,7 +134,9 @@ impl Card<'_> {
                     t::note_size(),
                     ring,
                     &n.to_string(),
-                    theme::font_bold(t::primary_size()),
+                    theme::font_bold(
+                        t::primary_size().min(t::note_size() * 2.7 / n.to_string().len() as f32),
+                    ),
                     ink,
                     underline,
                 );

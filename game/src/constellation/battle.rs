@@ -14,10 +14,9 @@ use arena::{
     unit_visual::{self, BADGE_OFFSET, BADGE_RADIUS, rarity_linear},
 };
 use arena_core::{
-    constellation::{Graph, NodeId, SourceId, Status, StatusId, combat::Kind, roster},
+    constellation::{Graph, NodeId, SourceId, Status, StatusId, Statuses, combat::Kind, playback},
     director::BattleConfig,
-    duel::{self, Outcome, Teams},
-    tier_one::{Board, Effect, Reaction, Round, Slot, State, Status as CoreStatus, Wave},
+    tier_one::Slot,
     timeline::{ActiveCurve, BattleTimeline, BeatKind, StrikeSpec, UnitSample},
 };
 use bevy::prelude::Vec2 as BevyVec2;
@@ -26,22 +25,7 @@ use bevy_egui::egui::{
     pos2, vec2,
 };
 
-/// Stable mapping between fixture `SourceId` and battle `Slot(side, id)`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct UnitSlotInfo {
-    pub source_id: SourceId,
-    pub slot: Slot,
-    pub hero_name: &'static str,
-}
-
-impl UnitSlotInfo {
-    pub fn entry(&self) -> &'static roster::Entry {
-        roster::lab::entry(self.hero_name)
-    }
-    pub fn ability(&self) -> &'static str {
-        self.entry().ability
-    }
-}
+pub use playback::Body as UnitSlotInfo;
 
 pub const BATTLE_UNITS: [UnitSlotInfo; 3] = [
     UnitSlotInfo {
@@ -63,8 +47,9 @@ pub const BATTLE_UNITS: [UnitSlotInfo; 3] = [
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InspectTarget {
+    Log,
     Unit(SourceId),
-    Cast(SourceId),
+    Cast(SourceId, SourceId),
     Status(StatusId),
     SpentStatus(StatusId),
 }
@@ -76,7 +61,7 @@ pub struct BattleMoment {
     pub beat_index: usize,
 
     pub hp: Vec<(SourceId, u16)>,
-    pub statuses: Vec<Status>,
+    pub statuses: Statuses,
     pub spent_statuses: Vec<Status>,
     pub active: Vec<NodeId>,
     /// The blocking status. It fires without its trigger, so its arrow stays quiet.
@@ -108,11 +93,16 @@ pub struct BattleEngine {
     actions: Vec<Action>,
     units: Vec<UnitSlotInfo>,
     lineup: [usize; 2],
+    // Summons can grow a line from five bodies to several dozen. Keep the
+    // formation at normal scale and allow inspection of the rear ranks.
+    first_rank: usize,
+    paged: bool,
+    live_record: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Badge {
-    Hp(i16),
+    Hp(i64),
     Gain(NodeId, u16, StatusId),
     Block(NodeId, u16),
     Double(NodeId),
@@ -131,11 +121,11 @@ struct Action {
     // Cast panels group by actor. Separate grants can share both that actor
     // and a root node, so fragment highlights need their own identity.
     application_nodes: std::collections::BTreeMap<StatusId, Vec<NodeId>>,
-    label: &'static str,
+    label: String,
     active: Vec<NodeId>,
     blocking: Vec<NodeId>,
     units: Vec<SourceId>,
-    live: Vec<Status>,
+    live: Statuses,
     spent: Vec<Status>,
     badges: Vec<(SourceId, Badge)>,
 }
@@ -150,22 +140,9 @@ impl Action {
     }
 }
 
+mod log;
 mod report;
-use report::{Cast, recorded_rounds};
-
-// The timeline stores native effect colours as pulse identifiers, including
-// a separate id for a Mend arrival. Resolve the visible colour from the House.
-fn house_accent(native: [u8; 3]) -> [u8; 3] {
-    use arena_core::director as id;
-    theme::house_rgb(match native {
-        id::COLOR_SHIELD => "shield",
-        id::COLOR_THORNS => "thorn",
-        id::COLOR_VITALITY | id::COLOR_HEAL => "heal",
-        id::COLOR_EXPOSE => "expose",
-        id::COLOR_MAGIC_MISSILE => "shot",
-        _ => panic!("unmapped battle pulse {native:?}"),
-    })
-}
+use report::{Cast, recorded_actions};
 
 impl BattleEngine {
     pub fn compile(f: &Fixture) -> Self {
@@ -174,29 +151,10 @@ impl BattleEngine {
     pub fn with_settings(f: &Fixture, settings: Settings) -> Self {
         let spec = StrikeSpec::default();
         let config = BattleConfig::default();
-        let (teams, rounds, mut actions) = recorded_rounds(f);
-        let lineup = [teams[0].len(), teams[1].len()];
-        let mut timeline = BattleTimeline::compile(&teams, lineup, &rounds, spec, config);
-
-        for i in 0..timeline.curves.len() {
-            let curve = &timeline.curves[i];
-            let incoming = timeline
-                .curves
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| c.impact_t == curve.impact_t && c.to == curve.to)
-                .map(|(index, _)| index)
-                .collect::<Vec<_>>();
-            if incoming.len() > 1 {
-                let rank = incoming.iter().position(|&x| x == i).unwrap();
-                timeline.curves[i].arch_offset =
-                    (rank as f32 - (incoming.len() - 1) as f32 * 0.5) * 0.75;
-            }
-        }
-        for curve in &mut timeline.curves {
-            curve.color = house_accent(curve.color);
-        }
-
+        let flights = playback::flights(&f.report);
+        let mut actions = recorded_actions(f, &flights);
+        let timeline = playback::compile(&f.teams, &f.report, &flights, spec, config);
+        let lineup = timeline.max_counts;
         let clock = Clock::new(&timeline.beats, &settings);
         let mut landings = clock.beats.iter().filter(|b| {
             matches!(
@@ -249,7 +207,10 @@ impl BattleEngine {
             total_duration,
             actions,
             units: f.units.clone(),
-            lineup,
+            lineup: lineup.map(|n| n.min(5)),
+            first_rank: 0,
+            paged: lineup.into_iter().any(|n| n > 5),
+            live_record: f.live_record,
         }
     }
 
@@ -289,15 +250,42 @@ impl BattleEngine {
     pub fn sample_unit(&self, slot: Slot, t: f32) -> UnitSample {
         let clamped = self.clock.game(t).clamp(0.0, self.timeline.total);
         let mut sample = self.timeline.sample_unit(slot.0, slot.1, clamped);
-        if sample.cast_glow > 0. || sample.buff_ring > 0. {
-            sample.accent_color = house_accent(sample.accent_color);
+        if self.paged {
+            sample.rank -= self.first_rank as f32;
+            sample.visible &= Self::in_page(sample.rank);
         }
         sample
     }
 
+    fn in_page(rank: f32) -> bool {
+        (-0.5..4.5).contains(&rank)
+    }
+
+    fn ranks_at(&self, time: f32) -> usize {
+        let board = self.timeline.board_at(self.clock.game(time));
+        board.order[0].len().max(board.order[1].len())
+    }
+
+    fn turn_page(&mut self, time: f32) {
+        let count = self.ranks_at(time);
+        self.first_rank = if self.first_rank + 5 < count {
+            self.first_rank + 5
+        } else {
+            0
+        };
+    }
+
     pub fn active_curves(&self, t: f32) -> Vec<ActiveCurve> {
         let clamped = self.clock.game(t).clamp(0.0, self.timeline.total);
-        self.timeline.sample_curves(clamped)
+        let mut curves = self.timeline.sample_curves(clamped);
+        if self.paged {
+            curves.retain(|c| {
+                [c.from, c.to]
+                    .iter()
+                    .all(|slot| Self::in_page(self.sample_unit(*slot, t).rank))
+            });
+        }
+        curves
     }
 
     pub fn pose_sample(&self, slot: Slot, time: f32, reduced_motion: bool) -> UnitSample {
@@ -336,14 +324,14 @@ impl BattleEngine {
         let started = self.actions.partition_point(|a| a.cast <= t);
         let beat_index = started.saturating_sub(1);
         let action = &self.actions[beat_index];
+        let board = self.timeline.board_at(self.clock.game(t));
         let mut hp: Vec<_> = self
             .units
             .iter()
-            .map(|u| {
-                (
-                    u.source_id,
-                    self.sample_unit(u.slot, t).state.stats().health,
-                )
+            .filter_map(|u| {
+                board.units[u.slot.0]
+                    .get(u.slot.1)
+                    .map(|v| (u.source_id, v.stats().health))
             })
             .collect();
         hp.sort_by_key(|u| u.0);
@@ -441,10 +429,15 @@ fn lane_center(x: f32, l: f32, r: f32, width: f32) -> f32 {
 impl BattleEngine {
     pub fn field(&self, stage: BevyVec2) -> Field {
         let ordinary = Field::new(stage, &Lineup(self.lineup));
+        if self.live_record && short_stage(stage.y) {
+            let radius = (stage.y * 0.082).min(ordinary.radius);
+            return Field::row(stage * BevyVec2::new(0.5, 0.5), radius, self.lineup);
+        }
         if ordinary.stacked {
             return ordinary;
         }
-        if self.lineup[0] <= 2 {
+        let longest = self.lineup[0].max(self.lineup[1]);
+        if longest <= 2 {
             if short_stage(stage.y) {
                 return Field::row(
                     stage * BevyVec2::new(0.5, 0.56),
@@ -456,10 +449,10 @@ impl BattleEngine {
         }
         // Keep both teams on one baseline so every actor has open space above.
         use arena::field_layout::{MARGIN, PITCH};
-        let span = 2. * (arena_core::timeline::HOME + MARGIN + (self.lineup[0] - 1) as f32 * PITCH);
+        let span = 2. * (arena_core::timeline::HOME + MARGIN + (longest - 1) as f32 * PITCH);
         Field::row(
             stage * BevyVec2::new(0.5, 0.56),
-            stage.x * 0.97 / span,
+            (stage.x * 0.97 / span).min(stage.y * 0.105),
             self.lineup,
         )
     }
@@ -469,18 +462,21 @@ impl BattleEngine {
 #[cfg(target_arch = "wasm32")]
 pub fn probe_snapshot(s: &Session) -> serde_json::Value {
     let m = s.battle.moment_at(s.battle_time);
-    let strip_nodes: Vec<_> =
-        s.f.build
-            .nodes
-            .iter()
-            .map(|node| {
-                serde_json::json!({
-                    "key": node.key,
-                    "firing": m.active.contains(&node.id),
-                    "fired": m.fired.contains(&node.id),
-                })
-            })
-            .collect();
+    let strip_nodes: Vec<_> = (if s.f.live_record {
+        &s.f.report.replay.graphs[0]
+    } else {
+        &s.f.build
+    })
+    .nodes
+    .iter()
+    .map(|node| {
+        serde_json::json!({
+            "key": node.key,
+            "firing": m.active.contains(&node.id),
+            "fired": m.fired.contains(&node.id),
+        })
+    })
+    .collect();
     let game = s.battle.clock.game(s.battle_time);
     let impact = s.battle.timeline.sample_impact(game);
     serde_json::json!({
@@ -499,6 +495,12 @@ pub fn probe_snapshot(s: &Session) -> serde_json::Value {
         "beat": m.beat_index,
         "landings":s.battle.actions.iter().map(|a|a.land).collect::<Vec<_>>(),
         "winner":s.f.report.winner,
+        "exited":s.battle_exit,
+        "lines":s.f.report.frames[m.beat_index].lines,
+        "unit_names":s.f.units.iter().map(|u|(u.source_id,u.hero_name,u.slot.0,theme::house_rgb(u.ability()))).collect::<Vec<_>>(),
+        "curves":s.battle.active_curves(m.time).len(),
+        "events":s.f.beats()[m.beat_index].waves.iter().flatten().filter(|_|s.battle.landed(m.beat_index,m.time)).map(|e|(e,&s.f.report.details[&e.id])).collect::<Vec<_>>(),
+        "phases":s.battle.clock.beats.iter().map(|b|(&b.label,b.focus)).collect::<Vec<_>>(),
         "hp": m.hp.iter().map(|(u, h)| [u.0, u32::from(*h)]).collect::<Vec<_>>(),
         "pending":s.battle.pending_statuses(m.time).first().map(|id|id.0),
         "pending_ids":s.battle.pending_statuses(m.time),
@@ -596,6 +598,11 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         } else {
             0.
         };
+    if s.battle.first_rank != 0
+        && (s.playing || s.battle.first_rank >= s.battle.ranks_at(s.battle_time))
+    {
+        s.battle.first_rank = 0;
+    }
     // A seek or step must change the graph, stats, and shader sample on this frame.
     let moment = s.battle.moment_at(s.battle_time);
     s.run.beat = moment.beat_index;
@@ -638,10 +645,13 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
             continue;
         };
         let dim = moment.unit_dim_alpha(info.source_id);
-        if info.source_id == s.f.build.owner {
+        if let Some(donor) = s.f.teams[info.slot.0]
+            .get(info.slot.1)
+            .and_then(|u| u.donors.last().filter(|_| u.donors.len() > 1))
+        {
             let parents = [
                 theme::key_color(info.ability()),
-                theme::key_color(&s.f.other_parent.nodes[1].key),
+                theme::key_color(&s.f.node(donor.node).key),
             ];
             exchange::paint_fused_frame(ui, pose, parents, dim * sample.alpha);
         }
@@ -658,6 +668,24 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                         theme::with_alpha(unit_visual::BG_ORB, sample.stat_alpha * sample.alpha),
                     );
                 }
+            }
+            // Feast can grow HP into four digits. Keep the ordinary digit
+            // size on phones and extend only the backing to fit the number.
+            let health = sample.state.stats().health;
+            if health >= 100 {
+                let pos = pose.badge_centers()[1];
+                let font = unit_visual::badge_font(pose.radius)
+                    * (1. + 0.36 * sample.hp_punch + 0.16 * sample.survive_pulse);
+                let width = health.to_string().len() as f32 * font * 0.62;
+                let height = (pose.radius * BADGE_RADIUS * 2.).max(font + 3.);
+                let bounds = Rect::from_center_size(pos2(pos.x, pos.y), vec2(width + 5., height));
+                ui.painter().rect(
+                    bounds,
+                    height * 0.5,
+                    theme::with_alpha(unit_visual::BG_ORB, badge_alpha),
+                    Stroke::new(1., theme::with_alpha(unit_visual::ORB_HP, badge_alpha)),
+                    StrokeKind::Inside,
+                );
             }
             unit_visual::paint_battle_stats(ui.painter(), pose, &sample, badge_alpha);
             for p in pose.badge_centers() {
@@ -701,7 +729,11 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         lane_for_unit.push((sid, cx, orb_bot, alpha, left, right));
     }
 
-    let pending = s.battle.pending_statuses(s.battle_time);
+    let pending: std::collections::BTreeSet<_> = s
+        .battle
+        .pending_statuses(s.battle_time)
+        .into_iter()
+        .collect();
     let mut destinations = std::collections::BTreeMap::new();
 
     // 4. Resting under-unit tiny ability graphs + tiny status rows with >= 11px names.
@@ -755,20 +787,24 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
     };
 
     for &(sid, cx, orb_bot, fade_alpha, lane_l, lane_r) in &lane_for_unit {
-        if fade_alpha <= tokens::graph_cutoff() {
+        if fade_alpha <= tokens::graph_cutoff() || lane_r <= lane_l {
             continue;
         }
         let lane_w = lane_r - lane_l;
-        let mut cursor_y = orb_bot + top_gap;
-        if s.f.crowd && !field.stacked {
+        let mut cursor_y = orb_bot
+            + if s.f.live_record && short_stage(screen.height()) {
+                3.
+            } else {
+                top_gap
+            };
+        if s.f.crowd && !field.stacked && !s.f.live_record {
             cursor_y = cursor_y.max(field.center.y + tokens::touch_size() * 0.5 + top_gap);
         }
 
         let short = short_stage(screen.height());
         let row_top = cursor_y;
         // 4a. Every unit that owns an ability shows its own tiny nodes under its resting slot.
-        {
-            let full = s.f.graph(sid);
+        if let Some(full) = s.f.report.replay.graphs.iter().find(|g| g.owner == sid) {
             let limit = if field.stacked && orb_bot < field.center.y {
                 field.center.y - field.radius * 3.
             } else {
@@ -867,20 +903,58 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         // Keep applications distinct, including the final spent fragment.
         let live = moment.statuses.iter().map(|st| (st, false));
         let spent = moment.spent_statuses.iter().map(|st| (st, true));
-        let count = moment.statuses.iter().filter(|st| st.bearer == sid).count();
+        let count = moment
+            .statuses
+            .iter()
+            .chain(moment.spent_statuses.iter().filter(|_| s.f.live_record))
+            .filter(|st| st.bearer == sid)
+            .count();
         let marks_top = cursor_y;
+        let marks_bottom = if field.stacked && orb_bot < field.center.y {
+            field.center.y - tokens::lane_margin()
+        } else {
+            seek_top - tokens::lane_margin()
+        };
+        let grid = s.f.live_record
+            && (short || marks_top + count as f32 * (tokens::touch_size() + 1.) > marks_bottom);
+        // Keep individual hit areas. If a bearer has more marks than fit,
+        // scroll the same ordered applications as the inspection strip.
+        let pitch = (lane_w / count.max(1) as f32).clamp(26., tokens::touch_size());
+        let scroll = grid && count as f32 * pitch > lane_w + 0.1;
+        let mut offset = 0.;
+        if scroll && marks_bottom > marks_top {
+            let viewport = Rect::from_min_max(
+                pos2(lane_l, marks_top),
+                pos2(lane_r, marks_bottom.min(marks_top + tokens::touch_size())),
+            );
+            let mut strip = ui.new_child(bevy_egui::egui::UiBuilder::new().max_rect(viewport));
+            let output = bevy_egui::egui::ScrollArea::horizontal()
+                .id_salt(("marks", sid))
+                .show(&mut strip, |ui| {
+                    ui.set_min_width(count as f32 * pitch);
+                    ui.set_min_height(viewport.height());
+                });
+            offset = output.state.offset.x;
+        }
         for (index, (st, is_spent)) in live
             .chain(spent)
             .filter(|(st, _)| st.bearer == sid)
             .enumerate()
         {
+            if !grid && !short && cursor_y >= seek_top {
+                break;
+            }
+            let dx = index as f32 * pitch - offset;
+            if scroll && (dx < -0.5 || dx + pitch > lane_w + 0.5) {
+                continue;
+            }
             let mut frag = status_fragment_graph(s.f.graph(st.source), st, is_spent);
             let highlights = if moment.active.is_empty() || is_spent {
                 &[][..]
             } else {
                 s.battle.actions[moment.beat_index].highlights(st.id)
             };
-            let mark = short && !is_spent;
+            let mark = grid || (short && !is_spent);
             let compact = mark
                 || s.f.crowd
                     && (lane_w < tokens::crowd_name_width()
@@ -925,15 +999,23 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                 pos2(lane_l, cursor_y),
                 pos2(lane_r, seek_top - tokens::lane_margin()),
             );
-            if mark {
+            if grid {
+                let left = if scroll {
+                    lane_l + dx
+                } else {
+                    lane_center(cx, lane_l, lane_r, count as f32 * pitch)
+                        + (index as f32 - count as f32 * 0.5) * pitch
+                };
+                lane = Rect::from_min_max(pos2(left, marks_top), pos2(left + pitch, marks_bottom));
+            } else if mark {
                 // In landscape, line up the badges below a narrow crowd slot
                 // or flank the diagram when there's room on either side.
-                let pitch = if s.f.crowd {
+                let pitch = if s.f.crowd || count > 2 {
                     ((lane_w + 2. * tokens::lane_gap()) / count as f32).min(tokens::touch_size())
                 } else {
                     tokens::touch_size()
                 };
-                let x = if s.f.crowd {
+                let x = if s.f.crowd || count > 2 {
                     cx + (index as f32 - (count as f32 - 1.) * 0.5) * pitch
                 } else if index == 0 {
                     cx + pitch
@@ -942,7 +1024,11 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                 };
                 lane.min.x = x - pitch * 0.5;
                 lane.max.x = x + pitch * 0.5;
-                lane.min.y = if s.f.crowd { marks_top } else { row_top };
+                lane.min.y = if s.f.crowd || count > 2 {
+                    marks_top
+                } else {
+                    row_top
+                };
             }
             let row = StatusRow {
                 compact,
@@ -1017,8 +1103,9 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         pos2(screen.left(), header_bottom.max(bottom - height)),
         pos2(screen.right(), bottom),
     );
-    if let Some((actor, key, pin)) = paint_exchange(ui, probe, s, &moment, area, &field) {
-        let target = InspectTarget::Cast(actor);
+    let caption_start = probe.text_rects.len();
+    if let Some((actor, source, key, pin)) = paint_exchange(ui, probe, s, &moment, area, &field) {
+        let target = InspectTarget::Cast(actor, source);
         if pin || (wide && !s.battle_inspect_pinned) {
             open_inspect(s, target, pin);
             s.inspection.key = Some(key);
@@ -1064,6 +1151,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
             .exchange
             .iter()
             .map(|(_, _, y, r)| y + r * tokens::active_halo_scale())
+            .chain(probe.text_rects[caption_start..].iter().map(|text| text.4))
             .fold(0., f32::max);
         let strip_right = probe
             .exchange
@@ -1262,6 +1350,7 @@ use open::paint_exchange;
 
 fn step(s: &mut Session, forward: bool) {
     close_inspect(s);
+    s.battle.first_rank = 0;
     (s.run.beat, s.battle_time) = s.battle.step_fixture_beat(s.battle_time, forward);
     s.playing = false;
 }
@@ -1315,11 +1404,24 @@ fn paint_battle_header(
         probe,
         reset,
         "reset",
-        "Reset",
+        if s.f.live_record && !s.record_case {
+            "Exit"
+        } else {
+            "Reset"
+        },
         tokens::battle_sub(),
         !wide,
     ) {
-        *s = Session::new(if s.f.crowd { "crowd" } else { "shop" }, "");
+        if s.record_case {
+            restart(s);
+            s.playing = false;
+        } else if s.f.live_record {
+            close_inspect(s);
+            s.playing = false;
+            s.battle_exit = true;
+        } else {
+            *s = Session::new(if s.f.crowd { "crowd" } else { "shop" }, "");
+        }
         return reset.bottom();
     }
     let tune = place(if wide {
@@ -1418,7 +1520,31 @@ fn paint_battle_header(
     ) {
         step(s, true);
     }
-    if !s.f.crowd && s.battle_time >= s.battle.actions.last().unwrap().land {
+    if s.battle.paged && s.battle.ranks_at(s.battle_time) > 5 {
+        let width = if single_row {
+            (x - next.right() - gap).min(122.)
+        } else {
+            122.
+        };
+        let ranks = Rect::from_min_size(pos2(next.right() + gap, step_y), vec2(width, h));
+        let first = s.battle.first_rank;
+        let count = s.battle.ranks_at(s.battle_time);
+        let label = format!("{}-{} / {} >", first + 1, (first + 5).min(count), count);
+        if hud_button(
+            ui,
+            probe,
+            ranks,
+            "ranks",
+            &label,
+            tokens::battle_mint(),
+            true,
+        ) {
+            close_inspect(s);
+            s.playing = false;
+            s.battle.turn_page(s.battle_time);
+        }
+    }
+    if !s.f.crowd && !s.f.live_record && s.battle_time >= s.battle.actions.last().unwrap().land {
         let shop = Rect::from_min_size(
             pos2(next.right() + gap, step_y),
             vec2(
@@ -1485,6 +1611,7 @@ fn paint_battle_seekbar(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen:
         && let Some(p) = resp.interact_pointer_pos()
     {
         close_inspect(s);
+        s.battle.first_rank = 0;
         s.battle_time = total * ((p.x - track.left()) / track.width()).clamp(0.0, 1.0);
         s.playing = false;
     }
@@ -1496,8 +1623,26 @@ fn paint_battle_seekbar(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen:
         total,
         &s.battle.clock.beats,
     );
-    let beat = s.battle.moment_at(s.battle_time).beat_index;
-    let name = s.battle.actions[beat].label;
+    let beat = s
+        .battle
+        .actions
+        .partition_point(|a| a.cast <= s.battle_time)
+        .saturating_sub(1);
+    let name = format!("{} · Log", s.battle.actions[beat].label);
+    let log = Rect::from_min_max(
+        pos2(track.left(), bar.top()),
+        pos2(track.right() - 113., track.top()),
+    );
+    if theme::hit(ui, probe, "event-log", log, Sense::click()).clicked()
+        || ui.input(|i| i.key_pressed(Key::L))
+    {
+        if s.battle_inspect == Some(InspectTarget::Log) {
+            close_inspect(s);
+        } else {
+            open_inspect(s, InspectTarget::Log, true);
+        }
+    }
+    probe.push_panel(log);
     let cy = (bar.top() + track.top()) * 0.5;
     theme::paint_text(
         ui,
@@ -1508,6 +1653,7 @@ fn paint_battle_seekbar(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen:
         theme::font_bold(tokens::seek_font()),
         tokens::battle_mint(),
     );
+    probe.pop_panel();
     theme::paint_text(
         ui,
         probe,
@@ -1535,9 +1681,13 @@ fn paint_inspect_overlay(
     strip_bottom: f32,
     wide: bool,
 ) -> Rect {
-    let unit = matches!(target, InspectTarget::Unit(_) | InspectTarget::Cast(_));
+    if target == InspectTarget::Log {
+        return log::paint(ui, s, probe, screen, moment);
+    }
+    let mut unit = matches!(target, InspectTarget::Unit(_) | InspectTarget::Cast(..));
     let sid = match target {
-        InspectTarget::Unit(id) | InspectTarget::Cast(id) => id,
+        InspectTarget::Log => unreachable!(),
+        InspectTarget::Unit(id) | InspectTarget::Cast(id, _) => id,
         InspectTarget::Status(id) | InspectTarget::SpentStatus(id) => {
             moment
                 .statuses
@@ -1556,31 +1706,48 @@ fn paint_inspect_overlay(
         .filter(|st| st.bearer == sid)
         .collect();
     let current = match target {
-        InspectTarget::Unit(_) | InspectTarget::Cast(_) => statuses.first().copied(),
+        InspectTarget::Log => unreachable!(),
+        InspectTarget::Unit(_) | InspectTarget::Cast(..) => statuses.first().copied(),
         InspectTarget::Status(id) | InspectTarget::SpentStatus(id) => {
             statuses.iter().find(|st| st.id == id).copied()
         }
     };
-    let graph = if let InspectTarget::Cast(actor) = target {
+    // A token has no owned graph. Open its first carried application
+    // immediately, with the original caster and branch still attached.
+    if matches!(target, InspectTarget::Unit(_))
+        && current.is_some()
+        && !s.f.report.replay.graphs.iter().any(|g| g.owner == sid)
+    {
+        unit = false;
+    }
+    let graph = if let InspectTarget::Cast(actor, source) = target {
         s.battle.actions[moment.beat_index]
             .casts
             .iter()
-            .find(|c| c.actor == actor)
+            .find(|c| c.actor == actor && c.source == source)
             .map(|cast| {
                 let mut g = cast.graph(&s.f, &s.battle, moment.beat_index);
                 if cast.application.is_some()
+                    && g.nodes[0].key == "shield"
                     && let Some(n) = g.nodes.iter().find(|n| n.key == "thorn")
                 {
                     // Retaliation and the Shield fragment are separate grants.
                     if s.inspection.key.as_deref() == Some("thorn") {
                         return rules::fragment_graph(&g, n.id, &[]);
                     }
-                    g.nodes.retain(|n| n.key != "thorn");
+                    if !s.f.live_record {
+                        g.nodes.retain(|n| n.key != "thorn");
+                    }
                 }
                 g
             })
     } else if unit {
-        Some(s.f.graph(sid).clone())
+        s.f.report
+            .replay
+            .graphs
+            .iter()
+            .find(|g| g.owner == sid)
+            .cloned()
     } else {
         current.map(|st| {
             status_fragment_graph(s.f.graph(st.source), st, moment.spent_statuses.contains(st))
@@ -1591,7 +1758,7 @@ fn paint_inspect_overlay(
         // Keep the close button and footer fixed. The graph and rules
         // scroll independently between them, even after a rotation.
         screen.shrink(gap)
-    } else if wide && s.f.crowd {
+    } else if wide && (s.f.crowd || s.f.live_record) {
         let w = tokens::inspect_card_width_desktop();
         let x = if info.slot.0 == 0 {
             screen.right() - gap - w
@@ -1611,9 +1778,9 @@ fn paint_inspect_overlay(
         Rect::from_min_max(
             pos2(
                 half,
-                (strip_bottom + half)
-                    .max(header + gap)
-                    .min(screen.bottom() - tokens::phone_inspect_height()),
+                (strip_bottom + half).max(header + gap).min(
+                    screen.bottom() - tokens::phone_inspect_height() + tokens::exchange_name_pad(),
+                ),
             ),
             screen.max - Vec2::splat(half),
         )
@@ -1635,27 +1802,28 @@ fn paint_inspect_overlay(
         .map(|st| card::spent_effect(&s.f, moment.beat_index, st));
     let (title, ink, stats, subtitle) = if unit {
         let hp = moment.hp.iter().find(|(id, _)| *id == sid).unwrap().1;
-        let hits = if !matches!(target, InspectTarget::Cast(_))
+        let hits = if let InspectTarget::Cast(_, source) = target
+            && source != sid
+        {
+            format!("From {}", s.f.unit(source).hero_name)
+        } else if !matches!(target, InspectTarget::Cast(..))
             && s.battle.landed(moment.beat_index, s.battle_time)
         {
-            s.f.beats()[moment.beat_index]
-                .waves
-                .iter()
-                .flatten()
-                .filter(|e| e.target == sid && e.hp_delta != 0)
-                .map(|e| {
-                    let actor = s.f.report.details[&e.id].actor.unwrap_or(e.source);
-                    format!("{} {:+}", s.f.unit(actor).hero_name, e.hp_delta)
-                })
-                .collect::<Vec<_>>()
-                .join("  →  ")
+            log::summary(&s.f, moment.beat_index, sid)
         } else {
             String::new()
         };
         (
             info.hero_name.to_owned(),
             theme::key_ink(info.ability()),
-            Some((info.entry().power, hp)),
+            Some((
+                s.battle
+                    .sample_unit(info.slot, moment.time)
+                    .state
+                    .stats()
+                    .power,
+                hp,
+            )),
             hits,
         )
     } else {
@@ -1849,7 +2017,7 @@ mod tests {
                         s.battle.actions[beat]
                             .casts
                             .iter()
-                            .map(|c| Some(InspectTarget::Cast(c.actor))),
+                            .map(|c| Some(InspectTarget::Cast(c.actor, c.source))),
                     );
                     cases.extend(
                         m.statuses

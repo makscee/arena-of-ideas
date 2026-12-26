@@ -662,6 +662,25 @@ fn inspect_chain_preset(
     }
 }
 
+fn inspect_record(name: &str, cfg: BattleConfig, classic: bool, json: bool, quiet: bool) {
+    use arena_core::constellation::{playback, showcase};
+    let record = showcase::record(name).expect("unknown constellation preset");
+    let report = record.report();
+    let flights = playback::flights(report);
+    let t = playback::compile(record.teams(), report, &flights, strike_spec(classic), cfg);
+    playback::check(&record, &t);
+    if json {
+        println!("{}", serde_json::json!({"beats": t.beats, "total": t.total, "report": report}));
+    } else {
+        println!("constellation:{name} · {} frames · {} events · seed {}", report.frames.len(), report.details.len(), report.replay.seed);
+        if !quiet {
+            for b in t.beats {
+                println!("{:.3}  {}", b.focus, b.label);
+            }
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut check_all = false;
@@ -683,6 +702,7 @@ fn main() {
             "--help" | "-h" => {
                 eprintln!(
                     "Usage: battle_inspect [--check] [--json] [--2024] [--config battle.json] [preset...]\n\
+                     Constellations: constellation:shield-counter, constellation:crowd, constellation:summon, constellation:sources, constellation:return, constellation:effects, constellation:dense, constellation:historical\n\
                      Presets: {}\n\
                      Chains:  {}",
                     PRESETS.iter().map(|p| p.slug).collect::<Vec<_>>().join(", "),
@@ -715,6 +735,9 @@ fn main() {
     if check_all && targets.is_empty() {
         let mut total_failures = 0;
         for m2024 in [false, true] {
+            for case in ["shield-counter", "crowd", "summon", "sources", "return", "effects", "dense", "historical"] {
+                inspect_record(case, cfg, m2024, false, true);
+            }
             let mode = if m2024 { "2024" } else { "default" };
             for preset in PRESETS {
                 match inspect_preset(preset, cfg, m2024, false, true) {
@@ -813,6 +836,10 @@ fn main() {
         }
     } else {
         for t in &targets {
+            if let Some(case) = t.strip_prefix("constellation:") {
+                inspect_record(case, cfg, mode_2024, as_json, check_all);
+                continue;
+            }
             let chain_slug = t.strip_prefix("chain:").unwrap_or(t.as_str());
             if CHAIN_PRESETS.iter().any(|p| p.slug == chain_slug) {
                 if let Err(errs) = inspect_chain_preset(chain_slug, cfg, mode_2024, as_json, false) {

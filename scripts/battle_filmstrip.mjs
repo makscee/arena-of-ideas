@@ -15,6 +15,7 @@
  *   node scripts/battle_filmstrip.mjs --preset missiles --tuning 2024 --mp4 --out .scratch/2024
  */
 import fs from 'node:fs';
+import assert from 'node:assert/strict';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -93,7 +94,7 @@ function parseArgs(argv) {
     else if (a === '--fps') opts.fps = Number(argv[++i]);
     else if (a === '--help' || a === '-h') {
       console.log(`Usage: node scripts/battle_filmstrip.mjs [options]
-  --preset <slug|0-11>  Preset to capture (${PRESETS.join(', ')}; or chain:<slug>: ${CHAIN_PRESETS.join(', ')})
+  --preset <slug|0-11>  Preset to capture (constellation, ${PRESETS.join(', ')}; or chain:<slug>: ${CHAIN_PRESETS.join(', ')})
   --all                 Capture all legacy presets
   --chains              Capture all Ability Chains showcase presets
   --tuning <name>       default | 2024 | crisp | heavy | snappy
@@ -263,8 +264,114 @@ function writeHtmlReport(outDir, presetSlug, opts, frames, total) {
   fs.writeFileSync(path.join(outDir, 'report.html'), html);
 }
 
+// The opt-in review has its own canvas and isolated saves. Drive its actual
+// controls. In particular, capture the same Block again after a reverse seek.
+async function constellationStrip(opts) {
+  const { pathToFileURL } = await import('node:url');
+  const dir = path.join(process.env.CARGO_TARGET_DIR || 'target', 'arena-review');
+  const out = path.resolve(opts.out);
+  fs.mkdirSync(out, { recursive: true });
+  const browser = await chromium.launch({
+    args:
+      process.platform === 'darwin'
+        ? ['--use-gl=angle', '--use-angle=metal', '--enable-gpu']
+        : ['--enable-unsafe-swiftshader'],
+  });
+  const page = await browser.newPage({
+    viewport: { width: opts.width, height: opts.height },
+    hasTouch: opts.width < 800,
+  });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const read = () => page.evaluate(() => arenaReview);
+  const frames = [];
+  async function load(scene) {
+    const file = path.join(dir, scene + '.html');
+    if (!fs.existsSync(file)) throw Error('Run ./scripts/arena-review walk first');
+    await page.goto(pathToFileURL(file).href);
+    await page.waitForFunction(() => window.arenaReview?.battle_view && arenaReview.app_frames > 5);
+    return (await read()).battle_view;
+  }
+  async function settle(n) {
+    await page.waitForFunction((k) => arenaReview.app_frames > k + 3, n);
+    return (await read()).battle_view;
+  }
+  async function seek(time) {
+    const s = await read();
+    const [, l, t, r, b] = s.control_rects.find((c) => c[0] === 'seek');
+    const x = l + ((r - l) * time) / s.battle_view.total;
+    await page.mouse.click(x, (t + b) / 2);
+    return settle(s.app_frames);
+  }
+  async function capture(label) {
+    const s = await read();
+    const index = frames.length;
+    const file = 'beat_' + String(index).padStart(2, '0') + '.png';
+    await page.screenshot({ path: path.join(out, file) });
+    frames.push({
+      index,
+      label,
+      time: s.battle_time,
+      file,
+      curves: s.battle_view.curves,
+      texts: s.numbers.length,
+      hp: s.battle_view.hp,
+      marks: s.battle_view.status_ids,
+      actors: s.battle_view.casts,
+    });
+  }
+  try {
+    const walk = await load('wound');
+    const total = walk.total;
+    for (const [label, t] of walk.phases.slice(0, 3)) {
+      await seek(t);
+      await capture(label);
+    }
+    for (const [i, label] of ['Wound', 'Shield', 'Grant', 'Absorb', 'Block', 'Impact'].entries()) {
+      if (i === 5) {
+        await seek(walk.mid_flight.at(-1));
+        await capture('Missile');
+      }
+      await seek(walk.landings[i] + 0.14);
+      await capture(label);
+    }
+    await seek(walk.phases.find(([name]) => name.endsWith('Death'))[1]);
+    await capture('Death');
+    await seek(walk.landings[4] + 0.14);
+    await capture('Seek back to Block');
+    const before = frames.find((f) => f.label === 'Block');
+    for (const key of ['hp', 'actors', 'marks', 'curves', 'texts']) {
+      assert.deepEqual(frames.at(-1)[key], before[key], 'Reverse seek changed ' + key);
+    }
+    const summon = await load('record-summon');
+    await seek(summon.landings[1] + 0.24);
+    await capture('Summon');
+    const sources = await load('record-sources');
+    await seek(sources.focus[1]);
+    await capture('Separate grants');
+    const crowd = await load('crowd');
+    await seek(crowd.landings[1] + 0.14);
+    await capture('Four actors');
+    assert.equal(frames.at(-1).actors.length, 4);
+    assert.equal(frames.find((f) => f.label === 'Separate grants').marks.length, 3);
+    assert.ok(frames.find((f) => f.label === 'Missile').curves > 0);
+    if (errors.length) throw Error(errors.join('\n'));
+    fs.writeFileSync(
+      path.join(out, 'manifest.json'),
+      JSON.stringify({ preset: 'constellation', total, frames }, null, 2),
+    );
+    if (!buildContactSheet(out, frames, opts.width < opts.height ? 4 : 3))
+      throw Error('Install Pillow for the contact sheet');
+    writeHtmlReport(out, 'constellation', opts, frames, total);
+    console.log(opts.viewport, path.join(out, 'contact_sheet.png'));
+  } finally {
+    await browser.close();
+  }
+}
+
 (async () => {
   const opts = parseArgs(process.argv.slice(2));
+  if (opts.presets.length === 1 && opts.presets[0] === 'constellation') return constellationStrip(opts);
   const webPath = path.resolve(opts.web);
   if (!fs.existsSync(webPath)) {
     console.error(`Packaged web build not found at ${webPath}. Run ./game/build-web.sh first.`);
