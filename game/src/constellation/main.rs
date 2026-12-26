@@ -1,6 +1,7 @@
 mod battle;
 mod captions;
 mod card;
+mod checkpoint;
 mod fusion;
 mod graph;
 mod model;
@@ -109,13 +110,15 @@ impl Session {
             .strip_prefix("run-")
             .and_then(|seed| seed.parse().ok())
             .map(|seed| ordinary::Host::open(seed, save));
+        let (position, save) = checkpoint::split(save);
         let run = if ordinary.is_some() || fusion_review.is_some() {
             Run::fresh(&f)
         } else {
             Run::restore(&f, scenario, save)
         };
         let battle = battle::BattleEngine::compile(&f);
-        let battle_time = if run.screen == Screen::Battle && !(f.crowd && save.is_empty()) {
+        let unplayed_crowd = f.crowd && run.save(&f) != save;
+        let battle_time = if run.screen == Screen::Battle && !unplayed_crowd {
             battle.beat_focus_time(run.beat)
         } else {
             0.0
@@ -170,6 +173,14 @@ impl Session {
             session.open_record(&record, true, beat);
             session.record_case = true;
             session.playing = false;
+        }
+        // An invalid or foreign checkpoint falls back to the scenario start.
+        // Never apply its time to the fallback fight.
+        if let Some(at) = position
+            && session.run.screen == Screen::Battle
+            && session.run.save(&session.f) == save
+        {
+            session.pause_at(at);
         }
         session
     }
@@ -776,17 +787,11 @@ fn draw(
             "graph": if s.f.live_record {s.f.report.replay.graphs[0].clone()} else {s.run.graph(&s.f)},
             "replay": s.run.recording(&s.f),
         });
-        // The unplayed formation and first contact both use beat zero.
-        // An empty fragment restores the unplayed start on these pages.
-        let at_start = (s.record_case || (s.f.crowd && !s.f.live_record))
-            && !s.battle.landed(0, s.battle_time);
         let frame = frame.to_string();
         if let Some(host) = &s.ordinary {
             arenaReviewFrame(&frame, host.checkpoint());
-        } else if at_start || s.fusion_review.is_some() {
-            arenaReviewFrame(&frame, "");
         } else {
-            arenaReviewFrame(&frame, &s.run.save(&s.f));
+            arenaReviewFrame(&frame, &s.guided_checkpoint());
         }
     }
     let _ = viewport;

@@ -23,6 +23,8 @@ Use `--no-open` to print the page path without opening a browser. Reload the cur
 URL to restore its checkpoint. The URL fragment holds the draft, purchases, beat,
 screen and replay identity. No credentials, account, ordinary save or server are used.
 Returning to the original link starts fresh. A restored fight is paused.
+Pause or seek before reloading to keep the exact moment, including a Missile
+in flight. During playback the checkpoint follows beat boundaries.
 
 Stack the third copy, choose Fuse and switch to Protector’s Ally Hurt. Keep
 Shield with Thorns above and Heal below. Drag Expose to the block output

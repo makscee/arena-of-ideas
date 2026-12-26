@@ -3,20 +3,6 @@
 use super::{Host, Phase, Session, egui};
 use arena_core::constellation::run::Action;
 
-/// A plain Run checkpoint remains valid. A damaged playback prefix must not
-/// silently replace the last save with a new run.
-pub(super) fn split(save: &str) -> (Option<f32>, &str) {
-    if let Some((at, run)) = save.strip_prefix("watch:").and_then(|s| s.split_once(':'))
-        && let Ok(time) = at.parse::<f32>()
-        && time.is_finite()
-        && time >= 0.
-    {
-        (Some(time), run)
-    } else {
-        (None, save)
-    }
-}
-
 impl Session {
     pub fn enter_ordinary_battle(&mut self, ctx: &egui::Context) -> bool {
         let Some(host) = self.ordinary.as_mut().filter(|h| h.viewing) else {
@@ -28,9 +14,7 @@ impl Session {
         let time = host.playhead;
         self.open_record(&record, replay, None);
         if let Some((_, at)) = time {
-            self.battle_time = at.min(self.battle.total_duration);
-            self.run.beat = self.battle.moment_at(self.battle_time).beat_index;
-            self.playing = false;
+            self.pause_at(at);
         }
         true
     }
@@ -63,7 +47,7 @@ impl Host {
             self.run.seek(beat).expect("beat from the same record");
         }
         self.playhead = Some((beat, time));
-        self.checkpoint = format!("watch:{time}:{}", self.run.save());
+        self.checkpoint = crate::checkpoint::watch(time, &self.run.save());
     }
 
     pub fn exit_battle(&mut self) {

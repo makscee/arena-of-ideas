@@ -48,7 +48,7 @@ pub struct Host {
 impl Host {
     pub fn open(seed: u64, save: &str) -> Self {
         let pool = roster::pool().expect("approved roster");
-        let (playhead, data) = playback::split(save);
+        let (playhead, data) = crate::checkpoint::split(save);
         let restored = Run::open_local(true, pool.clone(), seed, "en", |_| {
             (!save.is_empty()).then(|| data.to_owned())
         })
