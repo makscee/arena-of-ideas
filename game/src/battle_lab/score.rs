@@ -178,6 +178,10 @@ pub struct Show {
     closes: BTreeMap<usize, f32>,
     pub stops: Vec<Stop>,
     pub end: f32,
+    /// Film time before this fight began, so slow things never jump.
+    pub base: f32,
+    /// Shows under each trigger what its number will start as.
+    pub marks: bool,
 }
 
 /// Size of the number a waiting unit holds.
@@ -261,6 +265,8 @@ impl Show {
             closes: BTreeMap::new(),
             stops: vec![],
             end: 0.,
+            base: 0.,
+            marks: false,
             b,
         };
         s.time();

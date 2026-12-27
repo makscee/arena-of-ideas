@@ -7,17 +7,17 @@ use super::score::*;
 use bevy_egui::egui::*;
 use std::f32::consts::{PI, TAU};
 
-const HOT: Color32 = Color32::from_rgb(255, 74, 38);
-const EMBER: Color32 = Color32::from_rgb(255, 142, 84);
-const GOLD: Color32 = Color32::from_rgb(255, 200, 70);
-const LIFE: Color32 = Color32::from_rgb(255, 92, 96);
-const INK: Color32 = Color32::from_rgb(9, 11, 22);
-const PINK: Color32 = Color32::from_rgb(255, 120, 170);
-const EYE: Color32 = Color32::from_rgb(255, 214, 0);
-const ICE: Color32 = Color32::from_rgb(196, 214, 255);
+pub const HOT: Color32 = Color32::from_rgb(255, 74, 38);
+pub const EMBER: Color32 = Color32::from_rgb(255, 142, 84);
+pub const GOLD: Color32 = Color32::from_rgb(255, 200, 70);
+pub const LIFE: Color32 = Color32::from_rgb(255, 92, 96);
+pub const INK: Color32 = Color32::from_rgb(9, 11, 22);
+pub const PINK: Color32 = Color32::from_rgb(255, 120, 170);
+pub const EYE: Color32 = Color32::from_rgb(255, 214, 0);
+pub const ICE: Color32 = Color32::from_rgb(196, 214, 255);
 /// Whose side it is. Red is only ever damage and HP.
-const LEFT: Color32 = Color32::from_rgb(66, 226, 236);
-const RIGHT: Color32 = Color32::from_rgb(206, 128, 255);
+pub const LEFT: Color32 = Color32::from_rgb(66, 226, 236);
+pub const RIGHT: Color32 = Color32::from_rgb(206, 128, 255);
 const CUT: f32 = 0.3;
 /// Seconds a number falls.
 const FALL: f32 = 0.14;
@@ -433,16 +433,7 @@ impl Scene<'_, '_, '_> {
         let g = self.g;
         let t = self.t;
         let k = 1. - 0.45 * self.look.dim;
-        self.pen.glow(pos2(120. + 40. * (t * 0.13).sin(), 300.), 760., Color32::from_rgb(20, 92, 120), 0.12 * k);
-        self.pen.glow(pos2(W - 120. + 40. * (t * 0.11).cos(), 300.), 760., Color32::from_rgb(92, 34, 118), 0.12 * k);
-        let c = pos2(W * 0.5, g.unit_y - 190.);
-        for (i, r) in [230., 330., 452., 600.].into_iter().enumerate() {
-            let a = t * [0.012, -0.009, 0.007, -0.005][i] + i as f32 * 0.31;
-            for q in 0..3 {
-                let from = a + q as f32 / 3.;
-                self.pen.arc(c, r, 1.8, from, from + 0.2 + 0.02 * i as f32, Color32::from_rgb(110, 130, 210), 0.07 * k);
-            }
-        }
+        backdrop(&self.pen, &g, t + self.w.base, k, 1.);
         for (id, l) in &self.w.lives {
             if t < l.born {
                 continue;
@@ -451,22 +442,9 @@ impl Scene<'_, '_, '_> {
             let at = self.feet(id);
             let open = self.open(id);
             let k = (0.04 + 0.13 * open) * (1. - gone) * (1. - 0.5 * self.hush()) * k;
-            self.pen.glow(at + vec2(18. * (t * 0.4 + at.x).sin(), -90. * open), 230. + 190. * open, tint(color(look_rgb(&self.w.b.unit(id).look)), self.team(id), 0.15), k);
+            self.pen.glow(at + vec2(18. * ((t + self.w.base) * 0.4 + at.x).sin(), -90. * open), 230. + 190. * open, tint(color(look_rgb(&self.w.b.unit(id).look)), self.team(id), 0.15), k);
         }
-        // Floor, running off to a far point.
-        let y = g.unit_y + g.r * 1.1;
-        let ink = Color32::from_rgb(92, 112, 190);
-        self.pen.trail(&[(pos2(-40., y), 0.05 * k), (pos2(W * 0.3, y), 0.3 * k), (pos2(W * 0.7, y), 0.3 * k), (pos2(W + 40., y), 0.05 * k)], 2.2, ink);
-        self.pen.trail(&[(pos2(-40., y), 0.), (pos2(W * 0.3, y), 0.15 * k), (pos2(W * 0.7, y), 0.15 * k), (pos2(W + 40., y), 0.)], 34., ink);
-        for i in -14..=14 {
-            let x = i as f32;
-            let a = pos2(W * 0.5 + x * 62., y);
-            let b = pos2(W * 0.5 + x * 128., 770.);
-            self.pen.trail(&[(a, 0.09 * k), (b, 0.01 * k)], 1.4, ink);
-        }
-        for d in [0.16, 0.42, 0.8] {
-            self.pen.line(pos2(-40., y + (770. - y) * d), pos2(W + 40., y + (770. - y) * d), 1.4, ink, 0.05 * k);
-        }
+        floor(&self.pen, &g, k, &|_| 0.);
     }
 
     fn draw(&mut self) {
@@ -489,9 +467,6 @@ impl Scene<'_, '_, '_> {
     /// A field of dust that every impact pushes through.
     fn field(&self) {
         let t = self.t;
-        let mut m = epaint::Mesh::default();
-        let step = 27.;
-        let y0 = 13.;
         let mut waves = vec![];
         for s in &self.w.slams {
             for h in &s.hits {
@@ -505,40 +480,7 @@ impl Scene<'_, '_, '_> {
                 }
             }
         }
-        for iy in 0..27 {
-            for ix in 0..48 {
-                let p = pos2(ix as f32 * step + 5., iy as f32 * step + y0);
-                if p.y > self.g.unit_y + self.g.r {
-                    continue;
-                }
-                let mut off = Vec2::ZERO;
-                let mut k = 0.3 + 0.13 * (0.5 + 0.5 * (p.x * 0.011 + t * 0.7).sin() * (p.y * 0.014 - t * 0.5).cos());
-                for &(c, r, amp, wide, pull) in &waves {
-                    let d = p - c;
-                    let l = d.length().max(1.);
-                    if pull {
-                        let g = (-(l / wide).powi(2)).exp();
-                        off -= d / l * (amp * 2. * g).min(l * 0.6);
-                        k += 0.02 * amp * g;
-                    } else {
-                        let g = (-((l - r) / wide).powi(2)).exp();
-                        off += d / l * amp * 1.6 * g;
-                        k += 0.05 * amp * g;
-                    }
-                }
-                let k = k.min(0.95) * (1. - 0.5 * self.look.dim);
-                let q = self.pen.cam.at(p + off);
-                let s = 1. + k * 1.3;
-                let c = light(Color32::from_rgb(120, 136, 190), k);
-                let b = m.vertices.len() as u32;
-                for (dx, dy) in [(-s, 0.), (0., -s), (s, 0.), (0., s)] {
-                    m.colored_vertex(q + vec2(dx, dy), c);
-                }
-                m.add_triangle(b, b + 1, b + 2);
-                m.add_triangle(b, b + 2, b + 3);
-            }
-        }
-        self.pen.s.paint.add(Shape::mesh(m));
+        dots(&self.pen, &self.g, t + self.w.base, 1. - 0.5 * self.look.dim, &waves, &|_| (Vec2::ZERO, 0.));
     }
 
     fn bodies(&mut self) {
@@ -561,7 +503,7 @@ impl Scene<'_, '_, '_> {
             let me = Thing::Body(id.clone());
             let lum = self.lum(&me);
             let mut at = self.feet(&id);
-            let mut b = Body::new(self.w.n, &id, at, g.r, t + 3. * hash(at.x.floor() * 0. + id.len() as f32 + id.as_bytes()[1] as f32));
+            let mut b = Body::new(self.w.n, &id, at, g.r, t + self.w.base + phase(&id));
             let act = self.open(&id);
             let wait = self.waiting(&id).map_or(0., |w| smooth(ramp(t, w.t1, 0.2)));
             let mut lit = 0.62f32.max(0.85 * wait).max(act);
@@ -730,31 +672,10 @@ impl Scene<'_, '_, '_> {
         }
     }
 
-    /// One step of a unit. `level` is what an ability adds to the number that passes.
     #[allow(clippy::too_many_arguments)]
     fn plate(&self, at: Pos2, size: f32, trigger: bool, key: &str, level: Option<i64>, team: Color32, fired: f32, k: f32) {
-        let c = if trigger { team } else { bright(ability_rgb(key)) };
-        let r = Rect::from_center_size(at, Vec2::splat(size));
-        if k > 0.45 {
-            self.pen.solid.borrow_mut().push(Rect::from_min_max(self.pen.cam.at(r.min), self.pen.cam.at(r.max)));
-        }
-        let round = if trigger { size * 0.5 } else { size * 0.24 };
-        self.pen.plate(r, round * self.pen.cam.zoom, fade(tint(INK, c, fired), k), fade(c, k * (0.5 + 0.5 * fired)), (size * 0.034).max(1.4));
-        if fired > 0. {
-            self.pen.glow(at, size * 1.4, c, 0.3 * fired * k);
-        }
-        let ink = tint(tint(c, Color32::WHITE, 0.25), Color32::from_rgb(4, 5, 12), fired);
-        self.pen.icon(trigger, key, at - vec2(0., if level.is_some() { size * 0.06 } else { 0. }), size * 0.7, fade(ink, k));
-        if let Some(l) = level {
-            let s = format!("+{l}");
-            let h = (size * 0.31).max(15.);
-            let w = self.pen.width(&s, h) + 5.;
-            let p = r.right_bottom() - vec2(w * 0.5 - 4., h * 0.36);
-            self.pen.plate(Rect::from_center_size(p, vec2(w, h * 0.98)), 4., fade(INK, k), fade(c, 0.55 * k), 1.);
-            self.pen.num(&s, p, Side::Mid, h, tint(c, Color32::WHITE, 0.55), tint(c, Color32::WHITE, 0.55), k, c, 0.);
-        }
+        plate(&self.pen, at, size, trigger, key, level, team, fired, k);
     }
-
     fn circuits(&self) {
         let g = self.g;
         let hush = self.hush();
@@ -794,6 +715,12 @@ impl Scene<'_, '_, '_> {
             let k = if hot { 1. } else { self.lum(&Thing::Pill(id.clone())) * mix(base, 1. - 0.5 * hush, w) };
             let p = self.pill(id);
             self.plate(p, self.size(id, -1), true, trig, None, team, if hot && wait.is_none() { 0.85 } else { 0. }, k);
+            if self.w.marks {
+                // The number takes the place of the mark.
+                let near = self.w.wakes.iter().filter(|w| w.unit == *id).map(|w| ramp(self.t, w.t1 - 0.1, 0.12) * (1. - ramp(self.t, w.until + 0.5, 0.4))).fold(0., f32::max);
+                let grow = self.w.wakes.iter().filter(|w| w.unit == *id).map(|w| ramp(self.t, w.t1 - 0.1, 0.12) * (1. - ramp(self.t, w.t1 + 0.02, 0.1))).fold(0., f32::max);
+                source_mark(&self.pen, p + vec2(0., self.size(id, -1) * 0.5 + 21.), 1. + 0.7 * grow, super::table::source_of(trig), k * (1. - near));
+            }
             if let Some(wk) = wait {
                 self.held(id, wk, p, k);
             }
@@ -1563,18 +1490,7 @@ impl Scene<'_, '_, '_> {
         bez(a.1, mid, b.1, u)
     }
     fn cursor(&self, p: Pos2, z: f32) {
-        let q = |x: f32, y: f32| p + vec2(x, y) * 1.35 * z;
-        let pts = [q(0., 0.), q(0., 17.), q(4., 13.4), q(6.8, 19.6), q(9.6, 18.4), q(6.8, 12.4), q(12., 12.)];
-        let mut m = epaint::Mesh::default();
-        for v in pts {
-            m.colored_vertex(v, Color32::WHITE);
-        }
-        for t in [[0, 1, 2], [0, 2, 5], [0, 5, 6], [2, 3, 4], [2, 4, 5]] {
-            m.add_triangle(t[0], t[1], t[2]);
-        }
-        self.pen.glow(p + vec2(6., 10.), 36., ICE, 0.35);
-        self.pen.s.paint.add(Shape::closed_line(pts.to_vec(), Stroke::new(4., Color32::BLACK)));
-        self.pen.s.paint.add(Shape::mesh(m));
+        cursor(&self.pen, p, z);
     }
     /// Where the hand rests, just off the thing so it stays readable.
     fn grip(&self, th: &Thing) -> Pos2 {
@@ -1796,4 +1712,159 @@ fn layer(key: &str) -> Color32 {
 /// Seconds between beats of the current in a waiting shape, long enough for one pass.
 fn node_beat(n: usize) -> f32 {
     1. + 0.5 * n as f32
+}
+
+/// Slow light and far rings. `foe` is how much the enemy's side glows.
+pub fn backdrop(pen: &Pen, g: &Geo, t: f32, k: f32, foe: f32) {
+    pen.glow(pos2(120. + 40. * (t * 0.13).sin(), 300.), 760., Color32::from_rgb(20, 92, 120), 0.12 * k);
+    pen.glow(pos2(W - 120. + 40. * (t * 0.11).cos(), 300.), 760., Color32::from_rgb(92, 34, 118), 0.12 * k * foe);
+    let c = pos2(W * 0.5, g.unit_y - 190.);
+    for (i, r) in [230., 330., 452., 600.].into_iter().enumerate() {
+        let a = t * [0.012, -0.009, 0.007, -0.005][i] + i as f32 * 0.31;
+        for q in 0..3 {
+            let from = a + q as f32 / 3.;
+            pen.arc(c, r, 1.8, from, from + 0.2 + 0.02 * i as f32, Color32::from_rgb(110, 130, 210), 0.07 * k);
+        }
+    }
+}
+/// The floor, running off to a far point. `dent` pushes it down.
+pub fn floor(pen: &Pen, g: &Geo, k: f32, dent: &dyn Fn(f32) -> f32) {
+    // Floor, running off to a far point.
+    let y = g.unit_y + g.r * 1.1;
+    let ink = Color32::from_rgb(92, 112, 190);
+    let skin: Vec<_> = (-4..=132).map(|i| {
+        let x = i as f32 * 10.;
+        let lit = mix(0.05, 0.3, ramp(x, -40., W * 0.3 + 40.).min(ramp(-x, -W - 40., W * 0.3 + 40.)));
+        (pos2(x, y + dent(x)), lit * k)
+    }).collect();
+    pen.trail(&skin, 2.2, ink);
+    pen.trail(&skin.iter().map(|p| (p.0, (p.1 - 0.05 * k) * 0.6)).collect::<Vec<_>>(), 34., ink);
+    for i in -14..=14 {
+        let x = i as f32;
+        let a = pos2(W * 0.5 + x * 62., y + dent(W * 0.5 + x * 62.));
+        let b = pos2(W * 0.5 + x * 128., 770.);
+        pen.trail(&[(a, 0.09 * k), (b, 0.01 * k)], 1.4, ink);
+    }
+    for d in [0.16, 0.42, 0.8] {
+        pen.line(pos2(-40., y + (770. - y) * d), pos2(W + 40., y + (770. - y) * d), 1.4, ink, 0.05 * k);
+    }
+}
+/// A wave through the dots: centre, radius, strength, width, and whether it pulls in.
+pub type Ripple = (Pos2, f32, f32, f32, bool);
+/// The field of dust. `warp` moves a dot and lights it.
+pub fn dots(pen: &Pen, g: &Geo, t: f32, dim: f32, waves: &[Ripple], warp: &dyn Fn(Pos2) -> (Vec2, f32)) {
+    let mut m = epaint::Mesh::default();
+    let step = 27.;
+    let y0 = 13.;
+        for iy in 0..27 {
+            for ix in 0..48 {
+                let p = pos2(ix as f32 * step + 5., iy as f32 * step + y0);
+                if p.y > g.unit_y + g.r {
+                    continue;
+                }
+                let (mut off, glow) = warp(p);
+                let mut k = 0.3 + 0.13 * (0.5 + 0.5 * (p.x * 0.011 + t * 0.7).sin() * (p.y * 0.014 - t * 0.5).cos());
+                for &(c, r, amp, wide, pull) in waves {
+                    let d = p - c;
+                    let l = d.length().max(1.);
+                    if pull {
+                        let g = (-(l / wide).powi(2)).exp();
+                        off -= d / l * (amp * 2. * g).min(l * 0.6);
+                        k += 0.02 * amp * g;
+                    } else {
+                        let g = (-((l - r) / wide).powi(2)).exp();
+                        off += d / l * amp * 1.6 * g;
+                        k += 0.05 * amp * g;
+                    }
+                }
+                let k = (k + glow).min(0.95) * dim;
+                let q = pen.cam.at(p + off);
+                let s = 1. + k * 1.3;
+                let c = light(Color32::from_rgb(120, 136, 190), k);
+                let b = m.vertices.len() as u32;
+                for (dx, dy) in [(-s, 0.), (0., -s), (s, 0.), (0., s)] {
+                    m.colored_vertex(q + vec2(dx, dy), c);
+                }
+                m.add_triangle(b, b + 1, b + 2);
+                m.add_triangle(b, b + 2, b + 3);
+            }
+        }
+        pen.s.paint.add(Shape::mesh(m));
+}
+    /// One step of a unit. `level` is what an ability adds to the number that passes.
+#[allow(clippy::too_many_arguments)]
+    pub fn plate(pen: &Pen, at: Pos2, size: f32, trigger: bool, key: &str, level: Option<i64>, team: Color32, fired: f32, k: f32) {
+        let c = if trigger { team } else { bright(ability_rgb(key)) };
+        let r = Rect::from_center_size(at, Vec2::splat(size));
+        if k > 0.45 {
+            pen.solid.borrow_mut().push(Rect::from_min_max(pen.cam.at(r.min), pen.cam.at(r.max)));
+        }
+        let round = if trigger { size * 0.5 } else { size * 0.24 };
+        pen.plate(r, round * pen.cam.zoom, fade(tint(INK, c, fired), k), fade(c, k * (0.5 + 0.5 * fired)), (size * 0.034).max(1.4));
+        if fired > 0. {
+            pen.glow(at, size * 1.4, c, 0.3 * fired * k);
+        }
+        let ink = tint(tint(c, Color32::WHITE, 0.25), Color32::from_rgb(4, 5, 12), fired);
+        pen.icon(trigger, key, at - vec2(0., if level.is_some() { size * 0.06 } else { 0. }), size * 0.7, fade(ink, k));
+        if let Some(l) = level {
+            let s = format!("+{l}");
+            let h = (size * 0.31).max(15.);
+            let w = pen.width(&s, h) + 5.;
+            let p = r.right_bottom() - vec2(w * 0.5 - 4., h * 0.36);
+            pen.plate(Rect::from_center_size(p, vec2(w, h * 0.98)), 4., fade(INK, k), fade(c, 0.55 * k), 1.);
+            pen.num(&s, p, Side::Mid, h, tint(c, Color32::WHITE, 0.55), tint(c, Color32::WHITE, 0.55), k, c, 0.);
+        }
+    }
+
+
+/// Every portrait moves at its own moment.
+pub fn phase(id: &str) -> f32 {
+    3. * hash(id.len() as f32 + id.as_bytes()[1] as f32)
+}
+/// The player's pointer.
+pub fn cursor(pen: &Pen, p: Pos2, z: f32) {
+        let q = |x: f32, y: f32| p + vec2(x, y) * 1.35 * z;
+        let pts = [q(0., 0.), q(0., 17.), q(4., 13.4), q(6.8, 19.6), q(9.6, 18.4), q(6.8, 12.4), q(12., 12.)];
+        let mut m = epaint::Mesh::default();
+        for v in pts {
+            m.colored_vertex(v, Color32::WHITE);
+        }
+        for t in [[0, 1, 2], [0, 2, 5], [0, 5, 6], [2, 3, 4], [2, 4, 5]] {
+            m.add_triangle(t[0], t[1], t[2]);
+        }
+        pen.glow(p + vec2(6., 10.), 36., ICE, 0.35);
+        pen.s.paint.add(Shape::closed_line(pts.to_vec(), Stroke::new(4., Color32::BLACK)));
+        pen.s.paint.add(Shape::mesh(m));
+    }
+
+/// What a trigger's number will start as: the colour of the stat it comes from, an empty ring for nothing.
+pub fn source_mark(pen: &Pen, at: Pos2, z: f32, source: Option<&str>, k: f32) {
+    if k < 0.01 {
+        return;
+    }
+    let (key, trigger, c) = match source {
+        Some("power") => ("apower", true, GOLD),
+        Some("hp") => ("ahp", true, LIFE),
+        Some("shield") => ("ashield", true, PINK),
+        Some(_) => ("", false, HOT),
+        None => {
+            pen.ring(at, 8.5 * z, 2.8, ICE, 0.95 * k);
+            return;
+        }
+    };
+    pen.glow(at, 24. * z, c, 0.3 * k);
+    if trigger {
+        pen.icon(true, key, at, 23. * z, fade(c, k));
+        return;
+    }
+    // Damage is a burst, the same red the hanging numbers wear.
+    let mut m = epaint::Mesh::default();
+    let ink = fade(c, k);
+    m.colored_vertex(pen.cam.at(at), ink);
+    for i in 0..16u32 {
+        let r = if i % 2 == 0 { 11.5 } else { 5.2 } * z;
+        m.colored_vertex(pen.cam.at(at + Vec2::angled((i as f32 / 16. - 0.25) * TAU) * r), ink);
+        m.add_triangle(0, 1 + i, 1 + (i + 1) % 16);
+    }
+    pen.s.paint.add(Shape::mesh(m));
 }

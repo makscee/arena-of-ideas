@@ -1,10 +1,13 @@
 //! Battle lab: draws a recorded battle as a pure function of time, for video prototypes.
 //! Plumbing lives here and in `kit.rs`. The look and feel lives in `film.rs`.
 mod film;
+mod hand;
 mod kit;
+mod look;
 mod pen;
 mod score;
 mod shop;
+mod table;
 
 use arena::spirit_render::{Spirit, ensure_fallback_spirit_shader, ensure_tinted_hero_shader};
 use arena::{expression, hero_visual::visual_linear};

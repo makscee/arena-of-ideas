@@ -1,82 +1,82 @@
-//! Starter shop film: plays the recorded session crudely, then the fight. Replace all of it.
-use super::film::{bright, draw_fight};
+//! The shop film: a scripted hand plays the table once, up front, and every frame is a snapshot of that play.
+use super::film::draw_fight;
+use super::hand::Script;
 use super::kit::*;
+use super::look::draw_table;
 use super::pen::*;
 use super::score::*;
+use super::table::*;
 use bevy_egui::egui::*;
+use std::sync::Arc;
 
-/// Seconds per step. A real film gives every step its own time.
-const STEP: f32 = 1.6;
+/// Snapshots per second.
+const RATE: usize = 120;
+/// From calling the fight until everyone has landed and the battle takes over.
+const ARRIVE: f32 = 1.75;
 
 pub struct Film {
-    session: Session,
+    frames: Vec<Table>,
     fight: Show,
+    same: std::collections::BTreeMap<String, String>,
+    start: f32,
 }
 impl Film {
     pub fn new() -> Self {
-        Self { session: session(), fight: Show::new(FIGHT, fight()) }
+        let mut fight = Show::new(FIGHT, fight());
+        let s = Arc::new(session());
+        let mut table = Table::new(s.clone(), &fight);
+        let script = Script::session(&table.b);
+        let mut frames = vec![table.clone()];
+        let per = (1. / DT).round() as usize / RATE;
+        let mut i = 0usize;
+        while table.fight.is_none_or(|f| table.t < f + ARRIVE) && table.t < script.end + 4. {
+            i += 1;
+            let hand = script.at(i as f32 * DT);
+            table.step(hand);
+            // Steps add up, the clock does not drift.
+            table.t = i as f32 * DT;
+            if i % per == 0 {
+                frames.push(table.clone());
+            }
+        }
+        let start = (frames.len() - 1) as f32 / RATE as f32;
+        fight.base = start;
+        fight.marks = true;
+        Self { frames, fight, same: s.same.clone(), start }
     }
     /// Every portrait the film needs: battle number, id, look, facing.
     pub fn cast(&self) -> Vec<(usize, String, String, f32)> {
         let mut all: Vec<_> = self.fight.b.units.iter().map(|u| (FIGHT, u.id.clone(), u.look.clone(), if u.side == "A" { 1. } else { -1. })).collect();
-        for s in &self.session.steps {
-            for u in s.state.team.iter().chain(s.state.offers.iter().flatten()) {
-                if !all.iter().any(|x| x.1 == u.id) {
-                    all.push((SHOP, u.id.clone(), u.look.clone(), 1.));
-                }
+        for u in self.frames.iter().step_by(24).flat_map(|f| &f.units).filter(|u| !u.foe()) {
+            if !all.iter().any(|x| x.1 == u.id) {
+                all.push((SHOP, u.id.clone(), u.data.look.clone(), 1.));
             }
         }
         all
     }
-    pub fn log(&self) {}
-    fn shop(&self) -> f32 {
-        (self.session.steps.len() - 1) as f32 * STEP
+    pub fn log(&self) {
+        let last = self.frames.last().unwrap();
+        let steps: Vec<_> = last.log.iter().map(|(i, t)| format!("{i} {} {t:.1}", last.s.steps[*i].kind)).collect();
+        bevy::log::info!("LAB steps {} | fight from {:.2} | film {:.2}", steps.join(", "), self.start, self.duration());
     }
     pub fn duration(&self) -> f32 {
-        self.shop() + self.fight.length()
+        self.start + self.fight.length()
     }
     pub fn draw(&self, s: &mut Stage, t: f32) {
-        if t >= self.shop() {
-            return draw_fight(&self.fight, s, t - self.shop());
+        if t >= self.start {
+            draw_fight(&self.fight, s, t - self.start);
+        } else {
+            let i = ((t * RATE as f32).round() as usize).min(self.frames.len() - 1);
+            draw_table(&self.frames[i], &self.same, s);
         }
-        let k = (t / STEP) as usize;
-        let now = &self.session.steps[k];
-        let was = &self.session.steps[k.saturating_sub(1)];
-        let u = smooth(ramp(t - k as f32 * STEP, 0.2, 0.8));
-        let g = self.fight.geo_at(0.);
-        let mut pen = Pen { cam: Cam { shift: Vec2::ZERO, zoom: 1., about: Pos2::ZERO }, s, seen: Default::default(), solid: Default::default(), flying: Default::default() };
-        pen.warm();
-        // The team stands exactly where it will fight. Offers stand where the enemy will.
-        let spot = |st: &ShopState, id: &str| -> Option<Pos2> {
-            let step = g.r * 2. + g.gap;
-            st.team.iter().position(|x| x.id == id).map(|i| pos2(W * 0.5 - step * (i as f32 + 0.75), g.unit_y)).or_else(|| {
-                st.offers.iter().position(|x| x.as_ref().is_some_and(|x| x.id == id)).map(|i| pos2(W * 0.5 + step * (i as f32 + 0.75), g.unit_y))
-            })
-        };
-        for x in now.state.team.iter().chain(now.state.offers.iter().flatten()) {
-            let b = spot(&now.state, &x.id).unwrap();
-            let a = spot(&was.state, &x.id).unwrap_or(b);
-            unit(&mut pen, x, mixp(a, b, u), g.r, g.cell, t);
+        let veil = 1. - smooth(ramp(t, 0., 0.5));
+        let end = smooth(ramp(t, self.duration() - 0.35, 0.35));
+        let veil = veil.max(end);
+        if veil > 0. {
+            for b in s.bodies_mut() {
+                b.alpha *= 1. - veil;
+            }
+            s.paint.rect_filled(Rect::from_min_size(Pos2::ZERO, s.size), 0., Color32::from_black_alpha((255. * veil) as u8));
         }
-        if let Some(id) = &now.unit {
-            let to = spot(&now.state, now.into.as_ref().unwrap_or(id)).unwrap();
-            let from = spot(&was.state, id).unwrap_or(to);
-            pen.glow(mixp(from, to, u), 14., Color32::WHITE, 1.);
-        }
-        pen.plain(&format!("{} {}", now.i, now.kind), pos2(W * 0.5, 40.), Side::Mid, 20., Color32::GRAY, 1.);
     }
-}
-
-fn unit(pen: &mut Pen, x: &ShopUnit, at: Pos2, r: f32, cell: f32, t: f32) {
-    pen.body(Body::new(SHOP, &x.id, at, r, t));
-    let root = at - vec2(0., r + cell * 0.8);
-    pen.icon(true, &x.trigger, root, cell * 0.5, Color32::WHITE);
-    for (n, s) in x.nodes.iter().zip(&x.spots) {
-        let p = root + vec2(s[0] as f32, s[1] as f32) * cell;
-        let c = bright(ability_rgb(&n.ability));
-        pen.line(root + (p - root) * 0.35, p - (p - root) * 0.35, 2., c, 0.6);
-        pen.icon(false, &n.ability, p, cell * 0.5, c);
-    }
-    pen.plain(&x.p.to_string(), at + vec2(-r * 0.5, r + 20.), Side::Mid, 22., Color32::YELLOW, 1.);
-    pen.plain(&x.hp.to_string(), at + vec2(r * 0.5, r + 20.), Side::Mid, 22., Color32::LIGHT_RED, 1.);
 }
