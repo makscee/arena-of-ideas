@@ -1,38 +1,47 @@
-# Mission: one battle video worth watching twice
+# Mission: one shop video that makes you want to build
 
-Make a 50 to 75 second gameplay video of an auto-battler fight, drawn by the real game engine. The game's designer will only watch the video and react to it. They judge with their eyes, so the video is the product and the code is throwaway.
+Make a 60 to 80 second gameplay video of the shop of an auto-battler, drawn by the real game engine. A player builds a team by dragging, then it fights. The game's designer will only watch the video and react to it. They judge with their eyes, so the video is the product and the code is throwaway.
 
-## The game in five lines
-- A unit is a **trigger** plus **abilities**. When its trigger happens, one number runs through its abilities, growing at each step.
-- What one unit does wakes other units, on both teams. That is the fun: chains you didn't fully see coming.
-- Repeats are a multiplier: `4 × 29`, resolved at once, never 29 separate hits.
-- All chains run first, then **all damage lands at once: the slam**. Hurt and dying units can then wake more units, and it goes round again.
-- Both teams share 10 triggers per turn. When they are spent, the turn ends.
+**The point: the player builds the exact constellation that lights up in battle a moment later.** Building should feel like alchemy: simple dragging, hunting for a chain that breaks the game.
+
+Watch the battle first, it is loved and it is the world your shop lives in: `/Users/admin/drafts/arena-experiments/03-battle/out/opus/r1.mp4`, then `r2.mp4` beside it. The designer on it: "I like the dots behind and how they bent, how we see the constellation but that it straightens up when triggered".
+
+## The game in six lines
+- A unit is a **trigger** plus **abilities**. When its trigger happens, one number runs through its abilities and grows at each step.
+- What one unit does can wake other units. That is the fun: chains and loops.
+- Only the front unit strikes, so order in the row matters.
+- In the shop you take 1 of 3 offers and then get three new ones. Rerolls are free and endless.
+- **Fusing** two units adds their power and HP and joins their abilities into one constellation. It is the heart of the game.
+- A fused unit has one active trigger. The others are kept beside it and can be swapped in.
 
 ## What matters, most important first
-1. **Feel.** The number grows, tension builds, the slam pays off. A huge chain must feel outrageous next to a small one.
-2. **Learnable.** A newcomer won't get everything on first sight, and that's fine. The same thing must always look the same way, so that after a few fights you read it without thinking. You should always sense who acts, what woke them, and where the number went.
-3. **Inspectable.** The video must show the player pausing mid-chain and hovering to see everything: a unit, an ability, a number, where it came from. Show it with a visible cursor, at least twice, on different things. Make this feel good too.
-4. **Looks good.** Dark, glowing, precise. Keep the unit portraits. The starting look has tiny icons lost in empty black: use the screen.
-5. **Few words.** Icons and numbers carry the fight. No sentences during play. The hover text is short and human. The designer found earlier text "overcomplicated", so aim for a third of what you'd normally write. `kit::when` and `kit::does` hold good short lines. Use those or shorter. Never explain the interface on screen.
+1. **Feel.** Picking up, carrying, snapping, fusing: every drag feels physical and good. A fusion is an event. Watching it, your hand should want to do it.
+2. **Obvious.** At every moment you can tell what is in the hand, where it can go and what will happen if you let go. Rearranging and fusing must never be confused.
+3. **Calm.** The designer called an earlier version overwhelming: it showed every possible arrow all the time. At rest, show only the units and their constellations. Possibilities appear when something is picked up or hovered, and leave again.
+4. **Same world as the battle.** Same portraits, constellations, icons, colours, dots. When the fight starts nothing is swapped out: what you built is what lights up.
+5. **Looks good.** Dark, glowing, precise. Use the screen. Everything readable at 1280x720, nothing overlapping or cut off.
+6. **Few words.** Icons carry it. Hover text is a few short human words: `kit::when` and `kit::does` hold good lines, but they expect a number, and the shop has none, so shorten them. Never explain the interface on screen.
 
-## Open and fixed
-**Everything about presentation is open:** layout, camera, timing, effects, how the number travels, whether nodes sit above units or somewhere better, what is dimmed. Things the designer has liked so far, as a starting point and not a rule: nodes near their unit, numbers beside nodes, units faded until queued and lit when acting, the budget like 3/10 in the middle.
+## Decided by the designer. Don't change these
+- **Where you drop decides.** Drag along the ground = rearrange, the others slide aside to make room. Lift into another unit's constellation, up in the stars = fuse, the two reach for each other and show the joined shape before you let go. Same grab for both. As soon as a unit is picked up, the constellations that can take it show it. Offers work the same: to the ground to place, into a constellation to fuse at once.
+- The unit you drop onto keeps its place and its active trigger. The other trigger sits small beside it. Dragging it onto the active one swaps them, and that is easy to see and do.
+- **No chain numbers before the battle.** No forecast, no damage totals. Where the number will appear in battle, the trigger shows what the number will come from, "easy to intuit": power, HP, damage or Shield, in the same colours as the stats and the battle. Zero shows as an empty ring. In the fight, that mark turns into the real number.
+- Power, HP and ability levels stay visible, small.
+- Drag and drop, no extra screens, no menus, minimal. Hover inspects nearly everything.
+- The battle's look and its rules. No invented heroes, abilities, names or mechanics. No unit names on screen. No prices or coins.
 
-**Fixed:** what happens in the fights. Every number on screen must match the battle data. Don't invent mechanics, names or events. No unit names on screen.
-
-**Leave out:** sound, shop, phone layout, menus, logos, title cards with slogans.
+Everything else is open: layout, camera, how things are lit, how fusing looks, how links between units show, how the offers arrive, how the fight takes over.
 
 ## Film
-- 1280x720, 60 fps, one continuous film: battle 1, then 2, then 3. A plain cut or short transition between them.
-- Battle 1 teaches the rhythm slowly. Battle 2 is a back-and-forth with interruptions. Battle 3 breaks the game.
-- Repeated or trivial moments get faster. Big moments get time. Vary the pace.
-- It ends on battle 3's finish.
+- 1280x720, 60 fps, one continuous take with a visible cursor, no cuts. The cursor moves like a person: it speeds up, slows, lands a bit off, hesitates once or twice.
+- Play the session in `lab/SESSION.md` in order. It is short on purpose. Give time to the first fusion, the ability that moves to a better spot, and the loop that closes. Rerolls are quick.
+- **In one drag show the difference:** carry the unit along the ground so the row makes room, then lift it into the stars and fuse.
+- End with the whole fight, drawn by the battle code that is already there. The fight takes 15 to 25 seconds. Its first number must be recognisably the thing you built.
 
 ## How to work
-- Read `lab/EVENTS.md`, then `game/src/battle_lab/`. Replace `film.rs` freely, split it if you like, add shaders or meshes. Extend `kit.rs` and `main.rs` when you need to. Reuse anything in `game/src`.
-- `./lab/build.sh` builds (first time about 3 minutes, then seconds). `node lab/record.mjs` records video, tiled stills or one still. See its header.
-- Everything must depend only on the film time, so any frame can be drawn in any order.
-- **Look at your own frames constantly**, as an art director would: tiled stills over a chain at 10 frames a second to judge motion, full-size stills to judge detail. Numbers must be readable at 1280x720 and never overlap or leave the screen, including battle 3 with 6 units a side and numbers in the thousands.
+- Read `lab/SESSION.md`, `lab/EVENTS.md`, then `game/src/battle_lab/`. `shop.rs` is a crude starter: replace it, split it, add shaders or meshes. Extend `kit.rs` and `main.rs` if you need to. Change `film.rs` and `score.rs` only where the shop has to flow into the fight, because someone else owns the battle look.
+- `./lab/build.sh` builds, `node lab/record.mjs` records video, tiled stills or one still (see its header).
+- Everything depends only on the film time, so any frame can be drawn in any order. Keep where things are and how they react apart from the scripted cursor, because the next step is a version a real hand can drag.
+- **Look at your own frames constantly**, as an art director would: tiled stills at 10 a second over each drag to judge motion, full-size stills to judge detail. Pause on any frame of a drag: is it clear what happens if you let go now?
 - Expect to throw away your first idea. Do at least three full rounds of watch, criticise, improve before you hand in.
-- Stay in your own checkout. Don't push, open PRs, or stop processes you didn't start. Other builders share this machine: at most one build and one recording at a time. Use `/bin/ls` (plain `ls` can hang) and `ffmpeg -nostdin`.
+- Stay in your own checkout. Don't push, open PRs, or stop processes you didn't start. Others build on this machine: at most one build and one recording at a time. Use `/bin/ls` (plain `ls` can hang) and `ffmpeg -nostdin`. Don't start other agents.

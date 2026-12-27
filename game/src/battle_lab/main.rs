@@ -4,6 +4,7 @@ mod film;
 mod kit;
 mod pen;
 mod score;
+mod shop;
 
 use arena::spirit_render::{Spirit, ensure_fallback_spirit_shader, ensure_tinted_hero_shader};
 use arena::{expression, hero_visual::visual_linear};
@@ -23,7 +24,7 @@ unsafe extern "C" {
 
 #[derive(Resource)]
 struct Lab {
-    film: film::Film,
+    film: shop::Film,
     bodies: Vec<Body>,
     frames: u32,
 }
@@ -36,7 +37,7 @@ fn main() {
     App::new()
         .insert_resource(ClearColor(Color::BLACK))
         .insert_resource(Lab {
-            film: film::Film::new(kit::battles()),
+            film: shop::Film::new(),
             bodies: vec![],
             frames: 0,
         })
@@ -72,16 +73,15 @@ fn setup(
     commands.spawn((Camera2d, Msaa::Off));
     ensure_fallback_spirit_shader(&mut shaders);
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
-    for (b, battle) in lab.film.battles().iter().enumerate() {
-        for u in &battle.units {
-            let tint = kit::look_rgb(&u.look);
+    for (b, id, look, face) in lab.film.cast() {
+        {
+            let tint = kit::look_rgb(&look);
             let [r, g, b_] = visual_linear(tint);
-            let face = if u.side == "A" { 1. } else { -1. };
             commands.spawn((
-                Portrait(b, u.id.clone()),
+                Portrait(b, id),
                 Mesh2d(quad.clone()),
                 MeshMaterial2d(materials.add(Spirit {
-                    hero: ensure_tinted_hero_shader(&mut shaders, &u.look, Some(tint)),
+                    hero: ensure_tinted_hero_shader(&mut shaders, &look, Some(tint)),
                     tint_and_facing: Vec4::new(r, g, b_, face),
                     focus: Vec4::new(0.0, 1.0, -1.0, 0.0),
                     strike: Vec4::new(0.0, 0.0, 0.0, 1.0),

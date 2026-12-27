@@ -1,5 +1,6 @@
 //! The number is the hero. It climbs a unit's abilities, hangs over whoever it will hurt,
 //! falls in the slam, and flies on to whoever that wakes.
+#![allow(dead_code)]
 use super::kit::*;
 use super::pen::*;
 use super::score::*;
@@ -106,6 +107,21 @@ impl Film {
             );
         }
     }
+}
+
+/// One fight at its own time, for films that wrap it.
+pub fn draw_fight(show: &Show, s: &mut Stage, tau: f32) {
+    let look = Look { dim: 0., hot: vec![], hand: None };
+    let mut scene = Scene {
+        w: show,
+        g: show.geo_at(tau),
+        t: tau,
+        look,
+        pen: Pen { cam: camera(show, tau), s, seen: Default::default() },
+    };
+    scene.pen.warm();
+    scene.draw();
+    scene.pen.check(tau);
 }
 
 /// Where the player stops to look.
@@ -1502,7 +1518,7 @@ impl Scene<'_, '_, '_> {
     }
 }
 /// Family colours, lifted so they glow on black.
-fn bright(c: [u8; 3]) -> Color32 {
+pub fn bright(c: [u8; 3]) -> Color32 {
     tint(color(c), Color32::WHITE, 0.16)
 }
 struct Row {

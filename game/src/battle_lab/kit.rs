@@ -87,6 +87,111 @@ pub fn battles() -> Vec<Battle> {
     .collect()
 }
 
+/// The fight the shop session leads to. It is drawn as battle `FIGHT`.
+pub const FIGHT: usize = 1;
+pub fn fight() -> Battle {
+    serde_json::from_str(include_str!("scenes/4-shop.json")).expect("fight")
+}
+
+/// Portraits of shop units use this battle number and the unit's shop id.
+pub const SHOP: usize = 9;
+/// One recorded shop session. See lab/SESSION.md.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Session {
+    pub steps: Vec<Step>,
+    /// Shop id to its id in the fight.
+    pub same: BTreeMap<String, String>,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct Step {
+    pub i: usize,
+    pub kind: String,
+    #[serde(default)]
+    pub unit: Option<String>,
+    /// Key of an ability, or "trigger".
+    #[serde(default)]
+    pub node: Option<String>,
+    /// Which offer it was dragged from.
+    #[serde(default)]
+    pub offer: Option<usize>,
+    /// Its new place in the row, 0 is the front.
+    #[serde(default)]
+    pub rank: Option<usize>,
+    /// The unit it fuses into.
+    #[serde(default)]
+    pub into: Option<String>,
+    #[serde(default)]
+    pub trigger: Option<String>,
+    /// The ability it is pushed in front of.
+    #[serde(default)]
+    pub before: Option<String>,
+    #[serde(default)]
+    pub held: Option<Held>,
+    /// Everything right after this step.
+    pub state: ShopState,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct ShopState {
+    pub offers: Vec<Option<ShopUnit>>,
+    /// Front unit first.
+    pub team: Vec<ShopUnit>,
+    pub links: Vec<Link>,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct ShopUnit {
+    pub id: String,
+    pub look: String,
+    pub p: i64,
+    pub hp: i64,
+    pub trigger: String,
+    /// What its number starts as: power, hp, shield, damage. None starts at zero.
+    pub source: Option<String>,
+    /// Triggers it could swap to.
+    pub spare: Vec<String>,
+    pub nodes: Vec<ShopNode>,
+    pub spots: Vec<[i32; 2]>,
+    pub open: Vec<Open>,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct ShopNode {
+    /// Stays the same through fusing and moving.
+    pub key: String,
+    pub ability: String,
+    pub level: i64,
+    pub parent: i32,
+    pub dir: String,
+    /// Whom it touches: us or foe.
+    pub side: String,
+}
+/// A free arrow: an ability could go here.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Open {
+    pub parent: String,
+    pub dir: String,
+    pub at: [i32; 2],
+    pub side: String,
+}
+/// The rest of the unit while one of its abilities is in the hand.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Held {
+    pub nodes: Vec<ShopNode>,
+    pub at: Vec<[i32; 2]>,
+    pub spots: Vec<Open>,
+}
+/// This ability wakes that unit.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Link {
+    pub from: String,
+    pub node: String,
+    pub to: String,
+    pub trigger: String,
+    /// Only if someone dies or gets hurt.
+    pub maybe: bool,
+}
+pub fn session() -> Session {
+    serde_json::from_str(include_str!("scenes/shop.json")).expect("session")
+}
+
 /// The approved short words. `{n}` is the amount, `{c}` the count.
 pub fn when(trigger: &str) -> String {
     words("when", trigger)
