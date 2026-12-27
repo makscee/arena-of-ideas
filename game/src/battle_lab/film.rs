@@ -875,7 +875,7 @@ impl Scene<'_, '_, '_> {
                 self.pen.glow(at, 70., EYE, (0.3 + 0.5 * k) * lum);
                 self.pen.icon(false, "expose", at, 34. * (1. + k), fade(EYE, lum));
             }
-            if let Some((x, how, twice)) = d.adds.iter().rev().find(|a| a.0 <= t).filter(|a| a.1 != v.to_string()) {
+            if let Some((x, how, twice)) = d.adds.iter().rev().find(|a| a.0 <= t).filter(|a| v > 0. && a.1 != v.to_string()) {
                 let q = (t - x) / 0.6;
                 if (0.0..1.).contains(&q) {
                     let at = self.doom_at(id);
@@ -958,7 +958,7 @@ impl Scene<'_, '_, '_> {
                 let stay = Self::stay(h);
                 let q = ramp(age, stay, 0.26);
                 let k = 1. - q;
-                let size = doom_size(h.total) * (if h.total > 2000 { 1.36 } else if h.total > 99 { 1.12 } else { 1.55 } - 0.1 * ramp(age, 0., stay) + 0.5 * out3(q));
+                let size = doom_size(h.total) * (if h.total > 2000 { 1.36 } else if s.top > 99 && s.hits.len() > 1 { 1.04 } else { 1.55 } - 0.1 * ramp(age, 0., stay) + if s.top > 99 && s.hits.len() > 1 { 0.12 } else { 0.5 } * out3(q));
                 self.pen.num(&h.total.to_string(), self.hold_in(pos2(self.doom_at(&h.unit).x, at.y), size, h.total), Side::Mid, size, Color32::WHITE, tint(Color32::WHITE, c, 0.7 * ramp(age, 0.03, stay)), k * k, c, 2. * k);
             }
             if white > 0.01 {

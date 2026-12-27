@@ -443,7 +443,7 @@ impl Show {
                 }
                 let mut place: Vec<(String, f32, f32)> = sum.iter()
                     .map(|(u, v)| {
-                        let w = doom_size(*v) * 0.6 * v.to_string().len() as f32 + 34.;
+                        let w = doom_size(*v) * 0.6 * v.to_string().len() as f32 + if *v > 99 { 50. } else { 34. };
                         (u.clone(), self.lives[u].x.now(t + 0.5).0, w)
                     }).collect();
                 place.sort_by(|a, b| a.1.total_cmp(&b.1));
@@ -456,7 +456,7 @@ impl Show {
                         }
                     }
                     for p in &mut place {
-                        p.1 = p.1.clamp(p.2 * 0.5 + 24., W - p.2 * 0.5 - 24.);
+                        p.1 = p.1.clamp(p.2 * 0.5 + 16., W - p.2 * 0.5 - 16.);
                     }
                 }
                 for (u, x, _) in place {
