@@ -1,12 +1,28 @@
 <!doctype html><meta charset="utf-8"><title>Battle lab</title>
-<style>html,body{height:100%;margin:0;overflow:hidden;background:#000}canvas{display:block;outline:none}</style>
-<canvas id="arena" tabindex="0"></canvas>
+<style>html,body{height:100%;margin:0;overflow:hidden;background:#000}canvas{display:block;outline:none}
+#wait{position:fixed;left:50%;top:50%;width:44px;height:44px;margin:-22px;border-radius:50%;border:2px solid #c4d6ff55;box-sizing:border-box;animation:b 1.2s infinite ease-in-out}@keyframes b{50%{opacity:.25}}</style>
+<canvas id="arena" tabindex="0"></canvas><div id="wait"></div>
 <script type="module">
-// Plays in a loop. The recorder sets lab.hold to step through exact times.
-const lab=globalThis.lab={hold:null,time:-1,duration:0,frames:0,start:null};
-globalThis.labTime=()=>lab.hold??(lab.duration?((performance.now()-(lab.start??=performance.now()))/1000)%lab.duration:0);
-globalThis.labFrame=(t,d)=>{lab.time=t;lab.duration=d;lab.frames++};
+// With no fight the film plays in a loop. `?fight=crowd` gives one fight to a person's hand.
+// Recorders and tests set lab.hold to step through exact seconds.
+const lab=globalThis.lab={hold:null,time:-1,duration:0,frames:0,start:null,keys:'',check:false,bad:'',fight:null,next:null,names:[],born:performance.now(),ready:0};
+const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const unzip=s=>new Response(new Blob([bytes(s)]).stream().pipeThrough(new DecompressionStream('gzip')));
+const fights=await unzip('GZIP_FIGHTS').json();
+lab.names=Object.keys(fights);
+const find=n=>lab.names.find(k=>k===n||k.replace(/^\d+-/,'')===n);
+lab.play=n=>{const k=find(n);if(!k)return;lab.fight=k;lab.next=fights[k];lab.frames=0;lab.time=-1};
+const want=new URLSearchParams(location.search).get('fight')??'DEFAULT_FIGHT';
+lab.play(want);
+globalThis.labTime=()=>lab.hold??(lab.fight?-1:lab.duration?((performance.now()-(lab.start??=performance.now()))/1000)%lab.duration:0);
+globalThis.labFrame=(t,d)=>{lab.time=t;lab.duration=d;if(!lab.frames++&&!lab.ready){lab.ready=performance.now();document.getElementById('wait').remove()}};
+globalThis.labFight=()=>{const n=lab.next;lab.next=null;return n??undefined};
+globalThis.labNames=()=>lab.names.join('\n');
+globalThis.labPick=n=>{lab.play(n);try{history.replaceState(null,'','?fight='+n.replace(/^\d+-/,''))}catch{}};
+globalThis.labKeys=()=>{const k=lab.keys;lab.keys='';return k};
+globalThis.labChecks=()=>lab.check;
+globalThis.labReport=s=>{lab.bad=s};
+addEventListener('keydown',e=>{const k={Space:'p',KeyR:'r',KeyS:'s'}[e.code];if(!k||e.repeat||e.metaKey||e.ctrlKey||e.altKey)return;e.preventDefault();lab.keys+=k});
 const mod=await import('data:text/javascript;base64,BINDGEN_JS');
-const bytes=Uint8Array.from(atob('GZIP_WASM'),c=>c.charCodeAt(0));
-await mod.default({module_or_path:await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()});
+await mod.default({module_or_path:await unzip('GZIP_WASM').arrayBuffer()});
 </script>

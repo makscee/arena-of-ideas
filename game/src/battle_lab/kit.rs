@@ -70,7 +70,42 @@ pub struct Battle {
     pub units: Vec<Unit>,
     pub events: Vec<Event>,
 }
+/// A number as the board shows it. Four digits stay exact, longer ones keep three
+/// and are cut, never rounded up: a hit never looks bigger than it is.
+pub fn short(v: i64) -> String {
+    let n = v.unsigned_abs();
+    if n < 10_000 {
+        return v.to_string();
+    }
+    let sign = if v < 0 { "-" } else { "" };
+    for (unit, name) in [(1_000_000_000_000_000u64, "Q"), (1_000_000_000_000, "T"), (1_000_000_000, "B"), (1_000_000, "M"), (1_000, "K")] {
+        if n >= unit {
+            let (whole, part) = (n / unit, (n % unit) as u128 * 100 / unit as u128);
+            return match whole {
+                100.. => format!("{sign}{whole}{name}"),
+                10.. => format!("{sign}{whole}.{}{name}", part / 10),
+                _ => format!("{sign}{whole}.{part:02}{name}"),
+            };
+        }
+    }
+    unreachable!()
+}
+/// Every digit, in groups of three once the board would cut it.
+pub fn exact(v: i64) -> String {
+    let s = v.unsigned_abs().to_string();
+    let mut out = if v < 0 { String::from("-") } else { String::new() };
+    for (i, c) in s.chars().enumerate() {
+        if v.unsigned_abs() >= 10_000 && i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
 impl Battle {
+    pub fn read(json: &str) -> Self {
+        serde_json::from_str(json).expect("battle")
+    }
     pub fn unit(&self, id: &str) -> &Unit {
         self.units.iter().find(|u| u.id == id).expect("unit")
     }
@@ -92,14 +127,18 @@ pub fn when(trigger: &str) -> String {
     words("when", trigger)
 }
 pub fn does(ability: &str, n: i64, c: i64) -> String {
-    let s = words("does", ability).replace("{n}", &n.to_string());
+    let s = words("does", ability).replace("{n}", &exact(n));
     if s.contains("{c}") {
-        s.replace("{c}", &c.to_string())
+        s.replace("{c}", &exact(c))
     } else if c > 1 {
-        format!("{s} ×{c}")
+        format!("{s} ×{}", exact(c))
     } else {
         s
     }
+}
+/// An ability that has not fired yet: what it adds, as on its badge.
+pub fn adds(ability: &str, level: i64) -> String {
+    words("does", ability).replace("+{n}", "{n}").replace("{n}", &format!("+{level}")).replace("{c}", &format!("+{level}"))
 }
 fn words(group: &str, key: &str) -> String {
     thread_local!(static W: Value = serde_json::from_str(include_str!("scenes/words.json")).unwrap());
