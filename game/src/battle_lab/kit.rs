@@ -20,6 +20,9 @@ pub struct Unit {
     pub id: String,
     pub side: String,
     pub look: String,
+    /// Every hero in a fused unit, the host first.
+    #[serde(default)]
+    pub looks: Vec<String>,
     /// None for a summoned Treant.
     pub trigger: Option<String>,
     pub nodes: Vec<Node>,
@@ -70,6 +73,11 @@ pub struct Battle {
     pub units: Vec<Unit>,
     pub events: Vec<Event>,
 }
+impl Unit {
+    pub fn looks(&self) -> Vec<String> {
+        if self.looks.is_empty() { vec![self.look.clone()] } else { self.looks.clone() }
+    }
+}
 impl Battle {
     pub fn unit(&self, id: &str) -> &Unit {
         self.units.iter().find(|u| u.id == id).expect("unit")
@@ -85,111 +93,6 @@ pub fn battles() -> Vec<Battle> {
     .iter()
     .map(|s| serde_json::from_str(s).expect("battle"))
     .collect()
-}
-
-/// The fight the shop session leads to. It is drawn as battle `FIGHT`.
-pub const FIGHT: usize = 1;
-pub fn fight() -> Battle {
-    serde_json::from_str(include_str!("scenes/4-shop.json")).expect("fight")
-}
-
-/// Portraits of shop units use this battle number and the unit's shop id.
-pub const SHOP: usize = 9;
-/// One recorded shop session. See lab/SESSION.md.
-#[derive(Deserialize, Clone, Debug)]
-pub struct Session {
-    pub steps: Vec<Step>,
-    /// Shop id to its id in the fight.
-    pub same: BTreeMap<String, String>,
-}
-#[derive(Deserialize, Clone, Debug)]
-pub struct Step {
-    pub i: usize,
-    pub kind: String,
-    #[serde(default)]
-    pub unit: Option<String>,
-    /// Key of an ability, or "trigger".
-    #[serde(default)]
-    pub node: Option<String>,
-    /// Which offer it was dragged from.
-    #[serde(default)]
-    pub offer: Option<usize>,
-    /// Its new place in the row, 0 is the front.
-    #[serde(default)]
-    pub rank: Option<usize>,
-    /// The unit it fuses into.
-    #[serde(default)]
-    pub into: Option<String>,
-    #[serde(default)]
-    pub trigger: Option<String>,
-    /// The ability it is pushed in front of.
-    #[serde(default)]
-    pub before: Option<String>,
-    #[serde(default)]
-    pub held: Option<Held>,
-    /// Everything right after this step.
-    pub state: ShopState,
-}
-#[derive(Deserialize, Clone, Debug)]
-pub struct ShopState {
-    pub offers: Vec<Option<ShopUnit>>,
-    /// Front unit first.
-    pub team: Vec<ShopUnit>,
-    pub links: Vec<Link>,
-}
-#[derive(Deserialize, Clone, Debug)]
-pub struct ShopUnit {
-    pub id: String,
-    pub look: String,
-    pub p: i64,
-    pub hp: i64,
-    pub trigger: String,
-    /// What its number starts as: power, hp, shield, damage. None starts at zero.
-    pub source: Option<String>,
-    /// Triggers it could swap to.
-    pub spare: Vec<String>,
-    pub nodes: Vec<ShopNode>,
-    pub spots: Vec<[i32; 2]>,
-    pub open: Vec<Open>,
-}
-#[derive(Deserialize, Clone, Debug)]
-pub struct ShopNode {
-    /// Stays the same through fusing and moving.
-    pub key: String,
-    pub ability: String,
-    pub level: i64,
-    pub parent: i32,
-    pub dir: String,
-    /// Whom it touches: us or foe.
-    pub side: String,
-}
-/// A free arrow: an ability could go here.
-#[derive(Deserialize, Clone, Debug)]
-pub struct Open {
-    pub parent: String,
-    pub dir: String,
-    pub at: [i32; 2],
-    pub side: String,
-}
-/// The rest of the unit while one of its abilities is in the hand.
-#[derive(Deserialize, Clone, Debug)]
-pub struct Held {
-    pub nodes: Vec<ShopNode>,
-    pub at: Vec<[i32; 2]>,
-    pub spots: Vec<Open>,
-}
-/// This ability wakes that unit.
-#[derive(Deserialize, Clone, Debug)]
-pub struct Link {
-    pub from: String,
-    pub node: String,
-    pub to: String,
-    pub trigger: String,
-    /// Only if someone dies or gets hurt.
-    pub maybe: bool,
-}
-pub fn session() -> Session {
-    serde_json::from_str(include_str!("scenes/shop.json")).expect("session")
 }
 
 /// The approved short words. `{n}` is the amount, `{c}` the count.
@@ -221,23 +124,48 @@ pub fn ability_rgb(ability: &str) -> [u8; 3] {
         "heal" | "vitality" => [0x2e, 0xd9, 0xc3],
         "bone" | "bomb" => [0x9b, 0x4d, 0xc2],
         "plague" => [0x7d, 0xad, 0x2a],
-        "strength" => [0xff, 0x8a, 0x3c],
+        "strength" => [184, 97, 37],
         _ => [0xf2; 3],
     }
 }
 pub fn look_rgb(look: &str) -> [u8; 3] {
     match look {
         "Planter" | "Gardener" | "Treant" | "Spore" => [0xef, 0x6c, 0x00],
-        "Guardian" | "Protector" | "Victim" => [0xf0, 0x62, 0x92],
+        "Guardian" | "Protector" | "Victim" | "Sexton" => [0xf0, 0x62, 0x92],
+        "Fighter" | "Fodder" => [184, 97, 37],
+        "Physician" | "Nurse" => [0x2e, 0xd9, 0xc3],
         "Balista" | "Caster" | "Wizard" | "Passer" => [0x1e, 0x88, 0xe5],
         "Detective" | "Digger" => [0xff, 0xd6, 0x00],
-        "Henchman" => [0x9b, 0x4d, 0xc2],
+        "Henchman" | "Cursed" | "Ritualist" | "Pit" => [0x9b, 0x4d, 0xc2],
         "Morbid" => [0x9a, 0x8c, 0xff],
         "Virus" | "Injector" => [0x7d, 0xad, 0x2a],
         "Bat" => [0xba, 0x00, 0x2f],
         _ => [0xea, 0x80, 0xfc],
     }
 }
+/// A house, by the name the rules give it.
+pub fn house_rgb(house: &str) -> [u8; 3] {
+    look_rgb(match house {
+        "blue" => "Caster",
+        "pink" => "Guardian",
+        "orange" => "Spore",
+        "yellow" => "Detective",
+        "teal" => "Nurse",
+        "purple" => "Cursed",
+        "green" => "Virus",
+        _ => "Fighter",
+    })
+}
+/// The house a hero belongs to.
+pub fn house_of(look: &str) -> &'static str {
+    let c = look_rgb(look);
+    ["blue", "pink", "orange", "yellow", "teal", "purple", "green", "brown"].into_iter().find(|h| house_rgb(h) == c).unwrap_or("purple")
+}
+/// Every hero the rules can put on the table.
+pub const HEROES: [&str; 25] = [
+    "Passer", "Caster", "Balista", "Wizard", "Guardian", "Protector", "Victim", "Sexton", "Spore", "Planter", "Gardener", "Digger", "Detective",
+    "Physician", "Nurse", "Cursed", "Ritualist", "Henchman", "Pit", "Injector", "Virus", "Fighter", "Fodder", "Treant", "Bat",
+];
 pub fn color([r, g, b]: [u8; 3]) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
@@ -245,10 +173,20 @@ pub fn fade(c: Color32, alpha: f32) -> Color32 {
     c.gamma_multiply(alpha.clamp(0., 1.))
 }
 
+/// One hero's art. A fused unit is drawn as all of its heroes on top of each other.
+#[derive(Clone)]
+pub struct Layer {
+    pub look: String,
+    pub alpha: f32,
+    pub turn: f32,
+    pub size: f32,
+}
 /// A portrait to draw this frame. Portraits sit under everything egui paints.
 pub struct Body {
-    pub battle: usize,
     pub unit: String,
+    pub layers: Vec<Layer>,
+    /// 1 faces right, -1 left.
+    pub face: f32,
     pub at: Pos2,
     pub radius: f32,
     pub turn: f32,
@@ -270,10 +208,11 @@ pub struct Body {
     pub frame: f32,
 }
 impl Body {
-    pub fn new(battle: usize, unit: &str, at: Pos2, radius: f32, clock: f32) -> Self {
+    pub fn new(unit: &str, looks: &[String], at: Pos2, radius: f32, clock: f32) -> Self {
         Self {
-            battle,
             unit: unit.into(),
+            layers: looks.iter().map(|l| Layer { look: l.clone(), alpha: 1., turn: 0., size: 1. }).collect(),
+            face: 1.,
             at,
             radius,
             turn: 0.,

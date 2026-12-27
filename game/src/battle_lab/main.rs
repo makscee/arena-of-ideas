@@ -1,10 +1,13 @@
-//! Battle lab: draws a recorded battle as a pure function of time, for video prototypes.
-//! Plumbing lives here and in `kit.rs`. The look and feel lives in `film.rs`.
+//! Battle lab: a film of the shop and its fight as a pure function of time, or the same shop for a real mouse.
+//! Plumbing lives here and in `kit.rs`. The look of the shop is in `look.rs`, its feel in `table.rs`.
 mod film;
 mod hand;
 mod kit;
 mod look;
+mod marks;
 mod pen;
+mod ropes;
+mod rules;
 mod score;
 mod shop;
 mod table;
@@ -15,6 +18,7 @@ use bevy::{prelude::*, sprite_render::Material2dPlugin};
 use bevy_egui::egui::{CentralPanel, Frame};
 use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 use kit::{Body, Stage};
+use std::collections::HashMap;
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
@@ -23,27 +27,59 @@ unsafe extern "C" {
     fn labTime() -> f64;
     /// Reports the time just drawn and the film's length.
     fn labFrame(time: f64, duration: f64);
+    /// JSON: play, seed, level and a team to start with.
+    fn labSetup() -> String;
+    /// Real pixels per pixel of the 1280 wide table, 0 to leave it alone.
+    fn labScale() -> f32;
+    /// Pointer events since the last frame: x, y, down.
+    fn labHand() -> Vec<f32>;
 }
+#[cfg(not(target_arch = "wasm32"))]
+mod page {
+    pub fn labFrame(_: f64, _: f64) {}
+    pub fn labSetup() -> String {
+        "{}".into()
+    }
+    pub fn labScale() -> f32 {
+        0.
+    }
+    pub fn labHand() -> Vec<f32> {
+        vec![]
+    }
+}
+#[cfg(not(target_arch = "wasm32"))]
+use page::*;
 
+enum Mode {
+    Film(shop::Film),
+    Play(Box<shop::Play>),
+}
 #[derive(Resource)]
 struct Lab {
-    film: shop::Film,
+    mode: Mode,
     bodies: Vec<Body>,
     frames: u32,
 }
-
-/// One unit's portrait: battle index and unit id.
+/// Portraits, as many of each hero as were ever needed at once.
+#[derive(Resource)]
+struct Cast {
+    quad: Handle<Mesh>,
+    of: HashMap<String, Vec<Entity>>,
+}
 #[derive(Component)]
-struct Portrait(usize, String);
+struct Portrait;
 
 fn main() {
+    let setup_: serde_json::Value = serde_json::from_str(&labSetup()).unwrap_or_default();
+    let mode = if setup_["play"] == true {
+        let team: Vec<rules::ShopUnit> = serde_json::from_value(setup_["team"].clone()).unwrap_or_default();
+        Mode::Play(Box::new(shop::Play::new(setup_["seed"].as_i64().unwrap_or(1), setup_["level"].as_i64().unwrap_or(0), &team)))
+    } else {
+        Mode::Film(shop::Film::new())
+    };
     App::new()
         .insert_resource(ClearColor(Color::BLACK))
-        .insert_resource(Lab {
-            film: shop::Film::new(),
-            bodies: vec![],
-            frames: 0,
-        })
+        .insert_resource(Lab { mode, bodies: vec![], frames: 0 })
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {
@@ -61,6 +97,7 @@ fn main() {
             },
         ))
         .add_systems(Startup, setup)
+        .add_systems(Update, fit)
         .add_systems(EguiPrimaryContextPass, (draw, place).chain())
         .run();
 }
@@ -72,32 +109,44 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<Spirit>>,
 ) {
-    lab.film.log();
+    if let Mode::Film(f) = &lab.mode {
+        f.log();
+    }
     commands.spawn((Camera2d, Msaa::Off));
     ensure_fallback_spirit_shader(&mut shaders);
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
-    for (b, id, look, face) in lab.film.cast() {
-        {
-            let tint = kit::look_rgb(&look);
-            let [r, g, b_] = visual_linear(tint);
-            commands.spawn((
-                Portrait(b, id),
-                Mesh2d(quad.clone()),
-                MeshMaterial2d(materials.add(Spirit {
-                    hero: ensure_tinted_hero_shader(&mut shaders, &look, Some(tint)),
-                    tint_and_facing: Vec4::new(r, g, b_, face),
-                    focus: Vec4::new(0.0, 1.0, -1.0, 0.0),
-                    strike: Vec4::new(0.0, 0.0, 0.0, 1.0),
-                    frame_color: Vec4::ONE,
-                    status_a: Vec4::ZERO,
-                    status_b: Vec4::ZERO,
-                    accent: Vec4::ZERO,
-                    knobs: [Vec4::ZERO; expression::SLOTS / 4],
-                })),
-                Transform::default(),
-                Visibility::Visible,
-            ));
-        }
+    // Every hero's shader compiles during the first frames, off to one corner.
+    let of = kit::HEROES.iter().map(|h| (h.to_string(), vec![portrait(&mut commands, &quad, h, &mut shaders, &mut materials)])).collect();
+    commands.insert_resource(Cast { quad, of });
+}
+fn portrait(commands: &mut Commands, quad: &Handle<Mesh>, look: &str, shaders: &mut Assets<Shader>, materials: &mut Assets<Spirit>) -> Entity {
+    let tint = kit::look_rgb(look);
+    let [r, g, b] = visual_linear(tint);
+    commands
+        .spawn((
+            Portrait,
+            Mesh2d(quad.clone()),
+            MeshMaterial2d(materials.add(Spirit {
+                hero: ensure_tinted_hero_shader(shaders, look, Some(tint)),
+                tint_and_facing: Vec4::new(r, g, b, 1.),
+                focus: Vec4::new(0.0, 1.0, -1.0, 0.0),
+                strike: Vec4::new(0.0, 0.0, 0.0, 1.0),
+                frame_color: Vec4::ONE,
+                status_a: Vec4::ZERO,
+                status_b: Vec4::ZERO,
+                accent: Vec4::ZERO,
+                knobs: [Vec4::ZERO; expression::SLOTS / 4],
+            })),
+            Transform::default(),
+            Visibility::Visible,
+        ))
+        .id()
+}
+/// The table is always 1280 by 720, however big the page is.
+fn fit(mut window: Single<&mut Window>) {
+    let k = labScale();
+    if k > 0. && (window.scale_factor() - k).abs() > 1e-4 {
+        window.resolution.set_scale_factor_override(Some(k));
     }
 }
 
@@ -105,61 +154,76 @@ fn draw(mut contexts: EguiContexts, mut lab: ResMut<Lab>, time: Res<Time>) -> Re
     let ctx = contexts.ctx_mut()?;
     kit::install_fonts(ctx);
     #[cfg(target_arch = "wasm32")]
-    let t = labTime() as f32;
+    let t = labTime();
     #[cfg(not(target_arch = "wasm32"))]
-    let t = time.elapsed_secs() % lab.film.duration();
+    let t = time.elapsed_secs_f64();
     let _ = &time;
     lab.frames += 1;
     let mut bodies = vec![];
+    let warm = lab.frames > 12;
     CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
         let mut stage = Stage::new(ui, &mut bodies);
-        lab.film.draw(&mut stage, t);
+        match &mut lab.mode {
+            Mode::Film(f) => f.draw(&mut stage, t as f32),
+            Mode::Play(p) => {
+                let hand = labHand();
+                p.frame(&mut stage, t, &hand)
+            }
+        }
     });
     lab.bodies = bodies;
-    // Every portrait shader compiles during the first frames, off to one corner.
-    #[cfg(target_arch = "wasm32")]
-    if lab.frames > 12 {
-        labFrame(t as f64, lab.film.duration() as f64);
+    if warm {
+        let end = if let Mode::Film(f) = &lab.mode { f.duration() as f64 } else { 0. };
+        labFrame(t, end);
     }
     Ok(())
 }
 
 fn place(
+    mut commands: Commands,
     lab: Res<Lab>,
+    mut cast: ResMut<Cast>,
     window: Single<&Window>,
+    mut shaders: ResMut<Assets<Shader>>,
     mut materials: ResMut<Assets<Spirit>>,
-    mut portraits: Query<(
-        &Portrait,
-        &MeshMaterial2d<Spirit>,
-        &mut Transform,
-        &mut Visibility,
-    )>,
+    mut portraits: Query<(&MeshMaterial2d<Spirit>, &mut Transform, &mut Visibility), With<Portrait>>,
 ) {
     let size = window.size();
-    for (who, handle, mut tf, mut vis) in &mut portraits {
-        let Some(b) = lab
-            .bodies
-            .iter()
-            .find(|b| b.battle == who.0 && b.unit == who.1)
-        else {
+    let mut used: HashMap<&str, usize> = HashMap::new();
+    for b in &lab.bodies {
+        for (i, l) in b.layers.iter().enumerate() {
+            let n = used.entry(l.look.as_str()).or_default();
+            *n += 1;
+            let quad = cast.quad.clone();
+            let all = cast.of.entry(l.look.clone()).or_default();
+            if all.len() < *n {
+                // It joins on the next frame.
+                all.push(portrait(&mut commands, &quad, &l.look, &mut shaders, &mut materials));
+                continue;
+            }
+            let Ok((handle, mut tf, mut vis)) = portraits.get_mut(all[*n - 1]) else { continue };
+            vis.set_if_neq(Visibility::Visible);
+            tf.translation = ((Vec2::new(b.at.x, b.at.y) - size * 0.5) * Vec2::new(1., -1.)).extend(b.depth + 0.002 * i as f32);
+            tf.rotation = Quat::from_rotation_z(b.turn + l.turn);
+            tf.scale = Vec3::new(4. * b.radius * b.stretch.x * l.size, 4. * b.radius * b.stretch.y * l.size, 1.);
+            if let Some(m) = materials.get_mut(&handle.0) {
+                m.tint_and_facing.w = b.face;
+                m.focus = Vec4::new(0., 1. + b.clock, -1., 0.);
+                m.frame_color = Vec4::new(b.ring[0], b.ring[1], b.ring[2], b.frame);
+                m.status_b = Vec4::new(0., 0., b.glow, b.pain);
+                m.accent = Vec4::new(b.accent[0], b.accent[1], b.accent[2], b.buff);
+                m.strike = Vec4::new(b.flash, b.dissolve, 0., b.alpha * l.alpha);
+            }
+        }
+    }
+    for (look, all) in &cast.of {
+        for e in all.iter().skip(used.get(look.as_str()).copied().unwrap_or(0)) {
+            let Ok((_, mut tf, mut vis)) = portraits.get_mut(*e) else { continue };
             if lab.frames <= 12 {
                 tf.translation = (size * Vec2::new(-0.49, -0.49)).extend(0.);
             } else {
                 vis.set_if_neq(Visibility::Hidden);
             }
-            continue;
-        };
-        vis.set_if_neq(Visibility::Visible);
-        tf.translation =
-            ((Vec2::new(b.at.x, b.at.y) - size * 0.5) * Vec2::new(1., -1.)).extend(b.depth);
-        tf.rotation = Quat::from_rotation_z(b.turn);
-        tf.scale = Vec3::new(4. * b.radius * b.stretch.x, 4. * b.radius * b.stretch.y, 1.);
-        if let Some(m) = materials.get_mut(&handle.0) {
-            m.focus = Vec4::new(0., 1. + b.clock, -1., 0.);
-            m.frame_color = Vec4::new(b.ring[0], b.ring[1], b.ring[2], b.frame);
-            m.status_b = Vec4::new(0., 0., b.glow, b.pain);
-            m.accent = Vec4::new(b.accent[0], b.accent[1], b.accent[2], b.buff);
-            m.strike = Vec4::new(b.flash, b.dissolve, 0., b.alpha);
         }
     }
 }

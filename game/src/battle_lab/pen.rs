@@ -199,7 +199,7 @@ impl Pen<'_, '_> {
             return;
         }
         let n = count.clamp(1, 170) as usize;
-        let spread = 5. + 9. * (count as f32).powf(0.42);
+        let spread = 5. + 9. * (count.min(4000) as f32).powf(0.42);
         let spread = if count <= 1 { 0. } else { spread };
         let dim = 1. / (n as f32).powf(0.38);
         let fade = 1. - ramp(u, 1., 0.35);
