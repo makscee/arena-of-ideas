@@ -13,6 +13,8 @@ use std::sync::Arc;
 const RATE: usize = 120;
 /// From calling the fight until everyone has landed and the battle takes over.
 const ARRIVE: f32 = 2.1;
+/// The winners get a breath at the end.
+const TAIL: f32 = 1.1;
 
 pub struct Film {
     frames: Vec<Table>,
@@ -23,6 +25,8 @@ pub struct Film {
 impl Film {
     pub fn new() -> Self {
         let mut fight = Show::new(FIGHT, fight());
+        // Three abilities in one ladder: a little shorter, so its top stays clear of the hanging number.
+        fight.geo.cell = 54.;
         let s = Arc::new(session());
         let mut table = Table::new(s.clone(), &fight);
         let script = Script::session(&table.b);
@@ -60,7 +64,7 @@ impl Film {
         bevy::log::info!("LAB steps {} | fight from {:.2} | film {:.2}", steps.join(", "), self.start, self.duration());
     }
     pub fn duration(&self) -> f32 {
-        self.start + self.fight.length()
+        self.start + self.fight.length() + TAIL
     }
     pub fn draw(&self, s: &mut Stage, t: f32) {
         if t >= self.start {
@@ -70,7 +74,7 @@ impl Film {
             draw_table(&self.frames[i], &self.same, s);
         }
         let veil = 1. - smooth(ramp(t, 0., 0.5));
-        let end = smooth(ramp(t, self.duration() - 0.35, 0.35));
+        let end = smooth(ramp(t, self.duration() - 0.45, 0.4));
         let veil = veil.max(end);
         if veil > 0. {
             for b in s.bodies_mut() {

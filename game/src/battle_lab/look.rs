@@ -144,7 +144,7 @@ impl Look<'_, '_, '_> {
                 let d = p - *c;
                 let g = (-(d.length() / wide).powi(2)).exp();
                 q -= d * (k * g).min(0.86);
-                lit += k * g * 0.8;
+                lit += k * g * 0.5;
             }
             if let Some((a, b, k)) = lead {
                 let ab = b - a;
@@ -160,9 +160,11 @@ impl Look<'_, '_, '_> {
         };
         let waves: Vec<Ripple> = tb.waves.iter().filter(|w| self.t - w.t < 1.3).map(|w| {
             let age = (self.t - w.t) / 1.3;
-            (w.at, 20. + 900. * out3(age), w.force * 2.4 * (1. - age), 40. + w.force * 5., false)
+            // Still water by the time the fight takes over.
+            let calm = 1. - tb.fight.map_or(0., |f| smooth(ramp(self.t, f + 1.55, 0.5)));
+            (w.at, 20. + 900. * out3(age), w.force * 2.4 * (1. - age) * calm, 40. + w.force * 5., false)
         }).collect();
-        dots(&self.pen, &self.b.g, self.t, mix(1., 1.4, tb.shop), &waves, &warp);
+        dots(&self.pen, &self.b.g, self.t, mix(1., 1.3, tb.shop), &waves, &warp);
         if wells.is_empty() {
             return;
         }
@@ -316,7 +318,7 @@ impl Look<'_, '_, '_> {
             self.pen.ring(at, r + 150. * (1. - hit), 7. * hit + 1., Color32::WHITE, hit);
         }
         if gone > 0. {
-            self.pen.num("0/10", at, Side::Mid, r * 0.7, tint(ICE, Color32::WHITE, 0.6), ICE, 0.95 * gone, ICE, 0.5);
+            self.pen.num("0/10", at, Side::Mid, r * 1.4 / 2.4, tint(ICE, Color32::WHITE, 0.6), ICE, 0.95 * gone, ICE, 0.5);
         }
     }
 
@@ -368,7 +370,7 @@ impl Look<'_, '_, '_> {
         let k = self.rest(0.62, 0.95).max(me as i32 as f32) * u.lum * show;
         let plus = if let (true, Aim::Fuse(_)) = (me, &self.tb.aim) { ramp(t, self.tb.aimed, 0.15) } else { 0. };
         for (s, c) in [(&u.p, GOLD), (&u.hp, LIFE)] {
-            self.stat(s, c, mix(g.stat * mix(0.45, 1., u.size.x), 27., plus), k * (1. - 0.45 * plus), plus > 0.5);
+            self.stat(s, c, mix(g.stat * mix(0.45, 1., u.size.x), 27., plus), k * (1. - 0.25 * plus), plus > 0.5);
         }
     }
     fn stat(&self, s: &Stat, c: Color32, size: f32, k: f32, plus: bool) {

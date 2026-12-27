@@ -865,7 +865,7 @@ impl Table {
             let caught = matches!(&aim, Aim::Fuse(x) if *x == u.id);
             ease(&mut u.open, could as i32 as f32, 9.);
             ease(&mut u.caught, caught as i32 as f32, 12.);
-            let well = if me { 1. } else if caught { 0.8 } else if could { 0.34 } else if matches!(&whirl, Some((w, a)) if *w == u.id && *a < WHIRL * BURST) { 1.5 } else { 0. };
+            let well = if me { 1. } else if caught { 0.42 } else if could { 0.34 } else if matches!(&whirl, Some((w, a)) if *w == u.id && *a < WHIRL * BURST) { 1.5 } else { 0. };
             let rate = if well > u.well { 7. } else { 10. };
             ease(&mut u.well, well, rate);
         }
