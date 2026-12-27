@@ -83,8 +83,8 @@ impl Rope {
                 self.tip = Spring { x: q, v: vec2(0., 60.) };
                 self.cut = t;
             }
-            self.taut = (self.taut - DT / 0.13).max(0.);
-            self.tip.v.y += 1900. * DT;
+            self.taut = (self.taut - DT / 0.2).max(0.);
+            self.tip.v.y += 1500. * DT;
             self.tip.v *= 1. - 1.1 * DT;
             self.tip.x += self.tip.v * DT;
             let long = ((q - p).length() * 0.55).clamp(cell * 0.6, cell * 1.9);

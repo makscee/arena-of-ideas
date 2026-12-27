@@ -93,10 +93,11 @@ impl Look<'_, '_, '_> {
             self.body(&tb.units[*i], *i as f32 * 0.02 + if top(i) { 3. } else { 0. });
         }
         self.whirl(false);
-        self.ropes();
+        self.ropes(false);
         for i in &ids {
             self.shape(&tb.units[*i]);
         }
+        self.ropes(true);
         self.strand();
         self.whirl(true);
         self.places();
@@ -824,10 +825,10 @@ impl Look<'_, '_, '_> {
     }
 
     /// Who wakes whom. Always there while it is true: soft at rest, bright when touched, slack when it breaks.
-    fn ropes(&self) {
+    fn ropes(&self, limp: bool) {
         let tb = self.tb;
         let t = self.t;
-        let mut order: Vec<&super::ropes::Rope> = tb.ropes.iter().filter(|r| r.k > 0.006).collect();
+        let mut order: Vec<&super::ropes::Rope> = tb.ropes.iter().filter(|r| r.k > 0.006 && (r.taut < 0.5) == limp).collect();
         order.sort_by(|a, b| a.k.total_cmp(&b.k));
         for r in order {
             let (Some(a), Some(b)) = (tb.unit(&r.link.from), tb.unit(&r.link.to)) else { continue };
@@ -836,7 +837,7 @@ impl Look<'_, '_, '_> {
             // It wears the colour of the ability that pulls it.
             let c = tint(bright(ability_rgb(&x.icon)), Color32::WHITE, 0.08);
             let maybe = if r.link.maybe { 0.6 } else { 1. };
-            let k = r.k * mix(0.6, 1., r.taut) * maybe * a.lum.clamp(0.75, 1.);
+            let k = r.k * mix(0.9, 1., r.taut) * maybe * if limp { 1. } else { a.lum.clamp(0.75, 1.) };
             let total: f32 = pts.windows(2).map(|w| (w[1] - w[0]).length()).sum();
             let n = pts.len() as f32 - 1.;
             let line: Vec<(Pos2, f32)> = pts.iter().enumerate().map(|(i, p)| {
@@ -876,7 +877,9 @@ impl Look<'_, '_, '_> {
                 }
             }
         }
-        self.circles();
+        if !limp {
+            self.circles();
+        }
     }
     fn finer(&self, pts: &[Pos2], total: f32, k: f32) -> Vec<(Pos2, f32)> {
         let mut out = vec![];

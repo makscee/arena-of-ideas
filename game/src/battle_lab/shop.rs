@@ -146,14 +146,19 @@ impl Play {
         let dt = (now - self.now.unwrap_or(now)).clamp(0., 0.05) as f32;
         self.now = Some(now);
         self.frames += 1;
-        // Only the last of several moves counts, but every press and release does.
+        // Only the last of several moves counts, but every press and release does, right where it happened.
         let mut hands: Vec<Hand> = vec![];
+        let mut fixed = true;
+        let mut down = self.hand.down;
         for e in events.chunks_exact(3) {
             let h = Hand { at: pos2(e[0], e[1]), down: e[2] > 0. };
+            let turn = h.down != down;
             match hands.last_mut() {
-                Some(l) if l.down == h.down => *l = h,
+                Some(l) if !turn && !fixed => *l = h,
                 _ => hands.push(h),
             }
+            fixed = turn;
+            down = h.down;
         }
         if hands.is_empty() {
             hands.push(self.hand);

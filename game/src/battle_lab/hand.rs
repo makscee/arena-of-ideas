@@ -228,12 +228,12 @@ impl Script {
         s.go(Unit("s3", vec2(20., -16.)), 0.22, 0.);
         s.go(Slot(1), 0.7, 0.03);
         s.wait(0.35);
-        s.sweep(&[Sky("s1", vec2(-150., 60.))], Sky("s1", vec2(-52., -24.)), 1.0);
+        s.sweep(&[Sky("s1", vec2(-84., 34.))], Sky("s1", vec2(-14., -20.)), 0.95);
         s.wait(0.5);
         // Close enough to feel it. Back off once, then give in.
         s.go(Sky("s1", vec2(10., -196.)), 0.4, 0.);
         s.wait(0.25);
-        s.go(Sky("s1", vec2(-50., -24.)), 0.4, 0.);
+        s.go(Sky("s1", vec2(-16., -22.)), 0.4, 0.);
         s.wait(0.8);
         s.up();
         // The wrong trigger, and back.

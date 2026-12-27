@@ -750,7 +750,7 @@ impl Table {
                         }
                     }
                     // Only passing through is not an offer.
-                    let best = best.filter(|b| self.pace < 520. || matches!(&self.aim, Aim::Fuse(x) | Aim::Shun(x) if *x == b.1.id));
+                    let best = best.filter(|b| self.pace < 520. || !self.hand.down || matches!(&self.aim, Aim::Fuse(x) | Aim::Shun(x) if *x == b.1.id));
                     match best {
                         Some((_, u)) if self.aim == Aim::Fuse(u.id.clone()) => self.aim.clone(),
                         Some((_, u)) if rules::can_fuse(&u.data, &me.data) => {
@@ -1445,7 +1445,7 @@ impl Table {
             } else if let Some(n) = &looks {
                 if n.contains(&u.id) { 1. } else if merging.is_some() { 0.8 } else { 0.35 }
             } else if merge.is_some() {
-                if merging.is_some() { 1. } else { 0.4 }
+                if merging.is_some() { 1. } else if row { 0.6 } else { 0.35 }
             } else {
                 1.
             };
