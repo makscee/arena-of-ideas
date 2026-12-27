@@ -1,0 +1,8 @@
+// node lab/rules/test.js   random building, then the scripted session
+const S=require('./shop.js'),{say}=require('./battle.js'),A=require('assert');let ops=0,refused=0,sizes={};
+const ok=u=>{A(u);A.equal(new Set(u.colors).size,u.colors.length);A.equal(new Set(u.nodes.map(n=>n.ability)).size,u.nodes.length);A.equal(new Set(['0,0',...u.spots.map(String)]).size,u.nodes.length+1);A.deepEqual(u.nodes.map(n=>S.colorOf(n.ability)).sort(),[...u.colors].sort());for(const n of u.nodes)A(u.arrows.some(a=>a.child===n.key));return u};
+for(let s=1;s<4000;s++){let u=ok(S.roll(s));for(let k=0;k<6;k++){const v=S.roll(s*7+k),t=k%2?u.trigger:v.trigger,f=S.fuse(u,v,t);A.equal(!!f,S.canFuse(u,v),'fuse '+JSON.stringify([u,v,t]));if(!f){refused++;continue}u=ok(f);A.equal(u.trigger,t);ops++;
+ const n=u.nodes[(s+k)%u.nodes.length],bare=S.without(u,n.key);A(bare);const fr=bare.arrows.filter(a=>a.free),to=fr[(s*3+k)%fr.length],m=S.move(u,n.key,(s+k)%3||u.nodes.length<2?{from:to.from,dir:to.dir}:{before:bare.nodes[0].key});ok(m);A.deepEqual(m.nodes.map(x=>x.key).sort(),u.nodes.map(x=>x.key).sort());u=m}
+ sizes[u.nodes.length]=(sizes[u.nodes.length]||0)+1;if(s%10===0){const team=[u,S.roll(s+1),S.roll(s+2)],a=S.links(team),b=S.links([team[2],team[0],team[1]]),k=l=>l.map(x=>JSON.stringify(x)).sort();A.deepEqual(k(a),k(b));S.battle(team,S.foes(s%5,s),s)}}
+console.log({ops,refused,sizes});
+const story=require('./session.js')(S,process.argv[2]==='show');if(process.argv[2]==='show')console.log(say(story.battle));console.log('session ok, winner',story.battle.events.at(-1).winner,'turns',story.battle.events.at(-1).turn);
