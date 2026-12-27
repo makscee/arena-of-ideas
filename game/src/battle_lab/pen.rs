@@ -1,0 +1,352 @@
+//! Drawing primitives: additive light, scalable numbers, bundles of strands.
+use super::kit::*;
+use bevy_egui::egui::epaint::{Mesh, Vertex, WHITE_UV};
+use bevy_egui::egui::*;
+
+pub fn c01(x: f32) -> f32 {
+    x.clamp(0., 1.)
+}
+/// Progress of `t` through a window that starts at `a` and lasts `d`.
+pub fn ramp(t: f32, a: f32, d: f32) -> f32 {
+    c01((t - a) / d.max(1e-4))
+}
+pub fn smooth(x: f32) -> f32 {
+    let x = c01(x);
+    x * x * (3. - 2. * x)
+}
+pub fn out3(x: f32) -> f32 {
+    1. - (1. - c01(x)).powi(3)
+}
+/// Overshoots, then settles on 1.
+pub fn back(x: f32) -> f32 {
+    let x = c01(x) - 1.;
+    1. + 2.9 * x * x * x + 1.9 * x * x
+}
+pub fn mix(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+pub fn mixp(a: Pos2, b: Pos2, t: f32) -> Pos2 {
+    a + (b - a) * t
+}
+pub fn hash(n: f32) -> f32 {
+    ((n * 12.9898 + 4.1414).sin() * 43758.547).rem_euclid(1.)
+}
+pub fn tint(a: Color32, b: Color32, t: f32) -> Color32 {
+    let f = |x: u8, y: u8| mix(x as f32, y as f32, c01(t)) as u8;
+    Color32::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))
+}
+/// Light that adds to what is under it.
+pub fn light(c: Color32, k: f32) -> Color32 {
+    let k = k.max(0.);
+    let f = |x: u8| (x as f32 * k).min(255.) as u8;
+    Color32::from_rgba_premultiplied(f(c.r()), f(c.g()), f(c.b()), 0)
+}
+pub fn bez(a: Pos2, m: Pos2, b: Pos2, u: f32) -> Pos2 {
+    let v = 1. - u;
+    (a.to_vec2() * (v * v) + m.to_vec2() * (2. * u * v) + b.to_vec2() * (u * u)).to_pos2()
+}
+
+#[derive(Clone, Copy)]
+pub struct Cam {
+    pub shift: Vec2,
+    pub zoom: f32,
+    pub about: Pos2,
+}
+impl Cam {
+    pub fn at(&self, p: Pos2) -> Pos2 {
+        self.about + (p - self.about) * self.zoom + self.shift
+    }
+}
+
+pub struct Pen<'a, 'b> {
+    pub s: &'a mut Stage<'b>,
+    pub cam: Cam,
+    /// Every readable number drawn this frame, for the overlap check.
+    pub seen: std::cell::RefCell<Vec<(Rect, String)>>,
+}
+#[derive(Clone, Copy)]
+pub enum Side {
+    Left,
+    Mid,
+    Right,
+}
+
+const CLASSES: [f32; 6] = [18., 28., 44., 70., 110., 180.];
+impl Pen<'_, '_> {
+    fn v(&self, p: Pos2, c: Color32) -> Vertex {
+        Vertex {
+            pos: self.cam.at(p),
+            uv: WHITE_UV,
+            color: c,
+        }
+    }
+    pub fn body(&mut self, mut b: Body) {
+        b.at = self.cam.at(b.at);
+        b.radius *= self.cam.zoom;
+        self.s.body(b);
+    }
+    /// Soft round light.
+    pub fn glow(&self, at: Pos2, r: f32, c: Color32, k: f32) {
+        if k < 0.004 || r < 0.5 {
+            return;
+        }
+        let mut m = Mesh::default();
+        m.vertices.push(self.v(at, light(c, k)));
+        let rings = [(0.18, 0.72), (0.38, 0.4), (0.65, 0.13), (1., 0.)];
+        let n = 36u32;
+        for (q, a) in rings {
+            for i in 0..n {
+                let g = i as f32 / n as f32 * std::f32::consts::TAU;
+                m.vertices
+                    .push(self.v(at + Vec2::angled(g) * r * q, light(c, k * a)));
+            }
+        }
+        for i in 0..n {
+            let j = (i + 1) % n;
+            m.add_triangle(0, 1 + i, 1 + j);
+            for ring in 0..3u32 {
+                let (a, b) = (1 + ring * n, 1 + (ring + 1) * n);
+                m.add_triangle(a + i, b + i, b + j);
+                m.add_triangle(a + i, b + j, a + j);
+            }
+        }
+        self.s.paint.add(Shape::mesh(m));
+    }
+    /// Soft dark cover, so numbers read over anything.
+    pub fn shade(&self, r: Rect, soft: f32, k: f32) {
+        if k < 0.01 {
+            return;
+        }
+        let c = Color32::from_black_alpha((c01(k) * 255.) as u8);
+        let mut m = Mesh::default();
+        for (e, c) in [(0., c), (soft, Color32::TRANSPARENT)] {
+            let q = r.expand(e);
+            for p in [q.left_top(), q.right_top(), q.right_bottom(), q.left_bottom()] {
+                m.vertices.push(self.v(p, c));
+            }
+        }
+        m.add_triangle(0, 1, 2);
+        m.add_triangle(0, 2, 3);
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            m.add_triangle(i, i + 4, j + 4);
+            m.add_triangle(i, j + 4, j);
+        }
+        self.s.paint.add(Shape::mesh(m));
+    }
+    /// A glowing stroke along points. `k` per point.
+    pub fn trail(&self, pts: &[(Pos2, f32)], w: f32, c: Color32) {
+        let mut m = Mesh::default();
+        self.trail_into(&mut m, pts, w, c);
+        self.s.paint.add(Shape::mesh(m));
+    }
+    pub fn trail_into(&self, m: &mut Mesh, pts: &[(Pos2, f32)], w: f32, c: Color32) {
+        if pts.len() < 2 {
+            return;
+        }
+        let base = m.vertices.len() as u32;
+        for i in 0..pts.len() {
+            let d = pts[(i + 1).min(pts.len() - 1)].0 - pts[i.max(1) - 1].0;
+            let n = d.normalized().rot90() * w;
+            let (p, k) = pts[i];
+            m.vertices.push(self.v(p + n, Color32::TRANSPARENT));
+            m.vertices.push(self.v(p, light(c, k)));
+            m.vertices.push(self.v(p - n, Color32::TRANSPARENT));
+        }
+        for i in 0..pts.len() as u32 - 1 {
+            let a = base + i * 3;
+            for s in [0, 1] {
+                m.add_triangle(a + s, a + s + 1, a + s + 4);
+                m.add_triangle(a + s, a + s + 4, a + s + 3);
+            }
+        }
+    }
+    pub fn line(&self, a: Pos2, b: Pos2, w: f32, c: Color32, k: f32) {
+        if k > 0.004 {
+            self.trail(&[(a, k), (b, k)], w, c);
+        }
+    }
+    pub fn curve(&self, a: Pos2, m: Pos2, b: Pos2, w: f32, c: Color32, k: f32, dash: Option<f32>) {
+        let n = 40;
+        let mut run = vec![];
+        for i in 0..=n {
+            let u = i as f32 / n as f32;
+            let on = dash.map_or(1., |p| {
+                0.35 + 0.65 * (0.5 + 0.5 * ((u * 5. - p) * std::f32::consts::TAU).sin()).powi(3)
+            });
+            run.push((bez(a, m, b, u), k * on));
+        }
+        if k > 0.004 {
+            self.trail(&run, w, c);
+        }
+    }
+    /// Many strands leave one point together and land on one point together.
+    #[allow(clippy::too_many_arguments)]
+    pub fn volley(&self, a: Pos2, m: Pos2, b: Pos2, u: f32, count: i64, c: Color32, k: f32) {
+        if !(0.0..=1.35).contains(&u) {
+            return;
+        }
+        let n = count.clamp(1, 170) as usize;
+        let spread = 5. + 9. * (count as f32).powf(0.42);
+        let spread = if count <= 1 { 0. } else { spread };
+        let dim = 1. / (n as f32).powf(0.38);
+        let fade = 1. - ramp(u, 1., 0.35);
+        let axis = (b - a).normalized().rot90();
+        let mut mesh = Mesh::default();
+        for s in 0..n {
+            let lane = if n == 1 {
+                0.
+            } else {
+                (s as f32 / (n - 1) as f32 - 0.5) * 2.
+            };
+            let wild = 1. + 0.25 * (hash(s as f32) - 0.5);
+            let len = 0.34 + 0.12 * hash(s as f32 + 7.);
+            let head = u * 1.02;
+            let tail = (head - len).max(0.);
+            let mut pts = vec![];
+            for i in 0..=14 {
+                let f = i as f32 / 14.;
+                let q = mix(tail, head, f).min(1.);
+                let off = axis * lane * spread * wild * (q * std::f32::consts::PI).sin().max(0.).powf(0.7);
+                pts.push((bez(a, m, b, q) + off, k * dim * f * f * fade));
+            }
+            self.trail_into(&mut mesh, &pts, if n == 1 { 5. } else { 2.6 }, c);
+        }
+        self.s.paint.add(Shape::mesh(mesh));
+        if u < 1. {
+            let h = bez(a, m, b, u);
+            self.glow(h, 26. + spread * 0.7, c, 0.5 * k);
+        }
+    }
+    pub fn ring(&self, at: Pos2, r: f32, w: f32, c: Color32, k: f32) {
+        self.arc(at, r, w, 0., 1., c, k);
+    }
+    /// Part of a circle, clockwise from the top. `from` and `to` in turns.
+    #[allow(clippy::too_many_arguments)]
+    pub fn arc(&self, at: Pos2, r: f32, w: f32, from: f32, to: f32, c: Color32, k: f32) {
+        if k < 0.004 || to <= from {
+            return;
+        }
+        let n = (((to - from) * 96.) as usize).max(3);
+        let pts: Vec<_> = (0..=n)
+            .map(|i| {
+                let g = (mix(from, to, i as f32 / n as f32) - 0.25) * std::f32::consts::TAU;
+                (at + Vec2::angled(g) * r, k)
+            })
+            .collect();
+        self.trail(&pts, w, c);
+    }
+    pub fn plate(&self, r: Rect, round: f32, fill: Color32, edge: Color32, w: f32) {
+        let r = Rect::from_min_max(self.cam.at(r.min), self.cam.at(r.max));
+        self.s
+            .paint
+            .rect(r, round, fill, Stroke::new(w, edge), StrokeKind::Middle);
+    }
+    pub fn icon(&self, trigger: bool, key: &str, at: Pos2, size: f32, c: Color32) {
+        self.s
+            .icon(trigger, key, self.cam.at(at), size * self.cam.zoom, c);
+    }
+    pub fn width(&self, s: &str, size: f32) -> f32 {
+        let g = self.galley(s, size);
+        g.0.size().x * size / g.1
+    }
+    fn galley(&self, s: &str, size: f32) -> (std::sync::Arc<Galley>, f32) {
+        let class = CLASSES.iter().copied().find(|&c| c >= size * 0.98).unwrap_or(180.);
+        let g = self
+            .s
+            .paint
+            .layout_no_wrap(s.into(), FontId::new(class, bold()), Color32::WHITE);
+        (g, class)
+    }
+    pub fn check(&self, t: f32) {
+        let seen = self.seen.borrow();
+        for (i, (a, s)) in seen.iter().enumerate() {
+            if a.min.x < 2. || a.min.y < 0. || a.max.x > 1278. || a.max.y > 720. {
+                bevy::log::info!("LAB off {t:.2} {s} {a:?}");
+            }
+            for (b, z) in &seen[i + 1..] {
+                let x = a.intersect(*b);
+                if x.width() > 3. && x.height() > 3. {
+                    bevy::log::info!("LAB over {t:.2} {s} | {z}");
+                }
+            }
+        }
+    }
+    /// Fills the glyph atlas at every size class.
+    pub fn warm(&self) {
+        for c in CLASSES {
+            self.galley("0123456789×/+=→ ", c);
+        }
+        self.galley("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.,+-", 18.);
+    }
+    /// Text at any size and with any light, centred by its digits. `lo` colours the feet.
+    #[allow(clippy::too_many_arguments)]
+    pub fn num(&self, s: &str, at: Pos2, side: Side, size: f32, hi: Color32, lo: Color32, alpha: f32, halo: Color32, k: f32) -> Rect {
+        let (g, class) = self.galley(s, size);
+        let z = size / class;
+        let w = g.size().x * z;
+        let left = match side {
+            Side::Left => at.x,
+            Side::Mid => at.x - w * 0.5,
+            Side::Right => at.x - w,
+        };
+        let bounds = Rect::from_min_max(
+            pos2(left, at.y - size * 0.37),
+            pos2(left + w, at.y + size * 0.37),
+        );
+        if alpha < 0.004 {
+            return bounds;
+        }
+        if alpha > 0.45 && option_env!("LAB_CHECK").is_some() {
+            let r = Rect::from_min_max(self.cam.at(bounds.min), self.cam.at(bounds.max));
+            self.seen.borrow_mut().push((r, s.into()));
+        }
+        let [tw, th] = self.s.ui.ctx().fonts(|f| f.font_image_size());
+        let mut base = Mesh::default();
+        for row in &g.rows {
+            let m = &row.visuals.mesh;
+            let b = base.vertices.len() as u32;
+            for v in &m.vertices {
+                let p = v.pos + row.pos.to_vec2();
+                base.vertices.push(Vertex {
+                    pos: pos2(left, at.y) + vec2(p.x, p.y - g.size().y * 0.5) * z + vec2(0., size * 0.015),
+                    uv: pos2(v.uv.x / tw as f32, v.uv.y / th as f32),
+                    color: Color32::WHITE,
+                });
+            }
+            base.indices.extend(m.indices.iter().map(|i| i + b));
+        }
+        let mut all = Mesh::default();
+        let mut stamp = |off: Vec2, f: &dyn Fn(Pos2) -> Color32| {
+            let b = all.vertices.len() as u32;
+            all.vertices.extend(base.vertices.iter().map(|v| Vertex {
+                pos: self.cam.at(v.pos + off),
+                uv: v.uv,
+                color: f(v.pos),
+            }));
+            all.indices.extend(base.indices.iter().map(|i| i + b));
+        };
+        // A dark edge first, then light, then the number itself.
+        let dark = Color32::from_black_alpha((110. * c01(alpha)) as u8);
+        for i in 0..8 {
+            let d = Vec2::angled(i as f32 * std::f32::consts::TAU / 8.);
+            stamp(d * (size * 0.035).max(1.2), &|_| dark);
+        }
+        if k > 0.004 {
+            for (r, n, a) in [(0.025, 8, 0.07), (0.05, 10, 0.04), (0.075, 12, 0.026), (0.1, 14, 0.017), (0.125, 16, 0.011), (0.15, 16, 0.007), (0.175, 18, 0.004)] {
+                for i in 0..n {
+                    let d = Vec2::angled(i as f32 * std::f32::consts::TAU / n as f32);
+                    stamp(d * r * size, &|_| light(halo, a * k * alpha));
+                }
+            }
+        }
+        stamp(Vec2::ZERO, &|p| {
+            fade(tint(hi, lo, (p.y - at.y) / size * 1.3 + 0.35), alpha)
+        });
+        self.s.paint.add(Shape::mesh(all));
+        bounds
+    }
+    pub fn plain(&self, s: &str, at: Pos2, side: Side, size: f32, c: Color32, alpha: f32) -> Rect {
+        self.num(s, at, side, size, c, c, alpha, c, 0.35)
+    }
+}

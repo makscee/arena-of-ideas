@@ -2,6 +2,8 @@
 //! Plumbing lives here and in `kit.rs`. The look and feel lives in `film.rs`.
 mod film;
 mod kit;
+mod pen;
+mod score;
 
 use arena::spirit_render::{Spirit, ensure_fallback_spirit_shader, ensure_tinted_hero_shader};
 use arena::{expression, hero_visual::visual_linear};
@@ -66,6 +68,7 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<Spirit>>,
 ) {
+    lab.film.log();
     commands.spawn((Camera2d, Msaa::Off));
     ensure_fallback_spirit_shader(&mut shaders);
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
@@ -150,7 +153,7 @@ fn place(
         tf.scale = Vec3::new(4. * b.radius * b.stretch.x, 4. * b.radius * b.stretch.y, 1.);
         if let Some(m) = materials.get_mut(&handle.0) {
             m.focus = Vec4::new(0., 1. + b.clock, -1., 0.);
-            m.frame_color = Vec4::new(b.ring[0], b.ring[1], b.ring[2], 1.);
+            m.frame_color = Vec4::new(b.ring[0], b.ring[1], b.ring[2], b.frame);
             m.status_b = Vec4::new(0., 0., b.glow, b.pain);
             m.accent = Vec4::new(b.accent[0], b.accent[1], b.accent[2], b.buff);
             m.strike = Vec4::new(b.flash, b.dissolve, 0., b.alpha);

@@ -161,6 +161,8 @@ pub struct Body {
     /// Linear RGB.
     pub ring: [f32; 3],
     pub accent: [f32; 3],
+    /// 1 draws the game's own ring and stat badges.
+    pub frame: f32,
 }
 impl Body {
     pub fn new(battle: usize, unit: &str, at: Pos2, radius: f32, clock: f32) -> Self {
@@ -181,6 +183,7 @@ impl Body {
             buff: 0.,
             ring: [1.; 3],
             accent: [1.; 3],
+            frame: 0.,
         }
     }
 }
@@ -201,6 +204,9 @@ impl<'a> Stage<'a> {
             paint,
             bodies,
         }
+    }
+    pub fn bodies_mut(&mut self) -> &mut Vec<Body> {
+        self.bodies
     }
     pub fn body(&mut self, b: Body) {
         self.bodies.push(b);
