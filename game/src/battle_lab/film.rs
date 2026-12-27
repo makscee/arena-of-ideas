@@ -117,7 +117,7 @@ pub fn draw_fight(show: &Show, s: &mut Stage, tau: f32) {
         g: show.geo_at(tau),
         t: tau,
         look,
-        pen: Pen { cam: camera(show, tau), s, seen: Default::default() },
+        pen: Pen { cam: camera(show, tau), s, seen: Default::default(), solid: Default::default(), flying: Default::default() },
     };
     scene.pen.warm();
     scene.draw();

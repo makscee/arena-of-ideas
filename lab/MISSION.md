@@ -4,7 +4,7 @@ Make a 60 to 80 second gameplay video of the shop of an auto-battler, drawn by t
 
 **The point: the player builds the exact constellation that lights up in battle a moment later.** Building should feel like alchemy: simple dragging, hunting for a chain that breaks the game.
 
-Watch the battle first, it is loved and it is the world your shop lives in: `/Users/admin/drafts/arena-experiments/03-battle/out/opus/r1.mp4`, then `r2.mp4` beside it. The designer on it: "I like the dots behind and how they bent, how we see the constellation but that it straightens up when triggered".
+Watch the battle first, it is loved and it is the world your shop lives in: `/Users/admin/drafts/arena-experiments/03-battle/out/opus/r1.mp4`, then `r2.mp4` beside it. The newest look is already in this code: at rest the constellation keeps its real shape, and it straightens when triggered. The designer on it: "I like the dots behind and how they bent, how we see the constellation but that it straightens up when triggered".
 
 ## The game in six lines
 - A unit is a **trigger** plus **abilities**. When its trigger happens, one number runs through its abilities and grows at each step.
@@ -36,7 +36,7 @@ Everything else is open: layout, camera, how things are lit, how fusing looks, h
 - 1280x720, 60 fps, one continuous take with a visible cursor, no cuts. The cursor moves like a person: it speeds up, slows, lands a bit off, hesitates once or twice.
 - Play the session in `lab/SESSION.md` in order. It is short on purpose. Give time to the first fusion, the ability that moves to a better spot, and the loop that closes. Rerolls are quick.
 - **In one drag show the difference:** carry the unit along the ground so the row makes room, then lift it into the stars and fuse.
-- End with the whole fight, drawn by the battle code that is already there. The fight takes 15 to 25 seconds. Its first number must be recognisably the thing you built.
+- End with the whole fight, drawn by the battle code that is already there. The fight takes about 13 seconds as it is. Its first number must be recognisably the thing you built.
 
 ## How to work
 - Read `lab/SESSION.md`, `lab/EVENTS.md`, then `game/src/battle_lab/`. `shop.rs` is a crude starter: replace it, split it, add shaders or meshes. Extend `kit.rs` and `main.rs` if you need to. Change `film.rs` and `score.rs` only where the shop has to flow into the fight, because someone else owns the battle look.

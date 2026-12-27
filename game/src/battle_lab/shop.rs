@@ -44,7 +44,7 @@ impl Film {
         let was = &self.session.steps[k.saturating_sub(1)];
         let u = smooth(ramp(t - k as f32 * STEP, 0.2, 0.8));
         let g = self.fight.geo_at(0.);
-        let mut pen = Pen { cam: Cam { shift: Vec2::ZERO, zoom: 1., about: Pos2::ZERO }, s, seen: Default::default() };
+        let mut pen = Pen { cam: Cam { shift: Vec2::ZERO, zoom: 1., about: Pos2::ZERO }, s, seen: Default::default(), solid: Default::default(), flying: Default::default() };
         pen.warm();
         // The team stands exactly where it will fight. Offers stand where the enemy will.
         let spot = |st: &ShopState, id: &str| -> Option<Pos2> {
