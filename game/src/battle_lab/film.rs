@@ -83,7 +83,7 @@ impl Film {
             g: show.geo_at(tau),
             t: tau,
             look,
-            pen: Pen { cam: camera(show, tau), s, seen: Default::default() },
+            pen: Pen { cam: camera(show, tau), s, seen: Default::default(), solid: Default::default(), flying: Default::default() },
         };
         scene.pen.warm();
         if let Some((k, at)) = stop {
@@ -132,20 +132,20 @@ fn script(shows: &mut [Show]) {
     let c = shows[1].cues[30];
     shows[1].stops.push(Stop {
         at: c.at - 0.05,
-        hold: 3.75,
+        hold: 3.6,
         beats: vec![
             Beat { from: 0.5, to: 1.95, thing: Tile(u("A3"), 0), hot: vec![Tile(u("A3"), -1), Body(u("A3")), Body(u("B2"))], card: Card::Ability(28) },
-            Beat { from: 2.25, to: 3.75, thing: Pill(u("B3")), hot: vec![Tile(u("B1"), -1), Tile(u("B1"), 0), Body(u("B1")), Body(u("B3")), Body(u("A1")), Body(u("A2"))], card: Card::Woken(24) },
+            Beat { from: 2.2, to: 3.62, thing: Pill(u("B3")), hot: vec![Tile(u("B1"), -1), Tile(u("B1"), 0), Body(u("B1")), Body(u("B3")), Body(u("A1")), Body(u("A2"))], card: Card::Woken(24) },
         ],
     });
     // Battle 3, the breath before the first big slam: a number, then a unit.
     let c = shows[2].cues[48];
     shows[2].stops.push(Stop {
         at: c.at - 0.06,
-        hold: 4.6,
+        hold: 4.45,
         beats: vec![
-            Beat { from: 0.5, to: 2.95, thing: Doom(u("B1")), hot: vec![Body(u("A2")), Body(u("A3")), Body(u("B1"))], card: Card::Doom(u("B1")) },
-            Beat { from: 3.27, to: 4.6, thing: Body(u("B4")), hot: vec![Tile(u("B4"), -1), Tile(u("B4"), 0), Tile(u("B4"), 1)], card: Card::Unit(u("B4")) },
+            Beat { from: 0.5, to: 2.9, thing: Doom(u("B1")), hot: vec![Body(u("A2")), Body(u("A3")), Body(u("B1"))], card: Card::Doom(u("B1")) },
+            Beat { from: 3.2, to: 4.47, thing: Body(u("B4")), hot: vec![Tile(u("B4"), -1), Tile(u("B4"), 0), Tile(u("B4"), 1)], card: Card::Unit(u("B4")) },
         ],
     });
 }
@@ -155,12 +155,14 @@ fn camera(w: &Show, t: f32) -> Cam {
     let mut zoom = 1.;
     let mut about = pos2(W * 0.5, 420.);
     for s in &w.slams {
-        let age = t - s.impact;
-        let f = force(s.top);
-        if (0.0..1.6).contains(&age) {
-            let k = f * 1.9 * (-age * 5.).exp();
-            shift += vec2((age * 71.).sin() * 0.6, (age * 57.).cos() * 0.8) * k;
-            zoom += 0.0014 * f * (-age * 7.).exp();
+        for h in s.hits.iter().filter(|h| h.total == s.top || h.at < s.impact) {
+            let age = t - h.at;
+            let f = force(h.total);
+            if (0.0..1.6).contains(&age) {
+                let k = f * 1.9 * (-age * 5.).exp();
+                shift += vec2((age * 71.).sin() * 0.6, (age * 57.).cos() * 0.8) * k;
+                zoom += 0.0014 * f * (-age * 7.).exp();
+            }
         }
         // Lean in while the number hangs.
         let lean = smooth(ramp(t, s.hold, s.impact - s.hold)) * (1. - ramp(t, s.impact, 0.25));
@@ -216,27 +218,83 @@ impl Scene<'_, '_, '_> {
     fn feet(&self, id: &str) -> Pos2 {
         pos2(self.w.x(id, self.t), self.g.unit_y)
     }
-    /// The trigger sits over the portrait. Abilities climb straight up from it, at rest and at work.
+    /// The trigger: part of the resting shape, or the foot of the ladder.
     fn pill(&self, id: &str) -> Pos2 {
-        pos2(self.w.x(id, self.t), self.g.pill_y)
+        self.tile(id, -1)
+    }
+    /// Where an ability rests: its own place in the unit's shape.
+    fn idle(&self, id: &str, node: i32) -> Pos2 {
+        let u = self.w.b.unit(id);
+        let g = &self.g;
+        let xs = u.spots.iter().map(|s| s[0]).chain([0]);
+        let mid = (xs.clone().max().unwrap() + xs.min().unwrap()) as f32 * 0.5;
+        // Shapes that dip below their trigger start a row higher.
+        let down = u.spots.iter().map(|s| s[1]).max().unwrap_or(0).max(0) as f32;
+        let spot = if node < 0 { [0, 0] } else { u.spots[node as usize] };
+        pos2(self.w.x(id, self.t) + (spot[0] as f32 - mid) * g.rest, g.rest_y + (spot[1] as f32 - down) * g.rest)
+    }
+    /// Its place on the straightened ladder, which snaps taut and settles.
+    fn rung(&self, id: &str, node: i32) -> Pos2 {
+        let taut = self.w.acts.iter().filter(|a| a.unit == id).map(|a| {
+            let up = self.pull(a).1;
+            (PI * ramp(self.t, up - 0.05, 0.24)).sin()
+        }).fold(0., f32::max);
+        pos2(self.w.x(id, self.t), self.g.pill_y - self.g.cell * (1.13 + 0.09 * taut) * (node + 1) as f32)
+    }
+    /// When an act starts and stops pulling the shape straight, and when it has folded back.
+    fn pull(&self, a: &Act) -> (f32, f32, f32) {
+        let from = a.start - 0.14;
+        let need = a.nodes.first().map_or(a.done, |&e| self.w.cues[e].land) - 0.02;
+        (from, from + (need - from).clamp(0.26, 0.6), a.done + ((a.done - a.start) * 0.34).clamp(0.2, 0.44))
+    }
+    /// Whether this act still holds the unit's abilities out of their resting shape.
+    fn moving(&self, a: &Act) -> bool {
+        let (from, _, back) = self.pull(a);
+        self.t >= from && self.t < back
+    }
+    /// 0 is the resting shape, 1 the straight ladder. Folding runs the same motion backwards.
+    fn flex(&self, id: &str) -> f32 {
+        self.w.acts.iter().filter(|a| a.unit == id).map(|a| {
+            let (from, up, back) = self.pull(a);
+            ramp(self.t, from, up - from) * (1. - ramp(self.t, a.done, back - a.done))
+        }).fold(0., f32::max)
+    }
+    /// One ability's share of that motion. The highest goes first and clears the way.
+    fn part(&self, id: &str, node: i32) -> f32 {
+        let last = self.w.b.unit(id).nodes.len() as f32;
+        const LEAD: f32 = 0.2;
+        c01((self.flex(id) - LEAD * (last - 1. - node as f32)) / (1. - LEAD * last))
+    }
+    fn straight(&self, id: &str, node: i32) -> f32 {
+        smooth(self.part(id, node))
+    }
+    fn size(&self, id: &str, node: i32) -> f32 {
+        mix(self.g.rest * 0.88, self.g.cell * 1.04, self.straight(id, node).min(1.))
     }
     fn open(&self, id: &str) -> f32 {
         self.w.acts.iter().filter(|a| a.unit == id).map(|a| self.span(a)).fold(0., f32::max)
     }
     fn span(&self, a: &Act) -> f32 {
         let quick = ((a.done - a.start) * 0.12).clamp(0.08, 0.26);
-        smooth(ramp(self.t, a.start, quick)) * (1. - smooth(ramp(self.t, a.done, quick)))
+        smooth(ramp(self.t, a.start - 0.06, quick)) * (1. - smooth(ramp(self.t, a.done, quick)))
     }
     /// The last small answer happens under the biggest number. It keeps its voice down.
     fn quiet(&self, a: &Act) -> f32 {
         if self.w.n == 2 && a.trig == 87 { 0.4 } else { 1. }
     }
+    /// Up first, then in: abilities never cover each other on the way.
     fn tile(&self, id: &str, node: i32) -> Pos2 {
-        self.pill(id) - vec2(0., self.step(id) * (node + 1) as f32)
-    }
-    /// One rung. The whole column grows while its unit acts.
-    fn step(&self, id: &str) -> f32 {
-        self.g.cell * (1. + 0.13 * self.open(id))
+        let (a, b) = (self.idle(id, node), self.rung(id, node));
+        let u = self.part(id, node);
+        if u <= 0. || u >= 1. {
+            return if u <= 0. { a } else { b };
+        }
+        // One that rests below its trigger swings around the others.
+        if node >= 0 && self.w.b.unit(id).spots[node as usize][1] > 0 {
+            let side = (a.x - b.x).signum() * self.g.cell * 1.5 * smooth(u / 0.3) * (1. - smooth((u - 0.6) / 0.4));
+            return pos2(mix(a.x, b.x, smooth((u - 0.6) / 0.4)) + side, mix(a.y, b.y, smooth((u - 0.14) / 0.66)));
+        }
+        pos2(mix(a.x, b.x, smooth((u - 0.35) / 0.65)), mix(a.y, b.y, smooth(u / 0.65)))
     }
     /// The top edge of a unit's abilities.
     fn crown(&self, id: &str) -> Pos2 {
@@ -244,17 +302,18 @@ impl Scene<'_, '_, '_> {
         if u.trigger.is_none() {
             return self.feet(id) - vec2(0., self.g.r * 1.25);
         }
-        self.tile(id, u.nodes.len() as i32 - 1) - vec2(0., self.step(id) * 0.56)
+        let top = (-1..u.nodes.len() as i32).map(|n| self.tile(id, n).y - self.size(id, n) * 0.55).fold(1e9, f32::min);
+        pos2(self.w.x(id, self.t), top)
     }
     /// Left end and height of a step's number. Under the trigger, beside an ability, facing the foe.
     fn digits(&self, id: &str, node: i32, s: &str, size: f32) -> Pos2 {
-        let g = &self.g;
         let p = self.tile(id, node);
+        let half = self.size(id, node) * 0.5;
         let w = self.pen.width(s, size);
         if node < 0 {
-            return p + vec2(-w * 0.5, g.cell * 0.78);
+            return p + vec2(-w * 0.5, half + size * 0.4 + 4.);
         }
-        if self.face(id) > 0. { p + vec2(self.step(id) * 0.56, 0.) } else { p - vec2(self.step(id) * 0.56 + w, 0.) }
+        if self.face(id) > 0. { p + vec2(half + 4., 0.) } else { p - vec2(half + 4. + w, 0.) }
     }
     fn doom_at(&self, id: &str) -> Pos2 {
         let x = self.w.dooms.get(id).map_or_else(|| self.w.x(id, self.t), |d| d.x.glide(self.t, 0.2));
@@ -280,6 +339,93 @@ impl Scene<'_, '_, '_> {
         self.w.slams.iter().map(|s| {
             smooth(ramp(self.t, s.hold - 0.05, 0.16)) * (1. - smooth(ramp(self.t, s.impact + stay(s.top) * if s.top > 2000 { 1.12 } else { 0.8 }, 0.22)))
         }).fold(0., f32::max)
+    }
+
+    /// A spark with a short tail running along a line.
+    fn run(&self, pts: &[Pos2], u: f32, c: Color32, k: f32) {
+        if k < 0.01 || !(0.0..=1.).contains(&u) {
+            return;
+        }
+        let total: f32 = pts.windows(2).map(|w| (w[1] - w[0]).length()).sum();
+        let at = |u: f32| {
+            let mut d = c01(u) * total;
+            for w in pts.windows(2) {
+                let l = (w[1] - w[0]).length();
+                if d <= l {
+                    return mixp(w[0], w[1], d / l.max(0.01));
+                }
+                d -= l;
+            }
+            *pts.last().unwrap()
+        };
+        let k = k * ramp(u, 0., 0.06) * (1. - ramp(u, 0.92, 0.08));
+        let tail = (70. / total.max(1.)).min(0.5);
+        let line: Vec<_> = (0..=10).map(|i| {
+            let f = i as f32 / 10.;
+            (at(u - tail * (1. - f)), k * f * f)
+        }).collect();
+        self.pen.trail(&line, 5., c);
+        self.pen.trail(&line, 2., Color32::WHITE);
+        self.pen.glow(at(u), 24., c, 0.8 * k);
+        self.pen.glow(at(u), 7., Color32::WHITE, 1.2 * k);
+    }
+    fn arch(a: Pos2, m: Pos2, b: Pos2) -> Vec<Pos2> {
+        (0..=24).map(|i| bez(a, m, b, i as f32 / 24.)).collect()
+    }
+    /// The tether crackles while a big number strains on it.
+    fn crackle(&self, head: Pos2, foot: Pos2, top: i64, hold: f32, k: f32) {
+        let power = (top as f32 / 2616.).sqrt();
+        let k = k * hold;
+        if k < 0.01 {
+            return;
+        }
+        self.run(&[head, foot], (self.t * 2.7).fract(), EMBER, k);
+        self.pen.glow(foot, 60. + power * 90., HOT, k * 0.4);
+        if top < 100 {
+            return;
+        }
+        let tick = (self.t * 21.).floor();
+        let along = (foot - head).normalized();
+        let side = along.rot90();
+        for j in -1..=1 {
+            let seed = tick * 29. + j as f32 * 5.7 + top as f32;
+            let mut pts = vec![];
+            for i in 0..=23 {
+                let u = i as f32 / 23.;
+                let x = (hash(seed + i as f32) - 0.5) * 0.7 + (u * 11. + seed).sin() * 0.32 + j as f32 * 0.67;
+                let p = mixp(head, foot, u) + side * x * (9. + power * 50.) * hold * (u * PI).sin();
+                pts.push((p, k * (0.44 + hash(seed) * 0.6) * (1. - 0.6 * u)));
+                if i == 6 || i == 17 {
+                    let end = p + (side * x * 48. - along * 45.) * power;
+                    self.pen.trail(&[(p, k * 0.45), (mixp(p, end, 0.5) + side * 6., k * 0.28), (end, 0.)], 2., GOLD);
+                }
+            }
+            self.pen.trail(&pts, 6., Color32::from_rgb(105, 32, 12));
+            self.pen.trail(&pts, 1.8, GOLD);
+        }
+    }
+    /// For an instant the dots are a web, and the shock runs through it.
+    fn web(&self) {
+        for s in self.w.slams.iter().filter(|s| s.top > 300) {
+            let q = (self.t - s.impact) / 0.8;
+            if !(0.0..1.).contains(&q) {
+                continue;
+            }
+            let at = self.feet(&s.hits.iter().max_by_key(|h| h.total).unwrap().unit);
+            let wave = out3(q) * 940.;
+            let power = (s.top as f32 / 2616.).sqrt();
+            let mut mesh = epaint::Mesh::default();
+            for j in -10..=10 {
+                let line: Vec<_> = (-52..=52).map(|i| {
+                    let d = vec2(i as f32 * 22., j as f32 * 54.);
+                    let x = (d.length() - wave) / 120.;
+                    let k = (-x * x).exp();
+                    (at + d + d.normalized() * power * 148. * x * k, k * (1. - q) * power * 0.6)
+                }).collect();
+                self.pen.trail_into(&mut mesh, &line, 1.8, EMBER);
+            }
+            self.pen.s.paint.add(Shape::mesh(mesh));
+        }
     }
 
     /// Quiet depth: two sides, a floor, far rings, and slow light behind whoever acts.
@@ -326,6 +472,7 @@ impl Scene<'_, '_, '_> {
     fn draw(&mut self) {
         self.air();
         self.field();
+        self.web();
         self.bodies();
         self.tethers();
         self.threads(false);
@@ -336,6 +483,7 @@ impl Scene<'_, '_, '_> {
         self.flights();
         self.dooms();
         self.impacts();
+        self.pen.travellers();
     }
 
     /// A field of dust that every impact pushes through.
@@ -349,11 +497,11 @@ impl Scene<'_, '_, '_> {
             for h in &s.hits {
                 let at = self.feet(&h.unit);
                 let f = force(h.total);
-                let age = t - s.impact;
+                let age = t - h.at;
                 if (0.0..1.3).contains(&age) {
                     waves.push((at, 40. + 1150. * out3(age / 1.3), f * 2.4 * (1. - age / 1.3), 40. + f * 5., false));
                 } else if age < 0. && t > s.hold {
-                    waves.push((at, 0., f * 1.5 * smooth(ramp(t, s.hold, s.impact - s.hold)), 260., true));
+                    waves.push((at, 0., f * 1.5 * smooth(ramp(t, s.hold, h.at - s.hold)), 260., true));
                 }
             }
         }
@@ -431,9 +579,9 @@ impl Scene<'_, '_, '_> {
             let mut struck = 0f32;
             for s in &self.w.slams {
                 let Some(h) = s.hits.iter().find(|h| h.unit == id) else { continue };
-                let age = t - s.impact;
+                let age = t - h.at;
                 if t > s.hold && age < 0. {
-                    let k = smooth(ramp(t, s.hold, s.impact - s.hold));
+                    let k = smooth(ramp(t, s.hold, h.at - s.hold));
                     // Braced under the number.
                     at.x += (t * 83.).sin() * k * force(h.total) * 0.3;
                     stretch = stretch * vec2(1. + 0.05 * k, 1. - 0.07 * k);
@@ -490,6 +638,23 @@ impl Scene<'_, '_, '_> {
                 let pulse = 0.65 + 0.35 * (t * 9.).sin();
                 self.pen.arc(at, rim, 5.5, (hp - bite) / max, hp / max, LIFE, pulse * k.max(0.5 * lum));
             }
+            // Waking blooms once, then light keeps circling until the unit has acted.
+            let bloom = self.w.wakes.iter().filter(|w| w.unit == id).map(|w| {
+                let q = (t - w.t1 + 0.05) / 0.45;
+                if (0.0..1.).contains(&q) { 1. - q } else { 0. }
+            }).fold(0., f32::max);
+            let surge = act.max(wait * 0.75).max(bloom) * lum;
+            if surge > 0. {
+                self.pen.ring(at, rim, 13., team, 0.36 * surge);
+                self.pen.glow(at, g.r * 2.2, team, 0.16 * surge);
+                for i in [0., 0.5] {
+                    let a = t * 0.56 * side + i;
+                    self.pen.arc(at, rim, 3.4, a, a + 0.14, Color32::WHITE, 0.95 * surge);
+                }
+            }
+            if bloom > 0. {
+                self.pen.ring(at, rim + g.r * 0.7 * (1. - bloom), 5. * bloom + 1., tint(team, Color32::WHITE, 0.4), bloom * lum);
+            }
             if act > 0. {
                 self.pen.ring(at, rim + 6. + 2. * (t * 6.).sin(), 3.4, tint(team, Color32::WHITE, 0.45), 0.8 * act * lum);
             }
@@ -515,7 +680,7 @@ impl Scene<'_, '_, '_> {
             if let Some(n) = self.turn_in_line(&id) {
                 let p = at + vec2(-side, -1.) * g.r * 0.78;
                 let k = wait * lum.max(0.5);
-                let r = g.stat * 0.46;
+                let r = (g.stat * 0.42).max(12.);
                 self.pen.plate(Rect::from_center_size(p, Vec2::splat(r * 2.)), r, fade(INK, k), fade(team, k), 1.6);
                 self.pen.num(&n.to_string(), p, Side::Mid, r * 1.45, team, team, k, team, 0.);
             }
@@ -570,6 +735,9 @@ impl Scene<'_, '_, '_> {
     fn plate(&self, at: Pos2, size: f32, trigger: bool, key: &str, level: Option<i64>, team: Color32, fired: f32, k: f32) {
         let c = if trigger { team } else { bright(ability_rgb(key)) };
         let r = Rect::from_center_size(at, Vec2::splat(size));
+        if k > 0.45 {
+            self.pen.solid.borrow_mut().push(Rect::from_min_max(self.pen.cam.at(r.min), self.pen.cam.at(r.max)));
+        }
         let round = if trigger { size * 0.5 } else { size * 0.24 };
         self.pen.plate(r, round * self.pen.cam.zoom, fade(tint(INK, c, fired), k), fade(c, k * (0.5 + 0.5 * fired)), (size * 0.034).max(1.4));
         if fired > 0. {
@@ -598,8 +766,7 @@ impl Scene<'_, '_, '_> {
             let Some(trig) = &u.trigger else { continue };
             let gone = l.dead.map_or(0., |d| ramp(self.t, d, 0.2));
             let left = if gone > 0. { ramp(self.t, l.rest, 0.25) } else { 0. };
-            let open = self.open(id);
-            if left >= 1. || self.t < l.born || open > 0.02 {
+            if left >= 1. || self.t < l.born || self.w.acts.iter().any(|a| a.unit == *id && self.moving(a)) {
                 continue;
             }
             let x = self.w.x(id, self.t);
@@ -616,30 +783,41 @@ impl Scene<'_, '_, '_> {
                 let hot = self.look.hot.contains(&th);
                 let k = if hot { 1. } else { (base + 0.3 * w * (1. - hush)) * self.lum(&th) * (1. - 0.93 * near) };
                 self.link(id, n, node.parent, bright(ability_rgb(&node.ability)), 0.7 * k);
-                self.plate(self.tile(id, n as i32), g.cell * 0.88, false, &node.ability, Some(node.level), team, if hot { 0.85 } else { 0. }, k);
+                // Awake: a slow current through the whole shape.
+                if w > 0. && !hot {
+                    let u = (self.t * 1.5 - (n as f32) * 0.5).rem_euclid(node_beat(u.nodes.len()));
+                    self.run(&self.way(id, n, node.parent), u, team, 0.55 * w * k);
+                }
+                self.plate(self.tile(id, n as i32), self.size(id, n as i32), false, &node.ability, Some(node.level), team, if hot { 0.85 } else { 0. }, k);
             }
             let hot = self.look.hot.contains(&Thing::Pill(id.clone())) || self.look.hot.contains(&Thing::Tile(id.clone(), -1));
             let k = if hot { 1. } else { self.lum(&Thing::Pill(id.clone())) * mix(base, 1. - 0.5 * hush, w) };
             let p = self.pill(id);
-            self.plate(p, g.cell * 0.88, true, trig, None, team, if hot && wait.is_none() { 0.85 } else { 0. }, k);
+            self.plate(p, self.size(id, -1), true, trig, None, team, if hot && wait.is_none() { 0.85 } else { 0. }, k);
             if let Some(wk) = wait {
                 self.held(id, wk, p, k);
             }
         }
     }
-    /// Straight up to the next step, or around the ones between for a branch.
-    fn link(&self, id: &str, n: usize, parent: i32, c: Color32, k: f32) {
-        let cell = self.step(id);
+    /// The way from an ability's parent to it: direct in the shape and up the ladder,
+    /// around the steps between for a branch.
+    fn way(&self, id: &str, n: usize, parent: i32) -> Vec<Pos2> {
         let (p, q) = (self.tile(id, n as i32), self.tile(id, parent));
-        let e = cell * 0.44;
+        let (a, b) = (self.size(id, parent) * 0.5, self.size(id, n as i32) * 0.5);
+        let d = (p - q).normalized();
+        let reach = 1. / d.x.abs().max(d.y.abs()).max(0.01);
+        let (s, e) = (q + d * a * reach, p - d * b * reach);
         if parent + 1 == n as i32 {
-            self.pen.line(q - vec2(0., e), p + vec2(0., e), 4.5, c, k);
-        } else {
-            let x = p.x - self.face(id) * cell * 0.56;
-            let s = -self.face(id) * e;
-            for w in [q + vec2(s, 0.), pos2(x, q.y), pos2(x, p.y), p + vec2(s, 0.)].windows(2) {
-                self.pen.line(w[0], w[1], 3.6, c, k);
-            }
+            return vec![s, e];
+        }
+        let o = c01(self.straight(id, n as i32));
+        let f = -self.face(id);
+        let x = self.w.x(id, self.t) + f * self.g.cell * 0.74;
+        vec![mixp(s, q + vec2(f * a, 0.), o), mixp(mixp(s, e, 0.33), pos2(x, q.y), o), mixp(mixp(s, e, 0.67), pos2(x, p.y), o), mixp(e, p + vec2(f * b, 0.), o)]
+    }
+    fn link(&self, id: &str, n: usize, parent: i32, c: Color32, k: f32) {
+        for w in self.way(id, n, parent).windows(2) {
+            self.pen.line(w[0], w[1], 4., c, k);
         }
     }
     /// A woken unit holds its number, ready.
@@ -647,14 +825,14 @@ impl Scene<'_, '_, '_> {
         let g = self.g;
         let e = &self.w.b.events[wk.ev];
         let age = self.t - wk.t1;
-        let pop = 1. + 0.5 * (1. - ramp(age, 0., 0.25)).powi(2);
+        let pop = 1. + 0.45 * (1. - ramp(age, 0., 0.25)).powi(2);
         let beat = 0.75 + 0.25 * (self.t * 5. + p.x).sin();
         let c = tint(self.team(id), Color32::WHITE, 0.35);
-        self.pen.ring(p, g.cell * 0.49, 3.6, c, beat * k);
-        self.pen.glow(p, g.cell * 1.1, c, 0.2 * beat * k);
+        self.pen.ring(p, self.size(id, -1) * 0.56, 3.6, c, beat * k);
+        self.pen.glow(p, g.rest * 1.2, c, 0.24 * beat * k);
         let s = text(e.a.unwrap(), e.c.unwrap_or(1));
-        let size = g.cell * 0.5;
-        self.pen.num(&s, self.digits(id, -1, &s, size * pop), Side::Left, size * pop, Color32::WHITE, Color32::WHITE, k, c, 0.8);
+        let size = held_size(g.rest).min(g.rest * 0.9 / (0.6 * s.len() as f32).max(1.)) * pop;
+        self.pen.num(&s, self.digits(id, -1, &s, size), Side::Left, size, Color32::WHITE, Color32::WHITE, k, c, 0.8);
     }
 
     fn budget(&self) {
@@ -708,80 +886,117 @@ impl Scene<'_, '_, '_> {
     }
 
     /// Lines from what happened to whom it wakes, carrying the number. They stay until the unit acts.
+    /// What one event wakes together leaves as one line and splits.
     fn threads(&self, over: bool) {
         let g = self.g;
+        let t = self.t;
         for wk in &self.w.wakes {
             let e = &self.w.b.events[wk.ev];
-            let t = self.t;
             if t < wk.t0 || t > wk.until + 0.4 {
                 continue;
             }
             let id = &wk.unit;
-            let to = self.pill(id);
             let team = self.team(id);
             let lum = self.lum(&Thing::Pill(id.clone()));
             let s = text(e.a.unwrap(), e.c.unwrap_or(1));
             if wk.dropped && t > wk.until {
-                if !over {
-                    continue;
+                if over {
+                    // Out of triggers: the number falls away.
+                    let q = ramp(t, wk.until, 0.4);
+                    let size = held_size(g.rest);
+                    let at = self.digits(id, -1, &s, size) + vec2(0., 50. * q * q);
+                    self.pen.num(&s, at, Side::Left, size, Color32::GRAY, HOT, 1. - q, HOT, 0.4);
                 }
-                // Out of triggers: the number falls away.
-                let q = ramp(t, wk.until, 0.4);
-                let size = g.cell * 0.5;
-                let at = self.digits(id, -1, &s, size) + vec2(0., 60. * q * q);
-                self.pen.num(&s, at, Side::Left, size, Color32::GRAY, HOT, 1. - q, HOT, 0.4);
                 continue;
             }
-            // Those woken by the same thing leave together, on arcs of their own.
-            let kin = self.w.wakes.iter().filter(|o| o.ev < wk.ev && self.w.b.events[o.ev].cause == e.cause).count() as f32;
-            let from = self.source(wk.ev);
+            let src = source(&self.w.b, wk.ev);
+            let kin: Vec<&Wake> = self.w.wakes.iter().filter(|o| self.w.b.events[o.ev].cause == e.cause && source(&self.w.b, o.ev) == src).collect();
+            let to = self.pill(id);
+            let own = src == *id;
+            // Lines leave from the shoulder, clear of the number a unit holds.
+            let lean = if own { -self.face(id) } else { (kin.iter().map(|k| self.w.x(&k.unit, t)).sum::<f32>() / kin.len() as f32 - self.w.x(&src, t)).signum() };
+            let from = self.feet(&src) + vec2(lean * 0.76, -0.76) * g.r;
             let far = (to.x - from.x).abs();
-            let top = pos2(to.x, to.y - g.cell * 0.44);
-            let m = pos2(mix(from.x, to.x, 0.55), g.pill_y - g.cell * (1.3 + 0.9 * kin) - 0.16 * far);
+            let half = self.size(id, -1) * 0.5;
+            let top = if own { to + vec2(lean * half, 0.) } else { pos2(to.x, to.y - half) };
+            let sky = g.rest_y - g.rest * 2.1;
+            let fork = kin.len() > 1;
             let u = ramp(t, wk.t0, wk.t1 - wk.t0);
+            // The trunk belongs to the cause, each branch to whom it wakes.
+            let split = pos2(from.x + lean * g.rest * 0.9, sky - 6.);
+            const TRUNK: f32 = 0.4;
+            let (start, m, v) = if fork {
+                (split, pos2(mix(split.x, to.x, 0.6), split.y - 0.1 * far - 14.), smooth(ramp(u, TRUNK, 1. - TRUNK)))
+            } else if own {
+                (from, pos2(from.x + lean * g.rest * 0.9, mix(from.y, to.y, 0.6)), smooth(u))
+            } else {
+                (from, pos2(mix(from.x, to.x, 0.55), sky - 0.2 * far), smooth(u))
+            };
+            let trunk = Self::arch(from, pos2(from.x, mix(from.y, split.y, 0.6)), split);
+            let first = kin.iter().filter(|k| t < k.until + 0.4).map(|k| k.ev).min() == Some(wk.ev);
+            let ink = if kin.iter().all(|k| self.face(&k.unit) == self.face(id)) { team } else { ICE };
             if over && u < 1. {
-                let v = smooth(u);
-                self.pen.ring(from, g.r * (0.6 + 1.1 * out3(u)), 8. * (1. - u) + 1., Color32::WHITE, 0.8 * (1. - u));
-                self.pen.volley(from, m, top, v, 1, team, 1.1 * lum);
-                let size = g.cell * 0.56 * (1. + 0.35 * (v * PI).sin());
-                let at = bez(from, m, top, v);
-                let k = ramp(v, 0.16, 0.14) * (1. - ramp(v, 0.94, 0.06)) * lum;
-                self.pen.num(&s, at, Side::Mid, size, Color32::WHITE, tint(team, Color32::WHITE, 0.5), k, team, 1.);
+                let q = ramp(u, 0., 0.7);
+                self.pen.ring(self.feet(&src), g.r * (0.6 + 1.1 * out3(q)), 8. * (1. - q) + 1., Color32::WHITE, 0.7 * (1. - q));
+                if fork {
+                    let b = ramp(u, 0., TRUNK);
+                    if first && b < 1. {
+                        self.run(&trunk, smooth(b), ink, 1.3 * lum);
+                    }
+                    let b = ramp(u, TRUNK, 0.4);
+                    if first && b > 0. {
+                        self.pen.ring(split, 8. + 46. * out3(b), 5. * (1. - b) + 1., ink, 1. - b);
+                        self.pen.glow(split, 60., ink, 0.7 * (1. - b));
+                    }
+                }
+                if v > 0. {
+                    self.pen.volley(start, m, top, v, 1, team, 1.1 * lum);
+                    self.pen.flying.borrow_mut().push(Flight {
+                        text: s.clone(),
+                        at: bez(start, m, top, v),
+                        size: held_size(g.rest) * (1.05 + 0.25 * (v * PI).sin()),
+                        col: team,
+                        alpha: ramp(v, 0.02, 0.12) * (1. - ramp(v, 0.94, 0.06)) * lum,
+                        icon: None,
+                    });
+                }
             }
             if over {
                 continue;
             }
             let act = t >= wk.until;
-            let k = if act { 0.8 * (1. - ramp(t, wk.until, 0.4)) } else { 0.3 * smooth(u) * (1. - 0.8 * self.hush()) };
-            self.pen.curve(from, m, top, if act { 5. } else { 3.4 }, team, k * lum, Some(t * 1.6));
+            let calm = 1. - 0.8 * self.hush();
+            let k = lum * if act { 0.85 * (1. - ramp(t, wk.until, 0.4)) } else { 0.36 * smooth(ramp(v, 0.2, 0.8)) * calm };
+            self.pen.curve(start, m, top, if act { 5. } else { 3.2 }, team, k, None);
+            // One beat runs up the trunk and down every branch at once.
+            let beat = ((t - wk.t1) * 0.95).rem_euclid(1.);
+            let live = if u < 1. { 0. } else { 1.9 * k };
+            if fork {
+                if first {
+                    let k = lum * smooth(ramp(u, 0., TRUNK)) * calm * if kin.iter().all(|k| t >= k.until) { 0.5 * (1. - ramp(t, wk.until, 0.4)) } else { 0.5 };
+                    let line: Vec<_> = trunk.iter().map(|p| (*p, k)).collect();
+                    self.pen.trail(&line, 4.6, ink);
+                    self.pen.glow(split, 26., ink, 0.9 * k);
+                    self.pen.ring(split, 5., 3., Color32::WHITE, 1.2 * k);
+                    if u >= 1. {
+                        self.run(&trunk, beat / TRUNK, ink, 1.6 * k);
+                    }
+                }
+                self.run(&Self::arch(start, m, top), (beat - TRUNK) / (1. - TRUNK), team, live);
+            } else {
+                self.run(&Self::arch(start, m, top), beat, team, live);
+            }
         }
-    }
-    /// Where a wake came from: the foe that was hurt, the ally that was touched, the one that died.
-    fn source(&self, ev: usize) -> Pos2 {
-        let e = &self.w.b.events[ev];
-        let me = e.unit.as_deref().unwrap();
-        let side = &self.w.b.unit(me).side;
-        let why = &self.w.b.events[e.cause.unwrap()];
-        let id: String = match why.kind.as_str() {
-            "slam" if e.more["trigger"] == "dealt" => why.more["hits"].as_array().unwrap().iter()
-                .filter(|h| self.w.b.unit(h["unit"].as_str().unwrap()).side != *side)
-                .max_by_key(|h| h["parts"].as_array().unwrap().iter().filter(|p| p["src"] == me).count())
-                .map_or(me.into(), |h| h["unit"].as_str().unwrap().into()),
-            "node" => why.more["targets"][0]["unit"].as_str().unwrap().into(),
-            "death" | "strike" => why.unit.clone().unwrap(),
-            _ => me.into(),
-        };
-        self.feet(&id)
     }
 
     fn ladders(&self) {
         let g = self.g;
         let t = self.t;
         for a in &self.w.acts {
-            let open = self.span(a);
-            if open <= 0. {
+            if !self.moving(a) {
                 continue;
             }
+            let open = self.span(a);
             let low = self.quiet(a);
             let id = &a.unit;
             let u = self.w.b.unit(id);
@@ -789,7 +1004,8 @@ impl Scene<'_, '_, '_> {
             let lum = |n: i32| self.lum(&Thing::Tile(id.clone(), n)) * low;
             // A soft hollow for the numbers.
             let top = self.tile(id, u.nodes.len() as i32 - 1);
-            let foot = self.tile(id, 0);
+            let foot = self.rung(id, 0);
+            let top = pos2(foot.x, top.y);
             let area = Rect::from_two_pos(top - vec2(0., g.cell * 0.35), foot + vec2(face * g.cell * 2.7, g.cell * 0.3));
             self.pen.shade(area, g.cell * 0.55, 0.72 * open * low);
             let steps: Vec<usize> = [a.trig].into_iter().chain(a.nodes.iter().copied()).collect();
@@ -797,15 +1013,32 @@ impl Scene<'_, '_, '_> {
             let landed = |k: usize| k == 0 || t >= self.w.cues[steps[k]].land;
             for (n, node) in u.nodes.iter().enumerate() {
                 let hop = if n + 1 <= now { ramp(t, self.w.cues[steps[n + 1]].at, self.w.cues[steps[n + 1]].land - self.w.cues[steps[n + 1]].at) } else { 0. };
-                self.link(id, n, node.parent, bright(ability_rgb(&node.ability)), (0.35 + 0.65 * hop) * lum(n as i32));
+                let c = bright(ability_rgb(&node.ability));
+                // Pulling straight, a link flashes taut.
+                let pull = (PI * self.flex(id)).sin() * open;
+                self.link(id, n, node.parent, tint(c, Color32::WHITE, 0.6 * pull), (0.45 + 0.55 * hop + 0.5 * pull) * lum(n as i32));
+                let way = self.way(id, n, node.parent);
+                if hop > 0. && hop < 1. {
+                    self.run(&way, hop, team, 1.5 * lum(n as i32));
+                } else if hop >= 1. {
+                    // Behind the number the current keeps running.
+                    self.run(&way, ((t - a.start) * 2.4 - n as f32 * 0.4).fract(), team, 0.6 * open * lum(n as i32));
+                }
             }
-            self.plate(self.tile(id, -1), g.cell * mix(0.88, 1.04, open), true, u.trigger.as_ref().unwrap(), None, team, open, lum(-1));
+            // From the portrait into the trigger, around its number.
+            let (body, t0) = (self.feet(id), self.tile(id, -1));
+            let edge = self.size(id, -1) * 0.5;
+            let stem = Self::arch(body - vec2(face * g.r * 0.62, g.r * 0.86), pos2(t0.x - face * (edge + g.cell * 0.4), mix(t0.y, body.y - g.r, 0.45)), t0 - vec2(face * edge, 0.));
+            self.pen.trail(&stem.iter().map(|p| (*p, 0.55 * open * lum(-1))).collect::<Vec<_>>(), 3.2, team);
+            self.run(&stem, ((t - a.start + 0.06) * 2.6).fract(), team, 1.1 * open * lum(-1));
+            self.plate(self.tile(id, -1), self.size(id, -1), true, u.trigger.as_ref().unwrap(), None, team, open, lum(-1));
             for (n, node) in u.nodes.iter().enumerate() {
                 let on = n + 1 < now || n + 1 == now && landed(now);
                 let age = steps.get(n + 1).map_or(9., |&e| t - self.w.cues[e].land);
                 let pop = if on { 1. + 0.24 * (1. - ramp(age, 0., 0.22)).powi(2) } else { 1. };
                 let fired = if on { open } else { 0. };
-                self.plate(self.tile(id, n as i32), g.cell * mix(0.88, 1.04, open) * pop, false, &node.ability, Some(node.level), team, fired, mix(0.75, 1., fired) * lum(n as i32));
+                let near = self.crowded(id);
+                self.plate(self.tile(id, n as i32), self.size(id, n as i32) * pop, false, &node.ability, Some(node.level), team, fired, mix(0.8, 1., fired) * lum(n as i32) * (1. - 0.9 * near * smooth(1. - 1.6 * self.flex(id))));
             }
             // Numbers left on the steps, then the live one.
             let small = g.cell * 0.44;
@@ -814,7 +1047,8 @@ impl Scene<'_, '_, '_> {
                 let c = self.w.cues[steps[k]];
                 let (ea, ec) = (e.a.unwrap_or(0), e.c.unwrap_or(1));
                 let live = k == now;
-                let lum = lum(k as i32 - 1) * open;
+                // The number it waited with never blinks as the pull begins.
+                let lum = lum(k as i32 - 1) * if k == 0 && t < a.start + 0.25 { 1. } else { open };
                 let col = if k == 0 { team } else { self.rgb(steps[k]) };
                 let big = if low < 1. { small } else if k == 0 { g.cell * 0.6 } else { self.large(ea * ec) };
                 if live && !landed(k) {
@@ -861,6 +1095,13 @@ impl Scene<'_, '_, '_> {
                 }
             }
         }
+    }
+    /// How much someone else's numbers need this unit's room.
+    fn crowded(&self, id: &str) -> f32 {
+        self.w.acts.iter().filter(|a| a.unit != id).map(|a| {
+            let d = (self.w.x(id, self.t) - self.w.x(&a.unit, self.t)) * self.face(&a.unit);
+            if d > 1. { self.span(a) * self.quiet(a) * (1. - ramp(d, self.g.cell * 4.4, self.g.cell)) } else { 0. }
+        }).fold(0., f32::max)
     }
     /// Size of a number while it is the one that counts.
     fn large(&self, v: i64) -> f32 {
@@ -963,8 +1204,9 @@ impl Scene<'_, '_, '_> {
         self.pen.volley(a, m, b, if u < 1. { u } else { 1. + late.max(0.) * 0.35 }, n, c, 0.9);
         if u < 1. && u > 0. {
             let p = bez(a, m, b, u);
-            let p = pos2(p.x.clamp(40. + size, W - 40. - size), p.y.max(40.));
-            self.pen.num(s, p, Side::Mid, size * (1. + 0.15 * u), Color32::WHITE, tint(c, Color32::WHITE, 0.4), 1. - ramp(u, 0.72, 0.2), c, 1.2);
+            let half = self.pen.width(s, size) * 0.58;
+            let p = pos2(p.x.clamp(24. + half, W - 24. - half), p.y.max(40.));
+            self.pen.flying.borrow_mut().push(Flight { text: s.into(), at: p, size: size * (1. + 0.15 * u), col: c, alpha: 1. - ramp(u, 0.76, 0.2), icon: None });
         }
     }
     #[allow(clippy::too_many_arguments)]
@@ -973,10 +1215,7 @@ impl Scene<'_, '_, '_> {
         self.pen.volley(a, m, b, if u < 1. { u } else { 1. + late.max(0.) * 0.35 }, 1, c, low);
         if u > 0. && u < 1. {
             let size = mix(size, g.cell * 0.6, u);
-            let at = bez(a, m, b, u);
-            let w = if n.is_empty() { 0. } else { self.pen.width(n, size) };
-            self.pen.icon(false, key, at - vec2(w * 0.5 + size * 0.3, 0.), size * 0.95, fade(c, ramp(u, 0.02, 0.15) * low));
-            self.pen.num(n, at, Side::Mid, size, Color32::WHITE, tint(c, Color32::WHITE, 0.4), low * (1. - ramp(u, 0.78, 0.16)), c, 1.);
+            self.pen.flying.borrow_mut().push(Flight { text: n.into(), at: bez(a, m, b, u), size, col: c, alpha: low * (1. - ramp(u, 0.8, 0.16)), icon: Some(key.into()) });
         } else if (0.0..1.25).contains(&late) {
             // It settles into the portrait.
             let q = c01(late);
@@ -993,19 +1232,28 @@ impl Scene<'_, '_, '_> {
             if v <= 0. {
                 continue;
             }
-            let slam = self.w.slams.iter().find(|s| t < s.impact).unwrap();
-            let hold = ramp(t, slam.hold, slam.impact - FALL - slam.hold);
-            let drop = ramp(t, slam.impact - FALL, FALL);
-            let k = (0.24 + 0.5 * hold) * self.lum(&Thing::Doom(id.clone())) * (1. - drop);
+            let (slam, at) = self.next_hit(id);
+            let hold = ramp(t, slam.hold, at - FALL - slam.hold);
+            let drop = ramp(t, at - FALL, FALL);
+            let lum = self.lum(&Thing::Doom(id.clone())) * (1. - drop);
+            let k = (0.24 + 0.5 * hold) * lum;
+            let wide = 3. + force(v as i64) * 0.5;
             let head = self.under(id) - vec2(0., 8.);
-            let tip = self.crown(id);
+            let body = self.feet(id) - vec2(0., self.g.r * 1.12);
+            // At rest it stops above the abilities. Once the numbers hang alone it reaches the body.
+            let top = self.crown(id).y;
+            let tip = mixp(head, body, c01((top - head.y) / (body.y - head.y)));
             if tip.y > head.y + 6. {
-                self.pen.trail(&[(head, k * 0.5), (mixp(head, tip, 0.6), k), (tip, k * 1.4)], 3. + force(v as i64) * 0.5, HOT);
-                // Nothing is in the way once the numbers hang alone.
-                let body = self.feet(id) - vec2(0., self.g.r * 1.15);
-                self.pen.trail(&[(tip, k * 1.2 * hold), (body, k * 1.6 * hold)], 3. + force(v as i64) * 0.5, HOT);
+                self.pen.trail(&[(head, k * 0.5), (mixp(head, tip, 0.6), k), (tip, k * 1.4)], wide, HOT);
             }
+            self.pen.trail(&[(tip, k * 1.2 * hold), (body, k * 1.6 * hold)], wide, HOT);
+            self.crackle(head, body, v as i64, hold, lum);
         }
+    }
+    /// The slam a hanging number waits for, and when it lands on this unit.
+    fn next_hit(&self, id: &str) -> (&Slam, f32) {
+        let s = self.w.slams.iter().find(|s| self.t < s.impact).unwrap();
+        (s, s.hits.iter().find(|h| h.unit == id).map_or(s.impact, |h| h.at))
     }
 
     fn dooms(&self) {
@@ -1028,12 +1276,12 @@ impl Scene<'_, '_, '_> {
                 continue;
             }
             let v = v as i64;
-            let slam = self.w.slams.iter().find(|s| t < s.impact).unwrap();
+            let (slam, land) = self.next_hit(id);
             let mut at = self.doom_at(id);
             let hit = if age > 50. { 0. } else { (1. - ramp(age, 0., 0.26)).powi(2) };
             let mut size = doom_size(v) * (1. + if v > 99 { 0.17 } else { 0.4 } * hit);
-            let hold = ramp(t, slam.hold, slam.impact - FALL - slam.hold);
-            let drop = ramp(t, slam.impact - FALL, FALL);
+            let hold = ramp(t, slam.hold, land - FALL - slam.hold);
+            let drop = ramp(t, land - FALL, FALL);
             let f = force(v);
             // Never still: it strains upward on its tether, harder until it lets go.
             at.y += (3. + f * 0.35) * (t * 2.1 + at.x).sin() * (1. - hold);
@@ -1103,12 +1351,16 @@ impl Scene<'_, '_, '_> {
         let t = self.t;
         let g = self.g;
         for s in &self.w.slams {
-            let age = t - s.impact;
-            if !(0.0..2.8).contains(&age) {
+            if t > s.impact + 2.8 {
                 continue;
             }
-            let white = (1. - age / 0.09).max(0.) * (force(s.top) / 16.).min(0.85);
+            let age = (t - s.impact).max(0.);
+            let white = if t < s.impact { 0. } else { (1. - age / 0.09).max(0.) * (force(s.top) / 16.).min(0.85) };
             for h in &s.hits {
+                let age = t - h.at;
+                if age < 0. {
+                    continue;
+                }
                 let at = self.feet(&h.unit);
                 let f = force(h.total);
                 let blocked = h.lost == 0;
@@ -1148,15 +1400,16 @@ impl Scene<'_, '_, '_> {
                     self.sparks(at, 22, 330., age, 0.6, PINK, 7.);
                 }
                 // The number bites, springs clear of the body to be read, then bursts.
-                let still = stay(h.total);
+                let still = stay(h.total) + s.impact - h.at;
                 let q = ramp(age, still, 0.24);
                 let k = 1. - q;
                 let up = ramp(age, 0.03, 0.15);
                 let full = doom_size(h.total) * self.heft(h.total);
-                let size = mix(h.tight * self.heft(h.total), full, back(up)) * (1. + 0.09 * out3(q));
+                let knock = out3(ramp(t, h.bump, 0.2));
+                let size = mix(h.tight * self.heft(h.total), full, back(up)) * (1. + 0.09 * out3(q)) * mix(1., h.scale, knock);
                 let c0 = self.contact(h);
                 let half = full * 0.3 * h.total.to_string().len() as f32 + 40.;
-                let p = pos2(mix(c0.x, at.x.clamp(half, W - half), out3(up)), mix(c0.y, h.y, out3(up)));
+                let p = pos2(mix(c0.x, at.x.clamp(half, W - half), out3(up)), mix(mix(c0.y, h.y, out3(up)), h.up, knock));
                 self.pen.num(&h.total.to_string(), p, Side::Mid, size, Color32::WHITE, tint(Color32::WHITE, c, 0.7 * ramp(age, 0.03, still)), k * k, c, 2. * k);
             }
             if white > 0.01 {
@@ -1344,8 +1597,11 @@ impl Scene<'_, '_, '_> {
                 self.corners(Rect::from_center_size(at, half * 2.), k);
             }
             Thing::Body(_) => self.pen.ring(at, g.r * 1.36 * snap, 4., Color32::WHITE, k),
-            Thing::Pill(_) => self.pen.ring(at, g.cell * 0.56 * snap, 4., Color32::WHITE, k),
-            _ => self.corners(Rect::from_center_size(at, Vec2::splat(g.cell * 1.04 * snap)), k),
+            Thing::Pill(_) => self.pen.ring(at, g.rest * 0.56 * snap, 4., Color32::WHITE, k),
+            _ => self.corners(Rect::from_center_size(at, Vec2::splat(match th {
+                Thing::Tile(u, n) => self.size(u, *n) * 1.08,
+                _ => g.cell,
+            } * snap)), k),
         }
     }
     fn corners(&self, r: Rect, k: f32) {
@@ -1498,7 +1754,7 @@ impl Scene<'_, '_, '_> {
         // Step one: the ability that touched it.
         show(node, cause, k * ramp(age, 0.08, 0.14));
         let gift = self.rgb(cause);
-        self.path(self.tile(&who, node) - vec2(0., g.cell * 0.5), self.tile(id, -1) - vec2(0., g.cell * 0.5), 70., age, gift, k * ramp(age, 0.1, 0.15));
+        self.path(self.tile(&who, node) - vec2(0., g.rest * 0.46), self.tile(id, -1) - vec2(0., g.rest * 0.5), 90., age, gift, k * ramp(age, 0.1, 0.15));
         // Step two: the hits that woke that one, told under the row where no numbers live.
         show(-1, act.trig, k * ramp(age, 0.42, 0.14));
         let woke = self.w.wakes.iter().rev().find(|w| w.unit == who && w.until <= act.start + 0.01).unwrap();
@@ -1536,4 +1792,8 @@ fn layer(key: &str) -> Color32 {
         "split" => Color32::from_rgb(120, 150, 255),
         k => bright(ability_rgb(k)),
     }
+}
+/// Seconds between beats of the current in a waiting shape, long enough for one pass.
+fn node_beat(n: usize) -> f32 {
+    1. + 0.5 * n as f32
 }

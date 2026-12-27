@@ -94,8 +94,14 @@ pub struct Hit {
     pub total: i64,
     pub soak: i64,
     pub lost: i64,
-    /// Where the number reads after contact, always over its own target.
+    /// Lands here in time. Big slams land smallest first.
+    pub at: f32,
+    /// Where the number reads after contact, over its own target.
     pub y: f32,
+    /// When a bigger neighbour lands it is knocked up to here, a little smaller.
+    pub up: f32,
+    pub bump: f32,
+    pub scale: f32,
     /// Size at contact, squeezed when neighbours are hit too.
     pub tight: f32,
 }
@@ -119,8 +125,11 @@ pub struct Geo {
     pub pad: f32,
     pub gap: f32,
     pub unit_y: f32,
-    /// Trigger row. Abilities climb from here, one cell each.
+    /// Foot of a straightened ladder. Abilities climb from here, one cell each.
     pub pill_y: f32,
+    /// One cell of the resting shape, and the height of its lowest row.
+    pub rest: f32,
+    pub rest_y: f32,
     pub sky: f32,
     pub stat: f32,
 }
@@ -171,6 +180,10 @@ pub struct Show {
     pub end: f32,
 }
 
+/// Size of the number a waiting unit holds.
+pub fn held_size(rest: f32) -> f32 {
+    (rest * 0.53).max(26.)
+}
 /// Size of a hanging number. It has to feel wrong when it is wrong.
 pub fn doom_size(total: i64) -> f32 {
     36. * (total.max(1) as f32).powf(0.205)
@@ -185,7 +198,7 @@ fn n(v: &serde_json::Value, k: &str) -> i64 {
 /// How long moments take, 1 is unhurried.
 fn pace(b: usize, e: &Event) -> f32 {
     match (b, e.turn, e.round) {
-        (0, 0 | 1, _) => 0.76,
+        (0, 0 | 1, _) => 0.74,
         (0, 2, _) => 0.15,
         (0, 3, 0) => 0.15,
         (0, 3, 1) => if e.i < 50 { 0.15 } else { 0.55 },
@@ -210,12 +223,29 @@ fn pace(b: usize, e: &Event) -> f32 {
     }
 }
 
+/// Where a wake came from: the foe that was hurt, the ally that was touched, the one that died.
+pub fn source(b: &Battle, ev: usize) -> String {
+    let e = &b.events[ev];
+    let me = e.unit.as_deref().unwrap();
+    let side = &b.unit(me).side;
+    let why = &b.events[e.cause.unwrap()];
+    match why.kind.as_str() {
+        "slam" if e.more["trigger"] == "dealt" => why.more["hits"].as_array().unwrap().iter()
+            .filter(|h| b.unit(h["unit"].as_str().unwrap()).side != *side)
+            .max_by_key(|h| h["parts"].as_array().unwrap().iter().filter(|p| p["src"] == me).count())
+            .map_or(me.into(), |h| h["unit"].as_str().unwrap().into()),
+        "node" => why.more["targets"][0]["unit"].as_str().unwrap().into(),
+        "death" | "strike" => why.unit.clone().unwrap(),
+        _ => me.into(),
+    }
+}
+
 impl Show {
     pub fn new(i: usize, b: Battle) -> Self {
         let geo = [
-            Geo { r: 86., cell: 78., pad: 58., gap: 124., unit_y: 532., pill_y: 0., sky: 84., stat: 38. },
-            Geo { r: 55., cell: 64., pad: 22., gap: 66., unit_y: 546., pill_y: 0., sky: 88., stat: 31. },
-            Geo { r: 41., cell: 55., pad: 10., gap: 48., unit_y: 566., pill_y: 0., sky: 100., stat: 24. },
+            Geo { r: 86., cell: 71., pad: 58., gap: 124., unit_y: 532., pill_y: 0., rest: 74., rest_y: 0., sky: 84., stat: 38. },
+            Geo { r: 55., cell: 64., pad: 20., gap: 66., unit_y: 546., pill_y: 0., rest: 55., rest_y: 0., sky: 88., stat: 32. },
+            Geo { r: 41., cell: 56., pad: 8., gap: 48., unit_y: 564., pill_y: 0., rest: 45., rest_y: 0., sky: 100., stat: 30. },
         ][i];
         let mut s = Self {
             n: i,
@@ -293,6 +323,11 @@ impl Show {
                         }
                         _ => k.arrive,
                     };
+                    // One cause wakes everyone it wakes at the same moment. Causes take turns.
+                    let kin = self.wakes.iter().find(|w| evs[w.ev].cause == e.cause && source(&self.b, w.ev) == source(&self.b, i)).map(|w| w.t0);
+                    let burst = self.n == 2 && matches!(why.kind.as_str(), "slam" | "death") && self.slams.last().is_some_and(|s| s.top > 300);
+                    let last = self.wakes.last().map_or(-1., |w| w.t0);
+                    let t0 = kin.unwrap_or(if burst { t0.max(last + 0.13) } else { t0 });
                     c.at = t0;
                     c.dur = 0.5 * p.max(0.3);
                     if self.n > 0 {
@@ -300,6 +335,9 @@ impl Show {
                     }
                     if self.n == 1 && why.kind == "node" {
                         c.dur = 0.62;
+                    }
+                    if burst {
+                        c.dur = 0.36;
                     }
                     c.arrive = t0 + c.dur;
                     if why.kind == "death" {
@@ -315,6 +353,10 @@ impl Show {
                     if (self.n, i) == (1, 11) {
                         // Two were woken at once. Let both be seen.
                         t = ready.values().fold(t, |a, b| a.max(*b)) + 0.3;
+                    }
+                    // After a big slam everyone who woke is in line before the first one acts.
+                    if self.n == 2 && e.turn == 1 && self.slams.last().is_some_and(|s| s.top > 300 && self.acts.last().is_some_and(|a| a.start < s.impact)) {
+                        t = self.wakes.iter().filter(|w| w.until > 1e8).fold(t, |a, w| a.max(w.t1)) + 0.12;
                     }
                     c.at = t;
                     c.dur = 0.52 * p;
@@ -359,13 +401,17 @@ impl Show {
                     t += if self.b.events[i].round == 3 { 0.4 } else { 0.42 };
                 }
                 "slam" => {
-                    let hits: Vec<_> = e.more["hits"].as_array().unwrap().iter()
+                    let mut hits: Vec<Hit> = e.more["hits"].as_array().unwrap().iter()
                         .map(|h| Hit {
                             unit: h["unit"].as_str().unwrap().into(),
                             total: n(h, "total"),
                             soak: n(h, "soak"),
                             lost: n(h, "lost"),
+                            at: 0.,
                             y: 0.,
+                            up: 0.,
+                            bump: 1e9,
+                            scale: 1.,
                             tight: 0.,
                         }).collect();
                     let top = hits.iter().map(|h| h.total).max().unwrap_or(1);
@@ -379,6 +425,15 @@ impl Show {
                     c.at = t + 0.04;
                     c.arrive = c.at + hold + 0.14;
                     c.dur = c.arrive - t;
+                    let mut order: Vec<usize> = (0..hits.len()).collect();
+                    order.sort_by_key(|&i| -hits[i].total);
+                    let mut at = c.arrive;
+                    for w in 0..order.len() {
+                        if w > 0 && top > 300 {
+                            at -= if hits[order[w]].total > 300 { 0.34 } else { 0.13 };
+                        }
+                        hits[order[w]].at = at;
+                    }
                     self.slams.push(Slam { hold: c.at, impact: c.arrive, hits, top });
                     let still = stay(top);
                     t = c.arrive + still + 0.1 * p;
@@ -426,11 +481,13 @@ impl Show {
     /// Slots, stats, births and deaths.
     fn lay(&mut self) {
         let g = self.geo;
+        let mut blow = self.slams.iter();
         for (i, e) in self.b.events.iter().enumerate() {
             let c = self.cues[i];
             if c.skip {
                 continue;
             }
+            let slam = if e.kind == "slam" { blow.next() } else { None };
             let t = match e.kind.as_str() {
                 "queue" | "done" => continue,
                 "death" => c.at,
@@ -440,7 +497,7 @@ impl Show {
             let sum = |side: &str| e.after.iter().filter(|(id, s)| s.alive && self.b.unit(id).side == side).map(|(id, _)| self.slot(id, 1.)).sum::<f32>();
             let (a, b) = (sum("A"), sum("B"));
             let k = if over { 1180. / (a + b).max(1.) } else { (W * 0.5 - g.gap - 12.) / a.max(b).max(1.) };
-            let k = k.clamp(1., if over { [1.15, 1.7, 1.75][self.n] } else { [1., 1.32, 1.22][self.n] });
+            let k = k.clamp(0.95, if over { [1.15, 1.7, 1.75][self.n] } else { [1., 1.32, 1.22][self.n] });
             let settle = if e.kind == "death" { self.closes.get(&i).copied().unwrap_or(t + 0.4) } else if over { t + 0.1 } else { t - 0.4 };
             self.room.set(settle, k);
             self.lift.set(settle, if over { 1. } else { 0. });
@@ -461,6 +518,7 @@ impl Show {
                     if over {
                         continue;
                     }
+                    let t = slam.and_then(|s| s.hits.iter().find(|h| h.unit == *id)).map_or(t, |h| h.at);
                     l.p.set(t, st.p as f32);
                     l.hp.set(t, st.hp.max(0) as f32);
                     l.max.set(t, st.max as f32);
@@ -475,19 +533,23 @@ impl Show {
             }
         }
     }
-    /// Every unit stands in one column, so everyone gets the same room.
-    pub fn slot(&self, _id: &str, k: f32) -> f32 {
-        (self.geo.r * 2. + self.geo.pad) * k
+    /// Room for the portrait or for the resting shape above it, whichever is wider.
+    pub fn slot(&self, id: &str, k: f32) -> f32 {
+        let xs = self.b.unit(id).spots.iter().map(|s| s[0]).chain([0]);
+        let cols = xs.clone().max().unwrap() - xs.min().unwrap() + 1;
+        (self.geo.r * 2. + self.geo.pad).max(cols as f32 * self.geo.rest) * k
     }
     pub fn geo_at(&self, t: f32) -> Geo {
         let k = self.room.glide(t, 0.42);
         let mut g = self.geo;
         g.r *= k;
         g.pad *= k;
+        g.rest *= k;
         g.cell *= 1. + (k.min(1.3) - 1.) * [0.5, 0.5, 0.6][self.n];
         g.stat *= 1. + (k - 1.) * 0.7;
         g.unit_y -= 70. * self.lift.glide(t, 0.6);
         g.pill_y = g.unit_y - g.r * 1.1 - g.cell * 1.2;
+        g.rest_y = g.unit_y - g.r * 1.1 - held_size(g.rest) * 0.85 - 11. - g.rest * 0.46;
         g
     }
     /// Damage piles up over its target, and never over a neighbour's number.
@@ -555,7 +617,7 @@ impl Show {
             for h in &s.hits {
                 let got = sum.get(&h.unit).copied().unwrap_or(0);
                 assert_eq!(got, h.total, "battle {} pending on {} at {}", self.n, h.unit, s.impact);
-                self.dooms.get_mut(&h.unit).unwrap().total.set(s.impact, 0.);
+                self.dooms.get_mut(&h.unit).unwrap().total.set(h.at, 0.);
             }
             from = s.impact;
         }
@@ -571,22 +633,34 @@ impl Show {
             let mut order: Vec<usize> = (0..s.hits.len()).collect();
             order.sort_by_key(|&i| -s.hits[i].total);
             let totals: Vec<i64> = s.hits.iter().map(|h| h.total).collect();
+            let ats: Vec<f32> = s.hits.iter().map(|h| h.at).collect();
+            let crowd = |i: usize, j: usize| j != i && (xs[j] - xs[i]).abs() < half(totals[j]) + half(totals[i]);
             let mut placed: Vec<(f32, f32, f32, f32)> = vec![];
             for i in order {
                 let v = totals[i];
-                let (w, h) = (half(v), doom_size(v) * 0.38 + 7.);
-                let x = xs[i].clamp(w + 40., W - w - 40.);
-                let mut y = g.unit_y - g.r * 1.1 - h;
-                if v > 2000 {
-                    y = g.unit_y - 14.;
+                let base = |h: f32| if v > 2000 { g.unit_y - 14. } else { g.unit_y - g.r * 1.1 - h };
+                let tall = doom_size(v) * 0.38 + 7.;
+                s.hits[i].y = base(tall);
+                let fit = |z: f32| {
+                    let (w, h) = (half(v) * z, tall * z);
+                    let x = xs[i].clamp(w + 40., W - w - 40.);
+                    let mut y = base(h);
+                    while let Some(p) = placed.iter().find(|p: &&(f32, f32, f32, f32)| (p.0 - x).abs() < p.2 + w && (p.1 - y).abs() < p.3 + h) {
+                        y = p.1 - p.3 - h - if z < 1. { 16. } else { 1. };
+                    }
+                    (x, y, w, h)
+                };
+                let mut at = fit(1.);
+                if (at.1 - base(tall)).abs() > 1. {
+                    if v > 300 {
+                        s.hits[i].scale = 0.68;
+                        at = fit(0.68);
+                    }
+                    s.hits[i].bump = (0..totals.len()).filter(|&j| crowd(i, j)).map(|j| ats[j].max(ats[i])).fold(1e9, f32::min);
                 }
-                while let Some(p) = placed.iter().find(|p| (p.0 - x).abs() < p.2 + w && (p.1 - y).abs() < p.3 + h) {
-                    y = p.1 - p.3 - h - 1.;
-                }
-                placed.push((x, y, w, h));
-                let crowd = (0..totals.len()).any(|j| j != i && (xs[j] - xs[i]).abs() < half(totals[j]) + w);
-                s.hits[i].y = y;
-                s.hits[i].tight = if crowd {
+                s.hits[i].up = at.1;
+                placed.push(at);
+                s.hits[i].tight = if (0..totals.len()).any(|j| crowd(i, j)) {
                     doom_size(v).min((g.r * 2. + g.pad) * 0.9 / (0.6 * v.to_string().len() as f32))
                 } else {
                     doom_size(v)

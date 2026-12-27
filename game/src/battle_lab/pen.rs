@@ -63,6 +63,18 @@ pub struct Pen<'a, 'b> {
     pub cam: Cam,
     /// Every readable number drawn this frame, for the overlap check.
     pub seen: std::cell::RefCell<Vec<(Rect, String)>>,
+    /// Abilities on screen, and numbers in flight that must not cover them.
+    pub solid: std::cell::RefCell<Vec<Rect>>,
+    pub flying: std::cell::RefCell<Vec<Flight>>,
+}
+/// A number on its way. It dissolves into its trail wherever something readable is in the way.
+pub struct Flight {
+    pub text: String,
+    pub at: Pos2,
+    pub size: f32,
+    pub col: Color32,
+    pub alpha: f32,
+    pub icon: Option<String>,
 }
 #[derive(Clone, Copy)]
 pub enum Side {
@@ -258,7 +270,32 @@ impl Pen<'_, '_> {
             .layout_no_wrap(s.into(), FontId::new(class, bold()), Color32::WHITE);
         (g, class)
     }
+    pub fn travellers(&self) {
+        for f in self.flying.take() {
+            let at = self.cam.at(f.at);
+            let extra = if f.icon.is_some() { f.size * 0.95 } else { 0. };
+            let w = self.width(&f.text, f.size);
+            let half = vec2(w + extra, f.size * 0.74) * 0.5;
+            let gap = |r: &Rect| {
+                let d = (at - r.center()).abs() - r.size() * 0.5 - half;
+                d.x.max(d.y)
+            };
+            let k = f.alpha
+                * self.seen.borrow().iter().map(|r| smooth(ramp(gap(&r.0), 0., 12.))).fold(1., f32::min)
+                * self.solid.borrow().iter().map(|r| smooth(ramp(gap(r), -5., 9.))).fold(1., f32::min);
+            if k < 0.02 {
+                continue;
+            }
+            if let Some(key) = &f.icon {
+                self.icon(false, key, f.at - vec2(w * 0.5, 0.), f.size * 0.92, fade(f.col, k));
+            }
+            self.num(&f.text, f.at + vec2(extra * 0.5, 0.), Side::Mid, f.size, Color32::WHITE, tint(f.col, Color32::WHITE, 0.45), k, f.col, 1.1);
+        }
+    }
     pub fn check(&self, t: f32) {
+        if option_env!("LAB_CHECK").is_none() {
+            return;
+        }
         let seen = self.seen.borrow();
         for (i, (a, s)) in seen.iter().enumerate() {
             if a.min.x < 2. || a.min.y < 0. || a.max.x > 1278. || a.max.y > 720. {
@@ -297,7 +334,7 @@ impl Pen<'_, '_> {
         if alpha < 0.004 {
             return bounds;
         }
-        if alpha > 0.45 && option_env!("LAB_CHECK").is_some() {
+        if alpha > 0.3 {
             let r = Rect::from_min_max(self.cam.at(bounds.min), self.cam.at(bounds.max));
             self.seen.borrow_mut().push((r, s.into()));
         }
