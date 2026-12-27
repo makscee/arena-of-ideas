@@ -639,7 +639,7 @@ impl Look<'_, '_, '_> {
     }
     /// The trigger that was not chosen: it chars, crumbles and drifts up as sparks.
     fn burn(&self, x: &Tile, age: f32) {
-        let q = ramp(age, 0., 0.75);
+        let q = ramp(age, 0., 0.42);
         let c = tint(Color32::WHITE, tint(EMBER, HOT, q), ramp(age, 0., 0.2));
         let k = (1. - q).powf(0.7);
         plate(&self.pen, x.at.x + vec2((age * 70.).sin() * 2., 0.), x.size.x * (1. - 0.25 * q), true, &x.icon, None, c, 0.7 * (1. - q), k);
@@ -648,8 +648,8 @@ impl Look<'_, '_, '_> {
         for i in 0..34 {
             let h = |k: f32| hash(i as f32 * 2.3 + k);
             let d = Vec2::angled(h(1.) * TAU);
-            let born = 0.45 * h(2.);
-            let a = (age - born) / (0.35 + 0.45 * h(3.));
+            let born = 0.3 * h(2.);
+            let a = (age - born) / (0.3 + 0.4 * h(3.));
             if !(0.0..1.).contains(&a) {
                 continue;
             }
@@ -718,7 +718,7 @@ impl Look<'_, '_, '_> {
             if near || (at - me.at.x).length() < self.b.g.rest * 0.4 {
                 continue;
             }
-            let k = q * if aim.is_some() { 0.5 } else { 0.95 };
+            let k = q * if aim.is_some() { 0.75 } else { 1. };
             if p.before {
                 // In front of this one: it would move on and take its turn after.
                 if aim.is_none() {
@@ -836,7 +836,7 @@ impl Look<'_, '_, '_> {
             // It wears the colour of the ability that pulls it.
             let c = tint(bright(ability_rgb(&x.icon)), Color32::WHITE, 0.08);
             let maybe = if r.link.maybe { 0.6 } else { 1. };
-            let k = r.k * mix(0.6, 1., r.taut) * maybe * a.lum.max(0.5).min(1.);
+            let k = r.k * mix(0.6, 1., r.taut) * maybe * a.lum.clamp(0.75, 1.);
             let total: f32 = pts.windows(2).map(|w| (w[1] - w[0]).length()).sum();
             let n = pts.len() as f32 - 1.;
             let line: Vec<(Pos2, f32)> = pts.iter().enumerate().map(|(i, p)| {
@@ -1202,7 +1202,10 @@ impl Look<'_, '_, '_> {
         let tall = rows.len() as f32 * step + 14.;
         let at = u.tile(&h.tile).map_or(u.at.x, |x| x.at.x);
         // Above the shape if it fits, else beside it.
-        let top = u.tiles.iter().map(|o| o.at.x.y - o.size.x * 0.62).fold(1e9, f32::min) - 14.;
+        let left_x = (at.x - wide * 0.5).clamp(14., (W - wide - 14.).max(15.));
+        let top = tb.units.iter().filter(|o| o.id == u.id || o.lum > 0.2).flat_map(|o| &o.tiles)
+            .filter(|o| o.at.x.x + o.size.x * 0.7 > left_x && o.at.x.x - o.size.x * 0.7 < left_x + wide)
+            .map(|o| o.at.x.y - o.size.x * 0.62).fold(1e9, f32::min) - 14.;
         let half = tb.units.iter().filter(|o| o.id == u.id).flat_map(|o| o.tiles.iter().map(|x| (x.at.x.x - u.at.x.x).abs() + x.size.x * 0.6)).fold(self.b.g.r * 1.15, f32::max);
         let min = if top - tall > 12. {
             pos2(at.x - wide * 0.5, top - tall)

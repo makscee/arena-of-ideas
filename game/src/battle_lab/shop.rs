@@ -102,6 +102,21 @@ fn veiled(s: &mut Stage, veil: f32) {
     }
 }
 
+/// Random battles, a new one every frame, drawn at a random moment. Nothing may panic.
+pub fn fuzz(s: &mut Stage, n: i64) {
+    let (a, b) = (rules::foes(n % 9, n * 3 + 1), rules::foes((n / 9) % 9, n * 3 + 2));
+    let Some(battle) = rules::battle(&a, &b, n) else {
+        bevy::log::error!("LAB fuzz {n}: no battle");
+        return;
+    };
+    let mut show = Show::new(LIVE, battle);
+    show.marks = true;
+    draw_fight(&show, s, (show.length() + TAIL) * hash(n as f32 * 0.37));
+    if !show.length().is_finite() || show.length() > 400. {
+        bevy::log::error!("LAB fuzz {n}: lasts {}", show.length());
+    }
+}
+
 /// Endless shopping with a real hand.
 pub struct Play {
     pub table: Table,

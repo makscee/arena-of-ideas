@@ -19,6 +19,8 @@ pub struct Rope {
     /// 1 tied, 0 hanging loose.
     pub taut: f32,
     pub tied: f32,
+    /// When it last came off.
+    pub cut: f32,
     pub k: f32,
     pub born: f32,
     /// It is part of the team as it stands, not only of what would be.
@@ -27,7 +29,7 @@ pub struct Rope {
 }
 impl Rope {
     pub fn new(link: Link, t: f32) -> Self {
-        Self { link, way: [Vec2::ZERO; 4], want: [Vec2::ZERO; 4], sway: Spring::default(), mid: Pos2::ZERO, tip: Spring::default(), taut: 0., tied: t, k: 0., born: t, real: false, fresh: true }
+        Self { link, way: [Vec2::ZERO; 4], want: [Vec2::ZERO; 4], sway: Spring::default(), mid: Pos2::ZERO, tip: Spring::default(), taut: 0., tied: t, cut: -9., k: 0., born: t, real: false, fresh: true }
     }
     /// The curve right now, between the two tiles it is tied to.
     pub fn curve(&self, a: &Tile, b: &Tile, cell: f32) -> Vec<Pos2> {
@@ -79,6 +81,7 @@ impl Rope {
         } else {
             if self.taut >= 1. {
                 self.tip = Spring { x: q, v: vec2(0., 60.) };
+                self.cut = t;
             }
             self.taut = (self.taut - DT / 0.13).max(0.);
             self.tip.v.y += 1900. * DT;

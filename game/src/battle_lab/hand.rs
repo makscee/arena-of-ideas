@@ -167,9 +167,9 @@ impl Script {
         // 1 What wakes the Caster, what it does, and where it could go. Then take it.
         s.wait(1.0);
         s.go(Tile("s1", "t", vec2(8., 10.)), 0.9, 0.08);
-        s.wait(2.1);
+        s.wait(1.95);
         s.go(Tile("s1", "s1", vec2(8., 10.)), 0.4, 0.1);
-        s.wait(2.1);
+        s.wait(1.95);
         s.go(Offer(1), 0.42, 0.1);
         s.wait(0.12);
         s.down();
@@ -187,10 +187,10 @@ impl Script {
         s.go(Offer(2), 0.42, 0.1);
         s.wait(0.15);
         s.down();
-        s.sweep(&[At(1010., 330.), At(820., 262.), At(660., 400.)], Slot(0), 1.45);
+        s.sweep(&[At(1040., 350.), At(860., 330.), At(700., 440.)], Slot(0), 1.4);
         s.wait(0.4);
         s.up();
-        s.wait(1.0);
+        s.wait(0.75);
         // The Caster slides to the front, the ropes come along.
         s.go(Unit("s1", vec2(8., 10.)), 0.45, 0.1);
         s.wait(0.12);
@@ -206,9 +206,9 @@ impl Script {
         s.down();
         s.go(Tile("s2", "s2", vec2(26., -34.)), 0.3, 0.);
         s.go(Arrow("t", "R"), 0.5, 0.15);
-        s.wait(1.0);
+        s.wait(0.85);
         s.go(Arrow("t", "U"), 0.45, -0.25);
-        s.wait(0.9);
+        s.wait(0.75);
         s.go(Arrow("t", "L"), 0.45, -0.25);
         s.wait(1.1);
         s.up();
@@ -221,7 +221,7 @@ impl Script {
         s.go(Slot(2), 0.7, -0.02);
         s.wait(0.25);
         s.up();
-        s.wait(0.75);
+        s.wait(0.55);
         s.go(Unit("s3", vec2(4., 8.)), 0.3, 0.);
         s.wait(0.12);
         s.down();
@@ -231,43 +231,42 @@ impl Script {
         s.sweep(&[Sky("s1", vec2(-150., 60.))], Sky("s1", vec2(-52., -24.)), 1.0);
         s.wait(0.5);
         // Close enough to feel it. Back off once, then give in.
-        s.go(Sky("s1", vec2(-120., -92.)), 0.4, 0.);
-        s.wait(0.2);
+        s.go(Sky("s1", vec2(10., -196.)), 0.4, 0.);
+        s.wait(0.25);
         s.go(Sky("s1", vec2(-50., -24.)), 0.4, 0.);
         s.wait(0.8);
         s.up();
         // The wrong trigger, and back.
-        s.wait(2.35);
+        s.wait(2.15);
         s.go(Tile("s1", "r", vec2(5., 6.)), 0.55, 0.1);
         s.wait(0.45);
         s.click();
-        s.wait(1.9);
-        s.go(Tile("s1", "r", vec2(5., 6.)), 0.2, 0.);
-        s.wait(0.2);
+        s.wait(1.6);
+        s.go(Tile("s1", "r", vec2(5., 6.)), 0.15, 0.);
         s.click();
         s.wait(1.2);
         s.go(Seal, 0.5, 0.12);
         s.wait(0.5);
         s.click();
-        s.wait(1.5);
+        s.wait(1.0);
         // 5 Expose in front of the hit, the hit straight up.
         s.go(Tile("s1", "s3", vec2(6., 8.)), 0.6, 0.12);
-        s.wait(1.1);
+        s.wait(0.9);
         s.down();
         s.go(Tile("s1", "s3", vec2(50., -30.)), 0.35, 0.);
         s.go(Before("s1"), 0.55, 0.15);
-        s.wait(0.8);
+        s.wait(0.7);
         s.up();
-        s.wait(0.8);
+        s.wait(0.55);
         s.go(Tile("s1", "s1", vec2(6., 8.)), 0.4, 0.1);
         s.wait(0.9);
         s.down();
         s.go(Tile("s1", "s1", vec2(26., -26.)), 0.3, 0.);
         s.go(Arrow("s3", "U"), 0.5, 0.15);
-        s.wait(1.1);
+        s.wait(0.95);
         s.up();
         // 6 Blue over blue.
-        s.wait(0.8);
+        s.wait(0.55);
         s.go(Offer(0), 0.7, -0.08);
         s.wait(0.12);
         s.down();
@@ -286,18 +285,18 @@ impl Script {
         s.sweep(&[At(850., 330.), At(680., 400.)], Slot(0), 1.15);
         s.wait(0.35);
         s.up();
-        s.wait(1.25);
-        s.go(Offer(2), 0.75, 0.1);
+        s.wait(0.95);
+        s.go(Offer(2), 0.7, 0.1);
         s.wait(0.12);
         s.down();
         s.sweep(&[At(980., 320.), At(800., 280.)], Sky("s5", vec2(40., -20.)), 1.25);
-        s.wait(0.7);
+        s.wait(0.5);
         s.up();
-        s.wait(2.2);
+        s.wait(1.8);
         s.go(Seal, 0.5, 0.12);
         s.wait(0.3);
         s.click();
-        s.wait(1.5);
+        s.wait(0.9);
         // 8
         s.go(Start, 0.8, 0.1);
         s.wait(0.25);

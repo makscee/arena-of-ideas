@@ -260,6 +260,8 @@ pub struct Table {
     pub grabbed: f32,
     grip: Pos2,
     pub hand: Hand,
+    /// How fast it moves, in pixels a second.
+    pace: f32,
     sky: bool,
     pub lift: Option<Arc<Lift>>,
     /// What the fusion on offer would be, under either trigger.
@@ -398,6 +400,7 @@ impl Table {
             grabbed: 0.,
             grip: Pos2::ZERO,
             hand: Hand::default(),
+            pace: 0.,
             sky: false,
             lift: None,
             joined: None,
@@ -746,6 +749,8 @@ impl Table {
                             best = Some((d, u));
                         }
                     }
+                    // Only passing through is not an offer.
+                    let best = best.filter(|b| self.pace < 520. || matches!(&self.aim, Aim::Fuse(x) | Aim::Shun(x) if *x == b.1.id));
                     match best {
                         Some((_, u)) if self.aim == Aim::Fuse(u.id.clone()) => self.aim.clone(),
                         Some((_, u)) if rules::can_fuse(&u.data, &me.data) => {
@@ -1177,7 +1182,7 @@ impl Table {
             _ => self.near = now.clone().map(|n| (n.0, n.1, t)),
         }
         // A whole unit takes a little longer than one of its parts.
-        let ripe = self.near.as_ref().filter(|n| t - n.2 > if n.1.is_empty() { 0.42 } else { 0.2 });
+        let ripe = self.near.as_ref().filter(|n| t - n.2 > if n.1.is_empty() { 0.6 } else { 0.2 });
         match (&mut self.hover, ripe) {
             (Some(h), Some(n)) if h.unit == n.0 && h.tile == n.1 => h.until = t,
             (h, Some(n)) => *h = Some(Hover { unit: n.0.clone(), tile: n.1.clone(), since: t, until: t }),
@@ -1194,6 +1199,8 @@ impl Table {
         self.t += DT;
         let t = self.t;
         let was = self.hand.down;
+        let v = (hand.at - self.hand.at).length() / DT;
+        ease(&mut self.pace, v.min(3000.), 24.);
         self.hand = hand;
         // New offers never fall while a hand is busy.
         if self.deal.is_some_and(|d| t >= d) && self.held.is_none() && self.fight.is_none() {
@@ -1294,6 +1301,16 @@ impl Table {
         if let Some(e) = &self.entry {
             return row.into_iter().zip(&e.1).map(|(r, x)| (r.0, pos2(*x, self.b.g.unit_y))).collect();
         }
+        // While an ability is in the hand its unit has room for every place it could go.
+        if let (Some((id, _)), Some(l)) = (self.held_part(), &self.lift) {
+            if let Some(u) = self.unit(&id) {
+                let far = l.places.iter().map(|p| self.b.cell(&u.data, p.cell).x.abs()).fold(0., f32::max) + self.b.g.rest * 0.55;
+                let free = W * 0.5 - self.b.g.gap - 14. - row.iter().map(|r| r.1).sum::<f32>();
+                if let Some(r) = row.iter_mut().find(|r| r.0 == id) {
+                    r.1 += (far * 2. - r.1).min(free).max(0.);
+                }
+            }
+        }
         let at = self.b.row(&row.iter().map(|r| r.1).collect::<Vec<_>>());
         row.into_iter().zip(at).map(|(r, p)| (r.0, p)).collect()
     }
@@ -1365,10 +1382,9 @@ impl Table {
                     Aim::Fuse(_) => {
                         size = 0.4;
                         let (c, r) = catch.unwrap_or((p, 0.));
-                        let mut d = (p - c).normalized();
-                        d.y = d.y.min(0.1);
-                        let d = if d.length() < 0.3 { vec2(0.7, -0.7) } else { d.normalized() };
-                        let ring = c + d * (r + b.g.r * 0.2);
+                        // Always above, where no neighbour stands.
+                        let side = ((p.x - c.x) / r.max(1.)).clamp(-0.75, 0.75);
+                        let ring = c + Vec2::angled(-PI * 0.5 + side) * (r + b.g.r * 0.45);
                         ring + (p - ring) * 0.08
                     }
                     _ => {
@@ -1446,7 +1462,9 @@ impl Table {
             ease(&mut u.shun, on(shoved), 12.);
             let two = merging.is_some_and(|w| w.3);
             ease(&mut u.apart, on(merging.is_some_and(|w| w.2) && two), 8.);
-            u.loft.pull(on(merging.is_some_and(|w| w.1 > WHIRL * 0.35) && two), if merging.is_some() { 1.9 } else { 3.4 }, if merging.is_some() { 0.8 } else { 0.5 });
+            // Sealed, it waits a moment for the other trigger to burn out from under it, then drops home.
+            let burns = t - u.sealed < 0.36 && u.loft.x > 0.3;
+            u.loft.pull(on(merging.is_some_and(|w| w.1 > WHIRL * 0.35) && two || burns), if merging.is_some() { 1.9 } else { 3.6 }, if merging.is_some() { 0.8 } else { 0.5 });
             let whirl = merging.is_some_and(|w| w.1 < WHIRL * BURST);
             let well: f32 = if me && matches!(aim, Aim::Shun(_)) { -0.5 } else if me { 1. } else if caught { 0.42 } else if shoved { -0.55 } else if could { 0.34 } else if whirl { 1.5 } else if merging.is_some() { 0.3 } else { 0. };
             let rate = if well.abs() > u.well.abs() { 7. } else { 10. };
@@ -1655,6 +1673,8 @@ impl Table {
         let carried = self.held_unit().map(|s| s.to_string());
         let into = self.merge.as_ref().map(|m| m.into.clone());
         let fight = self.fight.is_some();
+        // A few speak up, many keep their voices down.
+        let rest = mix(0.62, 0.46, ramp(self.links.len() as f32, 4., 8.));
         let mut ropes = std::mem::take(&mut self.ropes);
         ropes.retain_mut(|r| {
             let (Some(a), Some(b)) = (self.unit(&r.link.from), self.unit(&r.link.to)) else { return false };
@@ -1665,20 +1685,20 @@ impl Table {
             let goal = if fight {
                 0.
             } else if !tied && !r.real {
-                // It fell, and it is not coming back.
-                0.
+                // It falls where everyone can see it. Under an open fusion it stays there, limp.
+                if t - r.cut < 0.9 { 1.8 } else if into.as_deref().is_some_and(touches) { 1.4 } else { 0. }
             } else if let Some((u, k)) = &part {
                 if r.link.from == *u && r.link.node == *k || k == "r" && touches(u) { 1. } else { 0.22 }
             } else if let Some(u) = &carried {
                 if touches(u) { 0.95 } else { 0.3 }
             } else if let Some((u, k)) = &look {
-                if (k.is_empty() || k == "r") && touches(u) || k == "t" && r.link.to == *u || r.link.from == *u && r.link.node == *k { 1. } else { 0.12 }
+                if (k.is_empty() || k == "r") && touches(u) || k == "t" && r.link.to == *u || r.link.from == *u && r.link.node == *k { 1. } else { 0.3 }
             } else if let Some(u) = &into {
-                if touches(u) { 0.95 } else { 0.16 }
+                if touches(u) { 0.95 } else { 0.25 }
             } else if t - r.born < 1.6 {
                 1.
             } else {
-                0.42
+                rest
             };
             let goal = if tied { goal } else { goal * 0.55 };
             let rate = if goal > r.k { 9. } else if fight { 7. } else { 3.2 };

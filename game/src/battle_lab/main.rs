@@ -53,6 +53,8 @@ use page::*;
 enum Mode {
     Film(shop::Film),
     Play(Box<shop::Play>),
+    /// Counts up through random battles. `#fuzz=100` in the address starts there.
+    Fuzz(i64),
 }
 #[derive(Resource)]
 struct Lab {
@@ -71,7 +73,9 @@ struct Portrait;
 
 fn main() {
     let setup_: serde_json::Value = serde_json::from_str(&labSetup()).unwrap_or_default();
-    let mode = if setup_["play"] == true {
+    let mode = if let Some(n) = setup_["fuzz"].as_i64() {
+        Mode::Fuzz(n)
+    } else if setup_["play"] == true {
         let team: Vec<rules::ShopUnit> = serde_json::from_value(setup_["team"].clone()).unwrap_or_default();
         Mode::Play(Box::new(shop::Play::new(setup_["seed"].as_i64().unwrap_or(1), setup_["level"].as_i64().unwrap_or(0), &team)))
     } else {
@@ -168,6 +172,10 @@ fn draw(mut contexts: EguiContexts, mut lab: ResMut<Lab>, time: Res<Time>) -> Re
             Mode::Play(p) => {
                 let hand = labHand();
                 p.frame(&mut stage, t, &hand)
+            }
+            Mode::Fuzz(n) => {
+                *n += 1;
+                shop::fuzz(&mut stage, *n)
             }
         }
     });
