@@ -1,3 +1,5 @@
+> Round 2 changed some of this. Read `ROUND2.md` after it. Where they differ, round 2 wins.
+
 # Mission: one shop video that makes you want to build
 
 Make a 60 to 80 second gameplay video of the shop of an auto-battler, drawn by the real game engine. A player builds a team by dragging, then it fights. The game's designer will only watch the video and react to it. They judge with their eyes, so the video is the product and the code is throwaway.
