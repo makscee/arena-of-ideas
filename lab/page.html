@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><title>Battle lab</title>
+<style>html,body{height:100%;margin:0;overflow:hidden;background:#000}canvas{display:block;outline:none}</style>
+<canvas id="arena" tabindex="0"></canvas>
+<script type="module">
+// Plays in a loop. The recorder sets lab.hold to step through exact times.
+const lab=globalThis.lab={hold:null,time:-1,duration:0,frames:0,start:null};
+globalThis.labTime=()=>lab.hold??(lab.duration?((performance.now()-(lab.start??=performance.now()))/1000)%lab.duration:0);
+globalThis.labFrame=(t,d)=>{lab.time=t;lab.duration=d;lab.frames++};
+const mod=await import('data:text/javascript;base64,BINDGEN_JS');
+const bytes=Uint8Array.from(atob('GZIP_WASM'),c=>c.charCodeAt(0));
+await mod.default({module_or_path:await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()});
+</script>
