@@ -427,7 +427,7 @@ impl Table {
             if let Some(o) = o {
                 let x = self.b.offer(i);
                 // Each one starts higher, so they land one after another.
-                self.spawn(o, Home::Offer(i), pos2(x.x, x.y - 300. - 95. * i as f32), 500.);
+                self.spawn(o, Home::Offer(i), pos2(x.x, x.y - 440. - 105. * i as f32), 650.);
             }
         }
     }
@@ -502,7 +502,7 @@ impl Table {
                     let mut best: Option<(f32, String)> = None;
                     for u in self.units.iter().filter(|u| u.id != *id && u.gone.is_none() && matches!(u.home, Home::Row(_))) {
                         let (mid, far) = b.middle(&u.data);
-                        let reach = far + if self.aim == Aim::Fuse(u.id.clone()) { 122. } else { 92. };
+                        let reach = far + if self.aim == Aim::Fuse(u.id.clone()) { 132. } else { 102. };
                         let d = (u.at.x + mid - p).length() / reach;
                         if d < 1. && best.as_ref().is_none_or(|b| d < b.0) {
                             best = Some((d, u.id.clone()));
@@ -822,10 +822,10 @@ impl Table {
                 u.air = true;
             } else if let Some(g) = u.gone {
                 // The floor lets go of it.
-                u.at.v.y += 3400. * DT;
+                u.at.v.y += 5200. * DT;
                 u.at.x.y += u.at.v.y * DT;
                 let _ = g;
-            } else if u.air && (u.at.x.y < place.y) && ((u.at.x.x - place.x).abs() < 90. || u.at.x.y < place.y - 200.) && t - u.born > 0. && !matches!(whirl, Some((ref w, _)) if *w == u.id) {
+            } else if u.air && (u.at.x.y < place.y) && ((u.at.x.x - place.x).abs() < 90. || u.at.x.y < place.y - 200.) && !matches!(whirl, Some((ref w, _)) if *w == u.id) {
                 // Free fall, drifting over its place.
                 let w = TAU * 3.4;
                 u.at.v.x += ((place.x - u.at.x.x) * w * w - u.at.v.x * 1.5 * w) * DT;
@@ -871,8 +871,8 @@ impl Table {
         }
         let _ = from_offer;
         for (at, v, foe) in hits {
-            self.thump(at.x, v * if foe { 0.5 } else { 0.34 });
-            self.wave(pos2(at.x, b.floor_y()), (v * 0.0016).min(if foe { 7. } else { 3. }));
+            self.thump(at.x, v.min(1300.) * if foe { 0.42 } else { 0.3 });
+            self.wave(pos2(at.x, b.floor_y()), (v * 0.0016).min(if foe { 8. } else { 2.2 }));
         }
         // The portrait of the lighter one falls into the heavier one.
         if let Some(mut m) = self.merge.take() {
@@ -917,6 +917,7 @@ impl Table {
                     _ => u.at.x + b.stat(right) * u.size.x,
                 };
                 let at = if right { &mut u.hp.at } else { &mut u.p.at };
+                at.x += u.at.v * DT * if catch.is_some() { 0. } else { 0.85 };
                 at.pull(to, 7., 0.75);
             }
         }

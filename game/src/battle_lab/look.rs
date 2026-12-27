@@ -29,7 +29,7 @@ pub fn draw_table(tb: &Table, same_id: &BTreeMap<String, String>, s: &mut Stage)
     }
     // It has to be still when the fight takes over.
     if let Some(f) = tb.fight {
-        let k = 1. - smooth(ramp(tb.t, f + 1.3, 0.35));
+        let k = 1. - smooth(ramp(tb.t, f + 1.6, 0.4));
         cam.shift *= k;
         cam.zoom = 1. + (cam.zoom - 1.) * k;
     }
@@ -162,7 +162,7 @@ impl Look<'_, '_, '_> {
             let age = (self.t - w.t) / 1.3;
             (w.at, 20. + 900. * out3(age), w.force * 2.4 * (1. - age), 40. + w.force * 5., false)
         }).collect();
-        dots(&self.pen, &self.b.g, self.t, 1., &waves, &warp);
+        dots(&self.pen, &self.b.g, self.t, mix(1., 1.4, tb.shop), &waves, &warp);
         if wells.is_empty() {
             return;
         }
@@ -325,8 +325,8 @@ impl Look<'_, '_, '_> {
         mix(fight, shop, self.tb.shop)
     }
     fn shown(&self, u: &Unit) -> f32 {
-        let born = if u.foe() { ramp(u.at.x.y, -160., 160.) } else { ramp(self.t, u.born, 0.16) };
-        born * u.gone.map_or(1., |g| 1. - ramp(self.t, g, 0.2))
+        let born = if u.foe() { ramp(u.at.x.y, -160., 160.) } else { ramp(u.at.x.y, 60., 170.).max(ramp(self.t, u.born + 0.25, 0.1)) };
+        born * u.gone.map_or(1., |g| 1. - ramp(self.t, g, 0.17))
     }
     fn side(&self, u: &Unit) -> Color32 {
         if u.foe() { RIGHT } else { tint(ICE, LEFT, u.own) }
@@ -470,7 +470,14 @@ impl Look<'_, '_, '_> {
             }
         }
         // What its number will start as, where the number will be.
-        if star < 0.5 && !caught {
+        let swap = match &self.tb.held {
+            Some(Held::Tile(id, k, _)) if *id == u.id && self.tb.aim == Aim::Swap => u.tile(k),
+            _ => None,
+        };
+        if let Some(x) = swap {
+            // The one about to take over shows what it would start as.
+            source_mark(&self.pen, x.at.x + vec2(0., mark_y(x.size.x)), 1.15 * back(ramp(t, self.tb.aimed, 0.25)), source_of(&x.icon), k);
+        } else if star < 0.5 && !caught {
             let pop = (1. - ramp(t - u.mark, 0.12, 0.45)).powi(2) * ramp(t - u.mark, 0.0, 0.12);
             let look = hover.is_some_and(|h| h.tile == root.key);
             let pulse = if look { 0.2 + 0.12 * (t * 6.).sin() } else { 0. };
@@ -769,7 +776,7 @@ impl Look<'_, '_, '_> {
         }
         let a = (q - BURST) * WHIRL / 0.5;
         if (0.0..1.).contains(&a) {
-            self.pen.glow(c, 330., Color32::WHITE, 0.55 * (1. - a * 3.).max(0.));
+            self.pen.glow(c, 300., Color32::WHITE, 0.38 * (1. - a * 3.).max(0.));
             self.pen.glow(c, 240., LEFT, 0.6 * (1. - a));
             for (d, w, col) in [(0., 9., Color32::WHITE), (0.14, 5., LEFT)] {
                 let a = a - d;

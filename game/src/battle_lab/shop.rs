@@ -12,7 +12,7 @@ use std::sync::Arc;
 /// Snapshots per second.
 const RATE: usize = 120;
 /// From calling the fight until everyone has landed and the battle takes over.
-const ARRIVE: f32 = 1.75;
+const ARRIVE: f32 = 2.1;
 
 pub struct Film {
     frames: Vec<Table>,
