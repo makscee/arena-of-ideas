@@ -40,11 +40,15 @@ pub struct Cue {
     pub land: f32,
     /// The effect reaches its target. For a slam: the impact.
     pub arrive: f32,
+    /// Leftovers after the winning kill are not shown.
+    pub skip: bool,
 }
 #[derive(Default)]
 pub struct Life {
     pub born: f32,
     pub dead: Option<f32>,
+    /// When the body lets go, after its death has done all it does.
+    pub rest: f32,
     pub x: Track,
     pub p: Track,
     pub hp: Track,
@@ -70,18 +74,37 @@ pub struct Wake {
     pub dropped: bool,
 }
 /// Damage hanging over one unit until a slam.
+/// One hit joining a hanging number.
+pub struct Add {
+    pub t: f32,
+    pub how: String,
+    pub twice: bool,
+    pub n: i64,
+    /// Ability name, "strike" or "bomb".
+    pub key: String,
+}
 #[derive(Default)]
 pub struct Doom {
     pub total: Track,
     pub x: Track,
-    /// What was added: when, how it reads, and whether it was doubled.
-    pub adds: Vec<(f32, String, bool)>,
+    pub adds: Vec<Add>,
 }
 pub struct Hit {
     pub unit: String,
     pub total: i64,
     pub soak: i64,
     pub lost: i64,
+    /// Where the number reads after contact, always over its own target.
+    pub y: f32,
+    /// Size at contact, squeezed when neighbours are hit too.
+    pub tight: f32,
+}
+/// Seconds a landed number stays readable.
+pub fn stay(total: i64) -> f32 {
+    0.17 + 0.024 * force(total) + if total > 2000 { 0.75 } else if total > 500 { 0.16 } else { 0. }
+}
+pub fn force(top: i64) -> f32 {
+    (top as f32).powf(0.36)
 }
 pub struct Slam {
     pub hold: f32,
@@ -96,8 +119,8 @@ pub struct Geo {
     pub pad: f32,
     pub gap: f32,
     pub unit_y: f32,
+    /// Trigger row. Abilities climb from here, one cell each.
     pub pill_y: f32,
-    pub row: f32,
     pub sky: f32,
     pub stat: f32,
 }
@@ -127,7 +150,7 @@ pub struct Stop {
     pub hold: f32,
     pub beats: Vec<Beat>,
 }
-pub const BRAKE: f32 = 0.35;
+pub const BRAKE: f32 = 0.3;
 
 pub struct Show {
     pub n: usize,
@@ -142,13 +165,15 @@ pub struct Show {
     pub wakes: Vec<Wake>,
     pub dooms: BTreeMap<String, Doom>,
     pub slams: Vec<Slam>,
+    /// When the row closes after each death, by event.
+    closes: BTreeMap<usize, f32>,
     pub stops: Vec<Stop>,
     pub end: f32,
 }
 
 /// Size of a hanging number. It has to feel wrong when it is wrong.
 pub fn doom_size(total: i64) -> f32 {
-    40. * (total.max(1) as f32).powf(0.19)
+    36. * (total.max(1) as f32).powf(0.205)
 }
 pub fn text(a: i64, c: i64) -> String {
     if c == 1 { a.to_string() } else { format!("{a}×{c}") }
@@ -161,16 +186,16 @@ fn n(v: &serde_json::Value, k: &str) -> i64 {
 fn pace(b: usize, e: &Event) -> f32 {
     match (b, e.turn, e.round) {
         (0, 0 | 1, _) => 0.76,
-        (0, 2, _) => 0.3,
-        (0, 3, 0) => 0.3,
-        (0, 3, 1) => if e.i < 50 { 0.32 } else { 0.62 },
-        (0, 3, _) => 0.55,
-        (0, ..) => 0.32,
-        (1, 1, 0 | 1) => 0.52,
+        (0, 2, _) => 0.15,
+        (0, 3, 0) => 0.15,
+        (0, 3, 1) => if e.i < 50 { 0.15 } else { 0.55 },
+        (0, 3, _) => 0.45,
+        (0, ..) => 0.3,
+        (1, 1, 0 | 1) => 0.62,
         (1, 1, 2) => 0.42,
         (1, 1, 3) => 0.38,
-        (1, 1, _) => 0.32,
-        (1, ..) => 0.2,
+        (1, 1, _) => 0.28,
+        (1, ..) => 0.14,
         (2, 1, 0 | 1) => 0.5,
         (2, 1, 2) => match e.unit.as_deref() {
             Some("A2") => 0.53,
@@ -180,7 +205,7 @@ fn pace(b: usize, e: &Event) -> f32 {
         (2, 1, 3) => 0.52,
         (2, 1, _) => 0.35,
         (2, 2, 0 | 1) => 0.55,
-        (2, 2, 2) => if e.unit.as_deref() == Some("B5") { 0.24 } else { 0.8 },
+        (2, 2, 2) => if e.unit.as_deref() == Some("B5") { 0.32 } else { 0.72 },
         _ => 0.55,
     }
 }
@@ -188,9 +213,9 @@ fn pace(b: usize, e: &Event) -> f32 {
 impl Show {
     pub fn new(i: usize, b: Battle) -> Self {
         let geo = [
-            Geo { r: 78., cell: 70., pad: 60., gap: 118., unit_y: 546., pill_y: 0., row: 65., sky: 98., stat: 37. },
-            Geo { r: 48., cell: 54., pad: 14., gap: 78., unit_y: 577., pill_y: 470., row: 68., sky: 118., stat: 28. },
-            Geo { r: 37., cell: 42., pad: 3., gap: 49., unit_y: 594., pill_y: 502., row: 59., sky: 124., stat: 21. },
+            Geo { r: 86., cell: 78., pad: 58., gap: 124., unit_y: 532., pill_y: 0., sky: 84., stat: 38. },
+            Geo { r: 55., cell: 64., pad: 22., gap: 66., unit_y: 546., pill_y: 0., sky: 88., stat: 31. },
+            Geo { r: 41., cell: 55., pad: 10., gap: 48., unit_y: 566., pill_y: 0., sky: 100., stat: 24. },
         ][i];
         let mut s = Self {
             n: i,
@@ -203,6 +228,7 @@ impl Show {
             wakes: vec![],
             dooms: BTreeMap::new(),
             slams: vec![],
+            closes: BTreeMap::new(),
             stops: vec![],
             end: 0.,
             b,
@@ -210,17 +236,41 @@ impl Show {
         s.time();
         s.lay();
         s.weigh();
+        s.land();
         s
     }
     fn time(&mut self) {
         let mut t: f32 = if self.n == 0 { 0.65 } else { 0.5 };
         let mut ready: BTreeMap<String, f32> = BTreeMap::new();
         let evs = self.b.events.clone();
+        // A battle ends on its last kill. Whoever that would wake has no one left to hit.
+        let fin = evs.iter().rposition(|e| e.kind == "death").unwrap_or(evs.len());
+        let mut mourn = 0f32;
+        let mut group: Vec<usize> = vec![];
+        let mut rests: BTreeMap<String, f32> = BTreeMap::new();
         for (i, e) in evs.iter().enumerate() {
             let p = pace(self.n, e) * [0.86, 0.8, 0.88][self.n];
             let unit = e.unit.clone().unwrap_or_default();
             let next = evs.get(i + 1).map(|e| e.kind.as_str()).unwrap_or("");
             let mut c = Cue { at: t, ..default() };
+            let acts_late = |from: usize| evs.iter().skip(from).find(|x| x.unit == e.unit && x.kind == "trigger").is_some_and(|x| x.i > fin);
+            if matches!(e.kind.as_str(), "trigger" | "node" | "done") && i > fin || e.kind == "queue" && acts_late(i) {
+                c.skip = true;
+                c.arrive = t;
+                self.cues.push(c);
+                continue;
+            }
+            // The dead keep their place until everything their death does is done.
+            if !group.is_empty() && !matches!(e.kind.as_str(), "death" | "queue" | "bomb" | "spent") {
+                let close = group.iter().map(|g| rests[evs[*g].unit.as_ref().unwrap()]).fold(0., f32::max) + 0.3;
+                for g in group.drain(..) {
+                    self.closes.insert(g, close);
+                }
+                if e.kind != "end" {
+                    t = t.max(close + 0.12);
+                    c.at = t;
+                }
+            }
             match e.kind.as_str() {
                 "turn" => t += 0.35 * p,
                 "strike" => {
@@ -233,23 +283,39 @@ impl Show {
                 }
                 "queue" => {
                     let k = self.cues[e.cause.unwrap()];
-                    let t0 = match evs[e.cause.unwrap()].kind.as_str() {
+                    let why = &evs[e.cause.unwrap()];
+                    let t0 = match why.kind.as_str() {
                         "strike" => k.land,
-                        "death" => k.at + 0.12,
-                        "slam" => t.min(k.arrive + 1.2) - if self.slams.last().unwrap().top > 2000 { 0. } else { 0.22 } * p.max(0.5),
+                        "death" => k.at + 0.1,
+                        "slam" => {
+                            let top = self.slams.last().unwrap().top;
+                            k.arrive + stay(top) * if top > 99 { 1. } else { 0.85 } + if top > 99 { 0.14 } else { 0. }
+                        }
                         _ => k.arrive,
                     };
-                    // Numbers leaving one place leave one after another.
-                    let kin = evs[..i].iter().filter(|q| q.kind == "queue" && q.cause == e.cause).count();
-                    let t0 = t0 + 0.09 * kin as f32;
                     c.at = t0;
-                    c.dur = 0.5 * p.max(0.5);
+                    c.dur = 0.5 * p.max(0.3);
+                    if self.n > 0 {
+                        c.dur = c.dur.max(0.34);
+                    }
+                    if self.n == 1 && why.kind == "node" {
+                        c.dur = 0.62;
+                    }
                     c.arrive = t0 + c.dur;
+                    if why.kind == "death" {
+                        let r = rests.get_mut(why.unit.as_ref().unwrap()).unwrap();
+                        *r = r.max(t0 + c.dur * 0.6);
+                        mourn = mourn.max(t0 + 0.3);
+                    }
                     ready.insert(unit.clone(), c.arrive);
                     self.wakes.push(Wake { ev: i, unit, t0, t1: c.arrive, until: 1e9, dropped: false });
                 }
                 "trigger" => {
                     t = t.max(ready[&unit] + 0.1 * p);
+                    if (self.n, i) == (1, 11) {
+                        // Two were woken at once. Let both be seen.
+                        t = ready.values().fold(t, |a, b| a.max(*b)) + 0.3;
+                    }
                     c.at = t;
                     c.dur = 0.52 * p;
                     if let Some(w) = self.wakes.iter_mut().rev().find(|w| w.unit == unit) {
@@ -274,6 +340,11 @@ impl Show {
                 "done" => {
                     t += 0.14 * p;
                     self.acts.last_mut().unwrap().done = t;
+                    if (self.n, i) == (2, 90) {
+                        // The last volley is still in the air while the small answer happens.
+                        self.cues[85].arrive = t + 0.08;
+                        t += 0.42;
+                    }
                 }
                 "spent" => {
                     t = ready.values().fold(t, |a, b| a.max(*b)) + 0.05;
@@ -281,8 +352,11 @@ impl Show {
                     for w in self.wakes.iter_mut().filter(|w| w.until > 1e8) {
                         w.until = t + 0.12;
                         w.dropped = true;
+                        if let Some(r) = rests.get_mut(&w.unit) {
+                            *r = r.max(w.until + 0.2);
+                        }
                     }
-                    t += if self.b.events[i].round == 3 { 0.75 } else { 0.55 };
+                    t += if self.b.events[i].round == 3 { 0.4 } else { 0.42 };
                 }
                 "slam" => {
                     let hits: Vec<_> = e.more["hits"].as_array().unwrap().iter()
@@ -291,48 +365,52 @@ impl Show {
                             total: n(h, "total"),
                             soak: n(h, "soak"),
                             lost: n(h, "lost"),
+                            y: 0.,
+                            tight: 0.,
                         }).collect();
                     let top = hits.iter().map(|h| h.total).max().unwrap_or(1);
-                    let big = (top as f32).log10();
-                    let hold = match (self.n, e.turn) {
-                        (2, _) if top > 2000 => 1.15,
-                        (2, _) if top > 1000 => 0.9,
-                        (2, _) if top > 300 => 0.6,
-                        (0, 1) => 0.55,
-                        _ => 0.14 + 0.45 * p,
+                    let hold = match top {
+                        2000.. => 1.35,
+                        1000.. => 0.62,
+                        300.. => 0.45,
+                        _ if self.n == 0 && e.turn == 1 => 0.5,
+                        _ => 0.12 + 0.42 * p,
                     };
                     c.at = t + 0.04;
                     c.arrive = c.at + hold + 0.14;
                     c.dur = c.arrive - t;
                     self.slams.push(Slam { hold: c.at, impact: c.arrive, hits, top });
-                    // The biggest ones stop the world for a moment.
-                    let awe = if top > 2000 { 0.7 } else if top > 1000 { 0.25 } else { 0. };
-                    t = c.arrive + (0.24 + 0.13 * big) * p.max(0.55) + awe;
+                    let still = stay(top);
+                    t = c.arrive + still + 0.1 * p;
+                    mourn = c.arrive + if top > 2000 { 0.75 } else { still * 0.7 };
                 }
                 "death" => {
-                    let k = self.cues[e.cause.unwrap()];
-                    c.at = t.min(k.arrive + 0.34).max(if self.slams.last().unwrap().top > 1000 { k.arrive + 0.45 } else { 0. });
+                    c.at = mourn;
                     c.dur = 0.6;
-                    t += 0.16 * p;
-                    if next == "turn" || next == "end" || next == "slam" {
-                        t += 0.5 * p;
-                    }
+                    mourn = c.at + 0.3;
+                    rests.insert(unit.clone(), c.at + 0.16);
+                    group.push(i);
+                    t = t.max(c.at + 0.2);
                 }
                 "bomb" => {
                     let k = self.cues[e.cause.unwrap()];
-                    c.at = k.at + 0.22;
-                    c.dur = 0.62 * p.max(0.5);
+                    // Swell, burst, and only then fall apart.
+                    c.at = k.at + 0.3;
+                    c.dur = 0.62;
                     c.arrive = c.at + c.dur;
+                    rests.insert(unit.clone(), c.at + 0.3);
+                    mourn = c.at + 0.4;
                     t = t.max(c.arrive);
                 }
                 "end" => {
-                    t += 0.25;
+                    let last = rests.values().fold(0f32, |a, b| a.max(*b));
+                    t = t.max(last + 0.3);
                     c.at = t;
-                    t += [0.75, 0.75, 1.9][self.n];
+                    t += [0.6, 0.65, 2.2][self.n];
                 }
                 _ => {}
             }
-            if matches!(e.kind.as_str(), "done" | "slam" | "death") && next == "turn" {
+            if matches!(e.kind.as_str(), "done" | "slam") && next == "turn" {
                 t += 0.4 * p;
             }
             if c.arrive == 0. {
@@ -341,12 +419,18 @@ impl Show {
             self.cues.push(c);
         }
         self.end = t;
+        for (u, r) in rests {
+            self.lives.entry(u).or_default().rest = r;
+        }
     }
     /// Slots, stats, births and deaths.
     fn lay(&mut self) {
         let g = self.geo;
         for (i, e) in self.b.events.iter().enumerate() {
             let c = self.cues[i];
+            if c.skip {
+                continue;
+            }
             let t = match e.kind.as_str() {
                 "queue" | "done" => continue,
                 "death" => c.at,
@@ -356,8 +440,8 @@ impl Show {
             let sum = |side: &str| e.after.iter().filter(|(id, s)| s.alive && self.b.unit(id).side == side).map(|(id, _)| self.slot(id, 1.)).sum::<f32>();
             let (a, b) = (sum("A"), sum("B"));
             let k = if over { 1180. / (a + b).max(1.) } else { (W * 0.5 - g.gap - 12.) / a.max(b).max(1.) };
-            let k = k.clamp(1., if over { [1.15, 1.7, 1.75][self.n] } else { [1., 1.42, 1.4][self.n] });
-            let settle = if e.kind == "death" { t + 0.42 } else if over { t + 0.1 } else { t - 0.2 };
+            let k = k.clamp(1., if over { [1.15, 1.7, 1.75][self.n] } else { [1., 1.32, 1.22][self.n] });
+            let settle = if e.kind == "death" { self.closes.get(&i).copied().unwrap_or(t + 0.4) } else if over { t + 0.1 } else { t - 0.4 };
             self.room.set(settle, k);
             self.lift.set(settle, if over { 1. } else { 0. });
             for side in ["A", "B"] {
@@ -369,11 +453,14 @@ impl Show {
                     let w = self.slot(id, k);
                     let at = W * 0.5 + (x + w * 0.5) * if side == "A" { -1. } else { 1. };
                     x += w;
-                    let l = self.lives.entry(id.clone()).or_insert_with(|| Life {
-                        born: if i == 0 { -1. } else { t },
-                        ..default()
-                    });
+                    let l = self.lives.entry(id.clone()).or_default();
+                    if l.x.0.is_empty() {
+                        l.born = if i == 0 { -1. } else { t };
+                    }
                     l.x.set(if l.born == t { t } else { settle }, at);
+                    if over {
+                        continue;
+                    }
                     l.p.set(t, st.p as f32);
                     l.hp.set(t, st.hp.max(0) as f32);
                     l.max.set(t, st.max as f32);
@@ -388,39 +475,40 @@ impl Show {
             }
         }
     }
-    pub fn slot(&self, id: &str, k: f32) -> f32 {
-        let u = self.b.unit(id);
-        let xs = u.spots.iter().map(|s| s[0]).chain([0]);
-        let cols = xs.clone().max().unwrap() - xs.min().unwrap() + 1;
-        ((cols as f32 * self.geo.cell).max(self.geo.r * 2. + 10.) + self.geo.pad) * k
+    /// Every unit stands in one column, so everyone gets the same room.
+    pub fn slot(&self, _id: &str, k: f32) -> f32 {
+        (self.geo.r * 2. + self.geo.pad) * k
     }
     pub fn geo_at(&self, t: f32) -> Geo {
         let k = self.room.glide(t, 0.42);
         let mut g = self.geo;
         g.r *= k;
-        g.cell *= k;
         g.pad *= k;
+        g.cell *= 1. + (k.min(1.3) - 1.) * [0.5, 0.5, 0.6][self.n];
         g.stat *= 1. + (k - 1.) * 0.7;
-        g.unit_y -= (g.r - self.geo.r) * 0.95 + 95. * self.lift.glide(t, 0.42);
-        g.pill_y = g.unit_y - g.r * 1.1 - g.cell * 0.93 - 3.;
+        g.unit_y -= 70. * self.lift.glide(t, 0.6);
+        g.pill_y = g.unit_y - g.r * 1.1 - g.cell * 1.2;
         g
     }
     /// Damage piles up over its target, and never over a neighbour's number.
     fn weigh(&mut self) {
-        let mut adds: Vec<(f32, String, i64, bool, String)> = vec![];
+        let mut adds: Vec<(f32, String, i64, bool, String, String)> = vec![];
         for (i, e) in self.b.events.iter().enumerate() {
             let c = self.cues[i];
+            if c.skip {
+                continue;
+            }
             match e.kind.as_str() {
-                "strike" => adds.push((c.arrive, e.more["target"].as_str().unwrap().into(), e.a.unwrap(), false, String::new())),
+                "strike" => adds.push((c.arrive, e.more["target"].as_str().unwrap().into(), e.a.unwrap(), false, String::new(), "strike".into())),
                 "bomb" => {
                     for u in e.more["targets"].as_array().unwrap() {
-                        adds.push((c.arrive, u.as_str().unwrap().into(), e.more["n"].as_i64().unwrap(), false, String::new()));
+                        adds.push((c.arrive, u.as_str().unwrap().into(), e.more["n"].as_i64().unwrap(), false, String::new(), "bomb".into()));
                     }
                 }
                 "node" => {
                     for g in e.more["targets"].as_array().unwrap() {
                         if g.get("damage").is_some() {
-                            adds.push((c.arrive, g["unit"].as_str().unwrap().into(), n(g, "damage"), g["exposed"] == true, text(n(g, "a"), n(g, "c"))));
+                            adds.push((c.arrive, g["unit"].as_str().unwrap().into(), n(g, "damage"), g["exposed"] == true, if g["exposed"] == true { format!("{} ×2", text(n(g, "a") / 2, n(g, "c"))) } else { text(n(g, "a"), n(g, "c")) }, e.more["ability"].as_str().unwrap().into()));
                         }
                     }
                 }
@@ -430,7 +518,7 @@ impl Show {
         let mut from = -1.;
         for s in &self.slams {
             let mut sum: BTreeMap<String, i64> = BTreeMap::new();
-            for (t, unit, add, twice, how) in adds.iter().filter(|a| a.0 > from && a.0 <= s.impact) {
+            for (t, unit, add, twice, how, key) in adds.iter().filter(|a| a.0 > from && a.0 <= s.impact) {
                 let v = sum.entry(unit.clone()).or_default();
                 *v += add;
                 let d = self.dooms.entry(unit.clone()).or_default();
@@ -438,9 +526,7 @@ impl Show {
                     d.total.set(-1., 0.);
                 }
                 d.total.set(*t, *v as f32);
-                if !how.is_empty() {
-                    d.adds.push((*t, how.clone(), *twice));
-                }
+                d.adds.push(Add { t: *t, how: how.clone(), twice: *twice, n: *add, key: key.clone() });
                 let mut place: Vec<(String, f32, f32)> = sum.iter()
                     .map(|(u, v)| {
                         let w = doom_size(*v) * 0.6 * v.to_string().len() as f32 + if *v > 99 { 50. } else { 34. };
@@ -456,7 +542,7 @@ impl Show {
                         }
                     }
                     for p in &mut place {
-                        p.1 = p.1.clamp(p.2 * 0.5 + 16., W - p.2 * 0.5 - 16.);
+                        p.1 = p.1.clamp(p.2 * 0.5 + 30., W - p.2 * 0.5 - 30.);
                     }
                 }
                 for (u, x, _) in place {
@@ -472,6 +558,40 @@ impl Show {
                 self.dooms.get_mut(&h.unit).unwrap().total.set(s.impact, 0.);
             }
             from = s.impact;
+        }
+    }
+    /// Landed numbers read above their own targets, stacked when they would touch.
+    fn land(&mut self) {
+        for k in 0..self.slams.len() {
+            let at = self.slams[k].impact;
+            let g = self.geo_at(at);
+            let xs: Vec<f32> = self.slams[k].hits.iter().map(|h| self.x(&h.unit, at)).collect();
+            let half = |v: i64| doom_size(v) * 0.3 * v.to_string().len() as f32 + 12.;
+            let s = &mut self.slams[k];
+            let mut order: Vec<usize> = (0..s.hits.len()).collect();
+            order.sort_by_key(|&i| -s.hits[i].total);
+            let totals: Vec<i64> = s.hits.iter().map(|h| h.total).collect();
+            let mut placed: Vec<(f32, f32, f32, f32)> = vec![];
+            for i in order {
+                let v = totals[i];
+                let (w, h) = (half(v), doom_size(v) * 0.38 + 7.);
+                let x = xs[i].clamp(w + 40., W - w - 40.);
+                let mut y = g.unit_y - g.r * 1.1 - h;
+                if v > 2000 {
+                    y = g.unit_y - 14.;
+                }
+                while let Some(p) = placed.iter().find(|p| (p.0 - x).abs() < p.2 + w && (p.1 - y).abs() < p.3 + h) {
+                    y = p.1 - p.3 - h - 1.;
+                }
+                placed.push((x, y, w, h));
+                let crowd = (0..totals.len()).any(|j| j != i && (xs[j] - xs[i]).abs() < half(totals[j]) + w);
+                s.hits[i].y = y;
+                s.hits[i].tight = if crowd {
+                    doom_size(v).min((g.r * 2. + g.pad) * 0.9 / (0.6 * v.to_string().len() as f32))
+                } else {
+                    doom_size(v)
+                };
+            }
         }
     }
     pub fn x(&self, id: &str, t: f32) -> f32 {
