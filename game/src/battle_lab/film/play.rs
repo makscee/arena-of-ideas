@@ -18,6 +18,7 @@ pub struct Player {
     focus: Option<(Thing, f32)>,
     /// What was looked at last fades out where it was.
     last: Option<(Thing, f32, f32)>,
+    seat: Seat,
     /// Seconds since the ring was pressed.
     click: Option<f32>,
 }
@@ -117,6 +118,7 @@ impl Film {
                 if let Some((a, age)) = was.take() {
                     p.last = Some((a, age, 0.));
                 }
+                p.seat = None;
                 *was = now.map(|b| (b, 0.));
             }
         }
@@ -141,7 +143,7 @@ impl Film {
         }
 
         scene.draw();
-        let bad = scene.pen.check();
+        let mut bad = scene.pen.check();
         scene.pen.cam = Cam { shift: pad, zoom: 1., about: Pos2::ZERO };
         scene.bars(if p.paused && !over { p.dim.max(0.3) / 0.45 } else { 0. }.min(1.));
         let center = scene.budget_at();
@@ -153,11 +155,28 @@ impl Film {
         }
         if let Some((th, age, out)) = &p.last {
             if p.focus.is_none() && scene.here(th) {
-                scene.explain(th, age + out, 1. - out / 0.12);
+                scene.explain(th, age + out, 1. - out / 0.12, &mut p.seat);
             }
         }
         if let Some((th, age)) = &p.focus {
-            scene.explain(th, *age, smooth(ramp(*age, 0., 0.12)));
+            scene.explain(th, *age, smooth(ramp(*age, 0., 0.12)), &mut p.seat);
+        }
+
+        bad.append(&mut scene.pen.notes.take());
+        if p.paused {
+            // Where a test's mouse finds everything.
+            for u in show.lives.keys().filter(|u| scene.stands(u)) {
+                for n in -1..show.b.unit(u).nodes.len() as i32 {
+                    if show.b.unit(u).trigger.is_some() {
+                        let q = scene.tile(u, n);
+                        bad.push(format!("thing {u} {n} {:.1},{:.1}", q.x, q.y));
+                    }
+                }
+                bad.push(format!("thing {u} body {:.1},{:.1}", scene.feet(u).x, scene.feet(u).y));
+                if let Some(r) = scene.number(u) {
+                    bad.push(format!("thing {u} number {:.1},{:.1}", r.center().x, r.center().y));
+                }
+            }
         }
 
         // Tiny controls in the corners.
@@ -335,10 +354,10 @@ impl Scene<'_, '_, '_> {
         }
         out
     }
-    fn explain(&self, th: &Thing, age: f32, k: f32) {
+    fn explain(&self, th: &Thing, age: f32, k: f32, seat: &mut Seat) {
         self.focus_ring(th, age, k);
         if let Some(card) = self.about(th) {
-            self.card(&card, age, k);
+            self.card(&card, &self.kin(th), age, k, seat);
         }
     }
 }

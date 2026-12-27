@@ -1647,7 +1647,8 @@ impl Scene<'_, '_, '_> {
         if let Some(b) = beat {
             let show = smooth(ramp(at, b.from, 0.16)) * (1. - smooth(ramp(at, b.to, 0.12)));
             self.focus_ring(&b.thing, at - b.from, show);
-            self.card(&b.card, at - b.from, show);
+            let hot: Vec<Thing> = [b.thing.clone()].into_iter().chain(b.hot.iter().cloned()).collect();
+            self.card(&b.card, &hot, at - b.from, show, &mut None);
         }
         let p = self.hand(k, at);
         for click in [0., out] {
@@ -1766,42 +1767,61 @@ impl Scene<'_, '_, '_> {
     fn last_act(&self, id: &str) -> Option<&Act> {
         self.w.acts.iter().rev().find(|a| a.unit == id && a.start < self.t)
     }
-    fn card(&self, card: &Card, age: f32, k: f32) {
+    /// A trigger or an ability as every card shows it: icon, name, one short line.
+    fn entry(&self, trigger: bool, key: &str, c: Color32, line: String) -> Row {
+        Row { icon: Some((trigger, key.into(), c)), name: Some(name(key)), bits: vec![(line, Color32::WHITE)], end: None, rule: false }
+    }
+    /// The room a hanging number takes, its layers included.
+    fn number(&self, id: &str) -> Option<Rect> {
+        let v = self.w.dooms.get(id).map_or(0, |d| d.total.whole(self.t));
+        let size = self.w.doom(v, self.t);
+        let half = vec2((span(&short(v), size) * 0.5).max(20.) + 12., size * 0.5);
+        (v > 0).then(|| Rect::from_center_size(self.doom_at(id) + vec2(0., size * 0.07), half * 2. + vec2(0., size * 0.14)))
+    }
+    /// Everything on the board that is this thing.
+    fn room(&self, th: &Thing) -> Vec<Rect> {
+        let g = &self.g;
+        let at = |p: Pos2, s: f32| Rect::from_center_size(p, Vec2::splat(s));
+        match th {
+            Thing::Doom(u) => self.number(u).into_iter().collect(),
+            Thing::Tile(u, n) => vec![at(self.tile(u, *n), self.size(u, *n) + 6.)],
+            Thing::Pill(u) => vec![at(self.tile(u, -1), self.size(u, -1) + 6.)],
+            Thing::Body(u) => vec![Rect::from_x_y_ranges(self.feet(u).x - g.r * 1.1..=self.feet(u).x + g.r * 1.1, g.unit_y - g.r * 1.15..=g.unit_y + g.r * 1.1 + g.stat * 1.1)],
+            Thing::Chip(u, "expose") => vec![at(self.eye(u), 42.)],
+            Thing::Chip(u, key) => self.chips(u).iter().filter(|c| c.key == *key).map(|c| Rect::from_min_size(c.at - Vec2::splat(c.size * 0.6), vec2(c.wide + 8., c.size * 1.2))).collect(),
+            Thing::Budget => vec![],
+        }
+    }
+    /// `hot` is everything the card talks about. It covers none of it, nor any hanging number.
+    fn card(&self, card: &Card, hot: &[Thing], age: f32, k: f32, seat: &mut Seat) {
         self.pen.settled(false);
         let evs = &self.w.b.events;
-        let size = 22.;
-        let mut step = 36f32;
         let plain = |s: String| vec![(s, Color32::WHITE)];
         let mut cols: Vec<Vec<Row>> = vec![vec![]];
         // Bottom centre of the card.
         let spot;
-        // What the card is about and should not cover.
-        let keep: Option<Rect>;
-        let column = |id: &str| {
-            let half = self.w.slot_in(id, &self.g).max(self.size(id, -1)) * 0.5;
-            let x = self.w.x(id, self.t);
-            Rect::from_min_max(pos2(x - half, self.crown(id).y - 4.), pos2(x + half, self.g.unit_y))
-        };
+        // Whom the card is about.
+        let whose: String;
         match card {
             Card::Ability(e) => {
                 let e = &evs[*e];
                 let id = e.unit.as_deref().unwrap();
                 let ab = e.more["ability"].as_str().unwrap();
-                cols[0].push(Row { icon: Some((false, ab.into(), bright(ability_rgb(ab)))), bits: plain(does(ab, e.a.unwrap(), e.c.unwrap())), end: None, rule: false });
+                cols[0].push(self.entry(false, ab, bright(ability_rgb(ab)), does(ab, e.a.unwrap(), e.c.unwrap())));
                 spot = self.crown(id) - vec2(0., 1.);
-                keep = Some(column(id));
+                whose = id.into();
             }
             Card::Plain(id, n) => {
                 let ab = &self.w.b.unit(id).nodes[*n].ability;
-                cols[0].push(Row { icon: Some((false, ab.clone(), bright(ability_rgb(ab)))), bits: plain(self.says(id, *n, None)), end: None, rule: false });
+                cols[0].push(self.entry(false, ab, bright(ability_rgb(ab)), self.says(id, *n, None)));
                 spot = self.crown(id) - vec2(0., 1.);
-                keep = Some(column(id));
+                whose = id.into();
             }
             Card::When(id) => {
                 let key = self.w.b.unit(id).trigger.as_deref().unwrap();
-                cols[0].push(Row { icon: Some((true, key.into(), self.team(id))), bits: plain(when(key)), end: None, rule: false });
+                cols[0].push(self.entry(true, key, self.team(id), when(key)));
                 spot = self.crown(id) - vec2(0., 1.);
-                keep = Some(column(id));
+                whose = id.into();
             }
             Card::Woken(q) => {
                 let e = &evs[*q];
@@ -1809,9 +1829,9 @@ impl Scene<'_, '_, '_> {
                 let key = e.more["trigger"].as_str().unwrap();
                 // The number itself, when the board had to cut it.
                 let end = e.a.filter(|a| *a >= 10_000).map(|a| (exact(a), Color32::WHITE));
-                cols[0].push(Row { icon: Some((true, key.into(), self.team(id))), bits: plain(when(key)), end, rule: false });
+                cols[0].push(Row { end, ..self.entry(true, key, self.team(id), when(key)) });
                 spot = self.crown(id) - vec2(0., 1.);
-                keep = Some(column(id));
+                whose = id.into();
                 self.trace(*q, id, age, k);
             }
             Card::Chip(u, key) => {
@@ -1823,22 +1843,10 @@ impl Scene<'_, '_, '_> {
                     _ => &l.expose,
                 }.whole(self.t);
                 let col = bright(ability_rgb(key));
-                cols[0].push(Row { icon: Some((false, (*key).into(), col)), bits: plain(does(key, v, 1)), end: None, rule: false });
+                cols[0].push(self.entry(false, key, col, does(key, v, 1)));
                 let at = self.place(&Thing::Chip(u.clone(), key));
-                if *key == "expose" {
-                    // Clear of the number the eye will double.
-                    let v = self.w.dooms.get(u).map_or(0, |d| d.total.whole(self.t));
-                    let number = Rect::from_center_size(self.doom_at(u), vec2(span(&short(v), self.w.doom(v, self.t)) + 30., self.w.doom(v, self.t) * 1.1));
-                    spot = at - vec2(0., 18.);
-                    let eye = Rect::from_center_size(at, vec2(46., 36.));
-                    keep = Some(if v > 0 { eye.union(number) } else { eye });
-                } else {
-                    // Over the portrait, clear of its power and HP.
-                    let g = &self.g;
-                    let x = self.w.x(u, self.t);
-                    spot = pos2(x, g.unit_y - g.r * 1.1 - 10.);
-                    keep = Some(Rect::from_min_max(pos2(x - g.r, spot.y + 2.), at + vec2(g.r, 18.)));
-                }
+                spot = if *key == "expose" { at - vec2(0., 18.) } else { pos2(self.w.x(u, self.t), self.g.unit_y - self.g.r * 1.1 - 10.) };
+                whose = u.clone();
                 for (i, src) in self.givers(u, key).iter().take(4).enumerate() {
                     self.path(self.crown(src), at - vec2(0., 14.), 60., age + i as f32 * 0.3, col, k * 0.8);
                 }
@@ -1846,26 +1854,33 @@ impl Scene<'_, '_, '_> {
             Card::Doom(u) => {
                 let adds = self.hanging(u);
                 let total = self.w.dooms[u].total.whole(self.t);
-                step = step.min(560. / adds.len().max(1) as f32);
                 for add in &adds {
-                    let blunt = matches!(add.key.as_str(), "strike" | "bomb" | "plague");
                     let a = if add.twice { add.a / 2 } else { add.a };
-                    let mut bits = plain(if blunt { exact(a) } else { does("shot", a, add.c) });
+                    // One plain hit is its name and its number.
+                    let mut bits = if add.c > 1 || add.twice { plain(format!("{}{}", exact(a), if add.c > 1 { format!(" ×{}", exact(add.c)) } else { String::new() })) } else { vec![] };
                     if add.twice {
                         bits.push((" ×2".into(), EYE));
                     }
-                    cols[0].push(Row { icon: Some((add.key == "strike", add.key.clone(), layer(&add.key))), bits, end: Some((exact(add.n), EMBER)), rule: false });
+                    let end = if bits.is_empty() { exact(add.n) } else { format!("= {}", exact(add.n)) };
+                    cols[0].push(Row { icon: Some((add.key == "strike", add.key.clone(), layer(&add.key))), name: Some(name(&add.key)), bits, end: Some((end, EMBER)), rule: false });
                 }
                 let soak = self.w.lives[u].sh.whole(self.t).min(total);
                 let lost = total - soak;
-                cols.push(vec![Row { icon: None, bits: vec![], end: Some((exact(total), HOT)), rule: false }]);
-                if soak > 0 {
-                    cols[1].push(Row { icon: Some((false, "shield".into(), PINK)), bits: vec![], end: Some((format!("-{}", exact(soak)), PINK)), rule: false });
+                // A long history stands in two columns.
+                if cols[0].len() > 9 {
+                    let half = cols[0].len().div_ceil(2);
+                    let rest = cols[0].split_off(half);
+                    cols.push(rest);
                 }
-                cols[1].push(Row { icon: None, bits: vec![("HP".into(), LIFE)], end: Some((format!("-{}", exact(lost)), LIFE)), rule: true });
+                let mut sum = vec![Row { icon: None, name: None, bits: vec![], end: Some((exact(total), HOT)), rule: false }];
+                if soak > 0 {
+                    sum.push(Row { icon: Some((false, "shield".into(), PINK)), name: None, bits: vec![], end: Some((format!("-{}", exact(soak)), PINK)), rule: false });
+                }
+                sum.push(Row { icon: None, name: None, bits: vec![("HP".into(), LIFE)], end: Some((format!("-{}", exact(lost)), LIFE)), rule: true });
+                cols.push(sum);
                 let half = span(&short(total), self.w.doom(total, self.t)) * 0.5;
                 spot = self.doom_at(u) - vec2(half + 40., 0.);
-                keep = Some(Rect::from_center_size(self.doom_at(u), vec2(half * 2. + 30., self.w.doom(total, self.t) * 1.1)));
+                whose = u.clone();
                 let mut seen: Vec<&str> = vec![];
                 for add in &adds {
                     let src = add.src.as_deref().unwrap_or("");
@@ -1880,48 +1895,85 @@ impl Scene<'_, '_, '_> {
                 let l = &self.w.lives[u];
                 let (p, hp, max) = (l.p.whole(self.t), l.hp.whole(self.t), l.max.whole(self.t));
                 if let Some(trig) = &unit.trigger {
-                    cols[0].push(Row { icon: Some((true, trig.clone(), self.team(u))), bits: plain(when(trig)), end: None, rule: false });
+                    cols[0].push(self.entry(true, trig, self.team(u), when(trig)));
                     let act = self.last_act(u);
                     let mut order: Vec<usize> = (0..unit.nodes.len()).collect();
                     order.sort_by_key(|&n| self.w.rank(u, n as i32));
                     for n in order {
                         let ab = &unit.nodes[n].ability;
-                        cols[0].push(Row { icon: Some((false, ab.clone(), bright(ability_rgb(ab)))), bits: plain(self.says(u, n, act)), end: None, rule: false });
+                        cols[0].push(self.entry(false, ab, bright(ability_rgb(ab)), self.says(u, n, act)));
                     }
                 }
                 // Its stats, when nothing else is there to tell or the board had to cut them.
                 let cut = p.max(hp) >= 10_000;
                 if self.look.live && (unit.trigger.is_none() || cut) {
                     let rule = unit.trigger.is_some();
-                    cols[0].push(Row { icon: None, bits: vec![("Power".into(), GOLD)], end: Some((exact(p), GOLD)), rule });
-                    cols[0].push(Row { icon: None, bits: vec![("HP".into(), LIFE)], end: Some((if hp == max { exact(hp) } else { format!("{}/{}", exact(hp), exact(max)) }, LIFE)), rule: false });
+                    cols[0].push(Row { icon: None, name: None, bits: vec![("Power".into(), GOLD)], end: Some((exact(p), GOLD)), rule });
+                    cols[0].push(Row { icon: None, name: None, bits: vec![("HP".into(), LIFE)], end: Some((if hp == max { exact(hp) } else { format!("{}/{}", exact(hp), exact(max)) }, LIFE)), rule: false });
                 }
-                step = step.min(640. / cols[0].len() as f32);
                 spot = self.crown(u) + vec2(46., -8.);
-                keep = Some(column(u));
+                whose = u.clone();
             }
         }
-        let wide: Vec<f32> = cols.iter().map(|c| {
-            c.iter().map(|r| {
-                let bits: f32 = r.bits.iter().map(|b| self.pen.width(&b.0, size)).sum();
-                (if r.icon.is_some() { 46. } else { 8. }) + bits + r.end.as_ref().map_or(0., |e| 26. + self.pen.width(&e.0, size))
-            }).fold(0., f32::max) + 24.
-        }).collect();
-        let tall = cols.iter().map(|c| c.len()).max().unwrap() as f32 * step + 14.;
-        let total: f32 = wide.iter().sum();
-        let min = match card {
-            Card::Doom(_) => pos2(spot.x - total, 22.),
-            _ => pos2(spot.x - total * 0.5, spot.y - tall),
+        // What it must not cover: what it talks about, then every hanging number, then the pause.
+        let own: Vec<Rect> = match card {
+            Card::Doom(_) => self.room(&Thing::Doom(whose.clone())),
+            Card::Chip(_, "expose") => self.room(&hot[0]),
+            _ => (-1..self.w.b.unit(&whose).nodes.len() as i32).flat_map(|n| self.room(&Thing::Tile(whose.clone(), n))).chain(self.room(&Thing::Body(whose.clone()))).collect(),
         };
-        let mut min = pos2(min.x.clamp(14., (W - total - 14.).max(14.)), min.y.clamp(16., 700. - tall));
-        if let Some(q) = keep.filter(|_| self.look.live) {
-            let free = |p: Pos2| p.x >= 14. && p.x + total <= W - 14. && p.y >= 14. && p.y + tall <= 706. && !Rect::from_min_size(p, vec2(total, tall)).intersects(q);
-            // Where the film puts it, or else beside it, below it, above it.
-            let side = (min.y).min(680. - tall);
-            let tries = [min, pos2(q.left() - total - 8., side), pos2(q.right() + 8., side), pos2(min.x, q.bottom() + 8.), pos2(min.x, q.top() - tall - 8.)];
-            min = tries.into_iter().find(|p| free(*p)).unwrap_or(min);
+        let own_box = own.iter().fold(Rect::NOTHING, |a, r| a.union(*r));
+        let told: Vec<Rect> = own.iter().copied().chain(hot.iter().flat_map(|th| self.room(th))).collect();
+        let numbers: Vec<Rect> = self.w.lives.keys().filter_map(|u| self.number(u)).collect();
+        let sky = numbers.iter().map(|r| r.bottom()).fold(0., f32::max) + 10.;
+        let dial = Rect::from_center_size(self.budget_at(), Vec2::splat(self.dial() * 2.));
+        let hides = |r: Rect, list: &[Rect]| list.iter().map(|o| { let x = r.intersect(*o); x.width().max(0.) * x.height().max(0.) }).sum::<f32>();
+        let sum = matches!(card, Card::Doom(_));
+        let styles: Vec<Style> = match card {
+Card::Doom(_) => [(22., 36.), (20., 32.), (18., 29.), (18., 25.)].map(|(size, step)| Style { name: size, line: size, icon: size * 1.35, step, two: false, even: false }).to_vec(),
+            Card::Unit(_) => STYLES.to_vec(),
+            _ => STYLES[..1].to_vec(),
+        };
+        let mut best: Option<(f32, usize, usize, Rect, Vec<f32>)> = None;
+        for (si, st) in styles.iter().enumerate() {
+            if (*seat).is_some_and(|s| s.0 != si && s.0 < styles.len()) {
+                continue;
+            }
+            let wide: Vec<f32> = cols.iter().map(|c| {
+                let first = self.first(c, st);
+                c.iter().map(|r| {
+                    let bits: f32 = r.bits.iter().map(|b| self.pen.width(&b.0, st.line)).sum();
+                    let title = r.name.as_ref().map_or(0., |n| self.pen.width(n, st.name));
+                    let end = r.end.as_ref().map_or(0., |e| 26. + self.pen.width(&e.0, st.line));
+                    let icon = if r.icon.is_some() { st.icon + 14. } else { 0. };
+                    icon + if r.name.is_none() { bits + end } else if st.two { (title + end).max(bits) } else if bits == 0. { title + end } else { first.unwrap_or(title + 12.) + bits + end }
+                }).fold(0., f32::max) + 28.
+            }).collect();
+            let tall = cols.iter().map(|c| c.iter().map(|r| st.high(r)).sum::<f32>()).fold(0., f32::max) + 14.;
+            let total: f32 = wide.iter().sum();
+            let home = if sum { pos2(spot.x - total, 22.) } else { pos2(spot.x - total * 0.5, spot.y - tall) };
+            let xs = [home.x, own_box.left() - total - 10., own_box.right() + 10., own_box.center().x - total * 0.5];
+            let ys = [home.y, own_box.top() - tall - 10., own_box.top(), own_box.center().y - tall * 0.5, sky, own_box.bottom() + 10., 688. - tall];
+            for (n, (y, x)) in ys.iter().flat_map(|y| xs.iter().map(move |x| (*y, *x))).enumerate() {
+                let min = pos2(x.clamp(14., (W - total - 14.).max(14.)), y.clamp(14., (688. - tall).max(14.)));
+                let r = Rect::from_min_size(min, vec2(total, tall));
+                let hidden = hides(r, &told) * 10. + hides(r, &numbers) * 3. + hides(r, &[dial]);
+                let far = (min - home).length();
+                // It stays where it is as long as it hides nothing there.
+                let stays = (*seat) == Some((si, n)) && hidden < 1.;
+                let cost = if stays { -1. } else { hidden * 100. + far };
+                if best.as_ref().is_none_or(|b| cost < b.0) {
+                    best = Some((cost, si, n, r, wide.clone()));
+                }
+            }
+            if best.as_ref().is_some_and(|b| b.0 < 2000. && b.1 == si) {
+                break;
+            }
         }
-        let r = Rect::from_min_size(min + vec2(0., 10. * (1. - out3(age / 0.2))), vec2(total, tall));
+        let (_, si, n, r, wide) = best.unwrap();
+        *seat = Some((si, n));
+        let st = styles[si];
+        self.pen.notes.borrow_mut().push(format!("card {:.0},{:.0},{:.0},{:.0} told {:.0} numbers {:.0} style {si} names {}", r.left(), r.top(), r.right(), r.bottom(), hides(r, &told), hides(r, &numbers), cols.iter().flatten().filter_map(|r| r.name.clone()).collect::<Vec<_>>().join("|")));
+        let r = r.translate(vec2(0., 10. * (1. - out3(age / 0.2))));
         self.pen.shade(r, 26., 0.6 * k);
         self.pen.plate(r, 9., fade(Color32::from_rgb(11, 13, 24), 0.97 * k), fade(ICE, 0.5 * k), 1.3);
         let mut left = r.left();
@@ -1933,30 +1985,48 @@ impl Scene<'_, '_, '_> {
                 self.pen.line(pos2(left, r.top() + 12.), pos2(left, r.bottom() - 12.), 1.5, ICE, 0.4 * k);
             }
             let right = left + wide[c];
+            let first = self.first(rows, &st);
             // The result sits level with the foot of the list.
-            let drop = r.bottom() - 7. - rows.len() as f32 * step;
-            for (j, row) in rows.iter().enumerate() {
+            let list = c + 1 < cols.len();
+            let mut top = if list { r.top() + 7. } else { r.bottom() - 7. - rows.iter().map(|r| st.high(r)).sum::<f32>() };
+            for row in rows {
                 let k = k * ramp(age, 0.03 + i as f32 * beat, 0.12);
                 i += 1;
-                let y = drop + step * (j as f32 + 0.5);
+                let high = st.high(row);
+                let y = top + high * 0.5;
                 if row.rule {
-                    self.pen.line(pos2(left + 14., y - step * 0.5), pos2(right - 12., y - step * 0.5), 1.5, ICE, 0.5 * k);
+                    self.pen.line(pos2(left + 14., top), pos2(right - 12., top), 1.5, ICE, 0.5 * k);
                 }
+                top += high;
                 let mut x = left + 14.;
                 if let Some((trig, key, c)) = &row.icon {
-                    self.pen.icon(*trig, key, pos2(x + 15., y), 30., fade(*c, k));
-                    x += 42.;
+                    self.pen.icon(*trig, key, pos2(x + st.icon * 0.5, y), st.icon, fade(*c, k));
+                    x += st.icon + 14.;
+                }
+                let (mut line, mut head) = (y, y);
+                if let Some(name) = &row.name {
+                    let c = row.icon.as_ref().unwrap().2;
+                    if st.two {
+                        (head, line) = (y - st.line * 0.62, y + st.name * 0.6);
+                    }
+                    let end = self.pen.num(name, pos2(x, head), Side::Left, st.name, c, c, k, ICE, 0.).right();
+                    if !st.two {
+                        x = first.map_or(end + 12., |f| x + f);
+                    }
                 }
                 for (s, c) in &row.bits {
-                    x = self.pen.num(s, pos2(x, y), Side::Left, size, *c, *c, k, ICE, 0.).right();
-                    x = x.max(left);
+                    x = self.pen.num(s, pos2(x, line), Side::Left, st.line, *c, *c, k, ICE, 0.).right();
                 }
                 if let Some((s, c)) = &row.end {
-                    self.pen.num(s, pos2(right - 13., y), Side::Right, size, *c, *c, k, HOT, 0.3);
+                    self.pen.num(s, pos2(right - 13., head), Side::Right, st.line, *c, *c, k, HOT, 0.3);
                 }
             }
             left = right;
         }
+    }
+    /// Where the short lines start when they stand level beside the names.
+    fn first(&self, rows: &[Row], st: &Style) -> Option<f32> {
+        st.even.then(|| rows.iter().filter_map(|r| r.name.as_ref()).map(|n| self.pen.width(n, st.name)).fold(0., f32::max) + 16.)
     }
     /// What hangs over a unit now, hit by hit.
     fn hanging(&self, id: &str) -> Vec<&Add> {
@@ -2062,8 +2132,35 @@ struct Chip<'a> {
     size: f32,
     wide: f32,
 }
+/// Where a card sits: how its rows are set, and which free place it took.
+type Seat = Option<(usize, usize)>;
+#[derive(Clone, Copy)]
+struct Style {
+    name: f32,
+    line: f32,
+    icon: f32,
+    /// Height of a row with a name.
+    step: f32,
+    /// The short line goes under the name, else beside it.
+    two: bool,
+    /// Beside the name, lines start level.
+    even: bool,
+}
+const STYLES: [Style; 4] = [
+    Style { name: 23., line: 19., icon: 38., step: 57., two: true, even: false },
+    Style { name: 20., line: 20., icon: 28., step: 33., two: false, even: true },
+    Style { name: 18., line: 18., icon: 26., step: 32., two: false, even: true },
+    Style { name: 18., line: 18., icon: 26., step: 32., two: false, even: false },
+];
+impl Style {
+    fn high(&self, r: &Row) -> f32 {
+        if r.name.is_some() { self.step } else { self.step.min(34.) }
+    }
+}
 struct Row {
     icon: Option<(bool, String, Color32)>,
+    /// In the colour of its icon.
+    name: Option<String>,
     bits: Vec<(String, Color32)>,
     end: Option<(String, Color32)>,
     rule: bool,

@@ -122,6 +122,10 @@ pub fn battles() -> Vec<Battle> {
     .collect()
 }
 
+/// The name of a trigger or an ability. Shown on hover, never on the board.
+pub fn name(key: &str) -> String {
+    words("name", key)
+}
 /// The approved short words. `{n}` is the amount, `{c}` the count.
 pub fn when(trigger: &str) -> String {
     words("when", trigger)
