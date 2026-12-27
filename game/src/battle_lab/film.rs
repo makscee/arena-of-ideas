@@ -262,7 +262,7 @@ impl Scene<'_, '_, '_> {
     /// Everything quiets while the numbers hang and until they have been read.
     fn hush(&self) -> f32 {
         self.w.slams.iter().map(|s| {
-            smooth(ramp(self.t, s.hold - 0.05, 0.16)) * (1. - smooth(ramp(self.t, s.impact + stay(s.top) * 0.8, 0.22)))
+            smooth(ramp(self.t, s.hold - 0.05, 0.16)) * (1. - smooth(ramp(self.t, s.impact + stay(s.top) * if s.top > 2000 { 1.12 } else { 0.8 }, 0.22)))
         }).fold(0., f32::max)
     }
 
@@ -926,7 +926,7 @@ impl Scene<'_, '_, '_> {
                                 // Around its own numbers.
                                 pos2(from.x + self.face(unit) * g.cell * 4.6, mix(from.y, to.y, 0.6))
                             } else {
-                                pos2(mix(from.x, to.x, 0.3), from.y.min(to.y) - g.cell * 1.3 - 0.12 * (to.x - from.x).abs())
+                                pos2(if (to.x - from.x) * self.face(unit) < 0. { from.x + self.face(unit) * g.cell * 0.4 } else { mix(from.x, to.x, 0.3) }, from.y.min(to.y) - g.cell * 1.8 - 0.12 * (to.x - from.x).abs())
                             };
                             self.gift(from, m, to, u, ability, col, &n, size, low, late);
                         }
