@@ -62,8 +62,12 @@ struct Entry {
     line: Vec<(String, Color32)>,
     level: i64,
 }
-fn mark_y(size: f32) -> f32 {
-    size * 0.5 + 21. * (size / 64.).min(1.)
+/// How large the sign under a trigger is. By the time the fight takes over it has the size the fight draws it at.
+fn mark_z(size: f32, shop: f32) -> f32 {
+    mix(1., (size / 64.).min(1.), shop)
+}
+fn mark_y(size: f32, shop: f32) -> f32 {
+    size * 0.5 + 21. * mark_z(size, shop)
 }
 pub fn way(d: &str) -> Vec2 {
     match d {
@@ -107,11 +111,9 @@ impl Look<'_, '_, '_> {
         let busy = self.direct();
         self.card(&busy);
         self.sign();
-        if tb.fight.is_none_or(|f| self.t < f + 1.4) {
-            let press = if tb.hand.down { 0.84 } else { 1. };
-            self.pen.cam = Cam { shift: Vec2::ZERO, zoom: 1., about: Pos2::ZERO };
-            cursor(&self.pen, tb.hand.at, press);
-        }
+        let press = if tb.hand.down { 0.84 } else { 1. };
+        self.pen.cam = Cam { shift: Vec2::ZERO, zoom: 1., about: Pos2::ZERO };
+        cursor(&self.pen, tb.hand.at, press);
     }
 
     /// While one unit is spread out over the sky, the stars of the others are only a memory.
@@ -642,7 +644,7 @@ impl Look<'_, '_, '_> {
         if star < 0.5 && !caught && !swap {
             let pop = (1. - ramp(t - u.mark, 0.12, 0.45)).powi(2) * ramp(t - u.mark, 0.0, 0.12);
             let pulse = if hover.is_some_and(|h| h.tile == "t") { 0.2 + 0.12 * (t * 6.).sin() } else { 0. };
-            source_mark(&self.pen, root.at.x + vec2(0., mark_y(root.size.x)), (root.size.x / 64.).min(1.) * (1. + pulse + 0.8 * pop), source_of(&root.icon), k * (1. - star));
+            source_mark(&self.pen, root.at.x + vec2(0., mark_y(root.size.x, tb.shop)), mark_z(root.size.x, tb.shop) * (1. + pulse + 0.8 * pop), source_of(&root.icon), k * (1. - star));
         }
     }
     /// The trigger that was not chosen: it chars, crumbles and drifts up as sparks.
@@ -883,7 +885,7 @@ impl Look<'_, '_, '_> {
             }
             let c = if from.v == u.p.v && u.data.source.as_deref() == Some("power") { GOLD } else { LIFE };
             let root = u.root();
-            let to = root.at.x + vec2(0., mark_y(root.size.x));
+            let to = root.at.x + vec2(0., mark_y(root.size.x, tb.shop));
             let g = self.b.g;
             let side = (from.at.x.x - u.at.x.x).signum();
             // Around the portrait, along its rim.

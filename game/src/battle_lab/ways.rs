@@ -732,7 +732,7 @@ impl Look<'_, '_, '_> {
                 }
             }
         }
-        // A side that is taken or blocked still says what it is, on its way out.
+        // A side that is taken or blocked still says what it is: under the ability that took it, or on its way out.
         let named = |a: &&Arrow| focus == Some(if a.from == "trigger" { "t" } else { a.from.as_str() }) && sort(a) != Sort::Open;
         let onlink: Vec<&Arrow> = if lift.is_none() { now.arrows.iter().filter(named).collect() } else { vec![] };
         // The nodes, each with whom it touches now.
@@ -748,11 +748,21 @@ impl Look<'_, '_, '_> {
                 self.pen.glow(c, size * 1.5, col, 0.4 * kk);
             }
             plate(&self.pen, c, size, false, &n.ability, Some(n.level), LEFT, if mine { 0.6 } else { 0. }, kk);
-            if !deed(&n.ability, "").1 {
+            let side = onlink.iter().find(|a| a.child.as_ref() == Some(&n.key));
+            if side.is_none() && !deed(&n.ability, "").1 {
                 continue;
             }
             let new = stirred.iter().any(|s| s.0 == n.key);
-            let mut t = self.tag(&n.whom, 14.5, 30, &n.who, &n.side, if mine || new { Sort::Open } else { Sort::Taken }, if mine || new { 1. } else { 0. });
+            let loud = mine || new || side.is_some();
+            let (who, team) = side.map_or((&n.who, &n.side), |a| (&a.who, &a.side));
+            let mut t = self.tag(&n.whom, 14.5, 30, who, team, if mine || new { Sort::Open } else { Sort::Taken }, if loud { 1. } else { 0. });
+            if let Some(a) = side {
+                let both = format!("same = {}", a.whom);
+                let fits = both.len() as f32 * 0.6 * 13. < step.x - 20.;
+                t.lines[0].0 = if a.says == a.whom || !fits { a.says.clone() } else { both };
+                t.lines[0].1 = if fits || a.says == a.whom { 14.5_f32.min((step.x - 20.) / (0.6 * t.lines[0].0.len() as f32)) } else { 14.5 };
+            }
+            let kk = if side.is_some() { k } else { kk };
             t.who = None;
             if new {
                 t.ink = GOLD;
@@ -761,11 +771,12 @@ impl Look<'_, '_, '_> {
             self.fit(&mut t);
             self.put(&t, c + vec2(0., size * 0.5 + 12.), kk);
         }
-        for a in onlink {
+        let across = onlink.iter().any(|a| a.child.is_none() && a.dir == "R");
+        for a in onlink.into_iter().filter(|a| a.child.is_none()) {
             let d = way(&a.dir);
             let from = at(a.at) - d * step;
             let t = cap(&a.says, &a.who, &a.side, sort(a), 1., 15.);
-            let aside = if d.x == 0. { vec2(t.size.x * 0.5 + 8., 0.) } else { vec2(0., -t.size.y * 0.5 - 6.) };
+            let aside = if d.x == 0. { vec2((t.size.x * 0.5 + 8.) * if across { -1. } else { 1. }, 0.) } else { vec2(0., -t.size.y * 0.5 - 6.) };
             self.put(&t, from + d * d.abs().dot(step) * 0.5 + aside, k);
         }
         if focus == Some("t") {
