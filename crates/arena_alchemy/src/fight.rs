@@ -1628,7 +1628,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         if pipe {
             for thing in Thing::ALL {
                 // Whoever takes the biggest part decides what is left.
-                let gone = who.iter().zip(&found).filter(|((_, h), _)| h.take == Some(*thing)).map(|((id, _), &v)| {
+                let gone = who.iter().zip(&found).filter(|((_, h), _)| h.take == Some(*thing)).map(|((id, h), &v)| {
                     let [a, b] = self.content.triggers[&self.trigger(*id).unwrap()].mult;
                     let part = v.min((u64::from(v) * u64::from(a)).div_ceil(u64::from(b)) as u32);
                     if h.whose == Whose::Ours { part - (u64::from(part) * u64::from(self.content.law.leave.min(8)) / 8) as u32 } else { part }
