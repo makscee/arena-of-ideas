@@ -2058,6 +2058,38 @@ pub struct TowerGenStats {
     pub ghosts_per_floor: Vec<usize>,
 }
 
+/// Keep real teams throughout, but ease into the strongest ones. Rank each
+/// floor against the same sample from the previous generation. Both seats
+/// see the same rolls. Even sampling then preserves weak and strong ghosts.
+fn grade_tower(c: &Content, tower: &mut Tower, previous: &Tower, seed: u32) {
+    let reference = previous.sample(48);
+    let span = tower.floors.len().saturating_sub(1).max(1);
+    for (floor, (pool, foes)) in tower.floors.iter_mut().zip(&reference.floors).enumerate() {
+        // The opening pool is exactly one copy of each starter.
+        if floor == 0 {
+            continue;
+        }
+        pool.sort_by_cached_key(|o| {
+            let mut score = 0;
+            for (j, foe) in foes.iter().enumerate() {
+                let s = mix(seed, j as u32) & !1;
+                for initiative in [s, s | 1] {
+                    score += match fight(c, &o.team, &foe.team, initiative, Log::Result).winner {
+                        Winner::A => 2,
+                        Winner::B => 0,
+                        _ => 1,
+                    };
+                }
+            }
+            score
+        });
+        // A gentler start, then a smaller cut on each successive floor.
+        let percent = 32 - 24 * floor / span;
+        let trim = pool.len() * percent / 100;
+        pool.truncate(pool.len() - trim);
+    }
+}
+
 /// Grow a 3-generation realistic tower (Gen 0 bootstrap -> Gen 1 -> Gen 2 skill-mixed pool).
 pub fn grow_tower(
     c: &Content,
@@ -2142,7 +2174,8 @@ pub fn grow_tower(
         ));
     }
     let g2_traces = parallel_map(&g2_jobs, threads, |&(s, cfg)| play_run(c, &t1, s, cfg));
-    let t2 = build_tower_from_traces(c, &t1, &g2_traces, 200, 6);
+    let mut t2 = build_tower_from_traces(c, &t1, &g2_traces, 200, 6);
+    grade_tower(c, &mut t2, &t1, seed);
     stats.push(summarize_gen(2, &g2_traces, &t2));
 
     (t2, stats)

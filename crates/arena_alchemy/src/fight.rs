@@ -1137,7 +1137,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             for w in row.iter() {
                 if self.all[w].s.hp <= 0
                     || self.trigger(w) != Some(T::Dealt)
-                    || (self.content.reaction == Reaction::First && self.all[w].used > 0)
+                    || (!OLD && self.content.reaction == Reaction::First && self.all[w].used > 0)
                 {
                     continue;
                 }
@@ -1145,7 +1145,8 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 let mut last = None;
                 for p in pending {
                     if let Some(src) = p.src
-                        && (self.content.reaction != Reaction::Strikes
+                        && (OLD
+                            || self.content.reaction != Reaction::Strikes
                             || p.node == Kind(DamageKind::Strike))
                         && src != w
                         && self.all[src].side == s

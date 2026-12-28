@@ -194,6 +194,9 @@ impl Study {
                 })
                 .collect();
             team[i].trigger = r.team[i].trigger;
+            if ts.len() < 2 {
+                continue;
+            }
             let sum = results.iter().sum::<usize>();
             for (&t, w) in ts.iter().zip(results) {
                 let x = self.counts.entry(t).or_default();
@@ -313,7 +316,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ways: usize = arg("--ways", "0").parse()?;
     let mut rng = Rng(seed);
     let seeds: Vec<_> = (0..runs.max(ways)).map(|_| rng.draw()).collect();
-    for skill in [Skill::Careless, Skill::Careful, Skill::Skilled] {
+    let skills = match arg("--skill", "all").as_str() {
+        "all" => vec![Skill::Careless, Skill::Careful, Skill::Skilled],
+        one => vec![Skill::parse(one)?],
+    };
+    for skill in skills.into_iter().filter(|_| runs > 0) {
         let cfg = BotConfig::new(skill, Strategy::FreePlay);
         let mut bench = [0usize; 4];
         let mut study = Study::default();
@@ -359,7 +366,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .join(" ")
         );
         println!("Bench buys/moves/fusions/stacks {bench:?}");
-        if skill == Skill::Skilled && runs > 0 {
+        if skill == Skill::Skilled {
             study.print(&c, clears);
         }
     }
@@ -377,4 +384,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_real_chain_counts_as_a_return_hit() {
+        let c = Content {
+            reaction: Reaction::Normal,
+            ..Content::default()
+        };
+        let mut wall = make(&c, 1, c.hero("Keeper").unwrap());
+        wall.hp = 1000;
+        let mut shooter = make(&c, 2, c.hero("Passer").unwrap());
+        shooter.trigger = T::Dealt;
+        let mut second = shooter.clone();
+        second.id = 3;
+        second.nodes[0].key = 3;
+        let f = fight(&c, &[wall.clone(), shooter, second], &[wall], 0, Log::Full);
+        let dealt: Vec<_> = f
+            .events
+            .iter()
+            .filter(|e| {
+                e.turn == 1
+                    && matches!(
+                        e.kind,
+                        E::Trigger {
+                            trigger: T::Dealt,
+                            ..
+                        }
+                    )
+            })
+            .collect();
+        // The front unit's strike wakes both. Each missile then wakes only
+        // the other shooter, including when both hit the same target.
+        assert!(parents(&f, dealt[0], false).is_empty());
+        assert!(parents(&f, dealt[1], false).is_empty());
+        assert_eq!(parents(&f, dealt[2], false), [dealt[1].i]);
+        assert_eq!(parents(&f, dealt[3], false), [dealt[0].i]);
+        assert_eq!(parents(&f, dealt[4], false), [dealt[3].i]);
+    }
 }
