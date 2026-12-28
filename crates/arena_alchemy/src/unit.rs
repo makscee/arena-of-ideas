@@ -461,7 +461,10 @@ pub fn links(c: &Content, team: &[Unit]) -> Vec<Link> {
             let foe = side == Affinity::Foe;
             for (j, b) in team.iter().enumerate().filter(|(_, b)| b.id != a.id) {
                 let position = c.triggers[&b.trigger].r#where;
-                if (position == Where::Kill || (position == Where::Near && b.trigger != Adeath))
+                if (position == Where::Kill
+                    || (position == Where::Near
+                        && b.trigger != Adeath
+                        && !(c.law.pipe && matches!(b.trigger, Ashield | Ahp | Apower))))
                     && i.abs_diff(j) != 1
                 {
                     continue;
@@ -490,7 +493,8 @@ pub fn links(c: &Content, team: &[Unit]) -> Vec<Link> {
                         Taken => {
                             x.ability != Plague && !foe && (who != Target::Me || x.ability == Split)
                         }
-                        Asummon => foe && x.ability == Plague,
+                        Asummon | Drink => foe && x.ability == Plague,
+                        Eplague => foe && x.ability == Plague,
                         _ => false,
                     },
                     Bomb => {
@@ -500,11 +504,14 @@ pub fn links(c: &Content, team: &[Unit]) -> Vec<Link> {
                             matches!(b.trigger, Taken | Adeath)
                         }
                     }
-                    Treant | Reanimate => b.trigger == Asummon,
+                    Treant | Reanimate => matches!(b.trigger, Asummon | Drink),
                     Shield => b.trigger == if foe { Eshield } else { Ashield },
                     Heal | Vitality => !foe && b.trigger == Ahp,
                     Strength => !foe && b.trigger == Apower,
-                    Expose => false,
+                    Expose => foe && b.trigger == Emark,
+                    Siphon => b.trigger == Ahp || foe && matches!(b.trigger, Dealt | Ehurt | Edeath),
+                    Rob => matches!(b.trigger, Ashield | Apower | Ahp),
+                    Thorns => false,
                 };
                 if wakes {
                     out.push(Link {

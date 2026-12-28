@@ -10,10 +10,10 @@ macro_rules! names {
         impl $name { pub const ALL: &'static [Self] = &[$(Self::$v),+]; }
     }
 }
-names!(Ability: Shot,Ricochet,Split,Shield,Reanimate,Treant,Expose,Heal,Vitality,Bone,Bomb,Plague,Strength);
-names!(Trigger: Start,Strike,Dealt,Taken,Asummon,Esummon,Adeath,Edeath,Ashield,Ahp,Apower,Eshield,Ehurt);
+names!(Ability: Shot,Ricochet,Split,Shield,Reanimate,Treant,Expose,Heal,Vitality,Bone,Bomb,Plague,Strength,Siphon,Rob,Thorns);
+names!(Trigger: Start,Strike,Dealt,Taken,Asummon,Esummon,Adeath,Edeath,Ashield,Ahp,Apower,Eshield,Ehurt,Emark,Eplague,Drink);
 names!(Where: Any,Near,Front,Kill);
-names!(Colour: Blue,Pink,Orange,Yellow,Teal,Purple,Green,Brown);
+names!(Colour: Blue,Pink,Orange,Yellow,Teal,Purple,Green,Brown,Red,Grey);
 names!(Affinity: Us,Foe,Any);
 /// Counterfactuals for the balance harness. Normal preserves shared, unit-cost play.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,9 +111,24 @@ pub struct Hero {
     pub ability: Ability,
     pub level: u32,
 }
+/// Rules under test. All off is the game as it is played.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, default)]
+pub struct Law {
+    /// A trigger takes what was added to the unit it happened to. Everybody who hears it gets the whole of it.
+    pub pipe: bool,
+    /// Bone Cannon adds the HP it was given and Ricochet repeats nothing.
+    pub add: bool,
+    /// Expose leaves as many marks as its number, not as its level.
+    pub marks: bool,
+    /// The dead of a Plague do not rise.
+    pub still: bool,
+}
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Content {
+    #[serde(default)]
+    pub law: Law,
     /// By floor, the last one repeats.
     pub gold: Vec<u32>,
     pub cost: u32,
@@ -244,10 +259,12 @@ impl Content {
             Ok(())
         };
         for t in Trigger::ALL {
-            let d = self
-                .triggers
-                .get(t)
-                .ok_or_else(|| format!("missing trigger {t:?}"))?;
+            let Some(d) = self.triggers.get(t) else {
+                if self.heroes.iter().any(|h| h.trigger == *t) {
+                    return Err(format!("missing trigger {t:?}"));
+                }
+                continue;
+            };
             check(&d.name, &d.line, &d.sides)?;
             let valid = match d.r#where {
                 Where::Any => true,
@@ -277,10 +294,12 @@ impl Content {
             }
         }
         for a in Ability::ALL {
-            let d = self
-                .abilities
-                .get(a)
-                .ok_or_else(|| format!("missing ability {a:?}"))?;
+            let Some(d) = self.abilities.get(a) else {
+                if self.heroes.iter().any(|h| h.ability == *a) {
+                    return Err(format!("missing ability {a:?}"));
+                }
+                continue;
+            };
             check(&d.name, &d.line, &d.sides)?;
         }
         let mut names = BTreeSet::new();

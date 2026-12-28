@@ -135,7 +135,7 @@ impl Lab {
                 for i in 0..team.len() {
                     let u = &team[i];
                     let mut group: Vec<(String, f64)> = vec![];
-                    for &t in Trigger::ALL {
+                    for &t in c.triggers.keys() {
                         if u.nodes
                             .iter()
                             .filter(|n| n.parent < 0)
@@ -176,7 +176,7 @@ impl Lab {
                             .map(|x| c.abilities[&x.1.ability].colour)
                             .collect();
                         let mut group = vec![];
-                        for &a in Ability::ALL {
+                        for &a in c.abilities.keys() {
                             if !taken.contains(&c.abilities[&a].colour) {
                                 trial[i].nodes[n].ability = a;
                                 group.push((
@@ -466,6 +466,138 @@ impl Lab {
         }
     }
 }
+impl Lab {
+    /// How many different kinds of teams win, how evenly the houses share it, and whether loops still run.
+    fn variety(&self) {
+        let c = &self.c;
+        let runs = parallel_map(&self.seeds(70, self.n(400)), self.threads, |&s| {
+            play_run(c, &self.tower, s, BotConfig::new(Skill::Skilled, Strategy::FreePlay))
+        });
+        let won: Vec<_> = runs.iter().filter(|t| t.run.won).collect();
+        println!("== variety\nclear {:.1}% ({} runs)", pct(won.len() as f64, runs.len() as f64), runs.len());
+        let (mut kinds, mut engines, mut ends) = (BTreeMap::<String, f64>::new(), BTreeMap::<String, f64>::new(), BTreeMap::<String, f64>::new());
+        let (mut houses, mut heroes, mut triggers) = (BTreeMap::<String, f64>::new(), BTreeMap::<String, f64>::new(), BTreeMap::<String, f64>::new());
+        let mut damage = BTreeMap::<String, f64>::new();
+        // Always as many teams, or a longer list would look more varied.
+        let some = &won[..won.len().min(100)];
+        for t in some {
+            let (mut fires, mut hurt) = (BTreeMap::<String, f64>::new(), BTreeMap::<String, f64>::new());
+            for r in t.floors.iter().filter(|r| r.floor >= 8) {
+                let f = &r.fight;
+                for (s, u) in f.stats.iter().zip(&f.units).filter(|(s, _)| s.side == 0) {
+                    if let Some(t) = u.trigger {
+                        *fires.entry(c.triggers[&t].name.clone()).or_default() += f64::from(s.triggers);
+                    }
+                }
+                for (k, v) in self.dealt(f) {
+                    *hurt.entry(k).or_default() += v;
+                }
+            }
+            let top = |m: &BTreeMap<String, f64>| m.iter().max_by(|a, b| a.1.total_cmp(b.1)).map_or("-".into(), |x| x.0.clone());
+            let (a, b) = (top(&fires), top(&hurt));
+            *kinds.entry(format!("{a} / {b}")).or_default() += 1.;
+            *engines.entry(a).or_default() += 1.;
+            *ends.entry(b).or_default() += 1.;
+            for x in &t.run.team {
+                *triggers.entry(c.triggers[&x.trigger].name.clone()).or_default() += 1.;
+            }
+            for x in t.run.team.iter().flat_map(|u| &u.nodes).map(|n| format!("{:?}", c.abilities[&n.ability].colour)).collect::<BTreeSet<_>>() {
+                *houses.entry(x).or_default() += 1.;
+            }
+            for x in t.run.team.iter().flat_map(|u| &u.looks).collect::<BTreeSet<_>>() {
+                *heroes.entry(x.clone()).or_default() += 1.;
+            }
+        }
+        let n = some.len().max(1) as f64;
+        let many = |m: &BTreeMap<String, f64>| {
+            let sum: f64 = m.values().sum();
+            m.values().map(|v| -(v / sum) * (v / sum).ln()).sum::<f64>().exp()
+        };
+        let list = |m: &BTreeMap<String, f64>, k: usize| {
+            let mut v: Vec<_> = m.iter().collect();
+            v.sort_by(|a, b| b.1.total_cmp(a.1));
+            v.into_iter().take(k).map(|(a, b)| format!("{a} {:.0}", 100. * b / n)).collect::<Vec<_>>().join(", ")
+        };
+        println!("of {n} winners: {:.1} kinds, {:.1} engines, {:.1} finishers", many(&kinds), many(&engines), many(&ends));
+        println!("kinds: {}\nengines: {}\nfinishers: {}", list(&kinds, 8), list(&engines, 16), list(&ends, 16));
+        println!("houses: {}\ntriggers per 100 teams: {}\nheroes: {}", list(&houses, 12), list(&triggers, 20), list(&heroes, 60));
+        let never: Vec<_> = c.heroes.iter().filter(|h| heroes.get(&h.name).is_none_or(|v| v / n < 0.05)).map(|h| h.name.clone()).collect();
+        println!("under 5%: {}", never.join(" "));
+        let (mut fights, mut draws, mut turns, mut loops, mut spent) = (0., 0., 0., 0., 0.);
+        let mut big = vec![];
+        for r in runs.iter().flat_map(|t| &t.floors) {
+            let f = &r.fight;
+            fights += 1.;
+            draws += f64::from(u8::from(f.winner == Winner::Draw));
+            turns += f64::from(f.turns);
+            if r.floor < 7 {
+                continue;
+            }
+            big.push(f.biggest_hit);
+            let mut acts: BTreeMap<(u32, &String), u32> = BTreeMap::new();
+            for e in &f.events {
+                if let EventKind::Trigger { unit, .. } = &e.kind {
+                    *acts.entry((e.turn, unit)).or_default() += 1;
+                }
+            }
+            loops += f64::from(u8::from(acts.values().any(|n| *n >= 3)));
+            spent += f64::from(u8::from(f.spent));
+            for (k, v) in self.dealt(f) {
+                *damage.entry(k).or_default() += v;
+            }
+        }
+        big.sort();
+        let late = big.len().max(1) as f64;
+        let at = |q: f64| big.get(((late - 1.) * q) as usize).copied().unwrap_or(0);
+        println!("draws {:.1}%, turns {:.2}. Floors 7-10: loops in {:.0}% of fights, budget spent in {:.0}%, biggest hit {} / p90 {} / p99 {}", pct(draws, fights), turns / fights, pct(loops, late), pct(spent, late), at(0.5), at(0.9), at(0.99));
+        let sum: f64 = damage.values().sum();
+        damage.values_mut().for_each(|v| *v *= n / sum);
+        println!("damage: {}", list(&damage, 14));
+    }
+    /// What my side dealt in a fight, as parts of one.
+    fn dealt(&self, f: &Fight) -> BTreeMap<String, f64> {
+        let mut mine: BTreeMap<String, f64> = BTreeMap::new();
+        for e in &f.events {
+            let EventKind::Slam { hits, .. } = &e.kind else { continue };
+            for (h, p) in hits.iter().filter(|h| h.unit.starts_with('B')).flat_map(|h| h.parts.iter().map(move |p| (h, p))) {
+                let name = match (p.node, &p.src) {
+                    (OriginNode::Kind(k), _) => format!("{k:?}"),
+                    (OriginNode::Index(i), Some(s)) => f.units.iter().find(|u| &u.id == s).map_or("?".into(), |u| self.c.abilities[&u.nodes[i].ability].name.clone()),
+                    _ => "?".into(),
+                };
+                // Only what it took from them, or a loop that hits a dead man counts most.
+                let share = f64::from(p.a) * f64::from(p.c) / f64::from(h.total.max(1));
+                *mine.entry(name).or_default() += share.min(1.) * f64::from(h.lost.min(h.total));
+            }
+        }
+        let sum: f64 = mine.values().sum();
+        mine.values_mut().for_each(|v| *v /= sum.max(1e-9));
+        mine
+    }
+    /// Shops with only three houses: is every trio worth playing?
+    fn trios(&self) {
+        let all: Vec<Colour> = Colour::ALL.iter().copied().filter(|x| self.c.heroes.iter().any(|h| self.house(h) == *x)).collect();
+        let mut trios = vec![];
+        for i in 0..all.len() {
+            for j in i + 1..all.len() {
+                for k in j + 1..all.len() {
+                    trios.push([all[i], all[j], all[k]]);
+                }
+            }
+        }
+        let step = (trios.len() / 28).max(1);
+        let trios: Vec<_> = trios.into_iter().step_by(step).collect();
+        let seeds = self.seeds(2, self.n(40));
+        let rate: Vec<f64> = trios.iter().map(|t| self.clears(t, &seeds)).collect();
+        let (m, d) = spread(&rate);
+        println!("== trios: {} of them, clear {m:.1}% sd {d:.1}, {:.0}% clear at least half of that", trios.len(), pct(rate.iter().filter(|r| **r >= m / 2.).count() as f64, rate.len() as f64));
+        for x in &all {
+            let v: Vec<f64> = trios.iter().zip(&rate).filter(|t| t.0.contains(x)).map(|t| *t.1).collect();
+            print!("{x:?} {:.0}  ", spread(&v).0);
+        }
+        println!();
+    }
+}
 /// Everybody against the average of the others, and who was best. Several can share that.
 fn rank(out: &mut Vec<(usize, String, f64, bool)>, kind: usize, group: Vec<(String, f64)>) {
     if group.len() < 2 {
@@ -500,7 +632,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         threads: arg("--threads", "5").parse::<usize>()?.clamp(1, 6),
         scale: arg("--scale", "1").parse()?,
     };
-    let all: [(&str, fn(&Lab)); 5] = [
+    let all: [(&str, fn(&Lab)); 7] = [
+        ("variety", Lab::variety),
+        ("trios", Lab::trios),
         ("core", Lab::core),
         ("houses", Lab::houses),
         ("parts", Lab::parts),

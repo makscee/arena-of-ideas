@@ -2253,6 +2253,8 @@ pub fn side_a_hero_activity(fight: &Fight, team: &[Unit]) -> BTreeMap<String, (u
                     Change::Bomb { bomb } => bomb > 0,
                     Change::Expose { expose } => expose > 0,
                     Change::Summon { summon, .. } => summon > 0,
+                    Change::Thorns { thorns } => thorns > 0,
+                    Change::Rob { rob, .. } => rob > 0,
                 });
                 if nonzero {
                     active_hits += 1;

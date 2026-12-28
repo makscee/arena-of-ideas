@@ -60,6 +60,11 @@ pub struct State {
     pub expose: u32,
     pub plague: u32,
     pub bomb: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub thorns: u32,
+}
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Event {
@@ -175,6 +180,7 @@ pub enum DamageKind {
     Bomb,
     Plague,
     Fatigue,
+    Thorns,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Effect {
@@ -211,6 +217,13 @@ pub enum Change {
     },
     Expose {
         expose: u32,
+    },
+    Thorns {
+        thorns: u32,
+    },
+    Rob {
+        rob: u32,
+        what: Source,
     },
     Summon {
         summon: u32,
@@ -512,9 +525,80 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             }
         );
     }
+    fn hears(&self, id: Id, t: T, except: Option<Id>, r: Id) -> bool {
+        Some(id) != except
+            && self.trigger(id) == Some(t)
+            && (self.content.triggers[&t].r#where != Where::Near
+                || self.rows[self.all[r].side].near(r, id))
+    }
+    /// What was added to `r` leaves it, and everybody who hears that gets the whole of it. Nobody hears it: it stays.
+    fn gift(&mut self, r: Id, src: Option<Id>, cause: usize, ours: Option<T>, theirs: Option<T>) {
+        let s = self.all[r].side;
+        if !self.all[r].s.alive {
+            return;
+        }
+        let mut who = [0; 14];
+        let mut n = 0;
+        for (row, t, except) in [(self.rows[s], ours, src), (self.rows[1 - s], theirs, src.filter(|&x| self.all[x].side != s))] {
+            let Some(t) = t else { continue };
+            for id in row.iter() {
+                if self.hears(id, t, except, r) {
+                    who[n] = id;
+                    n += 1
+                }
+            }
+        }
+        if n == 0 {
+            return;
+        }
+        let own = self.all[r].unit.map(|u| (u.p, u.hp));
+        let x = &mut self.all[r].s;
+        let v = match ours.or(theirs).unwrap() {
+            T::Ashield => std::mem::take(&mut x.sh),
+            T::Emark => std::mem::take(&mut x.expose),
+            T::Eplague => std::mem::take(&mut x.plague),
+            // It is new here: all its power came with it.
+            T::Asummon => std::mem::take(&mut x.p),
+            T::Drink => {
+                let half = x.hp.max(0) as u32 / 2;
+                x.hp -= half as i32;
+                half
+            }
+            T::Ahp => {
+                let over = x.max.saturating_sub(own.map_or(x.max, |o| o.1));
+                x.max -= over;
+                x.hp = x.hp.min(x.max as i32);
+                over
+            }
+            _ => {
+                let over = x.p.saturating_sub(own.map_or(0, |o| o.0));
+                x.p -= over;
+                over
+            }
+        };
+        if v > 0 {
+            for &id in &who[..n] {
+                self.push(id, v, cause, Some(r))
+            }
+        }
+    }
     fn wake(&mut self, side: usize, t: T, a: u32, except: Option<Id>, cause: usize, r: Option<Id>) {
         if a == 0 {
             return;
+        }
+        if self.content.law.pipe
+            && let Some(r) = r
+        {
+            match t {
+                T::Ashield => return self.gift(r, except, cause, Some(t), Some(T::Eshield)),
+                T::Asummon => {
+                    self.gift(r, except, cause, Some(t), Some(T::Esummon));
+                    return self.gift(r, except, cause, Some(T::Drink), Some(T::Drink));
+                }
+                T::Ahp | T::Apower => return self.gift(r, except, cause, Some(t), None),
+                T::Eshield | T::Esummon => return,
+                _ => (),
+            }
         }
         let row = self.rows[side];
         for id in row.iter() {
@@ -677,6 +761,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         }
         if !OLD
             && state.plague > 0
+            && !self.content.law.still
             && let Some(v) = self.summon(1 - s, state.plague, "skeleton")
         {
             let i = event!(
@@ -690,6 +775,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             self.summoned(v, state.plague, None, i);
         } else if !OLD
             && state.plague > 0
+            && !self.content.law.still
             && let Some(g) = self.grow(1 - s, state.plague.div_ceil(2), state.plague, 1)
         {
             let i = event!(
@@ -963,6 +1049,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             let mut second = None;
             let mut fresh = Row::default();
             let mut growth = None;
+            let mut robbed = None;
             let mut gain = n.total();
             macro_rules! log_node {
                 ($f:expr) => {
@@ -1015,6 +1102,50 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                         effect!(v, self.hit(Some(w), OriginNode::Index(i), v, n))
                     }
                 }
+                Siphon => {
+                    effect!(t, self.hit(Some(w), OriginNode::Index(i), t, n));
+                    let s = &mut self.all[w].s;
+                    let back = (s.max as i32 - s.hp).min(gain as i32).max(0);
+                    s.hp += back;
+                    gain = (gain - back as u32).min(CAP - s.max.min(CAP));
+                    s.max += gain;
+                    s.hp += gain as i32;
+                    effect!(w, Change::Heal { heal: back });
+                    if gain > 0 {
+                        effect!(w, Change::Vitality { vitality: gain });
+                    }
+                }
+                Rob => {
+                    let own = self.all[t].unit.map_or((0, self.all[t].s.max), |u| (u.p, u.hp));
+                    let x = &mut self.all[t].s;
+                    let more = [x.sh, x.p.saturating_sub(own.0), x.max.saturating_sub(own.1)];
+                    let best = (0..3).rev().max_by_key(|&k| more[k]).unwrap();
+                    gain = gain.min(more[best]);
+                    if gain == 0 {
+                        effect!(t, self.hit(Some(w), OriginNode::Index(i), t, n));
+                    } else {
+                        let what = [Source::Shield, Source::Power, Source::Hp][best];
+                        match best {
+                            0 => x.sh -= gain,
+                            1 => x.p -= gain,
+                            _ => {
+                                x.max -= gain;
+                                x.hp = x.hp.min(x.max as i32)
+                            }
+                        }
+                        effect!(t, Change::Rob { rob: gain, what });
+                        let me = &mut self.all[w].s;
+                        match best {
+                            0 => me.sh = add(me.sh, gain),
+                            1 => me.p = add(me.p, gain),
+                            _ => {
+                                me.max = add(me.max, gain);
+                                me.hp = add(me.hp as u32, gain) as i32
+                            }
+                        }
+                        robbed = Some([T::Ashield, T::Apower, T::Ahp][best]);
+                    }
+                }
                 Bone => {
                     let v = self.rows[side]
                         .iter()
@@ -1026,7 +1157,12 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     };
                     sacrifice = Some(v);
                     t = f;
-                    n = Number::cap(n.a, mul(n.c, self.all[v].s.hp as u32));
+                    let hp = self.all[v].s.hp as u32;
+                    n = if self.content.law.add {
+                        Number::cap(add(n.a, hp), n.c)
+                    } else {
+                        Number::cap(n.a, mul(n.c, hp))
+                    };
                     effect!(t, self.hit(Some(w), OriginNode::Index(i), t, n));
                 }
                 Treant => {
@@ -1115,7 +1251,14 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                         },
                         Expose => {
                             let before = s.expose;
-                            s.expose = add(before, if OLD { 1 } else { node.level });
+                            s.expose = add(
+                                before,
+                                match () {
+                                    _ if OLD => 1,
+                                    _ if self.content.law.marks => gain,
+                                    _ => node.level,
+                                },
+                            );
                             Change::Expose {
                                 expose: s.expose - before,
                             }
@@ -1127,14 +1270,24 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                         Heal => {
                             let g = (s.max as i32 - s.hp).min(gain as i32);
                             s.hp += g;
-                            gain = g.max(0) as u32;
-                            Change::Heal { heal: g }
+                            if self.content.law.pipe {
+                                // What does not fit stays as overheal, and only that can be heard.
+                                gain = (gain - g.max(0) as u32).min(CAP - s.max.min(CAP));
+                                s.max += gain;
+                                s.hp += gain as i32;
+                            } else {
+                                gain = g.max(0) as u32;
+                            }
+                            Change::Heal { heal: g + if self.content.law.pipe { gain as i32 } else { 0 } }
                         }
                         Vitality => {
                             gain = increase(&mut s.max);
                             s.hp += gain as i32;
                             Change::Vitality { vitality: gain }
                         }
+                        Thorns => Change::Thorns {
+                            thorns: increase(&mut s.thorns),
+                        },
                         Strength => {
                             gain = increase(&mut s.p);
                             Change::Strength { strength: gain }
@@ -1169,9 +1322,18 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 }
                 Heal | Vitality => self.wake(s, T::Ahp, gain, Some(w), cause, Some(t)),
                 Strength => self.wake(s, T::Apower, gain, Some(w), cause, Some(t)),
+                Siphon => self.wake(side, T::Ahp, gain, Some(w), cause, Some(w)),
+                Rob => {
+                    if let Some(k) = robbed {
+                        self.wake(side, k, gain, Some(w), cause, Some(w))
+                    }
+                }
+                Expose => self.gift(t, Some(w), cause, None, Some(T::Emark)),
+                Plague => self.gift(t, Some(w), cause, None, Some(T::Eplague)),
                 _ => (),
             }
             if i + 1 < u.nodes.len() {
+                let n = if self.content.law.add && ability == Ricochet { Number::one(a) } else { n };
                 self.chain(q, at, i as i8, n, Some(t), second)
             }
         }
@@ -1326,6 +1488,25 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                         }
                     }
                     self.damage_reactions(&pending, impacts, cause, &before);
+                    // Whoever hits a unit with Thorns is hit back, once a slam. Thorns do not answer Thorns.
+                    for h in impacts.iter() {
+                        let n = self.all[h.target].s.thorns;
+                        if n == 0 {
+                            continue;
+                        }
+                        let mut hit = vec![];
+                        for p in pending.iter().filter(|p| p.target == h.target) {
+                            if let Some(src) = p.src
+                                && p.node != Kind(DamageKind::Thorns)
+                                && self.all[src].side != self.all[h.target].side
+                                && self.all[src].s.alive
+                                && !hit.contains(&src)
+                            {
+                                hit.push(src);
+                                self.hit(Some(h.target), Kind(DamageKind::Thorns), src, Number::one(n));
+                            }
+                        }
+                    }
                 }
                 for h in impacts.iter() {
                     if !self.all[h.target].s.alive {
