@@ -52,7 +52,7 @@ Maks approved the last four names on 2026-12-28.
 | Plague `plague` | green | n damage every turn, Shield does not help. When it dies infected, a **Skeleton** with half n power and n HP rises at the front of the other team | same | random foe | self |
 | Strength `strength` | brown | + half n power | same | front foe | random ally |
 
-Plague's Skeleton is the real game's rule (2024 and `DESIGN.md`), lost in the experiment. Bomb is Maks's note of 27 December. A unit touched by a "same" side on an enemy keeps hitting that enemy, on an ally keeps helping it.
+Plague's Skeleton is the real game's rule (2024), lost in the experiment. Bomb is Maks's note of 27 December. A unit touched by a "same" side on an enemy keeps hitting that enemy, on an ally keeps helping it.
 
 ## The number (M)
 `a × c`. Every ability adds its level to `a`. Ricochet moves `a` into `c`. Bone Cannon multiplies `c` by the HP given up. A branch copies the whole number to each side. Nothing goes past 1e9.
