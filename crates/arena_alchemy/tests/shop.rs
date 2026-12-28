@@ -132,6 +132,14 @@ fn reach_and_insert_before_preserve_identity() {
     assert_eq!((link.from, link.node, link.to), (4, 4, 5))
 }
 #[test]
+fn a_heal_is_a_sure_link() {
+    let (c, _, _) = shop();
+    let team = [hero(&c, "Nurse", 1), hero(&c, "Protector", 2)];
+    let all = links(&c, &team);
+    let l = all.iter().find(|l| l.from == 1).unwrap();
+    assert_eq!((l.to, l.trigger, l.maybe), (2, Trigger::Ahp, false))
+}
+#[test]
 fn gaps_carry_freeze_tier_and_lives() {
     let (c, t, mut r) = shop();
     let old = r.offers.clone();

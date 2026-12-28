@@ -486,7 +486,7 @@ pub fn links(c: &Content, team: &[Unit]) -> Vec<Link> {
                         to: b.id,
                         trigger: b.trigger,
                         maybe: matches!(b.trigger, Edeath | Taken)
-                            || matches!(x.ability, Bomb | Plague | Reanimate | Heal),
+                            || matches!(x.ability, Bomb | Plague | Reanimate),
                     })
                 }
             }

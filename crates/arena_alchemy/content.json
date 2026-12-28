@@ -28,7 +28,7 @@
     "adeath": {"mult":[1,2],"name":"Ally Death","line":"An ally dies","source":"hp","sides":{"U":"self","R":"that-enemy","L":"ally"}},
     "edeath": {"mult":[1,2],"name":"Enemy Death","line":"An enemy dies","source":"damage","sides":{"U":"self","R":"enemy","L":"ally"}},
     "ashield": {"mult":[1,1],"name":"Ally Shielded","line":"Another unit shields us","source":"shield","sides":{"U":"self","R":"front","L":"that-ally"}},
-    "ahp": {"mult":[1,1],"name":"Ally Healed","line":"Another unit adds HP","source":"hp","sides":{"U":"self","R":"front","L":"that-ally"}},
+    "ahp": {"mult":[1,1],"name":"Ally Healed","line":"Another heals or adds HP","source":"hp","sides":{"U":"self","R":"front","L":"that-ally"}},
     "apower": {"mult":[2,1],"name":"Ally Empowered","line":"Another unit adds power","source":"power","sides":{"U":"self","R":"front","L":"that-ally"}},
     "eshield": {"mult":[1,1],"name":"Enemy Shielded","line":"An enemy gains Shield","source":"shield","sides":{"U":"self","R":"that-enemy","L":"ally"}}
   },
@@ -44,7 +44,7 @@
     "vitality": {"name":"Vitality","colour":"teal","line":"Raise max HP of {}","sides":{"U":"same","L":"ally"},"likes":"us"},
     "bone": {"name":"Bone Cannon","colour":"purple","line":"Sacrifice weakest ally for hits","sides":{"U":"that-enemy","R":"enemy","L":"self"},"likes":"any"},
     "bomb": {"name":"Bomb","colour":"purple","line":"{} explodes on death","sides":{"U":"same","R":"enemy"},"likes":"foe"},
-    "plague": {"name":"Plague","colour":"green","line":"Infect {} each turn","sides":{"U":"same","R":"enemy","L":"self"},"likes":"foe"},
+    "plague": {"name":"Plague","colour":"green","line":"Infect {}, corpse joins us","sides":{"U":"same","R":"enemy","L":"self"},"likes":"foe"},
     "strength": {"name":"Strength","colour":"brown","line":"Raise power of {}","sides":{"U":"same","R":"front","L":"ally"},"likes":"us"}
   },
   "heroes": [
