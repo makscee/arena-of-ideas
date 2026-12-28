@@ -34,13 +34,14 @@ fn random_team(c: &Content, r: &mut Rng, extreme: bool) -> Vec<Unit> {
 fn fights_end_repeat_mirror_and_obey_caps() {
     let mut c = Content::default();
     let mut r = Rng(620);
+    let lethal_turn = c.fatigue_turn - 1 + 100u32.div_ceil(c.fatigue_percent);
     for i in 0..1024 {
         c.budget = 1 + r.index(15) as u32;
         let a = random_team(&c, &mut r, i % 7 == 0);
         let b = random_team(&c, &mut r, i % 7 == 0);
         let seed = r.draw();
         let mut f = fight(&c, &a, &b, seed, Log::Full);
-        assert!(f.turns <= 18);
+        assert!(f.turns <= lethal_turn);
         assert_eq!(f, fight(&c, &a, &b, seed, Log::Full));
         let mut used = vec![0; f.turns as usize];
         for (index, e) in f.events.iter().enumerate() {

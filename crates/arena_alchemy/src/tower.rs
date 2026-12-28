@@ -58,7 +58,12 @@ impl Tower {
                     .iter()
                     .filter(|h| h.tier <= c.tier(floor))
                     .collect();
-                let team = (0..(floor + 1).min(c.team_size))
+                let size = if floor == 1 {
+                    1
+                } else {
+                    (floor + 1).min(c.team_size)
+                };
+                let team = (0..size)
                     .map(|i| make(c, (i + 1) as u32, pool[rng.index(pool.len())]))
                     .collect();
                 vec![Opponent {
