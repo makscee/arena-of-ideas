@@ -58,23 +58,16 @@ pub struct Game {
     said: Vec<String>,
     bad: Vec<String>,
 }
+pub(super) const MAX_CHAMPIONS: usize = 40;
+mod restore;
+
 impl Game {
     /// `data` names the content and the tower, `save` is what the browser kept.
     pub fn new(seed: u32, data: String, tower: Tower, save: Option<&str>) -> Self {
         let mut tower = tower;
         let base = tower.floors.len();
-        let kept = save.and_then(|s| serde_json::from_str::<Save>(s).ok()).filter(|s| s.data == data);
-        for o in kept.iter().flat_map(|s| s.top.iter().flatten()) {
-            let _ = tower.add_winner(rules(), o.clone());
-        }
-        let (mut run, best, path) = match kept {
-            Some(s) if !s.run.over && s.run.validate(rules()).is_ok() => (s.run, s.best, s.path),
-            _ => (Run::new(rules(), &tower, seed), Best::default(), vec![]),
-        };
-        // Left in the middle of a fusion: both units are still there.
-        if run.fusion.is_some() {
-            let _ = run.act(rules(), &tower, Action::Cancel);
-        }
+        let (run, best, path) = save.and_then(|s| restore::load(&mut tower, &data, s))
+            .unwrap_or_else(|| (Run::new(rules(), &tower, seed), Best::default(), vec![]));
         let hand = Hand { at: pos2(640., 300.), down: false };
         let mut table = Table::new(run, tower);
         (table.best, table.path) = (best, path);
