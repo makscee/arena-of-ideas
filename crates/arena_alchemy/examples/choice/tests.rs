@@ -121,3 +121,56 @@ fn same_word_from_another_donor_does_not_restore_credit() {
     r.act(&v, &t, Action::SwapTrigger).unwrap();
     assert_eq!(at_seal(&r, 702, Some(Trigger::Start)), None);
 }
+
+#[test]
+fn stacking_transfers_the_levels_and_no_trigger_credit() {
+    let c = Content::default();
+    let t = Tower::default();
+    let mut r = Run::new(&c, &t, 347);
+    r.team = vec![unit(&c, 703, "Keeper"), unit(&c, 704, "Guardian")];
+    let place = BENCH;
+    r.bench[0] = Some(unit(&c, 705, "Protector"));
+    let offered = make(&c, 706, c.hero("Keeper").unwrap());
+    r.offers[0].as_mut().unwrap().unit = offered;
+    let mut k = 706;
+    for (a, expected) in [
+        (
+            Action::BuyAndStack {
+                offer: 0,
+                into: place,
+            },
+            705,
+        ),
+        (
+            Action::Stack {
+                from: place,
+                into: 1,
+            },
+            704,
+        ),
+        (Action::Stack { from: 1, into: 0 }, 703),
+    ] {
+        follow_levels(&r, &a, &mut k);
+        r.act(&c, &t, a).unwrap();
+        assert_eq!(k, expected);
+    }
+    assert_eq!(r.team[0].nodes[0].level, 3 + 5 + 8 + 3);
+    assert_eq!(r.team[0].trigger, Trigger::Start);
+    assert!(!r.team[0].nodes.iter().any(|n| n.key == 706));
+}
+#[test]
+fn shopper_can_upgrade_a_reserve_when_there_is_no_field_target() {
+    let c = Content::default();
+    let t = Tower::default();
+    let mut r = Run::new(&c, &t, 18);
+    r.bench[0] = Some(unit(&c, 701, "Keeper"));
+    r.offers[0].as_mut().unwrap().unit = make(&c, 702, c.hero("Guardian").unwrap());
+    let bot = Shopper::new(18, false, true);
+    assert_eq!(
+        bot.field(&c, &t, &r, 0, true),
+        Some(vec![Action::BuyAndStack {
+            offer: 0,
+            into: BENCH
+        }])
+    );
+}

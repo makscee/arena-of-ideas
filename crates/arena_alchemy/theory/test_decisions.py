@@ -1,0 +1,201 @@
+"""Falsification cases for the shop experiment. Run with unittest discover."""
+
+import json
+import tempfile
+import unittest
+from copy import deepcopy
+from pathlib import Path
+
+import pool
+from base import BASE
+from shop_features import observe, questions
+from shop_rules import decision, evaluate_all, fit, freeze, learn, take
+from shop_stats import bh, critical, effect, interaction, stats, student_tail
+from shop_test import DEFAULT, peers, sample
+
+
+def board(name, key):
+    hero = next(h for h in BASE["heroes"] if h["name"] == name)
+    return {
+        **hero,
+        "looks": [name],
+        "id": key,
+        "nodes": [{"key": key, "ability": hero["ability"], "level": hero["level"]}],
+        "battles": 1,
+    }
+
+
+def shop(seed, floor=5):
+    return {
+        "run": {
+            "seed": seed,
+            "rng": 200,
+            "lives": 2,
+            "gold": 7,
+            "team": [board("Keeper", 3), board("Planter", 4)],
+            "bench": [None, None],
+            "floor": floor,
+            "offers": [{"unit": board("Ritualist", n)} for n in (5, 6)]
+            + [{"unit": board("Fighter", 7)}],
+            "opponent": {"team": [board("Injector", 8)]},
+        },
+        "bot": {"way": "Grove"},
+        "bought": ["Ritualist"],
+    }
+
+
+def synthetic(blocks, flat=False):
+    for i in blocks:
+        for j in range(12):
+            on = j % 2 == 0
+            d = 0.25 if flat or on else -0.3
+
+            def values(x):
+                return dict.fromkeys(["three", "first", "later", "wins", "clear"], x)
+
+            yield {
+                "block": i,
+                "hero": "h",
+                "peer": "p",
+                "features": {"ally|Planter is on your team"} if on else set(),
+                "single": True,
+                "data": {
+                    "buy": values(0.5 + d),
+                    "pass": values(0.5),
+                    "blank": values(0.45),
+                    "peer": values(0.46),
+                    "matched": values(0.48),
+                },
+            }
+
+
+class Cases(unittest.TestCase):
+    def test_observer_knows_only_visible_facts(self):
+        r = shop(3)
+        visible = observe(r["run"], 0)
+        edited = shop(4)
+        edited["bot"] = edited["bought"] = None
+        edited["run"]["rng"] = 999
+        edited["run"]["opponent"] = None
+        self.assertEqual(observe(edited["run"], 0), visible)
+        keys = questions(BASE, visible)
+        self.assertNotIn("ally|Injector is on your team", keys)
+        self.assertIn("ally|Planter is on your team", keys)
+        self.assertIn("space|two fielded units can fuse now", keys)
+        edited["run"]["team"][0]["battles"] = 0
+        self.assertNotIn(
+            "space|two fielded units can fuse now", questions(BASE, observe(edited["run"], 0))
+        )
+
+    def test_duplicate_offers_and_floors_are_one_opportunity(self):
+        data = [shop(i, f) for i in range(10) for f in (5, 6, 7, 8)]
+
+        def jobs(only):
+            return list(
+                sample(
+                    data,
+                    BASE,
+                    123,
+                    12,
+                    [5, 6, 7, 8],
+                    only,
+                    ["buy", "pass"],
+                    1,
+                    20,
+                    False,
+                    window="middle",
+                )
+            )
+
+        chosen = jobs(["Ritualist"])
+        self.assertEqual(chosen, [j for j in jobs(None) if j["slot"] == 0])
+        self.assertEqual(len(chosen), 10)
+        self.assertEqual({data[j["index"]]["run"]["seed"] for j in chosen}, set(range(10)))
+        self.assertTrue(all(data[j["index"]]["run"]["floor"] <= 6 for j in chosen))
+        for r in data:
+            r["run"]["gold"] = 1
+        self.assertFalse(jobs(None))
+
+    def test_reference_prevents_sibling_as_peer(self):
+        q = pool.clone_offers(BASE, [4, 4, 4, 4, 4, 4, 4, 4, 4], 43)
+        all_peers = peers(q, BASE)
+        self.assertFalse(any(n.startswith("copy") for n in all_peers.values()))
+        self.assertEqual(all_peers["Ritualist"], "Pit")
+        for h in q["heroes"][37:]:
+            self.assertEqual(all_peers[h["name"]], h["name"].split("_", 1)[1])
+
+    def test_withdrawal_counts_equivalent_libraries_once(self):
+        conditions, labels = pool.study(BASE)
+        self.assertEqual(len(conditions), len({x["case"] for x in labels}))
+        self.assertEqual(sum(r["kind"] == "hero" for r in labels), 37)
+        for label in labels:
+            if label["kind"] == "pool":
+                continue
+            heroes = conditions[label["case"]]["heroes"]
+            self.assertEqual(
+                heroes, [h for h in BASE["heroes"] if h["name"] not in label["members"]]
+            )
+
+    def test_expansion_guards_existing_rules_and_tiers(self):
+        q = pool.clone_offers(BASE, [1, 3, 3], 9411)
+        cases, _ = pool.study(BASE, q)
+        for i in range(4):
+            self.assertEqual([h["tier"] for h in cases[f"copies{i}"]["heroes"][37:]], [1, 3, 3])
+        for bad in [{"budget": 11}, {"tiers": [1, 2, 3, 4]}]:
+            with self.assertRaises(ValueError):
+                pool.study(BASE, {**q, **bad})
+        r = deepcopy(q)
+        r["triggers"]["eshield"]["where"] = "near"
+        with self.assertRaises(ValueError):
+            pool.study(BASE, r)
+
+    def test_constant_advantage_fails(self):
+        x = list(synthetic(range(4), flat=True))
+        self.assertLessEqual(learn(x)["score"], 0)
+        self.assertLessEqual(min(t["mean"] for t in decision(x, learn(x))), 0)
+
+    def test_synthetic_synergy_validates_but_generic_habit_does_not_explain_it(self):
+        data = {"h": list(synthetic(range(4)))}
+        doc = fit(data, {"a"}, [0, 1, 2, 3], DEFAULT, "toy")
+        fresh = {"h": list(synthetic(range(4, 10)))}
+        rule = doc["rules"]["h"]
+        self.assertEqual(rule["q"], "ally|Planter is on your team")
+        self.assertTrue(take(fresh["h"][0], rule))
+        r = next(evaluate_all(fresh, doc, {"b"}))
+        self.assertEqual(r["screen"], 1)
+        self.assertAlmostEqual(r["gain"], 12.5)
+        self.assertAlmostEqual(r["blankInteraction"], 55)
+        self.assertGreater(r["generic"], 0)
+        with self.assertRaises(ValueError):
+            list(evaluate_all(fresh, doc, {"a"}))
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "frozen.json"
+            freeze(p, doc)
+            self.assertEqual(json.loads(p.read_text()), doc)
+            with self.assertRaises(ValueError):
+                freeze(p, {**doc, "study": "changed"})
+
+    def test_an_economic_reversal_can_be_identical_in_the_blank(self):
+        data = list(synthetic(range(10)))
+        for r in data:
+            r["data"]["blank"] = r["data"]["buy"]
+            if r["features"]:
+                r["features"] = {"space|the team has a spare slot"}
+        doc = fit({"h": data[:48]}, set(), list(range(4)), DEFAULT, "toy")
+        r = next(evaluate_all({"h": data[48:]}, doc, set()))
+        self.assertGreater(r["gain"], 0)
+        self.assertEqual(r["blankInteraction"], 0)
+        self.assertEqual(r["generic"], 0)
+
+    def test_fields_have_equal_weight_and_interactions_stay_paired(self):
+        one = [{"block": 0, "x": 1}] * 70 + [{"block": 1, "x": 0}]
+        other = [{"block": 1, "x": 1}, {"block": 2, "x": 0}]
+        self.assertEqual(effect(one, lambda r: r["x"])["mean"], 0.5)
+        both = interaction(one, other, lambda r: r["x"])
+        self.assertEqual((both["mean"], both["n"], both["lo"]), (-1, 1, None))
+
+    def test_uncertainty(self):
+        self.assertAlmostEqual(student_tail(1, 1), 0.25)
+        self.assertAlmostEqual(critical(5), 2.570582, 5)
+        self.assertEqual(stats([0] * 6)["p"], 1.0)
+        self.assertEqual(bh({"a": 0.01, "b": 0.04, "c": 1}), {"a": 0.03, "b": 0.06, "c": 1.0})

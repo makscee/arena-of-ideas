@@ -89,11 +89,12 @@ def capture(a, i):
     )
 
 
-def peers(c):
+def peers(c, reference=None):
     # Prefer the same ability, then the same trigger, then the same colour.
     # Among ties prefer the same tier and the closest body. Never offer an
     # unavailable later tier. Exact name breaks the final tie reproducibly.
     heroes = c["heroes"]
+    pool = (reference or c)["heroes"]
 
     def rank(h, q):
         def col(x):
@@ -110,14 +111,27 @@ def peers(c):
 
     return {
         h["name"]: min(
-            (q for q in heroes if q != h and q["tier"] <= h["tier"]), key=lambda q: rank(h, q)
+            (q for q in pool if q["name"] != h["name"] and q["tier"] <= h["tier"]),
+            key=lambda q: rank(h, q),
         )["name"]
         for h in heroes
     }
 
 
 def sample(
-    rows, c, seed, count, floors, names, arms, reps, panel, quick, short=False, window="all"
+    rows,
+    c,
+    seed,
+    count,
+    floors,
+    names,
+    arms,
+    reps,
+    panel,
+    quick,
+    short=False,
+    window="all",
+    reference=None,
 ):
     selected = {}
     seen = set()
@@ -140,7 +154,7 @@ def sample(
                 continue
             seen.add(key)
             selected.setdefault(name, {}).setdefault(r["seed"], []).append((i, slot))
-    peer = peers(c)
+    peer = peers(c, reference)
     for h in c["heroes"]:
         name = h["name"]
         if name not in selected:
@@ -190,6 +204,7 @@ def branch(a, i):
             a.quick,
             a.short,
             a.window,
+            json.loads(a.reference.read_text()) if a.reference is not None else None,
         )
     )
     if not tasks:
@@ -198,7 +213,7 @@ def branch(a, i):
     assert len(set(map(hashfile, fields))) == 3, "use independent towers"
     write_data(jobs, tasks)
     params = {
-        "protocol": 2,
+        "protocol": 3,
         "snap": hashfile(src),
         "content": hashfile(a.content),
         "jobs": hashfile(jobs),
@@ -214,7 +229,10 @@ if __name__ == "__main__":
     p.add_argument("out", type=Path)
     p.add_argument("study", help="shops saves states, otherwise name a reassessment")
     p.add_argument("--content", type=Path, default=DEFAULT)
-    p.add_argument("--blocks", type=int, nargs="+", default=list(range(8)))
+    p.add_argument(
+        "--reference", type=Path, help="original roster, to keep new offers out of the peer pool"
+    )
+    p.add_argument("--blocks", type=int, nargs="+", default=list(range(10)))
     p.add_argument("--runs", type=int, default=480)
     p.add_argument("--seed", type=int, default=75_000_000)
     p.add_argument("--jobs", type=int, default=2)
@@ -222,13 +240,15 @@ if __name__ == "__main__":
     p.add_argument("--neutral", action="store_true")
     p.add_argument("--quick", action="store_true")
     p.add_argument("--short", action="store_true")
-    p.add_argument("--window", choices=("all", "middle", "opening"), default="all")
+    p.add_argument("--window", choices=("all", "middle", "opening"), default="middle")
     p.add_argument("--only", nargs="+")
     p.add_argument("--floors", type=int, nargs="+", default=[5, 6, 7, 8])
-    p.add_argument("--arms", nargs="+", default=["buy", "pass", "blank", "peer", "stack"])
+    p.add_argument(
+        "--arms", nargs="+", default=["buy", "pass", "blank", "peer", "matched", "stack"]
+    )
     p.add_argument("--reps", type=int, default=1)
-    p.add_argument("--panel", type=int, default=16)
-    p.add_argument("--count", type=int, default=80)
+    p.add_argument("--panel", type=int, default=20)
+    p.add_argument("--count", type=int, default=88)
     a = p.parse_args()
     action = capture if a.study == "shops" else branch
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:

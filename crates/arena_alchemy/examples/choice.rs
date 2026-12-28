@@ -39,7 +39,7 @@ fn observe(c: &Content, t: &Tower, seed: u32, neutral: bool, quick: bool) -> Vec
             losses: 0,
             strategy: String::new(),
         };
-        bot.see(&r);
+        bot.see(c, &r);
         let mut bought = vec![];
         for a in bot.plan(c, t, &r) {
             if let Action::Buy { offer, .. } | Action::BuyAndStack { offer, .. } = a {
@@ -63,6 +63,7 @@ enum Arm {
     Pass,
     Blank,
     Peer,
+    Matched,
     Stack,
     Free,
     NoTrigger,
@@ -131,7 +132,36 @@ fn muted(c: &Content, quiet: Trigger, trigger: Trigger) -> Content {
     v
 }
 
-fn step(r: &mut Run, c: &Content, t: &Tower, a: Action, notes: &mut record::Turn) {
+/// Direct stacks consume an offered node. A later manual stack can move
+/// those levels again. Track this separately from trigger and ability credit.
+fn follow_levels(r: &Run, a: &Action, carrier: &mut u32) {
+    let (source, into) = match *a {
+        Action::BuyAndStack { offer, into } => (&r.offers[offer].as_ref().unwrap().unit, into),
+        Action::Stack { from, into } => (r.at(from).unwrap(), into),
+        _ => return,
+    };
+    let n = &source.nodes[0];
+    if n.key == *carrier {
+        *carrier = r
+            .at(into)
+            .unwrap()
+            .nodes
+            .iter()
+            .find(|x| x.ability == n.ability)
+            .unwrap()
+            .key;
+    }
+}
+
+fn step(
+    r: &mut Run,
+    c: &Content,
+    t: &Tower,
+    a: Action,
+    notes: &mut record::Turn,
+    carrier: &mut u32,
+) {
+    follow_levels(r, &a, carrier);
     match a {
         Action::Buy { offer, .. } | Action::BuyAndStack { offer, .. } => {
             let u = &r.offers[offer].as_ref().unwrap().unit;
@@ -172,11 +202,19 @@ impl Study<'_> {
         let offer = r.offers[j.slot].as_mut().unwrap();
         let key = offer.unit.id;
         let name = offer.unit.looks[0].clone();
-        if arm == Peer {
+        if matches!(arm, Peer | Matched) {
             let donor = c.hero(&j.peer).unwrap();
             assert!(donor.tier <= c.tier(r.floor));
-            offer.unit = make(&c, key, donor);
+            let mut other = make(&c, key, donor);
+            if arm == Matched {
+                other.p = offer.unit.p;
+                other.hp = offer.unit.hp;
+                other.nodes[0].level = offer.unit.nodes[0].level;
+            }
+            offer.unit = other;
         }
+        let mut carrier = key;
+        let level = offer.unit.nodes[0].level;
         let trigger = offer.unit.trigger;
         let mut owner = Some(trigger);
         let alt = muted(&c, self.quiet, trigger);
@@ -202,7 +240,7 @@ impl Study<'_> {
             // pool AND the replay panel. Rerolls can spend different amounts
             // of gold. Resynchronise the streams at each shop and battle.
             r.rng = Rng(d.roll);
-            shopper.see(&r);
+            shopper.see(&c, &r);
             let mut notes = record::Turn::default();
             let mut actions = vec![];
             if i == 0 {
@@ -219,7 +257,7 @@ impl Study<'_> {
                         if j.story {
                             actions.push(a.clone());
                         }
-                        step(&mut r, &c, self.test, a, &mut notes);
+                        step(&mut r, &c, self.test, a, &mut notes, &mut carrier);
                     }
                 }
             }
@@ -235,7 +273,7 @@ impl Study<'_> {
                     if a == Action::Seal {
                         owner = at_seal(&r, key, owner);
                     }
-                    step(&mut r, &c, self.test, a, &mut notes);
+                    step(&mut r, &c, self.test, a, &mut notes, &mut carrier);
                 }
             }
             r.validate(&c).unwrap();
@@ -250,7 +288,7 @@ impl Study<'_> {
                     "team":status.team,"enemy":status.opponent.team,"seed":f.seed,"fight":f}));
             }
             // Grade the very same formations independently at equal initiative.
-            notes.measure(&status, &f, key, owner);
+            notes.measure(&status, &f, key, owner, carrier);
             if i < 3 && j.panel > 0 {
                 let panel = record::Audit {
                     content: &c,
@@ -259,6 +297,8 @@ impl Study<'_> {
                     field: self.check,
                     key,
                     trigger: owner,
+                    carrier,
+                    level,
                     n: j.panel,
                     seed: d.check,
                 };

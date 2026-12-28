@@ -22,9 +22,9 @@ impl Shopper {
 
     /// Call exactly once per initial row. In the neutral policy we also
     /// turn off the potential-link bonus in Content, including in lookahead.
-    pub fn see(&mut self, r: &Run) {
+    pub fn see(&mut self, c: &Content, r: &Run) {
         if !self.neutral && (3..=5).contains(&r.floor) {
-            self.way = pick_freeplay_way(r, self.way);
+            self.way = pick_visible_way(r, self.way, c.law.probe.omit_node);
         }
     }
 
@@ -85,7 +85,7 @@ impl Shopper {
         };
         use Action::*;
         if stack_only {
-            for into in 0..r.team.len() {
+            for (into, _) in r.members() {
                 consider(vec![BuyAndStack { offer, into }]);
             }
         } else if r.team.len() < c.team_size {
@@ -123,7 +123,7 @@ mod tests {
             let mut bot = Shopper::new(seed, false, std::env::var_os("ALCHEMY_QUICK").is_some());
             let mut all = vec![];
             while !r.over {
-                bot.see(&r);
+                bot.see(&c, &r);
                 let mut other = r.clone();
                 other.opponent = t.champion().clone();
                 let mut restored: Shopper =
@@ -139,5 +139,32 @@ mod tests {
             assert_eq!(r, full.run);
             assert_eq!(bot.way, full.chosen_way);
         }
+    }
+}
+
+#[cfg(test)]
+mod mute_tests {
+    use super::*;
+    #[test]
+    fn muting_a_verb_removes_its_preference_and_predicted_links() {
+        let mut c = Content::default();
+        let k = make(&c, 55, c.hero("Keeper").unwrap());
+        let g = make(&c, 56, c.hero("Guardian").unwrap());
+        let team = [k, g];
+        assert!(!links(&c, &team).is_empty());
+        let w = Way::Fortress;
+        assert!(w.unit_affinity(&team[0]) > 0.0);
+        assert_eq!(w.visible_affinity(&team[0], Some(55)), 0.0);
+        assert_eq!(
+            w.visible_affinity(&team[1], Some(56)),
+            w.trigger_weight(Trigger::Ashield)
+        );
+        let p = |c: &Content| team_potential(c, &team, None, Strategy::FreePlay, 5);
+        let full = p(&c);
+        c.law.probe.omit_node = Some(55);
+        let mute = p(&c);
+        assert!(mute < full);
+        c.law.probe.no_links = true;
+        assert_eq!(p(&c), mute);
     }
 }

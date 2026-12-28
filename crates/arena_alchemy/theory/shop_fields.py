@@ -56,7 +56,7 @@ if __name__ == "__main__":
     p.add_argument("out", type=Path)
     p.add_argument("--content", type=Path, default=Path(__file__).parents[1] / "content.json")
     p.add_argument("--jobs", type=int, default=2)
-    p.add_argument("--blocks", type=int, default=8)
+    p.add_argument("--blocks", type=int, default=10)
     p.add_argument("--keep", type=int, default=48)
     p.add_argument("--scale", type=float, default=0.5)
     a = p.parse_args()

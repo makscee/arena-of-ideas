@@ -39,6 +39,8 @@ def grade(arm):
         "three": by("wins"),
         "clear": int(arm["clear"]),
         "field": first["field"],
+        "stacked": any(t["stacked"] for t in turns),
+        "earlyStack": first["stacked"],
         "early": first["work"],
         "active": any(t["active"] for t in turns),
         "work": any(t["work"] for t in turns),
@@ -49,6 +51,8 @@ def grade(arm):
         "asset": any(t["field"] for t in turns[2:]),
         "node": by("node"),
         "listener": by("listener"),
+        "together": by("together"),
+        "levels": by("levels"),
         "ally": by("other"),
         "helped": by("helped"),
         "crowded": by("crowded"),
@@ -91,6 +95,7 @@ def measured(root, study, block):
     path = d / f"{block}.jsonl"
     meta = json.loads(path.with_suffix(".settings").read_text())
     src = root / ("neutral" if meta["neutral"] else "ordinary") / path.name
+    assert meta["protocol"] == 3, "regenerate with the stack and attribution fixes"
     assert hashfile(src) == meta["snap"] and hashfile(path.with_suffix(".jobs")) == meta["jobs"]
     snaps = list(stream(src))
     seen = set()
@@ -116,7 +121,9 @@ def measured(root, study, block):
                 series[name].append(grade(data))
         assert all(len(v) == job["reps"] for v in series.values())
         grades = {
-            arm: {k: mean(m[k] for m in entries) for k in entries[0]}
+            arm: entries[0]
+            if len(entries) == 1
+            else {k: mean(m[k] for m in entries) for k in entries[0]}
             for arm, entries in series.items()
         }
         yield {
@@ -127,6 +134,7 @@ def measured(root, study, block):
             "run": r["run"],
             "seed": r["seed"],
             "snap": snap,
+            "index": r["index"],
             "slot": r["slot"],
             "data": grades,
             "reps": job["reps"],
@@ -160,6 +168,15 @@ def summary(label, data):
     for comp in sorted({k for row in data for k in row["data"]} - {"buy"}):
         rows = [r["data"] for r in data if comp in r["data"]]
         s[comp + "N"] = len(rows)
+        if comp == "stack":
+            s["stackLevelGain"] = val(x["stack"]["levels"] for x in rows)
+            s["stackField"] = val(x["stack"]["stacked"] for x in rows)
+            for k in ("three", "clear", "first"):
+                stem = "upgrade" + k.title()
+                s[stem + "D"], s[stem + "Lo"], s[stem + "Hi"] = interval(
+                    x["stack"][k] - x["pass"][k] for x in rows
+                )
+
         for key in ["first", "later", "three", "wins", "clear"]:
             field = comp + key.title()
             s[field] = val(x[comp][key] for x in rows)
@@ -180,7 +197,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("root", type=Path)
     p.add_argument("study")
-    p.add_argument("--blocks", type=int, nargs="+", default=list(range(8)))
+    p.add_argument("--blocks", type=int, nargs="+", default=list(range(10)))
     a = p.parse_args()
     pairs = groups(a.root, a.study, a.blocks)
     write(summary(h, r) for h, r in pairs.items())

@@ -77,3 +77,50 @@ freezes and reserves can legitimately change which offers survive.
 
 Research criteria are screening tools. Nothing here automatically authorizes a
 balance change, adds a new hero or decides what feels good to play.
+
+## Protocol 3 · additions before the main comparisons
+
+Neon's review exposed two ways a choice can look special. A rival may have
+weaker stats. A full board or a better alternative may make almost any
+purchase a bad idea. We now also transfer the recruit's printed power, HP
+and level to the rival, and train one pooled shopping rule on the training
+fields. A second pooled rule learns from blank offers. We measure how much
+more the actual mechanics help when the rule says buy than when it says pass
+against both blanks and matched rivals. A useful habit can be entirely
+about other offers. A claim about a new synergy needs evidence beyond that.
+
+The corrected runs supersede the pilots. The planner no longer gives a
+muted node its ability affinity or outgoing links. A muted node still takes
+a colour slot and passes levels. On fixed formations compare the trigger,
+node and both together, preserving a replacement trigger after fusion.
+A stack can target a reserve. Follow the donated levels through later stacks
+and replay with only those levels removed. A second copy for sale remains
+available in purchase arms. Passing rejects the name for that row. Report
+a sensitivity check on rows with a single copy. The deletion tests remove
+all copies of a piece across the full run.
+
+### Before opening the holdout
+
+- Unit of measurement is an offer in one climb. Average paired differences
+  per field, then give independent fields equal weight. Report two-sided 95%
+  Student intervals over fields. The earlier shop-level intervals in the
+  descriptive tables only reflect variation within the sample.
+- Select the yes/no question and direction that maximize gain over the better
+  constant choice on fields 0–3. Tie-break by text. A split with no training
+  gain cannot qualify. Keep the 15% minimum for each side in training.
+  Freeze the full rule list before reading outcomes from fields 4–9.
+- On 4–9 count a reversal only if purchases beat passing on the buy side
+  and lose on the pass side. A rule needs both gains. For each hero use
+  the larger of the two one-sided paired p-values against the two constants
+  across fields. Apply Benjamini–Hochberg at 10% over all 37 as an
+  exploratory screen. Require each direction in at least 4 of 6 fields.
+  Report misses too. These small samples of fields make rare cases hard.
+- Separate narrower questions about opening offers, upgrades, held-out
+  single-copy shops, early vs delayed help, the no-preference shopper and
+  interactions. These are diagnoses, not extra chances to pass. Other
+  families of tests must be marked separately. Treat a weak or missing
+  split as inconclusive about a hero's total value.
+- Four original roster blocks are a screen. Recheck large changes in
+  fresh fields before making recommendations from them. Compare normal
+  shop permutations and tier-matched repeats. A group deletion changes
+  several things at once. No number automatically edits the game.

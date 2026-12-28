@@ -101,6 +101,9 @@ impl Way {
             Self::Lifeblood => matches!(t, Ahp),
         }
     }
+    fn trigger_weight(self, t: Trigger) -> f64 {
+        if self.is_core_trigger(t) { 1.6 } else { 0.0 }
+    }
     /// Secondary support abilities/triggers that help the way function without laundering it.
     pub fn support_weight(self, t: Trigger, a: Ability) -> f64 {
         use Ability as A;
@@ -109,9 +112,7 @@ impl Way {
         if self.is_core_ability(a) {
             w += 2.0;
         }
-        if self.is_core_trigger(t) {
-            w += 1.6;
-        }
+        w += self.trigger_weight(t);
         match self {
             Self::Fortress => {
                 if matches!(a, A::Shot | A::Vitality | A::Heal) && t == T::Ashield {
@@ -178,9 +179,18 @@ impl Way {
         self.is_core_trigger(u.trigger) || u.nodes.iter().any(|n| self.is_core_ability(n.ability))
     }
     pub fn unit_affinity(self, u: &Unit) -> f64 {
+        self.visible_affinity(u, None)
+    }
+    // A diagnostic shell still carries its level and can pass that level on.
+    // Its muted verb cannot earn ability preference or combo credit.
+    fn visible_affinity(self, u: &Unit, omit: Option<u32>) -> f64 {
         let mut s = 0.0;
         for n in &u.nodes {
-            s += self.support_weight(u.trigger, n.ability);
+            s += if omit == Some(n.key) {
+                self.trigger_weight(u.trigger)
+            } else {
+                self.support_weight(u.trigger, n.ability)
+            };
         }
         s
     }
@@ -530,14 +540,18 @@ pub fn continue_run(c: &Content, tower: &Tower, mut run: Run, cfg: BotConfig) ->
 }
 
 fn pick_freeplay_way(run: &Run, current: Option<Way>) -> Option<Way> {
+    pick_visible_way(run, current, None)
+}
+
+fn pick_visible_way(run: &Run, current: Option<Way>, omit: Option<u32>) -> Option<Way> {
     let mut best: Option<(Way, f64)> = None;
     for &w in Way::ALL {
         let mut score = 0.0;
         for u in &run.team {
-            score += w.unit_affinity(u) * 1.5;
+            score += w.visible_affinity(u, omit) * 1.5;
         }
         for o in run.offers.iter().flatten() {
-            score += w.unit_affinity(&o.unit) * 0.5;
+            score += w.visible_affinity(&o.unit, omit) * 0.5;
         }
         if current == Some(w) {
             score += 1.2; // mild hysteresis so bots don't thrash
@@ -622,7 +636,10 @@ fn team_potential(
     let link_count = if c.law.probe.no_links {
         0.0
     } else {
-        links(c, team).len() as f64
+        links(c, team)
+            .iter()
+            .filter(|link| Some(link.node) != c.law.probe.omit_node)
+            .count() as f64
     };
     let total_nodes: usize = team.iter().map(|u| u.nodes.len()).sum();
     let total_levels: u32 = team
@@ -652,7 +669,10 @@ fn team_potential(
                 .filter(|n| w.is_core_ability(n.ability))
                 .count() as f64;
             let on_trigs = team.iter().filter(|u| w.is_core_trigger(u.trigger)).count() as f64;
-            let aff: f64 = team.iter().map(|u| w.unit_affinity(u)).sum();
+            let aff: f64 = team
+                .iter()
+                .map(|u| w.visible_affinity(u, c.law.probe.omit_node))
+                .sum();
             let purity = if total_nodes > 0 {
                 (on_abils + on_trigs * 0.8) / (total_nodes as f64 + 1.0)
             } else {
@@ -665,7 +685,10 @@ fn team_potential(
             0.35 * base_struct + 0.65 * way_term
         }
         (Strategy::FreePlay, Some(w)) => {
-            let aff: f64 = team.iter().map(|u| w.unit_affinity(u)).sum();
+            let aff: f64 = team
+                .iter()
+                .map(|u| w.visible_affinity(u, c.law.probe.omit_node))
+                .sum();
             let way_term = (aff / (5.0 + floor as f64 * 1.5)).min(1.0);
             0.70 * base_struct + 0.30 * way_term
         }

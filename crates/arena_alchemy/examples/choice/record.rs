@@ -31,6 +31,7 @@ pub(super) struct Turn {
     win: bool,
     alive: bool,
     field: bool,
+    stacked: bool,
     fused: bool,
     kept: bool,
     active: bool,
@@ -50,7 +51,15 @@ fn index(team: &[Unit], key: u32) -> Option<usize> {
 }
 
 impl Turn {
-    pub fn measure(&mut self, r: &Run, f: &Fight, key: u32, trigger: Option<Trigger>) {
+    pub fn measure(
+        &mut self,
+        r: &Run,
+        f: &Fight,
+        key: u32,
+        trigger: Option<Trigger>,
+        carrier: u32,
+    ) {
+        self.stacked = carrier != key && index(&r.team, carrier).is_some();
         self.win = f.winner == Winner::A;
         self.spent = f.spent;
         let slot = index(&r.team, key);
@@ -100,6 +109,8 @@ pub(super) struct Audit<'a> {
     pub field: &'a Tower,
     pub key: u32,
     pub trigger: Option<Trigger>,
+    pub carrier: u32,
+    pub level: u32,
     pub n: usize,
     pub seed: u32,
 }
@@ -109,6 +120,8 @@ pub(super) struct Score {
     wins: usize, // paired wins lost when only this part is silenced
     node: i32,
     listener: i32,
+    together: i32,
+    levels: i32,
     other: i32,
     helped: i32,
     crowded: usize,
@@ -137,6 +150,22 @@ impl Audit<'_> {
         }
         let mut silent = self.content.clone();
         silent.law.probe.omit_node = Some(self.key);
+        let mut both = self.alt.clone();
+        both.law.probe.omit_node = Some(self.key);
+        let reduced = if self.key != self.carrier
+            && let Some(i) = index(team, self.carrier)
+        {
+            let mut us = team.clone();
+            let n = us[i]
+                .nodes
+                .iter_mut()
+                .find(|n| n.key == self.carrier)
+                .unwrap();
+            n.level = n.level.saturating_sub(self.level).max(1);
+            Some(us)
+        } else {
+            None
+        };
         let mut rng = Rng(self.seed);
         let mut result = Score::default();
         let pool = &self.field.floors[r.floor - 1];
@@ -152,9 +181,18 @@ impl Audit<'_> {
                 let w = i32::from(live.winner == Winner::A);
                 result.n += 1;
                 result.wins += w as usize;
+                if let Some(us) = &reduced {
+                    result.levels += w - i32::from(score(self.content, us).winner == Winner::A);
+                }
                 if let Some(k) = slot {
                     let without = score(&silent, team);
-                    result.node += w - i32::from(without.winner == Winner::A);
+                    let delta_node = w - i32::from(without.winner == Winner::A);
+                    result.node += delta_node;
+                    result.together += if mute {
+                        w - i32::from(score(&both, &copy).winner == Winner::A)
+                    } else {
+                        delta_node
+                    };
                     result.helped += other(&live, team.len(), k) - other(&without, team.len(), k);
                     if mute {
                         let no = score(self.alt, &copy);
