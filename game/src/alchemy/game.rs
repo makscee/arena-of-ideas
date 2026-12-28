@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 /// From calling the fight until everyone stands and the battle takes over.
 const ARRIVE: f32 = 1.15;
 /// The winners get a breath at the end.
-const TAIL: f32 = 0.5;
+const TAIL: f32 = 0.25;
 
 /// A fight that has been called: it waits for `begins` on the table's clock.
 struct Fight {

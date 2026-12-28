@@ -266,7 +266,7 @@ pub struct Show {
     ranks: BTreeMap<String, Vec<i32>>,
     /// When each body lets go, by death event.
     rests: BTreeMap<usize, f32>,
-    /// Moments worth their full time, and how much.
+    /// Moments worth their full time, and how much. At 2 they keep it however long the fight is.
     special: Vec<(f32, f32, f32)>,
     /// How the length was found, for the log.
     pub pace: String,
@@ -418,7 +418,7 @@ impl Show {
         s
     }
     /// Any fight, with no tuning by hand: the first time something happens it takes its time,
-    /// the tenth time it is brisk.
+    /// the tenth time it is brisk. Two sides that do something for the same reason do it together.
     fn time(&mut self) {
         let evs = self.b.events.clone();
         let count = |kind: &str| evs.iter().filter(|e| e.kind == kind).count();
@@ -427,12 +427,16 @@ impl Show {
         let mut t: f32 = 0.5;
         let mut p = base;
         let mut mourn = 0f32;
-        let mut record = 0i64;
         let mut boom = false;
         let mut group: Vec<usize> = vec![];
         // Whether the row waits for this group before the fight goes on.
         let mut wait = false;
         let last_slam = evs.iter().rposition(|e| e.kind == "slam").unwrap_or(0);
+        // The biggest hit of the fight is the other one that gets its full moment.
+        let size = |e: &Event| e.more["hits"].as_array().map_or(0, |h| h.iter().map(|h| n(h, "total")).max().unwrap_or(0));
+        let peak = (0..evs.len()).filter(|&i| evs[i].kind == "slam").max_by_key(|&i| (size(&evs[i]), std::cmp::Reverse(i))).unwrap_or(0);
+        // Blows exchanged so far, and since when this one runs.
+        let (mut blows, mut round) = (0usize, 0f32);
         for (i, e) in evs.iter().enumerate() {
             let unit = e.unit.clone().unwrap_or_default();
             let next = evs.get(i + 1).map(|e| e.kind.as_str()).unwrap_or("");
@@ -454,10 +458,8 @@ impl Show {
             }
             match e.kind.as_str() {
                 "turn" => {
-                    t += 0.35 * p;
-                    if e.turn == 1 {
-                        self.special.push((0., t + 0.6, 0.8));
-                    }
+                    round = t;
+                    t += 0.3 * p;
                 }
                 "strike" => {
                     c.dur = 0.62 * p;
@@ -498,13 +500,23 @@ impl Show {
                     let times = seen.entry(unit.clone()).or_default();
                     p = base * [1., 0.8, 0.62, 0.5][(*times).min(3)];
                     let same = |w: &Wake| w.unit == unit && w.until > 1e8 && evs[w.ev].cause == e.cause && evs[w.ev].a == e.a;
-                    if let Some(w) = self.wakes.iter_mut().find(|w| same(w)) {
+                    let wake = self.wakes.iter().position(same);
+                    // The other side is at it, and this had been called before that began: both at once.
+                    // Only the effects keep their order, or a number would change before its cause arrives.
+                    if let (Some(was), Some(w)) = (self.acts.last(), wake.map(|w| &self.wakes[w])) {
+                        let apart = self.b.unit(&was.unit).side != self.b.unit(&unit).side && w.ev < was.trig;
+                        let plain = evs[was.trig + 1..i].iter().all(|e| matches!(e.kind.as_str(), "node" | "queue" | "done"));
+                        if let Some(&last) = was.nodes.last().filter(|_| apart && plain) {
+                            t = t.min((self.cues[last].arrive + 0.04 - 1.2 * p).max(was.start + 0.08));
+                        }
+                    }
+                    if let Some(w) = wake.map(|w| &mut self.wakes[w]) {
                         t = t.max(w.t1 + 0.1 * p);
                         w.until = t;
                     }
                     c.at = t;
                     c.dur = 0.52 * p;
-                    self.special.push((t - 0.3, 0., [1., 0.5, 0.2, 0.][(*times).min(3)]));
+                    self.special.push((t - 0.3, 0., [1., 0.4, 0.12, 0.][(*times).min(3)]));
                     *times += 1;
                     self.acts.push(Act { unit, trig: i, nodes: vec![], start: t, done: t });
                     t += c.dur;
@@ -523,6 +535,7 @@ impl Show {
                     t += 0.14 * p;
                     self.acts.last_mut().unwrap().done = t;
                     self.special.last_mut().unwrap().1 = t;
+                    t = self.acts.iter().rev().take(2).fold(t, |t, a| t.max(a.done));
                 }
                 "spent" => {
                     t = self.wakes.iter().filter(|w| w.until > 1e8).fold(t, |a, w| a.max(w.t1)) + 0.05;
@@ -550,15 +563,17 @@ impl Show {
                             huge: false,
                         }).collect();
                     let top = hits.iter().map(|h| h.total).max().unwrap_or(1);
-                    let news = top as f32 > record as f32 * 1.5 || i == last_slam;
-                    record = record.max(top);
+                    let news = i == peak || i == last_slam;
+                    // Nothing but the two in front hitting each other: one beat.
+                    let plain = self.acts.last().is_none_or(|a| a.start < round) && e.more["kind"] != "chain" && !news;
                     if e.more["kind"] != "chain" {
-                        t += 0.3;
+                        t += if plain { 0.08 } else { 0.24 };
                     }
                     let hold = match top {
                         2000.. if news => 1.35,
                         1000.. if news => 0.62,
                         300.. if news => 0.45,
+                        _ if plain => 0.1 + 0.2 * p,
                         _ => 0.12 + 0.42 * p,
                     };
                     c.at = t + 0.04;
@@ -580,8 +595,11 @@ impl Show {
                     t = c.arrive + still + 0.1 * p;
                     mourn = c.arrive + if top > 2000 { 0.75 } else { still * 0.7 };
                     if news {
-                        self.special.push((c.at - 0.3, t + 0.2, 1.));
+                        self.special.push((c.at - 0.3, t + 0.2, 2.));
                     }
+                    self.special.push((round, t, [0.8, 0.3, 0.1, 0.][blows.min(3)]));
+                    blows += 1;
+                    round = t;
                 }
                 "death" => {
                     let k = self.cues[e.cause.unwrap()];
@@ -623,7 +641,7 @@ impl Show {
                     let last = self.rests.values().fold(0f32, |a, b| a.max(*b));
                     t = t.max(last + 0.3);
                     c.at = t;
-                    t += 1.5;
+                    t += 1.1;
                     self.special.push((c.at - 0.5, t, 1.));
                 }
                 _ => {}
@@ -650,36 +668,46 @@ impl Show {
     /// Routine moments play faster until the fight is short enough. Special ones keep their time.
     fn bend(&mut self) {
         let n = (self.end / GRAIN).ceil() as usize;
-        let mut worth = vec![0f32; n];
+        let (mut worth, mut keep) = (vec![0f32; n], vec![0f32; n]);
         for &(a, b, k) in &self.special {
-            for (i, w) in worth.iter_mut().enumerate() {
+            for (i, w) in if k > 1. { &mut keep } else { &mut worth }.iter_mut().enumerate() {
                 let t = i as f32 * GRAIN;
                 // It slows down before the moment and picks up again after it.
-                *w = w.max(k * smooth(ramp(t, a - 0.35, 0.35)) * (1. - smooth(ramp(t, b, 0.35))));
+                *w = w.max(k.min(1.) * smooth(ramp(t, a - 0.35, 0.35)) * (1. - smooth(ramp(t, b, 0.35))));
             }
         }
-        // Up to 25 s plays as it is. Beyond that it closes in on 40.
-        let over = (self.end - 25.).max(0.);
-        let goal = self.end - over + 15. * (1. - (-over / 45.).exp());
-        let speed = |i: usize, fast: f32, care: f32| 1. + (fast - 1.) * (1. - worth[i] * care);
+        // Later turns run ahead of the first ones.
+        let mut turns: Vec<f32> = self.b.events.iter().zip(&self.cues).filter(|x| x.0.kind == "turn").map(|x| x.1.at).collect();
+        turns.push(1e9);
+        let mut turn = 0;
+        let hurry: Vec<f32> = (0..n).map(|i| {
+            turn += (i as f32 * GRAIN >= turns[turn]) as usize;
+            1. + 0.08 * (turn.max(1) as f32 - 1.).min(5.)
+        }).collect();
+        let speed = |i: usize, fast: f32, care: f32| 1. + (fast * hurry[i] - 1.) * (1. - (worth[i] * care).max(keep[i]));
         let total = |fast: f32, care: f32| (0..n).map(|i| GRAIN / speed(i, fast, care)).sum::<f32>();
-        const TOP: f32 = 4.5;
+        // What was seen before never plays slower than this. Up to 7 s that is all, beyond it closes in on 14.5.
+        const LOW: f32 = 2.;
+        const TOP: f32 = 3.;
+        let own = total(LOW, 1.);
+        let over = (own - 7.).max(0.);
+        let goal = own - over + 7.5 * (1. - (-over / 12.).exp());
         let mut care = 1.;
-        while care > 0. && total(TOP, care) > goal {
+        while care > 0.5 && total(TOP, care) > goal {
             care -= 0.05;
         }
-        let care = f32::max(care, 0.);
-        let (mut lo, mut hi) = (1., if care > 0. { TOP } else { 40. });
+        let tight = total(TOP, care) > goal;
+        let (mut lo, mut hi) = (LOW, if tight { 40. } else { TOP });
         for _ in 0..20 {
             let mid = (lo + hi) * 0.5;
             if total(mid, care) > goal { lo = mid } else { hi = mid }
         }
         let mut at = 0.;
         self.warp = (0..n).map(|i| {
-            at += GRAIN / if over > 0. { speed(i, hi, care) } else { 1. };
+            at += GRAIN / speed(i, if over > 0. { hi } else { LOW }, care);
             at
         }).collect();
-        self.pace = format!("{:.1}s at its own pace, {at:.1}s played, routine at {:.1}x, special moments kept {:.0}%", self.end, if over > 0. { hi } else { 1. }, care * 100.);
+        self.pace = format!("{:.1}s at its own pace, {at:.1}s played, routine at {:.1}x, kept {:.0}%", self.end, if over > 0. { hi } else { LOW }, care * 100.);
     }
     /// When an event shows on the units, and when the row starts to move for it.
     fn moment(&self, i: usize) -> Option<(f32, f32)> {
@@ -1047,6 +1075,11 @@ impl Show {
     pub fn length(&self) -> f32 {
         self.warp.last().copied().unwrap_or(0.)
     }
+    /// When a moment of battle time is played.
+    #[cfg(test)]
+    fn played(&self, t: f32) -> f32 {
+        self.warp[((t / GRAIN) as usize).min(self.warp.len() - 1)]
+    }
     /// Battle time at a played time.
     pub fn clock(&self, f: f32) -> f32 {
         // After the end it simply goes on, for the dust.
@@ -1060,4 +1093,64 @@ impl Show {
 }
 fn default<T: Default>() -> T {
     T::default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{content, rules};
+    use super::*;
+    use arena_alchemy::{Action, Log, Run, Tower, fight};
+
+    /// The three runs picked for the film, fight by fight: floor and length in seconds, and the score.
+    fn films() -> Vec<(usize, Show)> {
+        let c = content::rules();
+        let tower = Tower::default();
+        let mut out = vec![];
+        for name in ["01", "02", "03"] {
+            let path = format!("{}/../alchemy/film/{name}.json", env!("CARGO_MANIFEST_DIR"));
+            let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+            let mut run = Run::new(c, &tower, v["seed"].as_u64().unwrap() as u32);
+            for f in v["floors"].as_array().unwrap() {
+                for a in f["actions"].as_array().unwrap() {
+                    let a: Action = serde_json::from_value(a.clone()).unwrap();
+                    let (floor, team, foes) = (run.floor, run.team.clone(), run.opponent.team.clone());
+                    if let Some(f) = run.act(c, &tower, a).unwrap() {
+                        out.push((floor, Show::new(rules::battle(&f, [&team, &foes]))));
+                    }
+                }
+            }
+        }
+        out
+    }
+    /// Bots against bots on every floor.
+    fn pool() -> Vec<(usize, Show)> {
+        let c = content::rules();
+        Tower::default().floors.iter().enumerate().flat_map(|(i, f)| f.chunks(2).take(20).map(move |p| (i + 1, &p[0].team, &p[1].team)).collect::<Vec<_>>())
+            .map(|(floor, a, b)| (floor, Show::new(rules::battle(&fight(c, a, b, 7, Log::Full), [a, b])))).collect()
+    }
+    /// `cargo test … -- --ignored --nocapture`: one ordinary first fight, moment by moment.
+    #[test]
+    #[ignore]
+    fn beats() {
+        let mut v: Vec<Show> = pool().into_iter().filter(|x| x.0 == 1).map(|x| x.1).collect();
+        v.sort_by(|a, b| a.length().total_cmp(&b.length()));
+        let s = &v[v.len() / 2];
+        println!("{} {:.1}", s.pace, s.length());
+        for (e, c) in s.b.events.iter().zip(&s.cues) {
+            println!("{:>8} {:4} own {:5.2} to {:5.2}  played {:5.2}", e.kind, e.unit.as_deref().unwrap_or(""), c.at, c.arrive, s.played(c.at));
+        }
+    }
+    #[test]
+    fn pace() {
+        for (what, all) in [("films", films()), ("pool", pool())] {
+            println!("{what}");
+            for floor in 1..=10 {
+                let mut v: Vec<&Show> = all.iter().filter(|x| x.0 == floor).map(|x| &x.1).collect();
+                v.sort_by(|a, b| a.length().total_cmp(&b.length()));
+                let kinds = |s: &Show, k: &str| s.b.events.iter().filter(|e| e.kind == k).count();
+                let line: Vec<String> = [0, v.len() / 2, v.len() * 9 / 10, v.len() - 1].iter().map(|&i| format!("{:5.1}s ({} {}t {}w)", v[i].length(), &v[i].pace[v[i].pace.find("at ").map_or(0, |_| v[i].pace.rfind("at ").unwrap() + 3)..], kinds(v[i], "turn"), kinds(v[i], "trigger"))).collect();
+                println!("{floor:3} {}", line.join("  "));
+            }
+        }
+    }
 }
