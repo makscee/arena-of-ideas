@@ -92,7 +92,9 @@ pub enum Side {
 /// Every text is drawn from one of these sizes, in real pixels, and scaled as a mesh to what is asked for.
 /// Fixed sizes keep the font texture small in any window: past 80 % egui throws it away and rebuilds all of it,
 /// and with sizes that grow with the window that was every single frame.
-const CLASSES: [f32; 6] = [22., 34., 52., 84., 140., 260.];
+/// A letter of this font is 0.58 of its size wide. At these sizes that is a whole number of pixels, so egui needs one
+/// picture of each letter and not four, and all of them can be made while the page loads.
+const CLASSES: [f32; 6] = [12. / 0.58, 20. / 0.58, 30. / 0.58, 50. / 0.58, 80. / 0.58, 150. / 0.58];
 impl Pen<'_, '_> {
     fn v(&self, p: Pos2, c: Color32) -> Vertex {
         Vertex {
@@ -325,14 +327,14 @@ impl Pen<'_, '_> {
             }
         }
     }
-    /// Fills the glyph atlas at every size class.
+    /// Makes every letter at every size while the page loads. One new letter later on sends the whole texture
+    /// to the graphics card again, which is 40 to 100 ms in the middle of a move.
     pub fn warm(&self) {
         let real = self.s.ui.ctx().pixels_per_point();
+        let all: String = (' '..='~').chain("×→»…".chars()).collect();
         for c in CLASSES {
-            self.galley("0123456789×/+=→ ", c / real);
-        }
-        for size in [18., 22., 28.] {
-            self.galley("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.,:+-", size);
+            // The largest is only for numbers.
+            self.galley(if c > 200. { "0123456789×/+-=→ " } else { &all }, c / real);
         }
     }
     /// Text at any size and with any light, centred by its digits. `lo` colours the feet.
