@@ -1,9 +1,11 @@
 //! Constellation rules. All indices into teams and shops are zero based.
+pub mod bot;
 pub mod content;
 pub mod fight;
 pub mod run;
 pub mod tower;
 pub mod unit;
+pub use bot::*;
 pub use content::*;
 pub use fight::*;
 pub use run::*;
