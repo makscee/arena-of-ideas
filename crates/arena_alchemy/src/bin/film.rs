@@ -64,7 +64,7 @@ fn choice(a: &Action) -> u32 {
     match a {
         Buy { .. } => BUY,
         BuyAndStack { .. } | Stack { .. } => STACK,
-        Fuse { .. } | BuyAndFuse { .. } => FUSE,
+        Fuse { .. } => FUSE,
         SwapTrigger => SWAP,
         MoveAbility { .. } => MOVE,
         Reroll => ROLL,
@@ -76,7 +76,7 @@ fn choice(a: &Action) -> u32 {
 }
 fn purchase(a: &Action) -> Option<usize> {
     match *a {
-        Buy { offer, .. } | BuyAndStack { offer, .. } | BuyAndFuse { offer, .. } => Some(offer),
+        Buy { offer, .. } | BuyAndStack { offer, .. } => Some(offer),
         _ => None,
     }
 }
@@ -192,7 +192,7 @@ impl Score {
         let left = if end.over {
             end.gold
         } else {
-            end.gold - c.gold
+            end.gold - c.income(end.floor)
         };
         self.rich += usize::from(left > 6);
         self.quiet += usize::from(actions.len() < 3);
@@ -476,7 +476,7 @@ fn variant(
                 w,
             ));
             for (into, u) in r.team.iter().enumerate() {
-                if stack(c, u, &o.unit).is_ok() {
+                if stack(u, &o.unit).is_ok() {
                     buys.extend(std::iter::repeat_n(
                         BuyAndStack { offer, into },
                         if (follow && u.nodes.iter().any(|n| n.key == key))
@@ -545,7 +545,7 @@ fn variant(
         for (offer, o) in r.offers.iter().enumerate() {
             if let Some(o) = o
                 && (way.unit_is_on_way(&o.unit)
-                    || stack(c, &r.team[star(&r.team, key)?], &o.unit).is_ok())
+                    || stack(&r.team[star(&r.team, key)?], &o.unit).is_ok())
             {
                 best = Some(offer)
             }

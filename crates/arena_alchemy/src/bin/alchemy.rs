@@ -9,7 +9,7 @@ fn main() {
     }
 }
 const HELP: &str = "Zero-based places and offers. Commands:
-buy OFFER [PLACE] | buy-fuse OFFER INTO | buy-stack OFFER INTO | sell PLACE
+buy OFFER [PLACE] | buy-stack OFFER INTO | sell PLACE
 fuse FROM INTO | stack FROM INTO | swap | seal | cancel | reorder FROM TO
 move PLACE KEY trigger|PARENT U|R|L | move PLACE KEY before KEY
 reroll | freeze OFFER | fight | actions | help | quit
@@ -111,10 +111,6 @@ fn parse(line: &str, r: &Run, c: &Content) -> RulesResult<Action> {
             ["buy", o, p] => Buy {
                 offer: n(o)?,
                 place: n(p)?,
-            },
-            ["buy-fuse", o, i] => BuyAndFuse {
-                offer: n(o)?,
-                into: n(i)?,
             },
             ["buy-stack", o, i] => BuyAndStack {
                 offer: n(o)?,

@@ -831,34 +831,7 @@ fn analyze_shop_choice(c: &Content, tower: &Tower, shop: &Run, seed: u32) -> Sho
                 }
             }
             for into in 0..shop.team.len() {
-                if can_fuse(c, &shop.team[into], &o.unit) {
-                    let mut r = shop.clone();
-                    if r.act_with_log(c, tower, Action::BuyAndFuse { offer, into }, Log::Result)
-                        .is_ok()
-                    {
-                        for swap in [false, true] {
-                            let mut r2 = r.clone();
-                            if swap
-                                && r2
-                                    .act_with_log(c, tower, Action::SwapTrigger, Log::Result)
-                                    .is_err()
-                            {
-                                continue;
-                            }
-                            if r2
-                                .act_with_log(c, tower, Action::Seal, Log::Result)
-                                .is_ok()
-                            {
-                                let wr = eval_team(&r2.team, &crn_seeds);
-                                best_for_class(ActionClass::Fuse, r2.team.clone(), wr);
-                                if best_offer_team.as_ref().is_none_or(|b| wr > b.1) {
-                                    best_offer_team = Some((r2.team, wr));
-                                }
-                            }
-                        }
-                    }
-                }
-                if stack(c, &shop.team[into], &o.unit).is_ok() {
+                if stack(&shop.team[into], &o.unit).is_ok() {
                     let mut r = shop.clone();
                     if r.act_with_log(c, tower, Action::BuyAndStack { offer, into }, Log::Result)
                         .is_ok()
@@ -905,7 +878,7 @@ fn analyze_shop_choice(c: &Content, tower: &Tower, shop: &Run, seed: u32) -> Sho
                     }
                 }
             }
-            if stack(c, &shop.team[into], &shop.team[from]).is_ok() {
+            if stack(&shop.team[into], &shop.team[from]).is_ok() {
                 let mut r = shop.clone();
                 if r.act_with_log(c, tower, Action::Stack { from, into }, Log::Result)
                     .is_ok()
@@ -940,24 +913,11 @@ fn analyze_shop_choice(c: &Content, tower: &Tower, shop: &Run, seed: u32) -> Sho
                     }
                 }
                 for into in 0..r.team.len() {
-                    if stack(c, &r.team[into], &o.unit).is_ok() {
+                    if stack(&r.team[into], &o.unit).is_ok() {
                         let mut r2 = r.clone();
                         if r2
                             .act_with_log(c, tower, Action::BuyAndStack { offer, into }, Log::Result)
                             .is_ok()
-                        {
-                            let wr = eval_team(&r2.team, &crn_seeds);
-                            if best_after_roll.as_ref().is_none_or(|b| wr > b.1) {
-                                best_after_roll = Some((r2.team, wr));
-                            }
-                        }
-                    }
-                    if can_fuse(c, &r.team[into], &o.unit) {
-                        let mut r2 = r.clone();
-                        if r2
-                            .act_with_log(c, tower, Action::BuyAndFuse { offer, into }, Log::Result)
-                            .is_ok()
-                            && r2.act_with_log(c, tower, Action::Seal, Log::Result).is_ok()
                         {
                             let wr = eval_team(&r2.team, &crn_seeds);
                             if best_after_roll.as_ref().is_none_or(|b| wr > b.1) {

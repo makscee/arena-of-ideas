@@ -3,6 +3,12 @@ use arena_alchemy::{Action::*, *};
 fn hero(c: &Content, name: &str, id: u32) -> Unit {
     make(c, id, c.hero(name).unwrap())
 }
+fn veteran(c: &Content, name: &str, id: u32) -> Unit {
+    Unit {
+        battles: 1,
+        ..hero(c, name, id)
+    }
+}
 fn shop() -> (Content, Tower, Run) {
     let c = Content::default();
     let t = Tower::default();
@@ -13,15 +19,13 @@ fn shop() -> (Content, Tower, Run) {
     (c, t, r)
 }
 #[test]
-fn cancel_restores_a_frozen_purchase_and_moves_persist() {
-    let (mut c, t, mut r) = shop();
-    c.fuse_needs_battle = false;
-    r.act(&c, &t, Buy { offer: 0, place: 0 }).unwrap();
-    r.act(&c, &t, Freeze { offer: 1 }).unwrap();
+fn cancel_restores_both_units_and_moves_persist() {
+    let (c, t, mut r) = shop();
+    r.team = vec![veteran(&c, "Fighter", 1), veteran(&c, "Keeper", 2)];
+    r.offers[0] = None;
+    r.offers[1] = None;
     let before = r.clone();
-    r.act(&c, &t, BuyAndFuse { offer: 1, into: 0 }).unwrap();
-    assert_eq!(r.gold, 0);
-    assert!(r.offers[1].is_none());
+    r.act(&c, &t, Fuse { from: 1, into: 0 }).unwrap();
     let original = r.clone();
     for a in [
         Reroll,
@@ -69,18 +73,18 @@ fn cancel_restores_a_frozen_purchase_and_moves_persist() {
 }
 #[test]
 fn colour_stack_waiting_and_caps() {
-    let (mut c, t, mut r) = shop();
+    let (c, t, mut r) = shop();
     let a = hero(&c, "Keeper", 1);
     let b = hero(&c, "Guardian", 2);
     let d = hero(&c, "Sexton", 3);
     assert!(!can_fuse(&c, &a, &d));
-    assert!(stack(&c, &a, &d).is_err());
-    let stacked = stack(&c, &a, &b).unwrap();
+    assert!(stack(&a, &d).is_err());
+    let stacked = stack(&a, &b).unwrap();
     assert_eq!(
         (stacked.p, stacked.hp, stacked.nodes[0].level),
         (
-            a.p + c.stack_bonus,
-            a.hp + c.stack_bonus,
+            a.p,
+            a.hp,
             a.nodes[0].level + b.nodes[0].level
         )
     );
@@ -92,30 +96,28 @@ fn colour_stack_waiting_and_caps() {
         hp: CAP,
         ..a
     };
-    let capped = stack(&c, &a, &big).unwrap();
+    let capped = stack(&a, &big).unwrap();
     assert_eq!(
         (capped.p, capped.hp, capped.nodes[0].level),
         (CAP, CAP, CAP)
     );
-    c.fuse_needs_battle = true;
+    r.gold = 6;
     r.act(&c, &t, Buy { offer: 1, place: 0 }).unwrap();
-    assert!(r.act(&c, &t, BuyAndFuse { offer: 0, into: 0 }).is_err());
     r.act(&c, &t, Buy { offer: 0, place: 1 }).unwrap();
     let combine = Fuse { from: 0, into: 1 };
     assert!(r.act(&c, &t, combine.clone()).is_err());
     r.act(&c, &t, StartFight).unwrap();
     r.act(&c, &t, combine).unwrap();
     assert_eq!(r.fusion.as_ref().unwrap().unit, 0);
-    assert!(stack(&c, &a, &r.team[0]).is_err());
+    assert!(stack(&a, &r.team[0]).is_err());
     r.act(&c, &t, Cancel).unwrap();
     assert_eq!(r.team.len(), 2);
 }
 #[test]
 fn reach_and_insert_before_preserve_identity() {
-    let (mut c, _, _) = shop();
-    c.fuse_needs_battle = false;
-    let a = hero(&c, "Caster", 1);
-    let b = hero(&c, "Injector", 2);
+    let (c, _, _) = shop();
+    let a = veteran(&c, "Caster", 1);
+    let b = veteran(&c, "Injector", 2);
     let f = fuse(&c, &a, &b, a.trigger).unwrap();
     let v = f.view(&c);
     assert_eq!(v.nodes[1].reach.says, "same");
@@ -151,10 +153,10 @@ fn gaps_carry_freeze_tier_and_lives() {
     assert!(r.offers[1].is_some());
     assert_eq!(r.offers[0].as_ref().unwrap().unit.id, 1);
     r.act(&c, &t, Sell { unit: 0 }).unwrap();
-    assert_eq!(r.gold, 3);
+    assert_eq!(r.gold, 1);
     r.act(&c, &t, StartFight).unwrap();
     assert_eq!(r.offers[0], old[0]);
-    assert_eq!((r.floor, r.gold, r.lives), (2, 9, 3));
+    assert_eq!((r.floor, r.gold, r.lives), (2, 7, 3));
     for _ in 0..3 {
         r.act(&c, &t, StartFight).unwrap();
     }
@@ -230,14 +232,13 @@ fn invalid_data_and_actions_are_rejected() {
 #[test]
 fn four_abilities_and_shop_stacking() {
     let (c, t, mut r) = shop();
-    assert!(c.fuse_needs_battle);
     r.act(&c, &t, Buy { offer: 1, place: 0 }).unwrap();
-    assert!(
-        !r.legal_actions(&c)
-            .iter()
-            .any(|a| matches!(a, BuyAndFuse { .. }))
-    );
+    // One hero and a reroll is all the first floor pays for, and a level costs less than a hero.
+    assert!(r.act(&c, &t, BuyAndStack { offer: 2, into: 0 }).is_err());
+    r.gold = 2;
+    assert!(r.act(&c, &t, Buy { offer: 2, place: 0 }).is_err());
     r.act(&c, &t, BuyAndStack { offer: 2, into: 0 }).unwrap();
+    assert_eq!(r.gold, 0);
     assert_eq!(r.team[0].nodes[0].level, 4);
     let mut base = r.team[0].clone();
     let extra_names = ["Fighter", "Caster", "Injector", "Sensor"];
@@ -257,4 +258,30 @@ fn four_abilities_and_shop_stacking() {
         ..c
     };
     assert!(can_fuse(&more, &base, &extra));
+}
+
+#[test]
+fn a_banked_life_comes_back_with_a_win() {
+    let (c, t, mut r) = shop();
+    r.team = vec![Unit {
+        p: CAP,
+        hp: CAP,
+        ..hero(&c, "Fighter", 1)
+    }];
+    let mut lose = r.clone();
+    lose.team.clear();
+    // One loss, then nothing but wins: the life of floor 5 returns with the win on floor 5.
+    lose.act(&c, &t, StartFight).unwrap();
+    lose.team = r.team.clone();
+    for (floor, lives, spare) in [(3, 3, 0), (4, 3, 0), (5, 3, 1), (6, 4, 0)] {
+        lose.act(&c, &t, StartFight).unwrap();
+        assert_eq!((lose.floor, lose.lives, lose.spare), (floor, lives, spare));
+        lose.validate(&c).unwrap();
+    }
+    // Nothing missing: it stays banked.
+    for _ in 0..5 {
+        r.act(&c, &t, StartFight).unwrap();
+        r.validate(&c).unwrap();
+    }
+    assert_eq!((r.floor, r.lives, r.spare), (6, 4, 1));
 }
