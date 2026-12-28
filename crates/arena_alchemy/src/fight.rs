@@ -192,7 +192,7 @@ pub enum Change {
         shield: u32,
     },
     Heal {
-        heal: u32,
+        heal: i32,
     },
     Vitality {
         vitality: u32,
@@ -739,12 +739,12 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         match r {
             Target::Me => Some(q.id),
             Target::Same => same,
-            Target::ThatAlly if p >= 0 => same,
+            Target::ThatAlly if p >= 0 && !OLD => same,
             Target::ThatEnemy if p >= 0 && !OLD => same,
             Target::Other if !OLD => other,
-            Target::ThatAlly if live.is_some() => live,
+            Target::ThatAlly if p < 0 && live.is_some() => live,
             Target::Ally | Target::ThatAlly => pals.pick(&mut self.rng, Some(q.id)).or(Some(q.id)),
-            Target::ThatEnemy if live.is_some() => live,
+            Target::ThatEnemy if p < 0 && live.is_some() => live,
             Target::Front => foes.iter().next(),
             Target::ThatEnemy if self.trigger(q.id) == Some(T::Strike) && p < 0 => {
                 foes.iter().next()
@@ -923,7 +923,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                             let g = (s.max as i32 - s.hp).min(gain as i32);
                             s.hp += g;
                             gain = g.max(0) as u32;
-                            Change::Heal { heal: gain }
+                            Change::Heal { heal: g }
                         }
                         Vitality => {
                             gain = increase(&mut s.max);
@@ -1095,5 +1095,76 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         }
         pending.clear();
         self.scratch = pending
+    }
+}
+
+#[cfg(test)]
+mod differential {
+    use super::*;
+    use serde_json::Value;
+    fn parse(s: &Value) -> Unit {
+        let fields = s.as_array().unwrap();
+        Unit {
+            id: 1,
+            looks: vec!["hero".into()],
+            battles: 0,
+            p: fields[1].as_u64().unwrap() as u32,
+            hp: fields[2].as_u64().unwrap() as u32,
+            trigger: serde_json::from_value(fields[3].clone()).unwrap(),
+            nodes: fields[4..]
+                .iter()
+                .enumerate()
+                .map(|(i, f)| {
+                    let (ability, level, parent, dir) = serde_json::from_value(f.clone()).unwrap();
+                    Node {
+                        key: i as u32,
+                        ability,
+                        level,
+                        parent,
+                        dir,
+                    }
+                })
+                .collect(),
+        }
+    }
+    #[test]
+    fn prototype_events() {
+        let mut lines = include_str!("../tests/prototype.jsonl").lines();
+        let mut c = Content::default();
+        let (triggers, abilities): (BTreeMap<Trigger, Sides>, BTreeMap<Ability, Sides>) =
+            serde_json::from_str(lines.next().unwrap()).unwrap();
+        for (t, s) in triggers {
+            c.triggers.get_mut(&t).unwrap().sides = s
+        }
+        for (a, s) in abilities {
+            c.abilities.get_mut(&a).unwrap().sides = s
+        }
+        let mut count = 0;
+        for line in lines {
+            let (seed, teams, len, x, y): (u32, [Vec<Value>; 2], usize, u32, u32) =
+                serde_json::from_str(line).unwrap();
+            let teams = teams.map(|team| team.iter().map(parse).collect::<Vec<_>>());
+            let out = Battle::<true, true>::play(&c, [&teams[0], &teams[1]], seed);
+            let mut events = serde_json::to_value(&out.events).unwrap();
+            events.sort_all_objects();
+            let bytes = serde_json::to_vec(&events).unwrap();
+            let (a, b) = bytes.iter().fold((2166136261u32, 5381u32), |(a, b), &v| {
+                (
+                    (a ^ v as u32).wrapping_mul(16777619),
+                    b.wrapping_mul(33) ^ v as u32,
+                )
+            });
+            if (len, x, y) != (out.events.len(), a, b) {
+                if let Some(path) = std::env::var_os("ALCHEMY_DIFF") {
+                    std::fs::write(path, bytes).unwrap()
+                }
+                panic!(
+                    "prototype mismatch seed {seed}: expected {len} events, got {}",
+                    out.events.len()
+                )
+            }
+            count += 1;
+        }
+        assert_eq!(count, 2048)
     }
 }
