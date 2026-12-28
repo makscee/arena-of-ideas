@@ -12,8 +12,6 @@ pub struct Node {
     pub level: i64,
     /// -1 is the trigger, otherwise an earlier node.
     pub parent: i32,
-    /// U, R, D or L.
-    pub dir: String,
     /// Whom it touches, in the words of the rules. Empty in recorded fights.
     #[serde(default)]
     pub whom: String,
@@ -50,9 +48,7 @@ pub struct State {
 /// Common fields are typed. Everything else is in `more` (see EVENTS.md).
 #[derive(Deserialize, Clone, Debug)]
 pub struct Event {
-    pub i: usize,
     pub turn: i32,
-    pub round: i32,
     /// Triggers left this turn.
     pub budget: i64,
     #[serde(rename = "type")]
@@ -66,8 +62,6 @@ pub struct Event {
     #[serde(default)]
     pub c: Option<i64>,
     pub after: BTreeMap<String, State>,
-    /// Units still waiting to act.
-    pub queue: Vec<String>,
     #[serde(flatten)]
     pub more: Map<String, Value>,
 }
@@ -134,7 +128,6 @@ pub struct Layer {
 }
 /// A portrait to draw this frame. Portraits sit under everything egui paints.
 pub struct Body {
-    pub unit: String,
     pub layers: Vec<Layer>,
     /// 1 faces right, -1 left.
     pub face: f32,
@@ -159,9 +152,8 @@ pub struct Body {
     pub frame: f32,
 }
 impl Body {
-    pub fn new(unit: &str, looks: &[String], at: Pos2, radius: f32, clock: f32) -> Self {
+    pub fn new(looks: &[String], at: Pos2, radius: f32, clock: f32) -> Self {
         Self {
-            unit: unit.into(),
             layers: looks.iter().map(|l| Layer { look: l.clone(), alpha: 1., turn: 0., size: 1. }).collect(),
             face: 1.,
             at,
@@ -200,15 +192,8 @@ impl<'a> Stage<'a> {
             bodies,
         }
     }
-    pub fn bodies_mut(&mut self) -> &mut Vec<Body> {
-        self.bodies
-    }
     pub fn body(&mut self, b: Body) {
         self.bodies.push(b);
-    }
-    pub fn text(&self, at: Pos2, size: f32, c: Color32, s: impl ToString) -> Rect {
-        self.paint
-            .text(at, Align2::CENTER_CENTER, s, FontId::new(size, bold()), c)
     }
     /// `key` is a trigger or an ability name from the battle data.
     pub fn icon(&self, trigger: bool, key: &str, at: Pos2, size: f32, c: Color32) {

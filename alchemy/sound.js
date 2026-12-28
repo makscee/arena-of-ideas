@@ -46,10 +46,11 @@ export function mixer(ctx,buffers,{mute=false}={}){
    // A blow pushes the music down, the bigger the further and longer.
    if(kind==='hit'){const d=Math.min(1,hard);duck.gain.cancelScheduledValues(t);duck.gain.setTargetAtTime(db(-3-15*d),t,.012);duck.gain.setTargetAtTime(1,t+.08+.55*d,.12+.4*d)}
    if(kind==='heart'||kind==='won'||kind==='lost'){duck.gain.cancelScheduledValues(t);duck.gain.setTargetAtTime(db(-10),t,.05);duck.gain.setTargetAtTime(1,t+1.6,.8)}}}}
-export async function decode(ctx,data){const out={};await Promise.all(Object.entries(data).map(async([k,v])=>{try{out[k]=await ctx.decodeAudioData(Uint8Array.from(atob(v),c=>c.charCodeAt(0)).buffer)}catch{}}));return out}
+/** Needs no click: the files are ready before the first sound is allowed. The music does with fewer samples, it is long. */
+export async function decode(data){const out={},ctx=new OfflineAudioContext(2,1,48000),low=new OfflineAudioContext(2,1,32000);await Promise.all(Object.entries(data).map(async([k,v])=>{try{out[k]=await(k==='music'?low:ctx).decodeAudioData(Uint8Array.from(atob(v),c=>c.charCodeAt(0)).buffer)}catch{}}));return out}
 /** A list of [seconds, {mood:[fight,strain], play:[[kind,hard,pitch,pan],…]}] as one stereo recording. */
 export async function render(log,seconds,data,rate=48000){
- const ctx=new OfflineAudioContext(2,Math.ceil(seconds*rate),rate),m=mixer(ctx,await decode(ctx,data));m.start(0);
+ const ctx=new OfflineAudioContext(2,Math.ceil(seconds*rate),rate),m=mixer(ctx,await decode(data));m.start(0);
  for(const[t,e]of log){if(t>=seconds)break;if(e.mood)m.mood(t,...e.mood);for(const p of e.play||[])m.play(t,p)}
  return ctx.startRendering()}
 /** 16 bit WAV, as base64. */

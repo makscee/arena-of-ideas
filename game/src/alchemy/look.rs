@@ -428,7 +428,7 @@ impl Look<'_, '_, '_> {
         if let Some(u) = tb.units.iter().find(|u| u.home == Home::Foe(0) && u.gone.is_none()) {
             let here = (1. - tb.peek) * (1. - gone) * held * (1. - ramp(tb.hold - t, 0., 0.3));
             if here > 0.01 {
-                let mut b = Body::new(&u.id, &u.data.looks, at, r * 0.74, t + phase(&u.id));
+                let mut b = Body::new(&u.data.looks, at, r * 0.74, t + phase(&u.id));
                 b.face = -1.;
                 b.alpha = mix(0.42, 0.25, on) * here;
                 b.depth = -0.5;
@@ -551,7 +551,7 @@ impl Look<'_, '_, '_> {
         let (layers, open) = self.layers(u);
         let looks: Vec<String> = layers.iter().map(|l| l.look.clone()).collect();
         house_ring(&self.pen, at, r * stretch.x.min(stretch.y).min(1.), &looks, open, 0.9 * lit);
-        let mut b = Body::new(&u.id, &looks, at, r, t + if u.foe() { phase(&u.id) } else { clock_of(&u.id) - u.lag });
+        let mut b = Body::new(&looks, at, r, t + if u.foe() { phase(&u.id) } else { clock_of(&u.id) - u.lag });
         b.layers = layers;
         b.face = if u.foe() { -1. } else { 1. };
         b.stretch = stretch;
@@ -869,7 +869,7 @@ impl Look<'_, '_, '_> {
                 let g = &m.ghost;
                 let r = self.b.g.r * g.size.x;
                 let col = bright(look_rgb(&g.data.looks[0]));
-                let mut b = Body::new(&g.id, &g.data.looks, g.at.x, r, self.t + clock_of(&g.id));
+                let mut b = Body::new(&g.data.looks, g.at.x, r, self.t + clock_of(&g.id));
                 b.depth = 5.;
                 b.turn = f * 2.;
                 bodies.push(b);

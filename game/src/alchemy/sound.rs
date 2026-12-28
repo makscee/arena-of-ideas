@@ -1,5 +1,4 @@
 //! What is to be heard: every event of a fight becomes a sound at the moment it is seen. `alchemy/sound.js` plays them.
-use super::kit::*;
 use super::pen::*;
 use super::score::*;
 use super::yard::Cry;

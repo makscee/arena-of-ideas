@@ -29,8 +29,8 @@ const {mixer,decode,render,wav}=await import('data:text/javascript;base64,SOUND_
 let mute=false,ctx=null,mix=null,mood=null;try{mute=localStorage.getItem(KEY+'-mute')==='1'}catch{}
 globalThis.gameSound=s=>{const e=JSON.parse(s);if(e.mood)mood=e.mood;if(hold){game.sounds.push([clock,e]);return}
  if(!mix||ctx.state!=='running')return;const t=ctx.currentTime+.004;if(e.mood)mix.mood(t,...e.mood);for(const p of e.play||[])mix.play(t,p)};
-if(!hold){const wake=async()=>{if(ctx){if(ctx.state==='suspended'&&!document.hidden)ctx.resume();return}
-  try{ctx=new AudioContext({latencyHint:'interactive'});ctx.resume();const m=mixer(ctx,await decode(ctx,noise),{mute});m.start(ctx.currentTime+.05);if(mood)m.mood(ctx.currentTime+.05,...mood);mix=m}catch{}};
+if(!hold){let files=null;const ready=()=>files||=decode(noise);setTimeout(ready,900);const wake=async()=>{if(ctx){if(ctx.state==='suspended'&&!document.hidden)ctx.resume();return}
+  try{ctx=new AudioContext({latencyHint:'interactive'});ctx.resume();const m=mixer(ctx,await ready(),{mute});m.start(ctx.currentTime+.05);if(mood)m.mood(ctx.currentTime+.05,...mood);mix=m}catch{}};
  for(const e of['pointerdown','pointerup','keydown'])addEventListener(e,wake);
  document.addEventListener('visibilitychange',()=>{if(ctx)document.hidden?ctx.suspend():ctx.resume()});
  const sign=document.getElementById('mute');let gone;

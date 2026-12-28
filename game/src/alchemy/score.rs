@@ -233,14 +233,6 @@ impl Geo {
     pub fn high<'a>(all: impl Iterator<Item = &'a [[i32; 2]]>) -> f32 {
         394. / (80. + 55. * all.map(rows).max().unwrap_or(1) as f32)
     }
-    /// The scale at which both rows fit their halves, and the tallest shape stays on screen.
-    pub fn scale<'a>(left: impl Iterator<Item = &'a [[i32; 2]]>, right: impl Iterator<Item = &'a [[i32; 2]]>, most: f32) -> f32 {
-        let g = Self::BASE;
-        let (l, r): (Vec<_>, Vec<_>) = (left.collect(), right.collect());
-        let wide = |v: &[&[[i32; 2]]]| v.iter().map(|s| width(&g, s, 1.)).sum::<f32>();
-        let k = (W * 0.5 - g.gap - 36.) / wide(&l).max(wide(&r)).max(1.);
-        k.min(Self::high(l.into_iter().chain(r))).clamp(0.4, most)
-    }
 }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Thing {

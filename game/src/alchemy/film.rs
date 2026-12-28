@@ -443,7 +443,7 @@ impl Scene<'_, '_, '_> {
             let me = Thing::Body(id.clone());
             let lum = self.lum(&me);
             let mut at = self.feet(&id);
-            let mut b = Body::new(&id, &u.looks(), at, g.r, t + self.w.base + self.w.phases.get(&id).copied().unwrap_or_else(|| phase(&id)));
+            let mut b = Body::new(&u.looks(), at, g.r, t + self.w.base + self.w.phases.get(&id).copied().unwrap_or_else(|| phase(&id)));
             b.face = side;
             let act = self.open(&id);
             let wait = self.waiting(&id).map_or(0., |w| smooth(ramp(t, w.t1, 0.2)));
