@@ -955,3 +955,121 @@ fn the_single_node_probe_only_unlocks_existing_moves_for_the_shop_bot() {
         assert!(expected.iter().all(|d| got.contains(d)));
     }
 }
+
+// The entrance test mixes the two content systems under the ordinary copy law.
+fn mixed() -> Content {
+    let mut c = lab();
+    c.law.pipe = false;
+    c.law.probe.mixed_events = true;
+    give(&mut c, Y3, Thing::Body);
+    give(&mut c, Y4, Thing::Power);
+    listener(&mut c, X1, On::Body, Who::Any, Whose::Ours);
+    listener(&mut c, X2, On::Power, Who::Near, Whose::Ours);
+    listener(&mut c, X3, On::Hp, Who::Near, Whose::Ours);
+    c
+}
+
+#[test]
+fn mixed_both_directions_match_native_gifts_and_summons() {
+    let mut c = mixed();
+    let foes = [piece(Adeath, Shield, Up, 1)];
+    for (classic, data, old, guest, level, gain) in [
+        (Shield, Y0, Ashield, X0, 4, 4),
+        (Treant, Y3, Asummon, X1, 4, 4),
+        (Strength, Y4, Apower, X2, 1, 1),
+        (Vitality, Y1, Ahp, X3, 4, 4),
+    ] {
+        let run = |c: &Content, a, t| {
+            play(
+                c,
+                &[piece(Start, a, Up, level), piece(t, Shot, Right, 1)],
+                &foes,
+            )
+        };
+        let baseline = run(&c, classic, old);
+        for (a, t) in [(classic, guest), (data, old), (data, guest)] {
+            let f = run(&c, a, t);
+            assert_eq!(fired(&f, 1, t), [gain], "{a:?} -> {t:?}");
+            assert_eq!(f.winner, baseline.winner);
+            assert_eq!(f.triggers_per_turn, baseline.triggers_per_turn);
+            c.law.probe.omit_node = Some(1);
+            let f = run(&c, a, t);
+            assert!(fired(&f, 1, t).is_empty());
+            c.law.probe.omit_node = None;
+        }
+    }
+}
+
+#[test]
+fn old_probes_keep_their_own_event_systems() {
+    let mut c = mixed();
+    c.law.probe.mixed_events = false;
+    for (a, t) in [(Shield, X0), (Y0, Ashield), (Treant, X1), (Y3, Asummon)] {
+        let f = play(
+            &c,
+            &[piece(Start, a, Up, 5), piece(t, Shot, Right, 1)],
+            &[idle()],
+        );
+        assert!(fired(&f, 1, t).is_empty());
+    }
+    c.law.pipe = true;
+    c.law.probe.mixed_events = true;
+    assert!(c.validate().is_err());
+}
+
+#[test]
+fn mixed_repeated_gifts_keep_both_parts_of_the_number() {
+    let c = mixed();
+    for (a, t, expected) in [(Y0, Ashield, vec![12]), (Y3, Asummon, vec![3; 4])] {
+        let mut donor = piece(Start, Ricochet, Up, 4);
+        donor.looks.push("gift".into());
+        donor.nodes.push(Node {
+            key: 2,
+            parent: 0,
+            dir: Left,
+            ability: a,
+            level: 2,
+        });
+        let f = play(&c, &[donor, piece(t, Shot, Right, 1)], &[idle()]);
+        assert_eq!(fired(&f, 1, t), expected);
+    }
+}
+
+#[test]
+fn mixed_native_and_authored_hear_same_shield_once_with_same_budget() {
+    let mut c = mixed();
+    c.triggers.get_mut(&X0).unwrap().hear.as_mut().unwrap().who = Who::Any;
+    for a in [Shield, Y0] {
+        let team = [
+            piece(Start, a, Up, 7),
+            piece(Ashield, Shot, Right, 1),
+            piece(X0, Shot, Right, 1),
+        ];
+        let f = play(&c, &team, &[piece(Eshield, Shot, Right, 1)]);
+        for t in [Ashield, Eshield, X0] {
+            assert_eq!(fired(&f, 1, t), [7]);
+        }
+    }
+}
+
+#[test]
+fn mixed_event_propagation_is_inert_on_all_native_heroes() {
+    let base = Content::default();
+    let mut c = base.clone();
+    c.law.probe.mixed_events = true;
+    for (i, h) in c.heroes.iter().enumerate() {
+        let team = [
+            make(&c, 1, h),
+            make(&c, 2, &c.heroes[(i + 7) % c.heroes.len()]),
+        ];
+        let enemy = [make(&c, 3, &c.heroes[(i + 14) % c.heroes.len()])];
+        for seed in [42, 43] {
+            let original = fight(&base, &team, &enemy, seed, Log::Full);
+            let experiment = fight(&c, &team, &enemy, seed, Log::Full);
+            assert_eq!(
+                serde_json::to_vec(&original).unwrap(),
+                serde_json::to_vec(&experiment).unwrap()
+            );
+        }
+    }
+}

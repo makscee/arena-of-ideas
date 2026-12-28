@@ -250,6 +250,10 @@ pub struct Probe {
     pub shelf: Option<(Colour, Shelf)>,
     #[serde(skip)]
     pub mute_colour: Option<Colour>,
+    /// Match authored additions against the native roster in offline trials.
+    /// No legacy experiment or live content enables this.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mixed_events: bool,
     pub market: Market,
     pub single: Single,
     /// Log source and listener keys so a replay can follow the same parts.
@@ -398,6 +402,9 @@ impl Content {
         self.offers[(floor - 1).min(self.offers.len() - 1)]
     }
     pub fn validate(&self) -> RulesResult<()> {
+        if self.law.probe.mixed_events && self.law.pipe {
+            return Err("mixed listeners support only the original copy rules".into());
+        }
         if matches!(self.law.probe.ally, Aim::Opposite)
             || matches!(self.law.probe.foe, Aim::Near | Aim::Behind)
         {

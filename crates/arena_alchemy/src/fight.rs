@@ -705,6 +705,10 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         let s = self.all[id].side;
         self.wake(s, T::Ahp, h, src, cause, Some(id));
         self.wake(s, T::Apower, p, src, cause, Some(id));
+        if self.content.law.probe.mixed_events {
+            self.broadcast(On::Hp, id, src, h, cause);
+            self.broadcast(On::Power, id, src, p, cause);
+        }
     }
     fn summon(&mut self, s: usize, hp: u32, kind: &str) -> Option<Id> {
         if self.rows[s].len >= self.content.max_side {
@@ -729,6 +733,9 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         let s = self.all[id].side;
         self.wake(s, T::Asummon, hp, src, cause, Some(id));
         self.wake(1 - s, T::Esummon, hp, None, cause, Some(id));
+        if self.content.law.probe.mixed_events {
+            self.broadcast(On::Body, id, src, hp, cause);
+        }
         if self.ears >> On::Lead as u32 & 1 != 0 && self.rows[s].iter().next() == Some(id) {
             let rows = self.rows;
             self.happens(On::Lead, id, src, src, self.all[id].s.p, cause, &rows);
@@ -1254,6 +1261,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             let mut growth = None;
             let mut robbed = None;
             let mut gain = n.total();
+            let mut mended = 0;
             macro_rules! log_node {
                 ($f:expr) => {
                     event!(
@@ -1313,6 +1321,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     gain = (gain - back as u32).min(CAP - s.max.min(CAP));
                     s.max += gain;
                     s.hp += gain as i32;
+                    mended = back.max(0) as u32;
                     effect!(w, Change::Heal { heal: back });
                     if gain > 0 {
                         effect!(w, Change::Vitality { vitality: gain });
@@ -1446,9 +1455,10 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                         *x - old
                     };
                     let change = match ability {
-                        Plague => Change::Plague {
-                            plague: increase(&mut s.plague),
-                        },
+                        Plague => {
+                            gain = increase(&mut s.plague);
+                            Change::Plague { plague: gain }
+                        }
                         Bomb => Change::Bomb {
                             bomb: increase(&mut s.bomb),
                         },
@@ -1462,9 +1472,8 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                                     _ => node.level,
                                 },
                             );
-                            Change::Expose {
-                                expose: s.expose - before,
-                            }
+                            gain = s.expose - before;
+                            Change::Expose { expose: gain }
                         }
                         Shield => {
                             gain = increase(&mut s.sh);
@@ -1488,9 +1497,10 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                             s.hp += gain as i32;
                             Change::Vitality { vitality: gain }
                         }
-                        Thorns => Change::Thorns {
-                            thorns: increase(&mut s.thorns),
-                        },
+                        Thorns => {
+                            gain = increase(&mut s.thorns);
+                            Change::Thorns { thorns: gain }
+                        }
                         Strength => {
                             gain = increase(&mut s.p);
                             Change::Strength { strength: gain }
@@ -1537,6 +1547,33 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 Expose => self.gift(t, Some(w), cause, None, Some(T::Emark)),
                 Plague => self.gift(t, Some(w), cause, None, Some(T::Eplague)),
                 _ => (),
+            }
+            // The original effects above see their normal queue and values.
+            // A mixed-pool trial also publishes exactly the amount that landed
+            // to data-defined listeners, after the built-in ones.
+            if self.content.law.probe.mixed_events && self.ears != 0 {
+                let resource = match ability {
+                    Shield => Some((On::Shield, t)),
+                    Heal => Some((On::Mend, t)),
+                    Vitality => Some((On::Hp, t)),
+                    Strength => Some((On::Power, t)),
+                    Expose => Some((On::Marks, t)),
+                    Plague => Some((On::Plague, t)),
+                    Thorns => Some((On::Thorns, t)),
+                    Siphon => {
+                        self.broadcast(On::Mend, w, Some(w), mended, cause);
+                        Some((On::Hp, w))
+                    }
+                    Rob => robbed.map(|k| (match k {
+                        T::Ashield => On::Shield,
+                        T::Apower => On::Power,
+                        _ => On::Hp,
+                    }, w)),
+                    _ => None,
+                };
+                if let Some((on, id)) = resource {
+                    self.broadcast(on, id, Some(w), gain, cause);
+                }
             }
             if i + 1 < u.nodes.len() {
                 let n = if self.content.law.add && ability == Ricochet { Number::one(a) } else { n };
@@ -1821,6 +1858,13 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             Thing::Body => (),
         }
     }
+    fn broadcast(&mut self, on: On, id: Id, src: Option<Id>, n: u32, cause: usize) {
+        if n > 0 && self.all[id].s.alive && self.ears >> on as u32 & 1 != 0 {
+            let rows = self.rows;
+            self.happens(on, id, src, src, n, cause, &rows);
+        }
+    }
+
     /// Something happened to `r`. Whoever hears it gets a number, all at the same moment.
     #[allow(clippy::too_many_arguments)]
     fn happens(
@@ -1966,6 +2010,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         let mut touched = target.filter(|&t| self.all[t].s.alive);
         let mut targets = vec![];
         let mut lands: Vec<(Id, On, u32)> = vec![];
+        let mixed = self.content.law.probe.mixed_events;
         let mut dead = None;
         let mut did = false;
         for act in &d.acts {
@@ -2020,6 +2065,29 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 }
                 (Verb::Give | Verb::GiveHalf, Some(Thing::Body)) => {
                     let side = self.all[w].side;
+                    if mixed {
+                        // Same bounded repeat and overflow rule as Summon Treant.
+                        let mut created = 0;
+                        for _ in 0..from.c.min(7) {
+                            let Some(v) = self.summon(side, n, "treant") else { break };
+                            note(v, Change::Summon { summon: n, revived: false }, self);
+                            lands.push((v, On::Body, n));
+                            touched = Some(v);
+                            created += 1;
+                            did = true;
+                        }
+                        if created < from.c
+                            && let Some((v, p, h)) = self.grow(side, n.div_ceil(2), n, from.c - created)
+                        {
+                            note(v, Change::Vitality { vitality: h }, self);
+                            note(v, Change::Strength { strength: p }, self);
+                            lands.push((v, On::Hp, h));
+                            lands.push((v, On::Power, p));
+                            touched = Some(v);
+                            did = true;
+                        }
+                        continue;
+                    }
                     if let Some(v) = self.summon(side, n, "treant") {
                         note(
                             v,
@@ -2115,6 +2183,9 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                         continue;
                     };
                     let s = &mut self.all[t].s;
+                    // In the mixed pool, respect the upstream repeat just like
+                    // the numerical gifts in chain(). Damage already uses c.
+                    let n = if mixed { mul(n, from.c) } else { n };
                     let more = |x: &mut u32| {
                         let old = *x;
                         *x = add(old, n);
@@ -2197,8 +2268,32 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 Some(w),
             )
         }
+        let mut mend = 0;
         for (r, on, n) in lands {
             if self.all[r].s.alive {
+                if mixed {
+                    let s = self.all[r].side;
+                    match on {
+                        On::Body => {
+                            // summoned() also publishes Body and Lead exactly once.
+                            self.summoned(r, n, Some(w), cause);
+                            continue;
+                        }
+                        On::Shield => {
+                            self.wake(s, T::Ashield, n, Some(w), cause, Some(r));
+                            self.wake(1 - s, T::Eshield, n, None, cause, Some(r))
+                        }
+                        On::Power => self.wake(s, T::Apower, n, Some(w), cause, Some(r)),
+                        // Each Mend is immediately followed by the same gift's
+                        // Hp (possibly zero). A native listener hears one gift.
+                        On::Mend => mend = n,
+                        On::Hp => {
+                            self.wake(s, T::Ahp, add(n, mend), Some(w), cause, Some(r));
+                            mend = 0;
+                        }
+                        _ => (),
+                    }
+                }
                 let rows = self.rows;
                 self.happens(on, r, Some(w), Some(w), n, cause, &rows)
             }

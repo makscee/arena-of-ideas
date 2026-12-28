@@ -212,3 +212,34 @@ they affect shopping. Original minus refill combines use and opportunity
 cost. These are policy-dependent. The no-preference bot is a sensitivity
 check. It still searches for general board strength, has limited foresight
 and may miss unusual combinations.
+
+## Compatibility comes before a strength test
+
+Neon and I each found that a data-defined listener could miss a built-in
+gift and vice versa. A new recruit could appear to have no partners even
+if the roster already contained them. The intake simulation sets
+`law.probe.mixed_events` on **all** its temporary rosters, including
+the reference. The live configuration and previous experiments leave it
+off. The flag is incompatible with the resource consumption experiments.
+
+- Built-in gifts report the amount actually added. New listeners can hear
+  Shield, Power, added max HP, healing, Marks, Plague, Thorns and new bodies.
+  Damage, strikes, deaths and changes at the front already crossed over.
+- Numeric gifts and summons defined by data respect repeats in the mixed
+  experiment. An actual summon sends one event, growth on a full field
+  sends HP and Power instead. A gift has the same source exclusion and
+  recipient as its native counterpart. For a common landing, the existing
+  listeners enter the queue first. This order is an experimental choice
+  that could matter on busy turns. Both sides still share ten activations.
+- A silent ability, a missing event, a consumption request on a copy
+  roster, and unconfirmed repeat or overheal behavior get reported as
+  unsupported before rating a submission. They need a compatible
+  implementation and a worked example. Never tune a silent connection.
+
+The mixed tests exercise both directions with identical donors, their
+removal, repeated gifts and summons, simultaneous recipients, both log
+modes and all original heroes. As a release-binary check, replaying the
+first sampled floor 5–8 shop for each of the 37 names in field zero on
+both purchase paths produced byte-identical logs for all 341 fights,
+comparing the preceding binary against the mixed simulation. The console
+and public roster do not set the flag.
