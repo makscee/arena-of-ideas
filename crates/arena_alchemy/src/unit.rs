@@ -101,6 +101,12 @@ fn step([x, y]: Spot, d: Side) -> Spot {
 fn spot(spots: &[Spot], p: i8) -> Spot {
     if p < 0 { [0, 0] } else { spots[p as usize] }
 }
+struct Resolved {
+    who: Target,
+    side: Affinity,
+    fresh: bool,
+}
+
 impl Unit {
     pub(crate) fn sides<'a>(&self, c: &'a Content, p: i8) -> &'a Sides {
         if p < 0 {
@@ -154,10 +160,15 @@ impl Unit {
         }
         self.layout(c).map(|_| ())
     }
-    fn resolved(&self, c: &Content, mut p: i8, mut d: Side) -> (Target, bool) {
+    fn resolved(&self, c: &Content, mut p: i8, mut d: Side) -> Resolved {
+        let mut other = false;
         loop {
             let t = self.sides(c, p)[&d];
-            if t != Target::Same {
+            // Split picks a second unit from the first target's row. Keep the
+            // second target's identity even through subsequent Same arrows.
+            if t == Target::Other {
+                other = true;
+            } else if t != Target::Same {
                 let fresh = if p < 0 {
                     matches!(
                         (self.trigger, t),
@@ -171,7 +182,11 @@ impl Unit {
                             Ability::Treant | Ability::Reanimate
                         )
                 };
-                return (t, fresh);
+                return Resolved {
+                    who: if other { Target::Other } else { t },
+                    side: if t.foe() { Affinity::Foe } else { Affinity::Us },
+                    fresh: !other && fresh,
+                };
             }
             let n = self.nodes[p as usize];
             p = n.parent;
@@ -180,13 +195,9 @@ impl Unit {
     }
     pub fn reach(&self, c: &Content, p: i8, d: Side) -> Reach {
         let raw = self.sides(c, p)[&d];
-        let (who, fresh) = self.resolved(c, p, d);
+        let Resolved { who, side, fresh } = self.resolved(c, p, d);
         Reach {
-            side: if who.foe() {
-                Affinity::Foe
-            } else {
-                Affinity::Us
-            },
+            side,
             who,
             same: raw == Target::Same,
             says: c.words[raw.word()].clone(),
@@ -273,9 +284,7 @@ impl Unit {
                 return;
             }
             let likes = c.abilities[&a].likes;
-            let mut score = if likes == Affinity::Any
-                || (likes == Affinity::Foe) == self.resolved(c, p, d).0.foe()
-            {
+            let mut score = if likes == Affinity::Any || likes == self.resolved(c, p, d).side {
                 100
             } else {
                 0
@@ -452,8 +461,8 @@ pub fn links(c: &Content, team: &[Unit]) -> Vec<Link> {
     let mut out = vec![];
     for a in team {
         for x in &a.nodes {
-            let (who, _) = a.resolved(c, x.parent, x.dir);
-            let foe = who.foe();
+            let Resolved { who, side, .. } = a.resolved(c, x.parent, x.dir);
+            let foe = side == Affinity::Foe;
             for b in team.iter().filter(|b| b.id != a.id) {
                 let wakes = match x.ability {
                     Bone => matches!(b.trigger, Dealt | Edeath | Adeath),

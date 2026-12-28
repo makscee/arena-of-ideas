@@ -90,7 +90,10 @@ fn spot(s: &al::Spot) -> [i32; 2] {
     [s[0] as i32, s[1] as i32]
 }
 /// The part whose side decides whom this one touches, with the target's own word.
-fn decides(u: &al::Unit, mut parent: i8, mut dir: al::Side) -> String {
+fn decides(u: &al::Unit, mut parent: i8, mut dir: al::Side, reach: &al::Reach) -> String {
+    if reach.who == al::Target::Other && reach.side == al::Affinity::Us {
+        return "split:other-ally".into();
+    }
     loop {
         let (part, sides) = if parent < 0 { (key(u.trigger), &rules().triggers[&u.trigger].sides) } else {
             let a = u.nodes[parent as usize].ability;
@@ -121,7 +124,7 @@ pub fn view(u: &al::Unit) -> ShopUnit {
             dir: key(n.node.dir),
             who: n.reach.who.word().into(),
             foe: n.reach.side == al::Affinity::Foe,
-            whom: decides(u, n.node.parent, n.node.dir),
+            whom: decides(u, n.node.parent, n.node.dir, &n.reach),
             every: u.repeated_by(i).and_then(|k| u.nodes.iter().find(|n| n.key == k)).map_or(String::new(), |n| key(n.ability)),
         }).collect(),
         spots: v.spots.iter().map(spot).collect(),
@@ -130,7 +133,7 @@ pub fn view(u: &al::Unit) -> ShopUnit {
             dir: key(a.dir),
             at: spot(&a.at),
             foe: a.reach.side == al::Affinity::Foe,
-            says: if a.reach.same { "same".into() } else { decides(u, index(a.from), a.dir) },
+            says: if a.reach.same { "same".into() } else { decides(u, index(a.from), a.dir, &a.reach) },
             free: a.free,
         }).collect(),
         raw: u.clone(),
@@ -188,4 +191,32 @@ pub fn battle(f: &al::Fight, teams: [&[al::Unit]; 2]) -> Battle {
         }
     }
     b
+}
+
+#[test]
+fn split_second_target_agrees_on_the_arrow_card_and_rope() {
+    use al::{Affinity, Side, Target, Trigger};
+    let c = rules();
+    let hero = |name, id| al::make(c, id, c.hero(name).unwrap());
+    for (dir, side, label, trigger) in [
+        (Side::Up, Affinity::Us, "second ally", Trigger::Ashield),
+        (Side::Right, Affinity::Foe, "second foe", Trigger::Eshield),
+    ] {
+        let mut gaffer = hero("Gaffer", 1);
+        let mut keeper = hero("Keeper", 2);
+        gaffer.battles = 1;
+        keeper.battles = 1;
+        let gaffer = gaffer.move_ability(c, 1, To::Arrow { from: None, dir }).unwrap();
+        let fused = al::fuse(c, &gaffer, &keeper, gaffer.trigger).unwrap();
+        let unit = fused.move_ability(c, 2, To::Arrow { from: Some(1), dir: Side::Right }).unwrap();
+        let reach = unit.reach(c, 0, Side::Right);
+        assert_eq!((reach.who, reach.side), (Target::Other, side));
+        let shop = view(&unit);
+        let arrow = shop.arrows.iter().find(|a| a.from == "1" && a.dir == "R").unwrap();
+        assert_eq!(super::content::side(&arrow.says), label);
+        assert_eq!(super::content::line(false, "shield", &shop.nodes[1].whom, "")[1], label);
+        let team = [unit, hero("Guardian", 3), hero("Harbinger", 4)];
+        let wakes: Vec<_> = al::links(c, &team).into_iter().filter(|l| l.node == 2).map(|l| l.trigger).collect();
+        assert_eq!(wakes, [trigger]);
+    }
 }
