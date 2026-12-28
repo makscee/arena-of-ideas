@@ -3,6 +3,7 @@
 use bevy_egui::egui::*;
 use serde::Deserialize;
 use serde_json::{Map, Value};
+pub use super::content::{ability_rgb, bright, look_rgb};
 use std::collections::BTreeMap;
 
 /// Spot of a node relative to the trigger at (0,0). Y grows downward.
@@ -14,6 +15,11 @@ pub struct Node {
     pub parent: i32,
     /// U, R, D or L.
     pub dir: String,
+    /// Whom it touches, in the words of the rules. Empty in recorded fights.
+    #[serde(default)]
+    pub whom: String,
+    #[serde(default)]
+    pub side: String,
 }
 #[derive(Deserialize, Clone, Debug)]
 pub struct Unit {
@@ -73,12 +79,47 @@ pub struct Battle {
     pub units: Vec<Unit>,
     pub events: Vec<Event>,
 }
+/// A number as the board shows it. Four digits stay exact, longer ones keep three
+/// and are cut, never rounded up: a hit never looks bigger than it is.
+pub fn short(v: i64) -> String {
+    let n = v.unsigned_abs();
+    if n < 10_000 {
+        return v.to_string();
+    }
+    let sign = if v < 0 { "-" } else { "" };
+    for (unit, name) in [(1_000_000_000_000_000u64, "Q"), (1_000_000_000_000, "T"), (1_000_000_000, "B"), (1_000_000, "M"), (1_000, "K")] {
+        if n >= unit {
+            let (whole, part) = (n / unit, (n % unit) as u128 * 100 / unit as u128);
+            return match whole {
+                100.. => format!("{sign}{whole}{name}"),
+                10.. => format!("{sign}{whole}.{}{name}", part / 10),
+                _ => format!("{sign}{whole}.{part:02}{name}"),
+            };
+        }
+    }
+    unreachable!()
+}
+/// Every digit, in groups of three once the board would cut it.
+pub fn exact(v: i64) -> String {
+    let s = v.unsigned_abs().to_string();
+    let mut out = if v < 0 { String::from("-") } else { String::new() };
+    for (i, c) in s.chars().enumerate() {
+        if v.unsigned_abs() >= 10_000 && i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
 impl Unit {
     pub fn looks(&self) -> Vec<String> {
         if self.looks.is_empty() { vec![self.look.clone()] } else { self.looks.clone() }
     }
 }
 impl Battle {
+    pub fn read(json: &str) -> Self {
+        serde_json::from_str(json).expect("battle")
+    }
     pub fn unit(&self, id: &str) -> &Unit {
         self.units.iter().find(|u| u.id == id).expect("unit")
     }
@@ -95,77 +136,6 @@ pub fn battles() -> Vec<Battle> {
     .collect()
 }
 
-/// The approved short words. `{n}` is the amount, `{c}` the count.
-pub fn when(trigger: &str) -> String {
-    words("when", trigger)
-}
-pub fn does(ability: &str, n: i64, c: i64) -> String {
-    let s = words("does", ability).replace("{n}", &n.to_string());
-    if s.contains("{c}") {
-        s.replace("{c}", &c.to_string())
-    } else if c > 1 {
-        format!("{s} ×{c}")
-    } else {
-        s
-    }
-}
-fn words(group: &str, key: &str) -> String {
-    thread_local!(static W: Value = serde_json::from_str(include_str!("scenes/words.json")).unwrap());
-    W.with(|w| w[group][key].as_str().unwrap_or(key).to_string())
-}
-
-/// The game's own colour for each family. Triggers are near white.
-pub fn ability_rgb(ability: &str) -> [u8; 3] {
-    match ability {
-        "shot" | "ricochet" | "split" => [0x1e, 0x88, 0xe5],
-        "shield" | "reanimate" => [0xf0, 0x62, 0x92],
-        "treant" => [0xef, 0x6c, 0x00],
-        "expose" => [0xff, 0xd6, 0x00],
-        "heal" | "vitality" => [0x2e, 0xd9, 0xc3],
-        "bone" | "bomb" => [0x9b, 0x4d, 0xc2],
-        "plague" => [0x7d, 0xad, 0x2a],
-        "strength" => [184, 97, 37],
-        _ => [0xf2; 3],
-    }
-}
-pub fn look_rgb(look: &str) -> [u8; 3] {
-    match look {
-        "Planter" | "Gardener" | "Treant" | "Spore" => [0xef, 0x6c, 0x00],
-        "Guardian" | "Protector" | "Victim" | "Sexton" => [0xf0, 0x62, 0x92],
-        "Fighter" | "Fodder" => [184, 97, 37],
-        "Physician" | "Nurse" => [0x2e, 0xd9, 0xc3],
-        "Balista" | "Caster" | "Wizard" | "Passer" => [0x1e, 0x88, 0xe5],
-        "Detective" | "Digger" => [0xff, 0xd6, 0x00],
-        "Henchman" | "Cursed" | "Ritualist" | "Pit" => [0x9b, 0x4d, 0xc2],
-        "Morbid" => [0x9a, 0x8c, 0xff],
-        "Virus" | "Injector" => [0x7d, 0xad, 0x2a],
-        "Bat" => [0xba, 0x00, 0x2f],
-        _ => [0xea, 0x80, 0xfc],
-    }
-}
-/// A house, by the name the rules give it.
-pub fn house_rgb(house: &str) -> [u8; 3] {
-    look_rgb(match house {
-        "blue" => "Caster",
-        "pink" => "Guardian",
-        "orange" => "Spore",
-        "yellow" => "Detective",
-        "teal" => "Nurse",
-        "purple" => "Cursed",
-        "green" => "Virus",
-        _ => "Fighter",
-    })
-}
-/// The house a hero belongs to.
-pub fn house_of(look: &str) -> &'static str {
-    let c = look_rgb(look);
-    ["blue", "pink", "orange", "yellow", "teal", "purple", "green", "brown"].into_iter().find(|h| house_rgb(h) == c).unwrap_or("purple")
-}
-/// Every hero the rules can put on the table.
-pub const HEROES: [&str; 25] = [
-    "Passer", "Caster", "Balista", "Wizard", "Guardian", "Protector", "Victim", "Sexton", "Spore", "Planter", "Gardener", "Digger", "Detective",
-    "Physician", "Nurse", "Cursed", "Ritualist", "Henchman", "Pit", "Injector", "Virus", "Fighter", "Fodder", "Treant", "Bat",
-];
 pub fn color([r, g, b]: [u8; 3]) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
@@ -286,11 +256,24 @@ impl<'a> Stage<'a> {
     }
 }
 
+/// A plain disc for whatever has no icon yet.
+static NO_ICON: &[u8] = &{
+    let mut a = [0u8; 128 * 128];
+    let mut i = 0;
+    while i < a.len() {
+        let (x, y) = ((i % 128) as i32 - 64, (i / 128) as i32 - 64);
+        if x * x + y * y < 30 * 30 {
+            a[i] = 255;
+        }
+        i += 1;
+    }
+    a
+};
 macro_rules! icons {
     ($trigger:expr, $key:expr, $($name:literal)+) => {
         match format!("{}{}", if $trigger { "t" } else { "a" }, $key).as_str() {
             $($name => include_bytes!(concat!("icons/", $name, ".alpha")),)+
-            other => panic!("no icon {other}"),
+            _ => NO_ICON,
         }
     };
 }

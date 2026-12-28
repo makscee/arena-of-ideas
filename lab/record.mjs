@@ -4,7 +4,7 @@
 import {createRequire} from 'node:module';import {pathToFileURL} from 'node:url';import {spawnSync} from 'node:child_process';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
 const {chromium}=createRequire(import.meta.url)('/Users/admin/Work/void-vault/control/tools/playwright/node_modules/playwright');
 const [mode,out,...rest]=process.argv.slice(2),o={};for(let i=0;i<rest.length;i+=2)o[rest[i].slice(2)]=rest[i+1];
-const [width,height]=(o.size||'1280x720').split('x').map(Number),page0=pathToFileURL(path.resolve('lab/out/index.html')).href;
+const [width,height]=(o.size||'1280x720').split('x').map(Number),page0=pathToFileURL(path.resolve('lab/out/index.html')).href+'?film';
 const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=metal','--enable-gpu']});const errors=[];
 async function open(){const p=await browser.newPage({viewport:{width,height}});p.on('pageerror',e=>errors.push(e.message));p.on('console',m=>{if(m.type()==='error'||/panicked/.test(m.text()))errors.push(m.text().slice(0,400))});await p.goto(page0);await p.waitForFunction(()=>lab.frames>5,null,{timeout:60000});return p}
 async function shot(p,t,file){const n=await p.evaluate(t=>{lab.hold=t;return lab.frames},t);await p.waitForFunction(([t,n])=>lab.frames>n+2&&Math.abs(lab.time-t)<1e-3,[t,n],{timeout:20000,polling:'raf'});await p.screenshot({path:file})}

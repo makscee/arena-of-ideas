@@ -21,6 +21,8 @@ pub const FLOOR: usize = 129;
 pub const MOST: usize = 5;
 /// How far an open fusion floats above its place, in cells.
 const LOFT: f32 = 1.42;
+/// The largest the table gets.
+const MAX: f32 = 1.32;
 
 #[derive(Clone, Copy, Default)]
 pub struct Hand {
@@ -145,8 +147,6 @@ pub struct Unit {
     pub caught: f32,
     /// How hard it bends the field.
     pub well: f32,
-    /// The mark under the trigger last changed here.
-    pub mark: f32,
     /// How far its stars float above their place while its fusion is open.
     pub loft: Dial,
     /// The heroes in it are not one yet.
@@ -212,30 +212,15 @@ pub enum Aim {
 pub struct Place {
     /// From the root, in the shape without it.
     pub cell: [i32; 2],
-    /// Two arrows can end in one cell. Each has its own half.
+    /// Off the middle of that cell: two arrows can end in one, and what goes in front of an ability sits on its stem.
     pub lean: Vec2,
-    /// Which one of how many in its cell, top down.
-    pub stack: (usize, usize),
     pub parent: String,
-    pub dir: String,
     pub before: bool,
     pub who: String,
     pub side: String,
     pub whom: String,
-    pub fresh: bool,
     /// The unit as it would be.
     pub unit: ShopUnit,
-}
-/// The shape of a unit spread out over the sky, so that every place has room for its words.
-#[derive(Clone, Copy)]
-pub struct Fan {
-    pub root: Pos2,
-    pub step: Vec2,
-}
-impl Fan {
-    pub fn at(&self, cell: [i32; 2]) -> Pos2 {
-        self.root + vec2(cell[0] as f32, cell[1] as f32) * self.step
-    }
 }
 pub struct Lift {
     pub bare: ShopUnit,
@@ -278,6 +263,8 @@ pub struct Hover {
     pub tile: String,
     pub since: f32,
     pub until: f32,
+    /// Since when the hand is anywhere on this unit.
+    pub first: f32,
 }
 
 #[derive(Clone)]
@@ -295,10 +282,6 @@ pub struct Table {
     pace: f32,
     sky: bool,
     pub lift: Option<Arc<Lift>>,
-    /// Which of the three ways to read directions is on: 1, 2 or 3.
-    pub way: u8,
-    pub fan: Option<Fan>,
-    pub fan_k: f32,
     /// What the fusion on offer would be, under either trigger.
     pub joined: Option<Arc<[ShopUnit; 2]>>,
     pub merge: Option<Merge>,
@@ -325,12 +308,12 @@ pub struct Table {
     pub near_fight: f32,
     /// When the fight was called.
     pub fight: Option<f32>,
-    /// The fight's own places: scale, and where each unit of the row stands.
-    entry: Option<Arc<(f32, Vec<f32>)>>,
+    /// The fight's own places: sizes, and where each unit of the row stands.
+    entry: Option<Arc<(Geo, Vec<f32>)>>,
+    /// Sizes it is gliding away from, since when, and how long it takes.
+    glide: Option<(Geo, f32, f32)>,
     /// 1 in the shop, 0 once the fight has the floor.
     pub shop: f32,
-    /// Where the enemy will stand, while it matters.
-    pub omen: f32,
     pub log: Vec<(String, f32)>,
     /// The slot a dragged unit would take.
     pub slot: Dial,
@@ -426,7 +409,7 @@ fn dir(d: &str) -> Vec2 {
 impl Table {
     pub fn new(deck: Vec<Vec<ShopUnit>>, seed: i64) -> Self {
         Self {
-            b: Board { g: Geo::fit(1.32, 1) },
+            b: Board { g: Geo::fit(MAX) },
             t: 0.,
             units: vec![],
             held: None,
@@ -438,9 +421,6 @@ impl Table {
             pace: 0.,
             sky: false,
             lift: None,
-            way: 1,
-            fan: None,
-            fan_k: 0.,
             joined: None,
             merge: None,
             waves: vec![],
@@ -463,12 +443,12 @@ impl Table {
             near_fight: 0.,
             fight: None,
             entry: None,
+            glide: None,
             shop: 1.,
-            omen: 0.,
             log: vec![],
             slot: Dial::at(0.),
             slot_k: 0.,
-            scale: Dial::at(1.32),
+            scale: Dial::at(MAX),
         }
     }
     /// Puts a ready team on the table.
@@ -523,16 +503,11 @@ impl Table {
             _ => None,
         }
     }
-    /// A unit as it stands this moment, or as it would stand if the hand let go.
+    /// A unit as it stands this moment. Nothing in it moves while a place is looked for.
     pub fn shown<'a>(&'a self, u: &'a Unit) -> &'a ShopUnit {
         if let Some(k) = self.held_tile(&u.id) {
-            if u.tile(k).is_some_and(|t| t.loose) {
-                if let Some(p) = self.place() {
-                    return &p.unit;
-                }
-                if let Some(l) = &self.lift {
-                    return &l.bare;
-                }
+            if let (true, Some(l)) = (u.tile(k).is_some_and(|t| t.loose), &self.lift) {
+                return &l.bare;
             }
         }
         if let (Aim::Fuse(into), Some(j)) = (&self.aim, &self.joined) {
@@ -601,7 +576,6 @@ impl Table {
             shun: 0.,
             caught: 0.,
             well: 0.,
-            mark: -9.,
             loft: Dial::default(),
             apart: 0.,
             sealed: -9.,
@@ -636,12 +610,6 @@ impl Table {
                     return None;
                 }
                 team.push((*u.data).clone());
-                Some(team)
-            }
-            (Some(Held::Tile(id, ..)), Aim::Put(_)) => {
-                let p = self.place()?;
-                let i = team.iter().position(|u| u.id == *id)?;
-                team[i] = p.unit.clone();
                 Some(team)
             }
             _ => None,
@@ -763,11 +731,11 @@ impl Table {
     }
     /// Middle of a place for the ability in the hand, on the table.
     pub fn place_at(&self, u: &Unit, p: &Place) -> Pos2 {
-        if let Some(f) = &self.fan {
-            let (i, n) = p.stack;
-            return f.at(p.cell) + vec2(0., (i as f32 - (n as f32 - 1.) * 0.5) * f.step.y / n as f32);
-        }
-        u.at.x + self.loft(u) + self.b.cell(&u.data, p.cell) + p.lean * self.b.g.rest * 0.23
+        let g = &self.b.g;
+        let mut off = self.b.cell(&u.data, p.cell) + p.lean * g.rest;
+        // Never on the portrait: under the lowest row it is just below its node.
+        off.y = off.y.min(g.rest_y - g.unit_y + g.rest * 0.44 + 15.);
+        u.at.x + self.loft(u) + off
     }
     fn aim(&mut self) {
         let p = self.hand.at;
@@ -843,8 +811,7 @@ impl Table {
                     let mut best: Option<(f32, usize)> = None;
                     for (i, x) in l.places.iter().enumerate() {
                         let mine = self.aim == Aim::Put(i);
-                        let step = self.fan.map_or(Vec2::splat(b.g.rest), |f| f.step);
-                        let d = ((self.place_at(u, x) - p) / step).length() - if mine { 0.1 } else { 0. };
+                        let d = (self.place_at(u, x) - p).length() / b.g.rest - if mine { 0.1 } else { 0. };
                         if d < 0.62 && best.is_none_or(|b| d < b.0) {
                             best = Some((d, i));
                         }
@@ -874,46 +841,14 @@ impl Table {
             let Some(r) = rules::shift(u, key, &To::Arrow { from: a.from.clone(), dir: a.dir.clone() }) else { continue };
             let Some((who, side, whom)) = who(&r) else { continue };
             let shared = bare.arrows.iter().filter(|o| o.free && o.at == a.at).count() > 1;
-            places.push(Place { stack: (0, 1), whom, fresh: a.fresh, cell: a.at, lean: if shared { -dir(&a.dir) } else { Vec2::ZERO }, parent: if a.from == "trigger" { "t".into() } else { a.from.clone() }, dir: a.dir.clone(), before: false, who, side, unit: r });
+            places.push(Place { whom, cell: a.at, lean: if shared { -dir(&a.dir) * 0.23 } else { Vec2::ZERO }, parent: if a.from == "trigger" { "t".into() } else { a.from.clone() }, before: false, who, side, unit: r });
         }
         for (n, s) in bare.nodes.iter().zip(&bare.spots) {
             let Some(r) = rules::shift(u, key, &To::Before { before: n.key.clone() }) else { continue };
             let Some((who, side, whom)) = who(&r) else { continue };
-            let fresh = r.arrows.iter().any(|a| a.child.as_deref() == Some(key) && a.fresh);
-            places.push(Place { stack: (0, 1), whom, fresh, cell: *s, lean: Vec2::ZERO, parent: n.key.clone(), dir: String::new(), before: true, who, side, unit: r });
-        }
-        let all: Vec<([i32; 2], Vec2)> = places.iter().filter(|p| !p.before).map(|p| (p.cell, p.lean)).collect();
-        for p in places.iter_mut().filter(|p| !p.before) {
-            let mut mates: Vec<Vec2> = all.iter().filter(|a| a.0 == p.cell).map(|a| a.1).collect();
-            mates.sort_by(|a, b| (a.y, a.x).partial_cmp(&(b.y, b.x)).unwrap());
-            p.stack = (mates.iter().position(|m| *m == p.lean).unwrap_or(0), mates.len());
+            places.push(Place { whom, cell: *s, lean: -dir(&n.dir) * 0.5, parent: n.key.clone(), before: true, who, side, unit: r });
         }
         Some(Lift { bare, places })
-    }
-    /// The first way: once an ability is out, its unit opens up like a hand.
-    fn spread(&mut self) {
-        let out = match (&self.held, &self.lift) {
-            (Some(Held::Tile(id, k, _)), Some(l)) if self.way == 1 => self.unit(id).filter(|u| u.tile(k).is_some_and(|t| t.loose)).map(|u| (u, l.clone())),
-            _ => None,
-        };
-        let Some((u, l)) = out else {
-            self.fan = None;
-            ease(&mut self.fan_k, 0., 12.);
-            return;
-        };
-        if self.fan.is_none() {
-            let cells: Vec<[i32; 2]> = l.places.iter().flat_map(|p| p.unit.spots.iter().copied().chain([p.cell])).chain([[0, 0]]).collect();
-            let of = |i: usize| (cells.iter().map(|c| c[i]).min().unwrap() as f32, cells.iter().map(|c| c[i]).max().unwrap() as f32);
-            let ((x0, x1), (y0, y1)) = (of(0), of(1));
-            let room = Rect::from_min_max(pos2(16., 50.), pos2(W - 16., 474.));
-            let step = vec2((room.width() / (x1 - x0 + 1.)).min(172.), (room.height() / (y1 - y0 + 1.)).min(98.));
-            let mut root = u.at.x + self.loft(u) + self.b.cell(&u.data, [0, 0]);
-            let half = step * 0.5;
-            root.x = root.x.min(room.right() - half.x - x1 * step.x).max(room.left() + half.x - x0 * step.x);
-            root.y = root.y.min(room.bottom() - half.y - y1 * step.y).max(room.top() + half.y - y0 * step.y);
-            self.fan = Some(Fan { root, step });
-        }
-        ease(&mut self.fan_k, 1., 26.);
     }
     pub fn seal_at(&self) -> Option<Pos2> {
         let m = self.open()?;
@@ -1059,7 +994,6 @@ impl Table {
             }
         }
         u.become_(&d);
-        u.mark = t;
         let at = u.root().at.x;
         self.wave(at, 2.4);
         self.note(&format!("swap to {}", d.trigger));
@@ -1190,7 +1124,8 @@ impl Table {
         }
         self.deal = None;
         let xs = (0..self.row().len()).map(|i| show.x(&format!("A{}", i + 1), 0.)).collect();
-        self.entry = Some(Arc::new((show.geo_at(0.).r / Geo::BASE.r, xs)));
+        self.entry = Some(Arc::new((show.geo_at(0.), xs)));
+        self.glide = Some((self.b.g, t, 0.9));
         for (i, d) in foes.iter().enumerate() {
             let x = show.x(&format!("B{}", i + 1), 0.);
             let mut d = d.clone();
@@ -1203,13 +1138,14 @@ impl Table {
         self.units.retain(|u| !u.foe());
         self.fight = None;
         self.entry = None;
+        self.glide = Some((self.b.g, self.t, 0.5));
         self.deal = Some(self.t + 0.6);
         self.refresh(true);
     }
     pub fn state(&self) -> serde_json::Value {
         let p = |p: Pos2| [p.x, p.y];
         serde_json::json!({
-            "t": self.t, "way": self.way, "fan": self.fan.is_some(), "whom": self.lift.as_ref().map(|l| l.places.iter().map(|p| p.whom.clone()).collect::<Vec<_>>()), "fight": self.fight.is_some(), "held": self.held.as_ref().map(|h| format!("{h:?}")), "aim": format!("{:?}", self.aim),
+            "t": self.t, "whom": self.lift.as_ref().map(|l| l.places.iter().map(|p| p.whom.clone()).collect::<Vec<_>>()), "fight": self.fight.is_some(), "held": self.held.as_ref().map(|h| format!("{h:?}")), "aim": format!("{:?}", self.aim),
             "roll": p(self.b.roll()), "start": p(self.b.start()), "seal": self.seal_at().map(p), "merge": self.merge.as_ref().map(|m| &m.into), "open": self.open().is_some(),
             "scale": self.scale.x, "links": self.links.len(), "ropes": self.ropes.iter().filter(|r| r.real).map(|r| r.k).collect::<Vec<_>>(),
             "log": self.log.len(), "last": self.log.last(), "deal": self.deal.is_some(),
@@ -1227,13 +1163,15 @@ impl Table {
         self.entry = None;
         self.waves.clear();
         let g = show.geo_at(tau);
-        self.scale = Dial::at(g.r / Geo::BASE.r);
-        self.b.g = Geo::fit(self.scale.x, 1);
+        // From the fight's sizes back to its own.
+        self.scale = Dial::at((g.r / Geo::BASE.r).min(MAX));
+        self.b.g = g;
+        self.glide = Some((g, self.t, 0.7));
         let b = self.b;
         for u in &mut self.units {
             let Home::Row(i) = u.home else { continue };
             let l = &show.lives[&format!("A{}", i + 1)];
-            let up = l.fall(tau).is_none();
+            let up = l.at(tau).dead.is_none();
             let at = if up { pos2(show.x(&format!("A{}", i + 1), tau), g.unit_y) } else { pos2(b.row(&[1.; MOST])[i].x, -220. - 90. * i as f32) };
             u.at = Spring::at(at);
             u.air = !up;
@@ -1281,7 +1219,10 @@ impl Table {
         let ripe = self.near.as_ref().filter(|n| t - n.2 >= if n.1.is_empty() { 0.3 } else { 0. });
         match (&mut self.hover, ripe) {
             (Some(h), Some(n)) if h.unit == n.0 && h.tile == n.1 => h.until = t,
-            (h, Some(n)) => *h = Some(Hover { unit: n.0.clone(), tile: n.1.clone(), since: t, until: t }),
+            (h, Some(n)) => {
+                let first = h.as_ref().filter(|h| h.unit == n.0).map_or(t, |h| h.first);
+                *h = Some(Hover { unit: n.0.clone(), tile: n.1.clone(), since: t, until: t, first });
+            }
             (Some(h), None) if t - h.until > 0.16 || self.held.is_some() => self.hover = None,
             _ => {}
         }
@@ -1327,13 +1268,9 @@ impl Table {
         let team = on(!self.row().is_empty());
         snap(&mut self.near_fight, (1. - ramp((hand.at - b.start()).length(), 40., 60.)) * free * team, 14.);
         ease(&mut self.shop, on(self.fight.is_none()), 6.);
-        let foreign = self.held_part().or(self.looks().filter(|h| !h.tile.is_empty()).map(|h| (h.unit.clone(), h.tile.clone())));
-        let omen = foreign.is_some_and(|(u, k)| k != "r" && self.unit(&u).is_some_and(|x| x.data.arrows.iter().any(|a| a.side == "foe")));
-        ease(&mut self.omen, on(omen && self.fight.is_none()), if omen { 30. } else { 9. });
         self.stats();
         self.bodies();
         self.merging();
-        self.spread();
         self.stars();
         self.pull_ropes();
         self.ground();
@@ -1350,8 +1287,8 @@ impl Table {
     }
     /// The table shrinks a little for a longer row, as the fight does.
     fn settle(&mut self) {
-        let want = if let Some(e) = &self.entry {
-            e.0
+        let want = if self.entry.is_some() {
+            self.scale.x
         } else {
             let mut row: Vec<Vec<[i32; 2]>> = self.row().iter().map(|u| u.data.spots.clone()).collect();
             if let (Some(id), Aim::Slot(_)) = (self.held_unit(), &self.aim) {
@@ -1369,15 +1306,22 @@ impl Table {
                 }
             }
             let three = [[1, 0]];
-            Geo::scale(row.iter().map(|r| r.as_slice()), [three.as_slice(); 3].into_iter(), 1.32)
+            Geo::scale(row.iter().map(|r| r.as_slice()), [three.as_slice(); 3].into_iter(), MAX)
         };
         let was = self.scale.x;
         self.scale.pull(want, 2.4, 0.95);
         if (self.scale.x - want).abs() < 1e-4 {
             self.scale = Dial::at(want);
         }
-        if self.scale.x != was {
-            self.b.g = Geo::fit(self.scale.x, 1);
+        let to = self.entry.as_ref().map_or_else(|| Geo::fit(self.scale.x), |e| e.0);
+        if let Some((from, since, long)) = self.glide {
+            let q = ramp(self.t, since, long);
+            self.b.g = from.towards(&to, smooth(q));
+            if q >= 1. {
+                self.glide = None;
+            }
+        } else if self.scale.x != was {
+            self.b.g = to;
         }
     }
 
@@ -1397,16 +1341,6 @@ impl Table {
         }
         if let Some(e) = &self.entry {
             return row.into_iter().zip(&e.1).map(|(r, x)| (r.0, pos2(*x, self.b.g.unit_y))).collect();
-        }
-        // While an ability is in the hand its unit has room for every place it could go.
-        if let (Some((id, _)), Some(l), false) = (self.held_part(), &self.lift, self.way == 1) {
-            if let Some(u) = self.unit(&id) {
-                let far = l.places.iter().map(|p| self.b.cell(&u.data, p.cell).x.abs()).fold(0., f32::max) + self.b.g.rest * 0.55;
-                let free = W * 0.5 - self.b.g.gap - 14. - row.iter().map(|r| r.1).sum::<f32>();
-                if let Some(r) = row.iter_mut().find(|r| r.0 == id) {
-                    r.1 += (far * 2. - r.1).min(free).max(0.);
-                }
-            }
         }
         let at = self.b.row(&row.iter().map(|r| r.1).collect::<Vec<_>>());
         row.into_iter().zip(at).map(|(r, p)| (r.0, p)).collect()
@@ -1437,14 +1371,7 @@ impl Table {
             }
             _ => Vec2::ZERO,
         };
-        let looks = self.looks().map(|h| {
-            let mut near = vec![h.unit.clone()];
-            near.extend(self.links.iter().filter(|l| l.from == h.unit || l.to == h.unit).filter(|l| h.tile.is_empty() || h.tile == "t" || l.node == h.tile).flat_map(|l| [l.from.clone(), l.to.clone()]));
-            near
-        });
-        let look_row = self.looks().is_some_and(|h| self.unit(&h.unit).is_some_and(|u| u.row()));
         let merge = self.merge.as_ref().map(|m| (m.into.clone(), t - m.t, m.open.is_some(), m.ways[0].trigger != m.ways[1].trigger));
-        let omen = self.omen;
         let floor = self.floor.clone();
         let floor_at = |x: f32| floor[(x / 10.).clamp(0., FLOOR as f32 - 1.) as usize];
         let fight = self.fight.is_some();
@@ -1506,24 +1433,17 @@ impl Table {
             u.tilt.pull(lean, 3.4, 0.42);
             ease(&mut u.own, on(row || me && matches!(aim, Aim::Slot(_) | Aim::Fuse(_))), 11.);
             let merging = merge.as_ref().filter(|w| w.0 == u.id);
-            let offer = matches!(u.home, Home::Offer(_));
-            let mut lum: f32 = if fight || me {
+            let lum: f32 = if fight || me {
                 1.
             } else if let Some((id, _)) = &part {
-                if *id == u.id { 1. } else if row { 0.7 } else { 0.3 }
+                if *id == u.id { 1. } else if row { 0.8 } else { 0.4 }
             } else if held.is_some() {
                 if !row { 0.24 } else if shun.is_some() { 0.45 } else { 0.95 }
-            } else if let Some(n) = &looks {
-                if n.contains(&u.id) { 1. } else if merging.is_some() { 0.8 } else { 0.35 }
             } else if merge.is_some() {
                 if merging.is_some() { 1. } else if row { 0.6 } else { 0.35 }
             } else {
                 1.
             };
-            if offer && (part.is_some() || look_row) {
-                // The enemy will stand here.
-                lum = lum.min(mix(1., 0.07, omen));
-            }
             ease(&mut u.lum, lum, 9.);
             let could = held.is_some() && !me && row && u.gone.is_none() && shun.is_none();
             let caught = matches!(&aim, Aim::Fuse(x) if *x == u.id);
@@ -1636,13 +1556,7 @@ impl Table {
         };
         let shapes: Vec<(Vec<Goal>, Vec2)> = self.units.iter().map(|u| {
             let now = self.shown(u);
-            let mut goals = b.goals(now, if self.held_tile(&u.id).is_some() { &u.data } else { now });
-            if let (Some(f), true) = (&self.fan, self.held_tile(&u.id).is_some()) {
-                for (g, c) in goals.iter_mut().zip([[0, 0]].iter().chain(&now.spots)) {
-                    g.off = f.at(*c) - u.at.x - self.loft(u);
-                    g.size = g.size.min(f.step.y - 22.);
-                }
-            }
+            let goals = b.goals(now, if self.held_tile(&u.id).is_some() { &u.data } else { now });
             (goals, self.loft(u))
         }).collect();
         let merge = self.merge.clone();
@@ -1746,8 +1660,8 @@ impl Table {
         let carried = self.held_unit().map(|s| s.to_string());
         let into = self.merge.as_ref().map(|m| m.into.clone());
         let fight = self.fight.is_some();
-        // A few speak up, many keep their voices down.
-        let rest = mix(0.62, 0.46, ramp(self.links.len() as f32, 4., 8.));
+        // Quiet while nobody asks. More of them, quieter each.
+        let rest = mix(0.34, 0.24, ramp(self.links.len() as f32, 3., 6.));
         let mut ropes = std::mem::take(&mut self.ropes);
         ropes.retain_mut(|r| {
             let (Some(a), Some(b)) = (self.unit(&r.link.from), self.unit(&r.link.to)) else { return false };
@@ -1755,21 +1669,27 @@ impl Table {
             let tied = self.want.iter().any(|l| same(l, &r.link)) && !fight;
             r.step(t, tied, x, b.root(), cell * mix(0.36, 1., a.size.x.min(b.size.x)).min(1.));
             let touches = |u: &str| r.link.from == u || r.link.to == u;
+            let asked = if let Some((u, k)) = &part {
+                r.link.from == *u && r.link.node == *k
+            } else if let Some(u) = &carried {
+                touches(u)
+            } else if let Some((u, k)) = &look {
+                (k.is_empty() || k == "r") && touches(u) || k == "t" && r.link.to == *u || r.link.from == *u && r.link.node == *k
+            } else {
+                into.as_deref().is_some_and(touches)
+            };
             let goal = if fight {
                 0.
             } else if !tied && !r.real {
-                // It falls where everyone can see it. Under an open fusion it stays there, limp.
-                if t - r.cut < 0.9 { 1.8 } else if into.as_deref().is_some_and(touches) { 1.4 } else { 0. }
-            } else if let Some((u, k)) = &part {
-                if r.link.from == *u && r.link.node == *k || k == "r" && touches(u) { 1. } else { 0.22 }
-            } else if let Some(u) = &carried {
-                if touches(u) { 0.95 } else { 0.3 }
-            } else if let Some((u, k)) = &look {
-                if (k.is_empty() || k == "r") && touches(u) || k == "t" && r.link.to == *u || r.link.from == *u && r.link.node == *k { 1. } else { 0.3 }
-            } else if let Some(u) = &into {
-                if touches(u) { 0.95 } else { 0.25 }
-            } else if t - r.born < 1.6 {
-                1.
+                // It falls where everyone can see it.
+                if t - r.cut < 0.7 { 1. } else { 0. }
+            } else if asked {
+                0.8
+            } else if r.link.maybe {
+                // Only if somebody dies: said when asked.
+                0.
+            } else if t - r.born < 1.2 {
+                0.8
             } else {
                 rest
             };

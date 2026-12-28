@@ -2,8 +2,6 @@
 const E=require('./engine.js');
 const BUDGET=10,MAXSIDE=7,CAP=1e9; // Loops double without end: no single effect goes past CAP.
 const cap=(n,k)=>{n=Math.min(n,CAP);return[n,Math.max(1,Math.min(k,Math.floor(CAP/Math.max(n,1))))]};
-const WHEN={start:'Battle starts',strike:'I strike',dealt:'An ally deals damage',taken:'I get hurt',asummon:'An ally is summoned',esummon:'An enemy is summoned',adeath:'An ally dies',edeath:'An enemy dies',ashield:'An ally gains Shield',ahp:'An ally gains HP',apower:'An ally gains power',eshield:'An enemy gains Shield'};
-const DOES={shot:'Deal {n}',ricochet:'Deal 1, {c} times',split:'Deal {n} to 2 enemies',plague:'Deal {n} every turn',bomb:'On death, deal {n} to its team',expose:'Next hit is doubled',bone:'Sacrifice an ally. Deal {n} per HP',treant:'Summon a {n} HP Treant',reanimate:'Revive an ally with {n} HP',shield:'{n} Shield',heal:'Heal {n}',vitality:'+{n} max HP',strength:'+{n} power'};
 const rng=s=>()=>{s|=0;s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
 // spec unit: [look, power, hp, trigger, [ability, level, parent, dir], ...]
 function unit(side,k,s){const[look,p,h,t,...n]=s,u={t,n:n.map(([a,l,p,d])=>({a,l,p,d}))};if(!E.layout(u))throw Error('bad build '+look+' '+t);
@@ -63,4 +61,4 @@ function check(b){const bad=[],E2=b.events;for(const e of E2){if(e.budget<0||e.b
   if(e.cause!==undefined&&e.cause>=e.i)bad.push(e.i+' cause');if(e.type==='slam')for(const h of e.hits){const was=E2[e.i-1].after[h.unit],now=e.after[h.unit];if(was.hp-now.hp!==h.lost||was.sh-now.sh!==h.soak||h.parts.reduce((s,p)=>s+p.a*p.c,0)!==h.total)bad.push(e.i+' slam '+h.unit)}}
  for(let t=1;t<=E2.at(-1).turn;t++){const n=E2.filter(e=>e.turn===t&&e.type==='trigger').length;if(n>BUDGET)bad.push('turn '+t+' used '+n)}return bad}
 function say(b){return b.events.filter(e=>!['done','begin','bomb'].includes(e.type)).map(e=>{const h=`${e.turn}.${e.round} [${BUDGET-e.budget}/${BUDGET}] `;return h+({turn:()=>`--- turn ${e.n}`,strike:()=>`${e.unit} strikes ${e.target} ${e.a}`,queue:()=>`   queue ${e.unit} ${e.trigger} ${e.a}`,trigger:()=>`${e.unit} ${e.trigger} ${e.a}`,node:()=>`   ${e.unit} ${e.ability} ${e.fizzle?'nothing':e.a+'×'+e.c} → ${e.targets.map(t=>t.unit).join(',')}`,slam:()=>`SLAM ${e.kind}: `+e.hits.map(h=>`${h.unit} -${h.total}(${h.soak} soaked) hp ${e.after[h.unit].hp}`).join(' | '),death:()=>`${e.unit} dies`,spent:()=>`budget spent, dropped ${e.dropped}`,end:()=>`winner ${e.winner}`}[e.type])()}).join('\n')}
-module.exports={fight,check,say,WHEN,DOES,rng,E,BUDGET};
+module.exports={fight,check,say,rng,E,BUDGET};
