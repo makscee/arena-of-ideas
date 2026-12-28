@@ -26,7 +26,7 @@ With five full units it must still be calm at rest. Detail comes on hover and dr
 
 Maks: the cursor "doesn't use the system cursor", "doesn't feel as snappy, guess the whole game is not that snappy".
 
-- Use the system cursor in play (`grab`, `grabbing`, `pointer`, `default`). The drawn one stays in the film only.
+- Keep the drawn cursor in play (Maks: "I didn't mind the cursor itself, no reason to switch to system one"). The slowness behind it is the problem, felt on the laptop's own display.
 - What is held sits exactly under the cursor from the first frame. Springs are for what follows, never for the held thing itself. Hover, press and drop answer in the same frame. Check every eased value and delay between an input and its first visible answer.
 - Measured facts are just below. Test in a real window the size of a Retina screen, not only 1280x720. Your round 2 test was at 1280x720.
 
@@ -37,6 +37,7 @@ Maks: the cursor "doesn't use the system cursor", "doesn't feel as snappy, guess
 - **The build is not the problem.** opt-level 3 without debug assertions gave the same times as the current `lab` profile.
 - The first seconds have one stall of about 0.5 s.
 - `canvas.width` read 1920 in a 1920 @2x window. Check that the picture is drawn at the real pixels and is not upscaled.
+- **On the laptop's own size the frame rate is not the problem.** Zen (Maks's default browser, Firefox-based) and Chrome, hidden, about 1200 to 1440 wide @2x: both 60 fps with 2 units and with 5 fused units and 12 links, also while dragging and fighting. Script time per frame is 5 to 7 ms in Zen, 3 to 5 in Chrome. `node lab/perf/browsers.mjs PAGE zen|chrome [TEAM]`. So look for the slow feeling in delay and in timing: frames between input and picture, and every wait, ease, settle and arrival the player sits through (hover, card, grab, buy, new offers, fusion, seal, back from a fight). List them with their lengths and cut the ones that hold the player back.
 - Not measured: the delay from a mouse move to the picture. The drawn cursor can only move when a frame is done, so it trails the system one even at 60 fps. Measure it for a held unit, before and after.
 
 ## Keep in mind, not now
