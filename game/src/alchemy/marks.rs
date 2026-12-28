@@ -82,6 +82,14 @@ pub fn seal(pen: &Pen, at: Pos2, r: f32, t: f32, near: f32, nudge: f32, k: f32) 
     let pts: Vec<Pos2> = [q(-0.3, 0.02), q(-0.08, 0.24), q(0.34, -0.24)].iter().map(|p| pen.cam.at(*p)).collect();
     pen.s.paint.add(Shape::line(pts, Stroke::new(w, fade(c, k))));
 }
+/// It may fuse: two rings that hold each other.
+pub fn fuses(pen: &Pen, at: Pos2, r: f32, c: Color32, k: f32) {
+    pen.s.paint.circle_filled(pen.cam.at(at), r * 1.18, fade(INK, k));
+    pen.arc(at, r * 1.12, 1.6, 0., 1., c, 0.7 * k);
+    for s in [-1., 1.] {
+        pen.arc(at + vec2(0.3 * r * s, 0.), r * 0.45, 2., 0., 1., tint(c, Color32::WHITE, 0.55), 1.1 * k);
+    }
+}
 /// One coin.
 pub fn coin(pen: &Pen, at: Pos2, r: f32, lit: f32, k: f32) {
     let q = pen.cam.at(at);

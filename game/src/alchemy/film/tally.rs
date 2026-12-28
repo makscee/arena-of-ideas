@@ -13,6 +13,8 @@ pub struct Deeds {
     trigger: Option<String>,
     /// Damage that was really taken by HP or a shield.
     pub dealt: i64,
+    /// What went beyond the HP that was left.
+    pub over: i64,
     /// Ability name and how much of it: shield, heal, vitality, strength, plague, bomb, expose, summon.
     pub gave: BTreeMap<String, i64>,
     pub fired: usize,
@@ -86,8 +88,12 @@ impl Tally {
                         for p in h["parts"].as_array().into_iter().flatten() {
                             let v = (n(p, "a") * p["c"].as_i64().unwrap_or(1)) as f64 / total as f64 * real as f64;
                             let v = v.round() as i64;
+                            let over = (n(p, "a") * p["c"].as_i64().unwrap_or(1) - v).max(0);
                             match p["src"].as_str().filter(|u| side(u) == by) {
-                                Some(u) => mine(&mut each, u, &|d| d.dealt += v),
+                                Some(u) => mine(&mut each, u, &|d| {
+                                    d.dealt += v;
+                                    d.over += over;
+                                }),
                                 None => {
                                     let k = match p["node"].as_str() {
                                         Some("plague") => "plague",
@@ -131,6 +137,7 @@ impl Tally {
                 Some(k) => {
                     k.count += 1;
                     k.dealt += d.dealt;
+                    k.over += d.over;
                     k.fell = None;
                 }
                 None => row.push(d),
@@ -305,6 +312,11 @@ impl Tally {
         let up = if gave.is_empty() { 0. } else { step * 0.17 };
         let long = 300. * d.dealt as f32 / most as f32 * k;
         if d.dealt > 0 {
+            // A hit bigger than what was left to hit goes on as a shadow.
+            let ghost = (long + 300. * d.over as f32 / most as f32 * k).min(330.);
+            if d.over > 0 {
+                pen.plate(Rect::from_min_size(pos2(x, y - up - 5.), vec2(ghost, 10.)), 3., fade(EMBER, 0.2 * k), Color32::TRANSPARENT, 0.);
+            }
             pen.plate(Rect::from_min_size(pos2(x, y - up - 5.), vec2(long.max(3.), 10.)), 3., fade(tint(HOT, EMBER, 0.3), 0.9 * k), Color32::TRANSPARENT, 0.);
         }
         pen.settled(k >= 1.);
@@ -352,6 +364,7 @@ impl Tally {
             }
         };
         add(Some((true, "strike".into(), EMBER)), plain("dealt"), d.dealt, EMBER);
+        add(Some((true, "strike".into(), ASH)), plain("over"), d.over, ASH);
         for g in GIFTS {
             let icon = if g == "summon" { "treant" } else { g };
             let c = bright(ability_rgb(icon));

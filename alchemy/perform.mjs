@@ -11,7 +11,7 @@ export async function perform(browser,run,{page,floors=99,brisk=[],look=async()=
  const fault=s=>{faults.push(`floor ${h.st.floor}: ${s}`);throw new Error(faults.at(-1))};
  // Later in the run both the hand and whoever watches know the moves.
  let calm=1;const rest=s=>h.step(Math.max(1,Math.round(s*60*calm)));
- const row=i=>h.row()[i]||fault(`nobody at place ${i}`),offer=i=>h.offers().find(o=>o.home===`Offer(${i})`)||fault(`nothing on offer at ${i}`);
+ const row=i=>h.place(i)||fault(`nobody at place ${i}`),offer=i=>h.offers().find(o=>o.home===`Offer(${i})`)||fault(`nothing on offer at ${i}`);
  const far=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
  /** A move takes longer the further it goes, as a hand's does. */
  const time=to=>Math.round((13+far(h.at,to)/26)*(.55+.45*calm));
@@ -24,6 +24,7 @@ export async function perform(browser,run,{page,floors=99,brisk=[],look=async()=
  /** Moves on with the thing in the hand until the table offers exactly this. */
  const until=async(want,to,step)=>{await go(to,1);for(let i=0;i<40&&h.st.aim!==want;i++){const p=step(i,h.at);await h.run(h.path(p,3,1))}if(h.st.aim!==want)fault(`wanted ${want}, got ${h.st.aim}`)};
  const slot=async place=>{
+  if(place>=100){const p=h.st.bench[place-100];return until(`Bench(${place-100})`,p,()=>p)}
   // Between the neighbours it will have. The front is on the right.
   const me=/"([^"]+)"/.exec(h.st.held)[1],r=h.row().filter(u=>u.id!==me),y=h.st.start[1]-8,mid=h.st.start[0];
   const x=!r.length?mid-150:place===0?Math.min(mid-20,r[0].at[0]+62):place>=r.length?r.at(-1).at[0]-95:(r[place-1].at[0]+r[place].at[0])/2;
@@ -62,7 +63,7 @@ export async function perform(browser,run,{page,floors=99,brisk=[],look=async()=
     if(k==='StartFight'){
      await go(h.st.start);await still(f===run.floors.at(-1)?.9:.12,0);const lives=h.st.lives,at=h.frame/60;await did('StartFight',()=>h.click());await h.step(14);await go([1236,662]);
      for(let n=0;n<200&&h.st.fighting&&!h.st.playing;n++)await h.step(1);chapters.at(-1).fight=h.frame/60;await look('fight',h);const{marks,last,end}=h.st;Object.assign(chapters.at(-1),{marks:marks?.map(m=>[+(h.frame/60+m[0]).toFixed(1),m[2]]),blow:last&&+(h.frame/60+last[0]).toFixed(1)});
-     for(let n=0;n<3000&&h.st.fighting;n++)await h.step(n*20<end*60-30?20:2);
+     for(let n=0;n<9000&&h.st.fighting;n++){if(h.st.done){await look('tally',h);await h.step(150);await go(h.st.onward);await h.click();await h.step(6)}else await h.step(h.st.tau<end-.5?20:2)}
      const won=h.st.over?h.st.won:h.st.lives>=lives;Object.assign(chapters.at(-1),{home:h.frame/60,won});
      if((f.result==='A')!==won||h.st.lives!==f.lives)fault(`the fight should have ended ${f.result}, with ${f.lives} lives, not ${h.st.lives}`);
      if(!h.st.over)await h.step(won?92:112);await look('home',h)}

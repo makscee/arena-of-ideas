@@ -21,6 +21,8 @@ export async function open(browser,{seed=1,page='alchemy/out/index.html',size=[1
   async drop(){await h.run([[...h.at,0]]);return h.st},
   async key(k){h.keys.push([h.frame,k]);await p.evaluate(k=>{game.keys+=k},k);return h.step()},
   async shot(file){const b=await p.evaluate(()=>{game.step();const c=document.getElementById('arena');return c.toDataURL('image/png')});h.frame++;fs.writeFileSync(file,Buffer.from(b.split(',')[1],'base64'))},
+  /** Whoever the rules call place `i`: the row from the front, from 100 on the bench. */
+  place:i=>i<100?h.row()[i]:h.st.units.find(u=>u.home===`Bench(${i-100})`),bench:()=>h.st.units.filter(u=>u.home.startsWith('Bench')),
   unit:id=>h.st.units.find(u=>u.id===String(id)),row:()=>h.st.units.filter(u=>u.home.startsWith('Row')).sort((a,b)=>a.home<b.home?-1:1),offers:()=>h.st.units.filter(u=>u.home.startsWith('Offer')).sort((a,b)=>a.home<b.home?-1:1)};
  return h}
 /** Several pictures under each other or side by side. */

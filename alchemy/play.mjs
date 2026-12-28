@@ -27,11 +27,18 @@ export async function play(browser,{seed=1,page,fast=true,floors=99,look:see=asy
     if(r&&legal('SwapTrigger').length&&(out.did.swap||0)<=(out.did.fuse||0)/2){await did('swap',()=>h.click(r.at));await wait(40);await look('swapped')}
     if(!await did('seal',()=>h.click(h.st.seal)))break;await wait(70);await look('sealed');continue}
    const row=h.row(),offers=h.offers();
-   const st=[...legal('Stack').map(a=>['Stack',row[a.from],row[a.into]]),...legal('BuyAndStack').map(a=>['BuyAndStack',offers.find(o=>o.home===`Offer(${a.offer})`),row[a.into]])][0];
+   const st=[...legal('Stack').map(a=>['Stack',h.place(a.from),h.place(a.into)]),...legal('BuyAndStack').map(a=>['BuyAndStack',offers.find(o=>o.home===`Offer(${a.offer})`),h.place(a.into)])][0];
    if(st){await h.drag(st[1].at,()=>h.unit(st[2].id).sky);await look('stack');await did('stack',()=>h.drop());await wait(50);await look('stacked');continue}
-   const fu=legal('Fuse').filter(a=>row[a.into].data.nodes.length+row[a.from].data.nodes.length<=4);
-   if(fu.length&&row.length>=4){const a=fu.sort((x,y)=>worth(row[y.into].data)-worth(row[x.into].data))[0];await h.drag(row[a.from].at,()=>h.unit(row[a.into].id).sky);await look('fuse');await did('fuse',()=>h.drop());await h.step(60);for(let i=0;i<8&&!h.st.open;i++)await h.step(10);continue}
-   const buy=legal('Buy');
+   const fu=legal('Fuse').filter(a=>h.place(a.into).data.nodes.length+h.place(a.from).data.nodes.length<=4);
+   if(fu.length&&row.length>=4){const a=fu.sort((x,y)=>worth(h.place(y.into).data)-worth(h.place(x.into).data))[0];const host=h.place(a.into).id;await h.drag(h.place(a.from).at,()=>h.unit(host).sky);await look('fuse');await did('fuse',()=>h.drop());await h.step(60);for(let i=0;i<8&&!h.st.open;i++)await h.step(10);continue}
+   // Whoever waits joins as soon as there is room, and the weakest waits for whoever is better.
+   const waits=h.bench()[0];
+   if(waits&&row.length<5){await h.drag(waits.at,[Math.max(40,(row.length?Math.min(...row.map(u=>u.at[0])):600)-60),h.st.start[1]]);await look('join');await did('join',()=>h.drop());await wait(40);continue}
+   const slot=h.st.bench.findIndex((_,i)=>!h.place(100+i));
+   if(row.length===5&&slot>=0&&!out.did.sit){await h.drag(row.find(mean).at,h.st.bench[slot]);await look('sit');await did('sit',()=>h.drop());await wait(40);out.did.sit=1;const u=h.place(100+slot);await h.drag(u.at,[h.row()[1].at[0]+40,h.st.start[1]]);await did('join',()=>h.drop());await wait(40);continue}
+   if(row.length===5&&slot>=0&&h.st.gold>=3&&offers.length){await h.drag(offers.reduce((a,b)=>worth(b.data)>worth(a.data)?b:a).at,h.st.bench[slot]);await look('bench');await did('bench',()=>h.drop());await wait(40);continue}
+   if(row.length===5&&h.bench().some(u=>worth(u.data)>worth(row.find(mean).data)+3)){const u=h.bench().reduce((a,b)=>worth(b.data)>worth(a.data)?b:a);await h.drag(u.at,row.find(mean).at);await look('trade');await did('trade',()=>h.drop());await wait(40);continue}
+   const buy=legal('Buy').filter(b=>b.place<100);
    if(buy.length){const best=buy.filter(b=>b.place===0).sort((a,b)=>worth(offers.find(o=>o.home===`Offer(${b.offer})`).data)-worth(offers.find(o=>o.home===`Offer(${a.offer})`).data))[0],o=offers.find(o=>o.home===`Offer(${best.offer})`);
     const x=row.length?Math.min(...row.map(u=>u.at[0]))-60:480;await h.drag(o.at,[Math.max(40,x),h.st.start[1]]);await look('buy');await did('buy',()=>h.drop());await wait(40);continue}
    if(legal('Reorder').length&&!out.did.reorder&&row.length>2){await h.drag(row[0].at,[row.at(-1).at[0]+30,row[0].at[1]]);await did('reorder',()=>h.drop());await wait(30);continue}
@@ -44,7 +51,7 @@ export async function play(browser,{seed=1,page,fast=true,floors=99,look:see=asy
   if(!fast||h.st.floor%3===1){await h.go(h.st.start);await h.step(26);await look('next');if(h.st.units.some(u=>u.home.startsWith('Foe')))fault('the next enemy shows')}
   const floor=h.st.floor,lives=h.st.lives;await did('fight',()=>h.click(h.st.start));
   for(let i=0;i<40&&h.st.fighting&&!h.st.playing;i++)await h.step(6);
-  await look('fight');const end=h.st.end;let n=0;while(h.st.fighting&&n++<3000){if(!h.st.playing)break;await h.step(20);if(n===8){await look('battle');if(fast&&h.st.fighting)await h.click([1202,703],8)}if(h.st.fighting)for(const b of h.st.bad||[])fault(`fight: ${b}`)}
+  await look('fight');const end=h.st.end;let n=0;while(h.st.fighting&&n++<3000){if(!h.st.playing)break;if(h.st.done){await h.step(20);await look('tally');for(const b of h.st.bad||[])fault(`tally: ${b}`);await h.key('p');await h.step(10);continue}await h.step(20);if(n===8){await look('battle');if(fast&&h.st.fighting)await h.click(h.st.skip,8)}if(h.st.fighting)for(const b of h.st.bad||[])fault(`fight: ${b}`)}
   if(h.st.fighting)fault('the fight does not end');
   out.floors.push({floor,end:+end?.toFixed(1),won:h.st.lives===lives,team:h.row().map(u=>u.data.nodes.length),record:h.st.record});
   await h.step(125);await look('home')}

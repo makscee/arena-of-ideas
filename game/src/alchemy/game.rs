@@ -238,6 +238,9 @@ impl Game {
             v["last"] = show.last.as_ref().map(|l| serde_json::json!([l.from, l.to, l.unit, l.victim, l.act.is_some()])).into();
             v["paused"] = f.player.paused.into();
             v["done"] = f.player.read(f.film.show.end).into();
+            v["skip"] = serde_json::json!([super::film::bar::BUTTONS[3].1, 706.]);
+            let next = super::film::tally::Tally::next().center();
+            v["onward"] = serde_json::json!([next.x, next.y]);
         }
         page::gameState(&v.to_string());
     }

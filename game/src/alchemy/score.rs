@@ -280,7 +280,7 @@ pub enum Card {
 const READ: f32 = 0.84;
 /// A chain seen before runs a little faster each time, and never faster than this.
 const FASTER: f32 = 0.9;
-const FASTEST: f32 = 0.42;
+const FASTEST: f32 = 0.32;
 /// The part of an ability's time in which the number climbs to it and grows.
 const LAND: f32 = 0.5;
 

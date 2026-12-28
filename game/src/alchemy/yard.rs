@@ -7,7 +7,10 @@ use super::table::*;
 use bevy_egui::egui::*;
 
 /// No more coins than this lie on the table. The number says the rest.
-pub const SHOWN: usize = 28;
+pub const SHOWN: usize = 30;
+/// One line of coins is what a hero costs. After so many lines the next column begins.
+const LINES: usize = 5;
+const COLUMN: f32 = 62.;
 /// After a fight: the heart breaks, or the light climbs one floor, from the end of the fight.
 pub const BREAK: f32 = 0.5;
 pub const HOP: f32 = 0.42;
@@ -40,12 +43,27 @@ pub struct Cry {
     pub x: f32,
 }
 
-/// Places of the coins, the next to be spent last.
+/// Places of the coins: in lines of what one hero costs, so that the lines say how many can be bought.
+/// Coins that are not enough for one more come first and lie in the last line.
 pub fn coin_at(b: &Board, i: usize, n: usize) -> Pos2 {
-    let per = 7;
-    let row = i / per;
-    let len = (n - row * per).min(per);
-    b.coins() + vec2(((i % per) as f32 - (len as f32 - 1.) * 0.5) * 17., row as f32 * 17.)
+    let per = data().cost as usize;
+    let odd = n % per;
+    let (line, x) = if i < odd { (n / per, i) } else { ((i - odd) / per, (i - odd) % per) };
+    let columns = n.div_ceil(per).div_ceil(LINES).max(1);
+    let left = (columns as f32 - 1.) * -0.5 * COLUMN - (per as f32 - 1.) * 0.5 * 13.;
+    b.coins() + vec2(left + (line / LINES) as f32 * COLUMN + x as f32 * 13., (line % LINES) as f32 * 24.)
+}
+/// Half of how wide the coins lie.
+pub fn pile(n: usize) -> f32 {
+    n.div_ceil(data().cost as usize).div_ceil(LINES).max(1) as f32 * COLUMN * 0.5
+}
+/// Which coins go for a price: loose ones first, then whole lines from the last.
+pub fn going(n: usize, price: usize) -> Vec<usize> {
+    let per = data().cost as usize;
+    let (odd, few) = (n % per, price % per);
+    let loose = if few <= odd { few } else { 0 };
+    let whole = price.min(n) - loose.min(price.min(n));
+    (n - whole..n).chain(odd - loose..odd).collect()
 }
 /// When the last act of a finished run begins, and what follows.
 #[derive(Clone, Copy)]
@@ -103,8 +121,8 @@ impl Table {
         let to = self.pay.take().unwrap_or_default();
         let from = self.earn.take();
         let own: Vec<usize> = (0..self.coins.len()).filter(|i| self.coins[*i].spent.is_none()).collect();
-        for (k, i) in own.iter().rev().take(own.len().saturating_sub(want)).enumerate() {
-            self.coins[*i].spent = Some((to.clone(), t + 0.05 * k as f32));
+        for (k, i) in going(own.len(), own.len().saturating_sub(want)).into_iter().enumerate() {
+            self.coins[own[i]].spent = Some((to.clone(), t + 0.05 * k as f32));
         }
         for k in 0..want.saturating_sub(own.len()) {
             let goal = coin_at(&self.b, own.len() + k, want);
@@ -247,4 +265,30 @@ impl Table {
 }
 fn on(b: bool) -> f32 {
     b as i32 as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_of_coins_is_a_hero() {
+        let b = Board { g: Geo::shop(1.) };
+        for n in 0..=SHOWN {
+            let all: Vec<Pos2> = (0..n).map(|i| coin_at(&b, i, n)).collect();
+            let lines: std::collections::BTreeSet<(i32, i32)> = all.iter().map(|p| (((p.x - b.coins().x) / COLUMN * 2.).round() as i32, p.y as i32)).collect();
+            assert_eq!(lines.len(), n.div_ceil(3), "{n}");
+            assert!(all.iter().all(|p| p.y < 716.));
+            for price in 1..=n.min(3) {
+                let mut go = going(n, price);
+                go.sort();
+                go.dedup();
+                assert!(go.len() == price && go.iter().all(|i| *i < n), "{price} of {n}: {go:?}");
+                // A hero is a whole line.
+                if price == 3 {
+                    assert!(go.iter().all(|i| all[*i].y == all[go[0]].y));
+                }
+            }
+        }
+    }
 }

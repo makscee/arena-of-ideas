@@ -26,10 +26,12 @@ pub struct Rope {
     /// It is part of the team as it stands, not only of what would be.
     pub real: bool,
     pub fresh: bool,
+    /// How far the light on it has run. It keeps going from where it is, however the rope is pulled about.
+    pub run: f32,
 }
 impl Rope {
     pub fn new(link: Link, t: f32) -> Self {
-        Self { link, way: [Vec2::ZERO; 4], want: [Vec2::ZERO; 4], sway: Spring::default(), mid: Pos2::ZERO, tip: Spring::default(), taut: 0., tied: t, cut: -9., k: 0., born: t, real: false, fresh: true }
+        Self { link, way: [Vec2::ZERO; 4], want: [Vec2::ZERO; 4], sway: Spring::default(), mid: Pos2::ZERO, tip: Spring::default(), taut: 0., tied: t, cut: -9., k: 0., born: t, real: false, fresh: true, run: hash(t * 7.3) }
     }
     /// The curve right now, between the two tiles it is tied to.
     pub fn curve(&self, a: &Tile, b: &Tile, cell: f32) -> Vec<Pos2> {
@@ -60,6 +62,7 @@ impl Rope {
         }
         self.sway.x -= (mid - self.mid) * 0.5;
         self.mid = mid;
+        self.run = (self.run + DT * 150. / ((q - p).length() * 1.3).max(60.)).fract();
         self.sway.pull(Pos2::ZERO, 2.6, 0.17);
         let l = self.sway.x.to_vec2();
         if l.length() > cell * 1.2 {

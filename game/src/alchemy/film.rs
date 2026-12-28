@@ -26,9 +26,9 @@ pub const RIGHT: Color32 = Color32::from_rgb(206, 128, 255);
 /// Seconds a number falls.
 const FALL: f32 = 0.14;
 
-mod bar;
+pub mod bar;
 mod play;
-mod tally;
+pub mod tally;
 use tally::Tally;
 pub use play::{Input, Player};
 
