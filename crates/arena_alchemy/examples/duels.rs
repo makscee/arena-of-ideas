@@ -86,6 +86,7 @@ fn measure(
     all: &[Trace],
     n: usize,
     panels: (&Panel, &Panel),
+    quiet: Trigger,
     seed: u32,
 ) -> BoardCheck {
     let t = &all[index];
@@ -170,7 +171,7 @@ fn measure(
         // Diagnostic removal, never offered as a legal choice. The physical unit
         // still fights. Disable only this listener, on our team alone.
         let mut a = team.clone();
-        a[i].trigger = Trigger::X23;
+        a[i].trigger = quiet;
         let w = pick.score(&a).wins;
         if best.is_none_or(|(prev, _)| w < prev) {
             best = Some((w, i));
@@ -211,9 +212,14 @@ fn main() {
         "duels CONTENT OUT BOARDS TRAIN TEST THREADS SEED SAMPLES..."
     );
     let mut c = Content::load(&fs::read_to_string(&a[0]).unwrap()).unwrap();
-    assert!(!c.triggers.contains_key(&Trigger::X23));
+    let quiet = Trigger::ALL
+        .iter()
+        .rev()
+        .copied()
+        .find(|t| *t >= Trigger::X0 && !c.triggers.contains_key(t))
+        .expect("need a spare listener");
     c.triggers
-        .insert(Trigger::X23, c.triggers[&Trigger::Start].clone());
+        .insert(quiet, c.triggers[&Trigger::Start].clone());
     let arg = |k: usize| a[k].parse::<usize>().unwrap();
     let (train, test, threads, seed) = (arg(3), arg(4), arg(5), arg(6) as u32);
     let mut all = vec![];
@@ -255,7 +261,7 @@ fn main() {
     };
     let duel_seed = rng.draw();
     let results = parallel_map(&(0..n).collect::<Vec<_>>(), threads, |&i| {
-        measure(&c, i, &all, n, (&pick, &verify), duel_seed)
+        measure(&c, i, &all, n, (&pick, &verify), quiet, duel_seed)
     });
     let out = BufWriter::new(fs::File::create(&a[1]).unwrap());
     serde_json::to_writer(

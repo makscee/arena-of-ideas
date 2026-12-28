@@ -9,6 +9,7 @@ from pathlib import Path
 
 from cross import motors
 from field import ROOT
+from front import leads
 from observations import rate, write
 from pieces import effects, interval
 
@@ -93,6 +94,6 @@ if __name__ == "__main__":
     env.pop("ALCHEMY_QUICK", None)
     if not a.full:
         env["ALCHEMY_QUICK"] = "1"
-    v = motors()
+    v = {**motors(), **leads()}
     with ThreadPoolExecutor(a.jobs) as ex:
         write(ex.map(lambda name: compare(name, a, env, v), a.only or CASES))

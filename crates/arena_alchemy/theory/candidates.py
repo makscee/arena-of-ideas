@@ -48,6 +48,16 @@ def openings():
 
 
 def suite(name):
+    if name in ("aiming", "shortlist"):
+        from validation import finalists, targeting
+
+        return targeting() if name == "aiming" else finalists()
+    if name == "mix":
+        from mix import mixture
+
+        return mixture()
+    if name == "verify":
+        return verify()
     if name == "front":
         from front import selected
 
@@ -176,4 +186,44 @@ def pipes():
             cases[f"{k}-{aim}"] = route(c, k)
             if k in ("pool", "gift", "keep", "rescue"):
                 cases[f"{k}-{aim}-4"] = put(copy.deepcopy(c), max_abilities=4)
+    return cases
+
+
+def widen(c, events=("power", "shield", "hp", "thorns")):
+    """Widen just the named resource listeners. Event sources never become listeners."""
+    for d in c["triggers"].values():
+        h = d.get("hear", {})
+        if h.get("on") in events:
+            h["who"] = "any"
+    return c
+
+
+def verify():
+    """Fresh full-search comparisons, including a factorial on the adjusted opening."""
+
+    def standard(**kwargs):
+        return probe(profile("9-stats-2371-8"), safe=True, **kwargs)
+
+    cases = {
+        "numbers": control(),
+        "aim": rights(control()),
+        "stats": profile("9-stats-2371-8"),
+        "side": standard(),
+        "outside": standard(external=True),
+        "only-room": standard(room=True),
+        "only-latest": standard(deposit=True),
+        "full-3": probe(control(), all_moves=True),
+        "full-4": probe(put(control(), max_abilities=4), all_moves=True),
+    }
+    for k, args in [
+        ("open", {}),
+        ("room", {"room": True}),
+        ("latest", {"deposit": True}),
+        ("both", {"room": True, "deposit": True}),
+    ]:
+        cases["wide-" + k] = widen(standard(**args))
+        cases["near-" + k] = widen(standard(ally="near", **args))
+    cases["near-small"] = standard(ally="near")
+    cases["local-both"] = standard(ally="near", room=True, deposit=True)
+    cases["near-outside"] = widen(standard(ally="near", room=True, deposit=True, external=True))
     return cases
