@@ -444,30 +444,7 @@ struct FusionMenu {
     swapped: [u32; 2],
 }
 
-fn seal(
-    c: &Content,
-    train: &Tower,
-    t: &Tower,
-    seed: u32,
-    plan: &Plan,
-    rank: bool,
-) -> Option<FusionMenu> {
-    let mut r = prefix(c, train, t, seed, false)?;
-    let a = offered(c, &r, "slot2", 2).0?;
-    let b = offered(c, &r, "slot3", 2).0?;
-    if rank {
-        let next = prefix(c, train, t, seed, true)?;
-        assert_eq!(r.offers, next.offers);
-        assert_eq!(r.opponent, next.opponent);
-        r = next;
-    }
-    buy(c, t, &mut r, a, 1);
-    buy(c, t, &mut r, b, 2);
-    assert!(!can_fuse(c, &r.team[1], &r.team[2]));
-    let third = play(c, t, &mut r).winner == Winner::A;
-    assert_eq!(r.floor, 4);
-    assert!(can_fuse(c, &r.team[1], &r.team[2]));
-    let helper = others(c, &r, 1).next()?;
+fn seals(c: &Content, t: &Tower, mut r: Run) -> [Run; 2] {
     r.act_with_log(c, t, Action::Fuse { from: 2, into: 1 }, Log::Result)
         .unwrap();
     let mut variants = [r.clone(), r];
@@ -492,13 +469,43 @@ fn seal(
                 .unwrap();
         }
         x.act_with_log(c, t, Action::Seal, Log::Result).unwrap();
-        buy(c, t, x, helper, 4);
         x.validate(c).unwrap();
     }
     let mut comparison = variants[1].team.clone();
     comparison[1].trigger = Trigger::X20;
     assert_eq!(comparison, variants[0].team);
     assert_eq!(variants[0].rng, variants[1].rng);
+    variants
+}
+
+fn paired_seals(
+    c: &Content,
+    train: &Tower,
+    t: &Tower,
+    seed: u32,
+    rank: bool,
+) -> Option<([Run; 2], Vec<String>, bool)> {
+    let mut r = prefix(c, train, t, seed, false)?;
+    let a = offered(c, &r, "slot2", 2).0?;
+    let b = offered(c, &r, "slot3", 2).0?;
+    if rank {
+        let next = prefix(c, train, t, seed, true)?;
+        assert_eq!(r.offers, next.offers);
+        assert_eq!(r.opponent, next.opponent);
+        r = next;
+    }
+    buy(c, t, &mut r, a, 1);
+    buy(c, t, &mut r, b, 2);
+    assert!(!can_fuse(c, &r.team[1], &r.team[2]));
+    let third = play(c, t, &mut r).winner == Winner::A;
+    assert_eq!(r.floor, 4);
+    assert!(can_fuse(c, &r.team[1], &r.team[2]));
+    let helper = others(c, &r, 1).next()?;
+    let mut variants = seals(c, t, r);
+    for x in &mut variants {
+        buy(c, t, x, helper, 4);
+        x.validate(c).unwrap();
+    }
     let allies = variants[0]
         .team
         .iter()
@@ -506,6 +513,18 @@ fn seal(
         .filter(|(i, _)| *i != 1)
         .map(|(_, u)| u.looks[0].clone())
         .collect();
+    Some((variants, allies, third))
+}
+
+fn seal(
+    c: &Content,
+    train: &Tower,
+    t: &Tower,
+    seed: u32,
+    plan: &Plan,
+    rank: bool,
+) -> Option<FusionMenu> {
+    let (variants, allies, third) = paired_seals(c, train, t, seed, rank)?;
     let arms = std::array::from_fn(|i| score(c, train, t, &variants[i], plan));
     let swapped = std::array::from_fn(|j| {
         let fixed = Plan {
@@ -526,11 +545,16 @@ fn seal(
     })
 }
 
+#[path = "pieces/dual.rs"]
+mod dual;
+#[path = "pieces/recruit.rs"]
+mod recruit;
+
 fn main() {
     let a: Vec<_> = env::args().skip(1).collect();
     assert!(
         a.len() >= 6,
-        "pieces CONTENT TRAIN_TOWER TEST_TOWER OUTPUT RUNS SEED [thin|full|follow|adaptive|all|continue|all-follow|menu|menu-follow|rank|rank-follow|seal|seal-rank|seal-follow] [FIGHT_INDEX]"
+        "pieces CONTENT TRAIN_TOWER TEST_TOWER OUTPUT RUNS SEED [thin|full|follow|adaptive|all|continue|all-follow|menu|menu-follow|rank|rank-follow|seal|seal-rank|seal-follow|recruit|dual|clash] [FIGHT_INDEX]"
     );
     let mode = a.get(6).map(String::as_str).unwrap_or("thin");
     assert!(matches!(
@@ -547,6 +571,9 @@ fn main() {
             | "rank"
             | "rank-follow"
             | "seal"
+            | "clash"
+            | "dual"
+            | "recruit"
             | "seal-rank"
             | "seal-follow"
     ));
@@ -567,6 +594,9 @@ fn main() {
                     | "rank"
                     | "rank-follow"
                     | "seal"
+                    | "clash"
+                    | "dual"
+                    | "recruit"
                     | "seal-rank"
                     | "seal-follow"
             ) {
@@ -586,7 +616,15 @@ fn main() {
     let mut n = a[4].parse::<usize>().unwrap();
     let seed = a[5].parse::<u32>().unwrap();
     for i in seed..seed + 2_000_000 {
-        let found = if mode.starts_with("seal") {
+        let found = if matches!(mode, "dual" | "clash") {
+            dual::trial(&c, &train, &t, i, &plan, mode == "dual").map(|record| {
+                serde_json::to_writer(&mut out, &record).unwrap();
+            })
+        } else if mode == "recruit" {
+            recruit::trial(&c, &train, &t, i, &plan).map(|record| {
+                serde_json::to_writer(&mut out, &record).unwrap();
+            })
+        } else if mode.starts_with("seal") {
             seal(&c, &train, &t, i, &plan, mode != "seal").map(|record| {
                 serde_json::to_writer(&mut out, &record).unwrap();
             })

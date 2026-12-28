@@ -10,6 +10,8 @@ import authors
 import bridge
 import buy
 import candidates
+import clash
+import dual
 import edges
 import entry
 import field
@@ -21,6 +23,7 @@ import observations
 import panels
 import pieces
 import pressure
+import recruit
 import seals
 import shelves
 import support
@@ -81,6 +84,22 @@ class Inputs(unittest.TestCase):
             self.assertNotEqual(a["colour"], b["colour"], name)
             self.assertEqual([h["tier"] for h in cfg["heroes"][-3:-1]], [2, 2], name)
             self.assertEqual(b["sides"]["U"], "same")
+
+    def test_interception_and_drain_controls_are_local(self):
+        opts = clash.pairs()
+        self.assertEqual(len(opts), 22)
+        for c in opts.values():
+            for name in ("x20", "x21"):
+                self.assertEqual(c["triggers"][name]["sides"]["R"], "front")
+        for k in ("wound", "hurt"):
+            m = opts[f"advance-{k}-near-4"]["abilities"]["y21"]["acts"]
+            self.assertTrue(all(x["me"] for x in m))
+            self.assertEqual([x["verb"] for x in m], ["give", "advance"])
+        cases = seals.kits()
+        x = copy.deepcopy(cases["cost12"])
+        del x["triggers"]["x20"]["hear"]["take"]
+        self.assertEqual(x, cases["free12"])
+        self.assertEqual(cases["cost12"]["triggers"]["x21"], cases["immediate"]["triggers"]["x21"])
 
     def test_growth_controls_are_exact_and_keep_the_pieces(self):
         v = gain.gain()
@@ -215,6 +234,40 @@ class Inputs(unittest.TestCase):
 
 
 class Estimates(unittest.TestCase):
+    def test_commit_decisions_do_not_use_future_offers(self):
+        blank = {k: k for k in ("free", "pick", "both", "a", "b", "find")}
+
+        def case(board, shop):
+            return recruit.policies(dict(blank, on_board=board, offered_now=shop))
+
+        self.assertEqual(case(1, 0)["visible"], "b")
+        self.assertEqual(case(0, 1)["visible"], "a")
+        self.assertEqual(case(None, 1)["visible"], "b")
+        self.assertEqual(case(None, 1)["wait"], "both")
+        self.assertEqual(case(None, 0)["buy"], "find")
+        self.assertEqual(case(None, None)["buy"], "both")
+        self.assertEqual(case(None, None)["find"], "find")
+
+    def test_overlapping_fights_are_counted_by_mask(self):
+        def event(wins, heard):
+            return {"wins": wins, "heard": heard, "times": heard.bit_count()}
+
+        one = {"a": event(7, 7), "b": event(12, 14), "mute": event(4, 0)}
+        two = {"a": one["b"], "b": one["a"], "mute": one["mute"]}
+        batch = [
+            {"fights": 4, "allies": [n], "layouts": [x, x, x]}
+            for n, x in [("Bat", one), ("Virus", two)]
+        ]
+        r = dual.describe(batch, 0, ("Bat", "a"))
+        self.assertEqual(r["bothFire"], 50)
+        self.assertEqual(r["bothOften"], 100)
+        self.assertEqual(r["rejectedWhen"], 25)
+        self.assertEqual(r["rejectedElse"], 25)
+        self.assertEqual(r["activeChoice"], 100)
+        self.assertEqual(r["policy"], 75)
+        self.assertEqual(r["vsA"], 12.5)
+        self.assertEqual(r["vsB"], 12.5)
+
     def test_seal_comparison_swaps_only_the_trigger_in_each_order(self):
         def row(allies, a, b, same_a, same_b):
             return {

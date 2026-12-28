@@ -44,6 +44,15 @@ def kits():
             h = c["triggers"]["x" + str(j)]["hear"]
             h["take"] = h["on"]
         out[k + "-take"] = c
+    # Neon suggested a more valuable response at the cost of the new HP.
+    # Isolate that cost at the same multiplier, and its interaction with price.
+    for k in ("cost8", "cost12", "free12"):
+        c = copy.deepcopy(out["immediate"])
+        h = c["triggers"]["x20"]
+        if k != "free12":
+            h["hear"]["take"] = "hp"
+        h["mult"] = [8 if k == "cost8" else 12, 8]
+        out[k] = c
     return out
 
 
