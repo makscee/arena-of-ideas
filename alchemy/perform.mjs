@@ -1,11 +1,12 @@
-// Performs a written run with a hand at human speed: node alchemy/perform.mjs alchemy/film/01.json run.json [--page=…] [--floors=3]
+// Performs a written run with a hand at human speed: node alchemy/perform.mjs alchemy/film/01.json run.json [--page=…] [--floors=3] [--brisk=2,3,7]
+// On the brisk floors the shop goes faster: for a viewer there is less to see in them.
 // Takes any file in the format of alchemy/film. Every action has to happen, and every fight has to end as written.
 // run.json is what the hand did on which frame. alchemy/record.mjs films it.
 import fs from 'node:fs';import {pathToFileURL} from 'node:url';import {launch,open} from './hand.mjs';
 const kind=a=>typeof a==='string'?a:Object.keys(a)[0],arg=a=>typeof a==='string'?{}:Object.values(a)[0];
 /** The same place, however its fields are ordered. */
 const flat=v=>v&&typeof v==='object'?JSON.stringify(Object.entries(v).sort().map(([k,x])=>[k,flat(x)])):JSON.stringify(v),same=(a,b)=>flat(a)===flat(b);
-export async function perform(browser,run,{page,floors=99,look=async()=>{}}={}){
+export async function perform(browser,run,{page,floors=99,brisk=[],look=async()=>{}}={}){
  const h=await open(browser,{seed:run.seed,page}),faults=[],chapters=[],known=new Set;
  const fault=s=>{faults.push(`floor ${h.st.floor}: ${s}`);throw new Error(faults.at(-1))};
  // Later in the run both the hand and whoever watches know the moves.
@@ -53,7 +54,7 @@ export async function perform(browser,run,{page,floors=99,look=async()=>{}}={}){
  try{
   await h.step(66);
   for(const f of run.floors.slice(0,floors)){
-   calm=[1,1,.95,.9,.9,.8,.75,.75,.75,.85][f.floor-1]??.8;
+   calm=[1,1,.95,.9,.9,.8,.75,.75,.75,.85][f.floor-1]??.8;if(brisk.includes(f.floor))calm*=.62;
    if(h.st.floor!==f.floor||h.st.gold!==f.gold)fault(`expected floor ${f.floor} with ${f.gold} gold, not ${h.st.gold}`);
    chapters.push({floor:f.floor,shop:h.frame/60});await look('shop',h);
    const enemy=async()=>{await go(h.st.start);await still(.35,0);const foe=h.st.units.filter(u=>u.there&&u.home.startsWith('Foe')).sort((a,b)=>a.at[0]-b.at[0])[0];if(!foe)fault('the enemy did not show');await go([foe.at[0],foe.at[1]]);await still(.7,0);await go([h.st.start[0]-60,250]);await rest(.25)};
@@ -70,7 +71,7 @@ export async function perform(browser,run,{page,floors=99,look=async()=>{}}={}){
      await go(h.st.start);await still(f===run.floors.at(-1)?.9:.12,0);const lives=h.st.lives,at=h.frame/60;await did('StartFight',()=>h.click());await h.step(14);await go([1236,662]);
      for(let n=0;n<200&&h.st.fighting&&!h.st.playing;n++)await h.step(1);chapters.at(-1).fight=h.frame/60;await look('fight',h);const{marks,last,end}=h.st;Object.assign(chapters.at(-1),{marks:marks?.map(m=>[+(h.frame/60+m[0]).toFixed(1),m[2]]),blow:last&&+(h.frame/60+last[0]).toFixed(1)});
      for(let n=0;n<3000&&h.st.fighting;n++)await h.step(n*20<end*60-30?20:2);
-     const won=h.st.over?h.st.won:h.st.lives===lives;chapters.at(-1).home=h.frame/60;
+     const won=h.st.over?h.st.won:h.st.lives===lives;Object.assign(chapters.at(-1),{home:h.frame/60,won});
      if((f.result==='A')!==won||h.st.lives!==f.lives)fault(`the fight should have ended ${f.result}, with ${f.lives} lives, not ${h.st.lives}`);
      if(!h.st.over)await h.step(won?92:112);await look('home',h)}
     else{if(!act[k])fault(`cannot do ${k}`);await act[k](arg(a));await look(k,h)}
@@ -81,5 +82,5 @@ export async function perform(browser,run,{page,floors=99,look=async()=>{}}={}){
  return{h,out:{seed:run.seed,frames:h.frame,events:h.events,keys:h.keys,chapters},faults:[...faults,...h.errors]}}
 if(import.meta.url===pathToFileURL(process.argv[1]||'').href){
  const[file,out]=process.argv.slice(2).filter(a=>!a.startsWith('--')),opt=Object.fromEntries(process.argv.filter(a=>a.startsWith('--')).map(a=>a.slice(2).split('=')));
- const b=await launch(),r=await perform(b,JSON.parse(fs.readFileSync(file)),{page:opt.page,floors:+(opt.floors||99)});fs.writeFileSync(out,JSON.stringify(r.out));
+ const b=await launch(),r=await perform(b,JSON.parse(fs.readFileSync(file)),{page:opt.page,floors:+(opt.floors||99),brisk:(opt.brisk||'').split(',').map(Number)});fs.writeFileSync(out,JSON.stringify(r.out));
  console.log(`${file}: ${(r.out.frames/60).toFixed(0)} s`,r.faults);for(const c of r.out.chapters)console.log(JSON.stringify(c));await b.close();process.exit(r.faults.length?1:0)}

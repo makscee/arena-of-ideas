@@ -1,0 +1,46 @@
+# Arena, the constellation game
+
+One page with the whole game in it: ten floors, a shop and a fight on each. The rules are Rust (`crates/arena_alchemy`), the screens are Rust too (`game/src/alchemy`, its own binary beside the old game). Everything here builds, plays, films and measures it.
+
+## Build
+Needs Rust with `wasm32-unknown-unknown`, `wasm-bindgen` and Python. Set `CARGO_TARGET_DIR` first if you share a machine.
+```sh
+alchemy/build.sh            # alchemy/out/index.html: two minutes the first time, seconds after
+alchemy/build.sh play       # alchemy/out/play.html: optimized, the one to give away, a few minutes
+alchemy/build.sh data play  # only new numbers and words into the last build, a second
+```
+
+## Play
+Open the page. It keeps the run, also after closing. Drag to buy, order, fuse and sell. **Space** fights or pauses, **R** rerolls, **M** mutes, **F** shows the speed. `#seed=7` starts a certain run.
+
+## Change the numbers
+- Heroes, costs, levels, lines: `crates/arena_alchemy/content.json`. Words only a screen needs, and colours: `game/src/alchemy/ui.json` (this one is compiled in).
+- `alchemy/build.sh data` shows new content at once. Stored runs from other numbers start over.
+- After a change of balance grow the enemies again and look at the report:
+```sh
+cargo run --release -p arena_alchemy --bin balance -- tower --seed 1337 --keep 60 --out crates/arena_alchemy/tower.json
+cargo run --release -p arena_alchemy --bin balance -- report
+```
+- Written runs in `film/` belong to the numbers they were found on. `cargo run --release -p arena_alchemy --bin film` finds new ones.
+
+## Film
+Needs Node, Playwright (`PLAYWRIGHT=…/node_modules/playwright`) and ffmpeg. The clock is held, so a slow machine makes the same film.
+```sh
+P=alchemy/out/play.html
+node alchemy/perform.mjs alchemy/film/03.json run.json --page=$P --brisk=2,3,4,7,8,9
+node alchemy/record.mjs run.json full.mp4 --page=$P --mb=115 --short=short.mp4 --floors=1,5,6,10 --short-mb=57
+```
+`perform` plays a written run with a hand at human speed and stops if anything goes differently than written. `record` films it with its sound, whole and cut to some floors.
+
+## Check
+| | |
+|---|---|
+| `node alchemy/play.mjs 21` | a bot plays a whole run with the mouse; `faults` has to stay empty |
+| `node alchemy/browsers.mjs $P zen` or `chrome` | frames a second in a real browser, hidden |
+| `node alchemy/browsers.mjs $P zen late.json` | the same on the fullest table, from `node alchemy/late.mjs $P > late.json` |
+| `node alchemy/loud.mjs 31` | loudness of every shop, fight and the biggest hit; `--ten` for ten triggers in a row |
+| `cargo test --locked -p arena_alchemy` | the rules |
+| `cargo test --locked -p arena --features alchemy --bin alchemy` | how long the fights take |
+
+## Read more
+[GAME.md](GAME.md) the rules and why, [SCREENS.md](SCREENS.md) what the player sees, [BALANCE.md](BALANCE.md) how the numbers were found, [film/README.md](film/README.md) the runs to film, [EVENTS.md](../crates/arena_alchemy/EVENTS.md) the log of a fight.

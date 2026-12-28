@@ -1,7 +1,8 @@
 // A hand for the page: opens it with the clock held, moves the pointer along human paths, and reads `game.state()`.
 // Everything goes through the page's own pointer handling, so what it does can be written down and filmed again.
 import {createRequire} from 'node:module';import {pathToFileURL} from 'node:url';import fs from 'node:fs';import path from 'node:path';
-const {chromium}=createRequire(import.meta.url)('/Users/admin/Work/void-vault/control/tools/playwright/node_modules/playwright');
+// Any installed Playwright will do: PLAYWRIGHT=path/to/node_modules/playwright.
+const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT||'/Users/admin/Work/void-vault/control/tools/playwright/node_modules/playwright');
 export const launch=()=>chromium.launch({args:['--use-gl=angle','--use-angle=metal','--enable-gpu']});
 export async function open(browser,{seed=1,page='alchemy/out/index.html',size=[1280,720],scale=1,hash=''}={}){
  const p=await browser.newPage({viewport:{width:size[0],height:size[1]},deviceScaleFactor:scale}),errors=[];
@@ -23,4 +24,4 @@ export async function open(browser,{seed=1,page='alchemy/out/index.html',size=[1
   unit:id=>h.st.units.find(u=>u.id===String(id)),row:()=>h.st.units.filter(u=>u.home.startsWith('Row')).sort((a,b)=>a.home<b.home?-1:1),offers:()=>h.st.units.filter(u=>u.home.startsWith('Offer')).sort((a,b)=>a.home<b.home?-1:1)};
  return h}
 /** Several pictures under each other or side by side. */
-export async function sheet(files,out,cols=2,width=960){const {spawnSync}=await import('node:child_process');const r=spawnSync('/opt/homebrew/bin/ffmpeg',['-nostdin','-v','error','-y',...files.flatMap(f=>['-i',f]),'-filter_complex',files.map((_,i)=>`[${i}]scale=${width}:-1[a${i}]`).join(';')+';'+files.map((_,i)=>`[a${i}]`).join('')+`xstack=inputs=${files.length}:fill=black:layout=${files.map((_,i)=>`${i%cols?Array(i%cols).fill('w0').join('+'):0}_${i>=cols?Array(Math.floor(i/cols)).fill('h0').join('+'):0}`).join('|')}`,'-frames:v','1',out],{encoding:'utf8'});if(r.status)console.error(r.stderr)}
+export async function sheet(files,out,cols=2,width=960){const {spawnSync}=await import('node:child_process');const r=spawnSync('ffmpeg',['-nostdin','-v','error','-y',...files.flatMap(f=>['-i',f]),'-filter_complex',files.map((_,i)=>`[${i}]scale=${width}:-1[a${i}]`).join(';')+';'+files.map((_,i)=>`[a${i}]`).join('')+`xstack=inputs=${files.length}:fill=black:layout=${files.map((_,i)=>`${i%cols?Array(i%cols).fill('w0').join('+'):0}_${i>=cols?Array(Math.floor(i/cols)).fill('h0').join('+'):0}`).join('|')}`,'-frames:v','1',out],{encoding:'utf8'});if(r.status)console.error(r.stderr)}

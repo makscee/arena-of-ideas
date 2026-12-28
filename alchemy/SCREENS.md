@@ -29,4 +29,4 @@ Snappy first: any input answers in the same frame, nothing the player already kn
 - **Two ways to drive it, for tests and for film**, both through the real mouse handling: a script of pointer events, and `game.state()` as JSON (gold, offers, team, places on screen of every unit, node and button, what is legal). With a fixed time step a script gives the same frames every time, so a played run can be filmed at 60 fps offline: `node alchemy/record.mjs run.json out.mp4`.
 
 ## Where
-`game/src/alchemy` with its own binary. Move what is needed from `battle_lab`, leave the experiment's leftovers behind. The old game stays untouched and still builds.
+`game/src/alchemy` with its own binary. The experiments it grew from are on the branch `exp-shop-opus`. The old game stays untouched and still builds.
