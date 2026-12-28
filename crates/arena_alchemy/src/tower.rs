@@ -33,11 +33,22 @@ pub(crate) fn validate_team(c: &Content, team: &[Unit]) -> RulesResult<()> {
 }
 impl Default for Tower {
     fn default() -> Self {
-        Self::placeholder(&Content::default())
+        Self::load(&Content::default(), include_str!("../tower.json"))
+            .expect("tower.json holds legal teams")
     }
 }
 impl Tower {
-    /// Deterministic scaffolding until recorded runs replace it.
+    /// At most `n` opponents a floor, taken evenly from the whole pool.
+    pub fn sample(&self, n: usize) -> Self {
+        let floors = self.floors.iter().map(|f| {
+            let n = n.min(f.len());
+            (0..n).map(|i| f[i * f.len() / n].clone()).collect()
+        });
+        Self {
+            floors: floors.collect(),
+        }
+    }
+    /// Deterministic scaffolding: the bots climb it first, then replace it with their own teams.
     pub fn placeholder(c: &Content) -> Self {
         let mut rng = Rng(12);
         let floors = (1..=c.floors)

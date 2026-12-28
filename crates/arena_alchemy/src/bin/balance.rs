@@ -87,9 +87,14 @@ fn cmd_tower(
     let mut out_path: Option<String> = None;
     let mut seed = 1001u32;
     let mut scale = 1.0f64;
+    let mut keep: Option<usize> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--keep" => {
+                i += 1;
+                keep = Some(args.get(i).ok_or("missing --keep")?.parse()?);
+            }
             "--out" => {
                 i += 1;
                 out_path = Some(args.get(i).ok_or("missing --out path")?.clone());
@@ -125,7 +130,12 @@ fn cmd_tower(
         );
     }
     if let Some(p) = out_path {
-        let json = serde_json::to_string_pretty(&tower)?;
+        // The shipped tower is an even sample, so it keeps the mix of skills and ways.
+        let shipped = match keep {
+            Some(n) => tower.sample(n),
+            None => tower,
+        };
+        let json = serde_json::to_string(&shipped)?;
         fs::write(&p, json)?;
         println!("Wrote tower JSON to {p}");
     }
