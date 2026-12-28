@@ -39,6 +39,15 @@ pub fn draw(pen: &Pen, tb: &Table, record: u32) {
             pen.settled(true);
             pen.num(&n.to_string(), b.coins() + vec2(0., 76.), Side::Mid, 16., GOLD, GOLD, k, GOLD, 0.);
         }
+        // One of ours in the hand could become these.
+        let could = tb.held_unit().and_then(|h| tb.unit(h)).is_some_and(|u| u.row());
+        if could && sell == 0 {
+            let more = content::rules().sell as usize;
+            let k = ramp(t, tb.grabbed + 0.1, 0.25) * (0.3 + 0.12 * (t * 4.).sin());
+            for i in n..n + more {
+                pen.ring(coin_at(&b, i, n + more), 7., 1.8, GOLD, k * 1.6);
+            }
+        }
         for i in n..n + sell * content::rules().sell as usize {
             coin(pen, coin_at(&b, i, n + sell), 7.5, 1., 0.5 + 0.4 * (t * 8.).sin());
         }

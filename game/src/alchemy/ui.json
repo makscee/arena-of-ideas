@@ -20,7 +20,7 @@
   "bone:that-enemy": ["the foe hit", "foe hit"]
  },
  "on": {"shield": "Blocks damage", "plague": "Hurts every turn", "bomb": "Explodes on death", "expose": "Next hit doubled"},
- "ui": {"power": "Power", "hp": "HP", "strike": "Strike", "fatigue": "Fatigue", "win": "Win", "loss": "Loss", "floor": "Floor", "new": "New run"},
+ "ui": {"power": "Power", "hp": "HP", "strike": "Strike", "fatigue": "Fatigue", "win": "Win", "loss": "Loss", "floor": "Floor", "new": "New run", "green": "Has to fight once first", "full": "{} abilities at most", "colour": "Same colour"},
  "colours": {"blue": "1e88e5", "pink": "f06292", "orange": "ef6c00", "yellow": "ffd600", "teal": "2ed9c3", "purple": "9b4dc2", "green": "7dad2a", "brown": "d9c09a"},
  "guests": {"Treant": "ef6c00", "Skeleton": "7dad2a"}
 }

@@ -8,7 +8,7 @@ use super::frame;
 use super::kit::*;
 use super::marks::*;
 use super::pen::*;
-use super::rules::ShopUnit;
+use super::rules::{Meet, ShopUnit};
 use super::score::*;
 use super::table::{Held, Unit, *};
 use bevy_egui::egui::{emath::Rot2, *};
@@ -139,6 +139,7 @@ impl Look<'_, '_, '_> {
         self.ropes(true);
         self.whirl(true);
         self.sealing();
+        self.growing();
         self.aiming();
         for w in &self.words {
             self.pen.settled(true);
@@ -294,6 +295,10 @@ impl Look<'_, '_, '_> {
             self.pen.trail(&line.iter().map(|p| (p.0 + vec2(0., 7.), p.1 * 0.3)).collect::<Vec<_>>(), 20., LEFT);
         }
         for u in tb.units.iter().filter(|u| u.open > 0.02 || u.caught > 0.02) {
+            // The same ability would grow: that node calls, not the whole constellation.
+            if tb.stacks(&u.id).is_some() {
+                continue;
+            }
             let (mut mid, mut r) = (self.b.middle(&u.data).0, self.b.halo(&u.data));
             if let (Aim::Fuse(_) | Aim::Stack(_), Some(j)) = (&tb.aim, &tb.joined) {
                 let q = smooth(u.caught);
@@ -310,6 +315,22 @@ impl Look<'_, '_, '_> {
         // Let go here and it flies back.
         let k = ramp(self.t, tb.grabbed + 0.05, 0.2) * ramp((b - a).length(), 26., 60.);
         self.pen.ring(b, g.r * 1.1, 2.2, tint(ICE, LEFT, own), 0.4 * k);
+    }
+    /// Every ability the one in the hand could be stacked on, and the level it would have.
+    fn growing(&self) {
+        let tb = self.tb;
+        for u in tb.units.iter().filter(|u| u.open > 0.02 || u.caught > 0.02) {
+            let Some(x) = tb.stacks(&u.id).and_then(|k| u.tile(&k)) else { continue };
+            let other = if matches!(&tb.aim, Aim::Fuse(y) | Aim::Stack(y) if *y != u.id) { 0.25 } else { 1. };
+            let k = u.open.max(u.caught) * mix(0.62, 1., self.sky()) * other;
+            lift(&self.pen, x.at.x, x.size.x, self.t, smooth(u.caught), k);
+            if let (true, Some(j)) = (u.caught > 0.3, &tb.joined) {
+                let level = j[0].nodes.iter().find(|n| n.key == x.key).map_or(x.level, |n| n.level);
+                let q = back(ramp(self.t, tb.aimed, 0.2));
+                self.pen.settled(false);
+                self.pen.num(&format!("+{level}"), x.at.x + vec2(x.size.x * 0.5 + 12., 0.), Side::Left, self.b.g.rest * 0.5 * q, Color32::WHITE, GOLD, u.caught, GOLD, 0.8);
+            }
+        }
     }
     /// Two of one colour: the field between them bulges and holds them apart.
     fn repel(&self) {
@@ -481,8 +502,15 @@ impl Look<'_, '_, '_> {
         let rim = r * 1.1 * stretch.x.min(stretch.y).min(1.);
         // Yours wear your colour. Nobody's wear only that of their house.
         let mine = if u.foe() { 1. } else { u.own.max(on(me)).max(1. - tb_shop) };
-        self.pen.arc(at, rim, 2.6, 0., 1., team, 0.26 * lit);
-        self.pen.arc(at, rim, 4.4, 0., 1., team, mix(0.0, 1.05, mine) * lit);
+        self.pen.arc(at, rim, 2.6, 0., 1., team, 0.12 * lit);
+        // Ours stay open at the foot until their first fight: such a one cannot fuse yet.
+        let gap = if u.foe() { 0. } else { 0.085 * (1. - smooth(u.proven)) * mine };
+        self.pen.arc(at, rim, 4.4, 0.5 + gap, 1.5 - gap, team, mix(0.0, 1.05, mine) * lit);
+        if gap > 0.001 && tb_shop > 0.5 && self.tb.why().is_some_and(|(h, m)| matches!(m, Meet::Green(a, b) if a && h.id == u.id || b && me)) {
+            // That is what is missing.
+            let k = 0.6 + 0.4 * (t * 9.).sin();
+            self.pen.arc(at, rim, 6., 0.5 - gap, 0.5 + gap, GOLD, k * lit);
+        }
         if u.caught > 0.01 || me {
             self.pen.ring(at, rim, 12., team, 0.2 * u.caught.max(0.7 * on(me)));
         }
@@ -915,17 +943,33 @@ impl Look<'_, '_, '_> {
         if k < 0.01 || tb.held.is_some() {
             return vec![];
         }
-        u.data.arrows.iter().filter(|a| a.free && a.from == h.tile).flat_map(|a| {
+        // On a crowded board a word looks for the nearest free spot around its side.
+        let half = x.size.x * 0.5;
+        let mut taken: Vec<Rect> = tb.units.iter().filter(|u| self.shown(u) > 0.3).flat_map(|o| o.tiles.iter().filter(move |y| o.id != u.id || y.key != x.key)).map(|y| Rect::from_center_size(y.at.x, Vec2::splat(y.size.x))).collect();
+        let mut out = vec![];
+        for a in u.data.arrows.iter().filter(|a| a.free && a.from == h.tile) {
             let d = way(&a.dir);
-            self.aside(content::side(&a.says), x.at.x + d * (x.size.x * 0.5 + 8.), d, tint(side_ink(a.foe), Color32::WHITE, 0.2), k)
-        }).collect()
+            let spots = if d.x != 0. {
+                [(vec2(d.x * (half + 8.), 0.), d), (vec2(d.x * (half + 4.), -half - 5.), vec2(0., -1.)), (vec2(d.x * (half + 4.), half + 7.), vec2(0., 1.))]
+            } else {
+                [(d * (half + 8.), d), (vec2(half + 6., d.y * half), vec2(1., 0.)), (vec2(-half - 6., d.y * half), vec2(-1., 0.))]
+            };
+            let tries = spots.map(|(off, face)| self.aside(content::side(&a.says), x.at.x + off, face, tint(side_ink(a.foe), Color32::WHITE, 0.2), k));
+            let hides = |w: &Vec<Word>| w.iter().map(|w| w.room(&self.pen)).flat_map(|r| taken.iter().map(move |t| r.intersect(*t))).filter(|x| x.is_positive()).map(|x| x.area()).sum::<f32>();
+            let best = tries.into_iter().min_by(|a, b| hides(a).total_cmp(&hides(b))).unwrap();
+            taken.extend(best.iter().map(|w| w.room(&self.pen)));
+            out.extend(best);
+        }
+        out
     }
     /// The same words at every place the ability in the hand could go.
     fn places(&self) -> Vec<Word> {
         let tb = self.tb;
         let (Some(l), Some(Held::Tile(id, key, _))) = (&tb.lift, &tb.held) else { return vec![] };
         let Some(u) = tb.unit(id).filter(|u| self.aims() && u.tile(key).is_some_and(|x| x.loose)) else { return vec![] };
-        l.places.iter().enumerate().filter(|(i, p)| !p.before && tb.aim != Aim::Put(*i)).flat_map(|(_, p)| {
+        // It never lies on a node of its own unit.
+        let nodes: Vec<Rect> = u.tiles.iter().filter(|x| x.key != *key && x.burn.is_none()).map(|x| Rect::from_center_size(x.at.x, Vec2::splat(x.size.x - 4.))).collect();
+        let each = l.places.iter().enumerate().filter(|(i, p)| !p.before && tb.aim != Aim::Put(*i)).map(|(_, p)| {
             let at = tb.place_at(u, p);
             let ink = tint(side_ink(p.foe), Color32::WHITE, 0.2);
             let says = content::side(&p.whom);
@@ -951,8 +995,22 @@ impl Look<'_, '_, '_> {
                     self.aside(w, at + vec2(0., y), vec2(0., 1.), ink, 0.6)
                 }).collect();
             }
-            lines.iter().enumerate().flat_map(|(j, w)| self.aside(w, at + vec2(0., 6. + 13. * j as f32), vec2(0., 1.), ink, 0.6)).collect()
-        }).collect()
+            let below = lines.iter().enumerate().flat_map(|(j, w)| self.aside(w, at + vec2(0., 6. + 13. * j as f32), vec2(0., 1.), ink, 0.6)).collect::<Vec<Word>>();
+            if below.iter().any(|w| nodes.iter().any(|r| r.intersects(w.room(&self.pen)))) {
+                let n = lines.len() as f32;
+                return lines.iter().enumerate().flat_map(|(j, w)| self.aside(w, at + vec2(0., -6. - 13. * (n - j as f32)), vec2(0., 1.), ink, 0.6)).collect();
+            }
+            below
+        });
+        // Where two would touch, the second stays a dot until the hand is near.
+        let mut out: Vec<Word> = vec![];
+        for group in each {
+            let rooms: Vec<Rect> = out.iter().map(|w| w.room(&self.pen)).collect();
+            if !group.iter().any(|w| rooms.iter().chain(&nodes).any(|r| r.intersects(w.room(&self.pen)))) {
+                out.extend(group);
+            }
+        }
+        out
     }
     /// Between a node and the portrait, where there is only a little room.
     fn low(&self, u: &Unit, at: Pos2) -> bool {
@@ -1025,6 +1083,16 @@ impl Look<'_, '_, '_> {
         if tb.fight.is_some() {
             return;
         }
+        if let Some((u, m)) = tb.why() {
+            let says = match m {
+                Meet::Green(..) => content::ui("green").to_string(),
+                Meet::Full => content::ui("full").replace("{}", &content::rules().max_abilities.to_string()),
+                _ => content::ui("colour").to_string(),
+            };
+            let cols = vec![vec![Row { bits: vec![(says, Color32::WHITE)], ..Default::default() }]];
+            let (each, tall) = card::measure(&self.pen, &cols, &LISTED);
+            return self.under(u, vec2(each[0], tall), &cols, &each, &LISTED, tb.aimed, ramp(self.t, tb.aimed + 0.08, 0.1));
+        }
         let (u, tile, first, k) = match (&tb.held, &tb.hover) {
             (Some(Held::Tile(u, key, _)), _) => (u, key, tb.grabbed - 1., 1.),
             (None, Some(h)) => (&h.unit, &h.tile, h.first, self.look_k(h.first, h.until)),
@@ -1057,12 +1125,15 @@ impl Look<'_, '_, '_> {
         if wide > 0. {
             each[0] = wide;
         }
+        self.under(u, vec2(each.iter().sum(), tall), &cols, &each, &st, first, k);
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn under(&self, u: &Unit, size: Vec2, cols: &[Vec<Row>], each: &[f32], st: &Style, first: f32, k: f32) {
         let g = self.b.g;
-        let size = vec2(each.iter().sum(), tall);
         let x = (u.at.x.x - size.x * 0.5).clamp(14., W - 14. - size.x);
         let r = Rect::from_min_size(pos2(x, g.unit_y + g.r * 1.1 + g.stat * 1.16 + 10.), size);
         self.pen.settled(true);
-        card::paint(&self.pen, r, &cols, &each, &st, self.t - first, 0., ICE, k);
+        card::paint(&self.pen, r, cols, each, st, self.t - first, 0., ICE, k);
     }
 }
 fn on(b: bool) -> f32 {

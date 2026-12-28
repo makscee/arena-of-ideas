@@ -156,6 +156,8 @@ pub struct Unit {
     /// It stays through a new deal.
     pub frozen: bool,
     pub frost: f32,
+    /// 0 until its first fight, then its rim closes.
+    pub proven: f32,
 }
 impl Unit {
     pub fn mass(&self) -> f32 {
@@ -290,6 +292,8 @@ pub struct Table {
     /// How much the enemy shows itself where the offers are.
     pub peek: f32,
     peeking: bool,
+    /// How long the hand has rested on an enemy.
+    stop: f32,
     /// Since when the hand is on the fight button, or last was on an enemy.
     dwell: f32,
     seen: f32,
@@ -323,6 +327,8 @@ pub struct Table {
     /// How close the hand is to each button.
     pub near_roll: f32,
     pub near_fight: f32,
+    /// What the unit in the hand and each of ours would do.
+    pub meets: Vec<(String, Meet)>,
     /// When the fight was called.
     pub fight: Option<f32>,
     /// The fight's own places: sizes, and where each unit of the row stands.
@@ -447,6 +453,7 @@ impl Table {
             peeking: false,
             dwell: 0.,
             seen: -9.,
+            stop: 0.,
             b: Board { g: Geo::fit(MAX) },
             t: 0.,
             units: vec![],
@@ -474,6 +481,7 @@ impl Table {
             rolled: -9.,
             near_roll: 0.,
             near_fight: 0.,
+            meets: vec![],
             fight: None,
             entry: None,
             glide: None,
@@ -572,6 +580,13 @@ impl Table {
     pub fn price(&self) -> u32 {
         let shop = self.held_unit().and_then(|h| self.unit(h)).is_some_and(|u| !u.row());
         if shop { data().cost } else if self.near_roll > 0.5 { data().reroll } else { 0 }
+    }
+    /// The ability of that unit that would grow.
+    pub fn stacks(&self, id: &str) -> Option<String> {
+        match self.meet(id)? {
+            Meet::Stack(k) => Some(k.to_string()),
+            _ => None,
+        }
     }
     /// 1 when the hand holds a unit over the coins.
     pub fn selling(&self) -> usize {
@@ -686,6 +701,7 @@ impl Table {
             sealed: -9.,
             frozen: false,
             frost: 0.,
+            proven: on(data.raw.battles > 0),
             data: Arc::new(data.clone()),
         });
     }
@@ -1014,6 +1030,10 @@ impl Table {
             self.go();
             return;
         }
+        if self.peek > 0. && self.stop < 0.3 {
+            // It came for the shop, not for them.
+            (self.peek, self.peeking, self.seen) = (0., false, -9.);
+        }
         let Some(h) = self.under(p) else { return };
         self.grab(h);
     }
@@ -1043,6 +1063,20 @@ impl Table {
             }
         }
         self.held = Some(h);
+        self.meets = match self.held_unit().and_then(|h| self.unit(h)) {
+            Some(me) => self.row().iter().filter(|u| u.id != me.id).map(|u| (u.id.clone(), rules::meet(&u.data, &me.data))).collect(),
+            None => vec![],
+        };
+    }
+    /// What would happen between the unit in the hand and this one of ours.
+    pub fn meet(&self, id: &str) -> Option<Meet> {
+        self.held_unit()?;
+        self.meets.iter().find(|m| m.0 == id).map(|m| m.1)
+    }
+    /// Why the one under the hand does not take what the hand holds.
+    pub fn why(&self) -> Option<(&Unit, Meet)> {
+        let Aim::Shun(id) = &self.aim else { return None };
+        Some((self.unit(id)?, self.meet(id)?))
     }
     /// A press never waits for the whirl: it is over, and the press counts.
     fn hurry(&mut self) {
@@ -1160,6 +1194,14 @@ impl Table {
     }
     fn release(&mut self) {
         let Some(held) = self.held.take() else { return };
+        // A flick throws it, but never out of the room.
+        let flung = |v: Vec2| vec2(v.x.clamp(-2600., 2600.), v.y.clamp(-700., 2600.));
+        if let Some(u) = self.unit_mut(held.unit()) {
+            u.at.v = flung(u.at.v);
+            for x in &mut u.tiles {
+                x.at.v = flung(x.at.v);
+            }
+        }
         let aim = std::mem::replace(&mut self.aim, Aim::Home);
         let still = (self.hand.at - self.grip).length() < 9.;
         self.aimed = self.t;
@@ -1375,7 +1417,8 @@ impl Table {
         self.ropes.clear();
         self.sync();
     }
-    /// The hand asks the fight button who is next. The answer stays while the hand is on one of them.
+    /// The hand asks the fight button who is next. On its way elsewhere the shop comes back,
+    /// unless it stops on one of them.
     fn peeks(&mut self) {
         let (p, t) = (self.hand.at, self.t);
         let idle = self.held.is_none() && self.merge.is_none() && self.fight.is_none() && !self.run.over;
@@ -1384,12 +1427,18 @@ impl Table {
             self.dwell = t;
         }
         let g = self.b.g;
-        let near = self.units.iter().filter(|u| u.foe() && u.gone.is_none()).any(|u| (u.at.x - p).length() < g.r * 1.5 || u.tiles.iter().any(|x| (x.at.x - p).length() < g.rest * 0.8));
-        if on && t - self.dwell > 0.12 || self.peeking && near {
+        let near = self.units.iter().filter(|u| u.foe() && u.gone.is_none()).any(|u| (u.at.x - p).length() < g.r * 1.2 || u.tiles.iter().any(|x| (x.at.x - p).length() < g.rest * 0.7));
+        // How long it has been resting on one of them.
+        if !near || self.pace > if self.stop > 0.12 { 900. } else { 130. } {
+            self.stop = 0.;
+        } else if self.peeking || t - self.seen < 0.9 {
+            self.stop += DT;
+        }
+        if on && t - self.dwell > 0.12 || self.stop > 0.05 {
             self.seen = t;
         }
-        self.peeking = idle && t - self.seen < 0.3;
-        ease(&mut self.peek, on_(self.peeking), 16.);
+        self.peeking = idle && t - self.seen < 0.22;
+        ease(&mut self.peek, on_(self.peeking), if self.peeking { 16. } else { 24. });
     }
 
     fn watch(&mut self) {
@@ -1558,11 +1607,10 @@ impl Table {
         let aim = self.aim.clone();
         let hand = self.hand.at;
         let part = self.held_part();
-        let mine: Option<Arc<ShopUnit>> = held.as_ref().and_then(|h| self.unit(h)).map(|u| u.data.clone());
         // Units of its own colour push it out of their sky.
         let mut shuns: Vec<(String, Pos2, f32)> = vec![];
-        if let Some(m) = &mine {
-            for u in self.units.iter().filter(|u| u.row() && Some(&u.id) != held.as_ref() && !matches!(rules::meet(&u.data, m), Meet::Fuse | Meet::Stack(_))) {
+        if held.is_some() {
+            for u in self.units.iter().filter(|u| u.row() && self.meet(&u.id).is_some_and(|m| !matches!(m, Meet::Fuse | Meet::Stack(_)))) {
                 shuns.push((u.id.clone(), u.at.x + b.middle(&u.data).0, b.halo(&u.data) + b.g.r * 0.9));
             }
         }
@@ -1580,6 +1628,8 @@ impl Table {
         let floor = self.floor.clone();
         let floor_at = |x: f32| floor[(x / 10.).clamp(0., FLOOR as f32 - 1.) as usize];
         let fight = self.fight.is_some();
+        let poor = !self.rich();
+        let looked = self.looks().map(|h| h.unit.clone());
         let foes: Vec<Pos2> = match &self.entry {
             Some(e) => e.1[1].iter().map(|x| pos2(*x, b.g.unit_y)).collect(),
             None => (0..self.run.opponent.team.len()).map(|i| self.foe_at(i) + vec2(46. * (1. - self.peek), 0.)).collect(),
@@ -1651,10 +1701,14 @@ impl Table {
                 if !row { 0.24 } else if shun.is_some() { 0.45 } else { 0.95 }
             } else if merge.is_some() {
                 if merging.is_some() { 1. } else if row { 0.6 } else { 0.35 }
+            } else if poor && matches!(u.home, Home::Offer(_)) {
+                // Out of reach. Still there to read.
+                if looked.as_ref() == Some(&u.id) { 0.75 } else { 0.42 }
             } else {
                 1.
             };
             ease(&mut u.lum, lum, 9.);
+            ease(&mut u.proven, on(u.data.raw.battles > 0), 3.);
             let could = held.is_some() && !me && row && u.gone.is_none() && shun.is_none();
             let caught = matches!(&aim, Aim::Fuse(x) | Aim::Stack(x) if *x == u.id);
             ease(&mut u.frost, on(u.frozen), 14.);
@@ -1761,6 +1815,10 @@ impl Table {
         let me = self.held_unit().map(|s| s.to_string());
         let mass = me.as_ref().and_then(|m| self.unit(m)).map(|u| (u.at.x - vec2(0., 20.), u.mass()));
         // The joined shape, while a constellation has caught something.
+        let grows = match (&aim, me.as_ref().and_then(|m| self.unit(m))) {
+            (Aim::Stack(into), Some(v)) => self.unit(into).and_then(|h| Some((v.data.nodes.first()?.key.clone(), h.tile(&self.stacks(into)?)?.at.x, h.at.x))),
+            _ => None,
+        };
         let host = match (&aim, &self.joined) {
             (Aim::Fuse(into), Some(j)) => self.unit(into).map(|u| (into.clone(), j.clone(), u.at.x)),
             _ => None,
@@ -1779,7 +1837,14 @@ impl Table {
                 goals = b.goals(&j.1[0], &j.1[0]);
                 goals.retain(|g| g.key != "t");
             }
-            let root = into.map_or(u.at.x, |j| j.2) + loft;
+            let onto = grows.as_ref().filter(|_| mine);
+            if let Some((key, at, foot)) = onto {
+                // On the same ability it lies right on top of it, a little to the side of its twin.
+                goals = vec![Goal { key: key.clone(), off: *at - *foot + vec2(-1., -1.) * b.size() * 0.16, size: b.size() * 0.86 }];
+                goals.push(Goal { key: "t".into(), off: u.at.x + vec2(0., -b.g.r * 0.78) - *foot, size: b.size() * 0.62 });
+            }
+            let root = into.map(|j| j.2).or(onto.map(|o| o.2)).unwrap_or(u.at.x) + loft;
+            let into = into.map(|_| ()).or(onto.map(|_| ()));
             let k = if into.is_some() { 1. } else { 0.36 + 0.64 * u.size.x };
             let whirl = merge.as_ref().filter(|m| m.into == u.id && m.open.is_none());
             let rival = merge.as_ref().filter(|m| m.into == u.id).is_some();

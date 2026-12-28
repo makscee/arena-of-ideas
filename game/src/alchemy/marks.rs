@@ -33,6 +33,22 @@ pub fn invite(pen: &Pen, at: Pos2, r: f32, t: f32, caught: f32, k: f32) {
     }
     pen.glow(at, r * 1.35, GOLD, k * 0.09 * caught);
 }
+/// The ability that would grow: a frame around it, and two ticks that climb.
+pub fn lift(pen: &Pen, at: Pos2, size: f32, t: f32, caught: f32, k: f32) {
+    if k < 0.01 {
+        return;
+    }
+    let s = size + mix(9., 13., caught);
+    pen.plate(Rect::from_center_size(at, Vec2::splat(s)), s * 0.26, Color32::TRANSPARENT, fade(GOLD, k * mix(0.5, 1., caught)), mix(1.8, 3.2, caught));
+    for i in 0..2 {
+        let q = (t * 0.7 + i as f32 * 0.5).fract();
+        let c = at - vec2(0., s * 0.5 + 5. + 13. * q);
+        let k = k * (q * std::f32::consts::PI).sin() * mix(0.6, 1., caught);
+        pen.line(c + vec2(-6., 4.), c, 2.4, GOLD, k);
+        pen.line(c + vec2(6., 4.), c, 2.4, GOLD, k);
+    }
+    pen.glow(at, s * 0.9, GOLD, 0.3 * k * caught);
+}
 /// Start: a blade pointing at the enemy.
 pub fn go_icon(pen: &Pen, at: Pos2, z: f32, c: Color32, k: f32) {
     let q = |x: f32, y: f32| pen.cam.at(at + vec2(x, y) * z);
