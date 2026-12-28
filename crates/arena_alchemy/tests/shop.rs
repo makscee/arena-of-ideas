@@ -262,7 +262,20 @@ fn four_abilities_and_shop_stacking() {
 
 #[test]
 fn a_banked_life_comes_back_with_a_win() {
-    let (c, t, mut r) = shop();
+    // Floors anybody strong walks through, so this doesn't lean on the shipped teams.
+    let (c, _, mut r) = shop();
+    let easy = Opponent {
+        team: vec![Unit {
+            p: 1,
+            hp: 1,
+            ..hero(&c, "Fighter", 1)
+        }],
+        origin: r.opponent.origin.clone(),
+    };
+    let t = Tower {
+        floors: vec![vec![easy.clone()]; 10],
+    };
+    r.opponent = easy;
     r.team = vec![Unit {
         p: CAP,
         hp: CAP,
