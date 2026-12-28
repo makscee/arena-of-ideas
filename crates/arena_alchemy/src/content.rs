@@ -14,6 +14,7 @@ names!(Ability: Shot,Ricochet,Split,Shield,Reanimate,Treant,Expose,Heal,Vitality
 names!(Trigger: Start,Strike,Dealt,Taken,Asummon,Esummon,Adeath,Edeath,Ashield,Ahp,Apower,Eshield);
 names!(Colour: Blue,Pink,Orange,Yellow,Teal,Purple,Green,Brown);
 names!(Affinity: Us,Foe,Any);
+names!(SummonAt: Front,Back);
 names!(Source: Power,Hp,Damage,Shield);
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Side {
@@ -34,6 +35,7 @@ pub enum Target {
     Me,
     Ally,
     ThatAlly,
+    Hurt,
     Front,
     Enemy,
     ThatEnemy,
@@ -45,6 +47,7 @@ impl Target {
         match self {
             Self::Me => "self",
             Self::Ally => "ally",
+            Self::Hurt => "hurt",
             Self::ThatAlly => "that-ally",
             Self::Front => "front",
             Self::Enemy => "enemy",
@@ -64,6 +67,7 @@ pub type Sides = BTreeMap<Side, Target>;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct TriggerDef {
+    pub mult: [u32; 2],
     pub name: String,
     pub line: String,
     pub source: Option<Source>,
@@ -103,6 +107,9 @@ pub struct Content {
     pub tiers: Vec<usize>,
     pub team_size: usize,
     pub max_side: usize,
+    pub max_abilities: usize,
+    pub unit_triggers_per_turn: u32,
+    pub summon_at: SummonAt,
     pub budget: u32,
     pub fatigue_turn: u32,
     pub fatigue_percent: u32,
@@ -134,6 +141,11 @@ impl Content {
         self.offers[(floor - 1).min(self.offers.len() - 1)]
     }
     pub fn validate(&self) -> RulesResult<()> {
+        if !(1..=Colour::ALL.len()).contains(&self.max_abilities)
+            || self.unit_triggers_per_turn > CAP
+        {
+            return Err("invalid max_abilities or unit_triggers_per_turn".into());
+        }
         if self.team_size == 0 || self.team_size > self.max_side || self.max_side > 7 {
             return Err("require 1 <= team_size <= max_side <= 7".into());
         }
@@ -170,6 +182,7 @@ impl Content {
             "self",
             "ally",
             "that-ally",
+            "hurt",
             "front",
             "enemy",
             "that-enemy",
@@ -197,6 +210,9 @@ impl Content {
                 .get(t)
                 .ok_or_else(|| format!("missing trigger {t:?}"))?;
             check(&d.name, &d.line, &d.sides)?;
+            if d.mult[1] == 0 || d.mult.iter().any(|&v| v > CAP) {
+                return Err(format!("invalid multiplier for {t:?}"));
+            }
             if d.sides
                 .values()
                 .any(|r| matches!(r, Target::Same | Target::Other))

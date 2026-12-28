@@ -64,7 +64,7 @@ fn start_strike_and_branches_use_unbuffed_strike_power() {
     assert_eq!(shield.after["B1"].sh, 2);
     let strength = node(&f, "A1", Strength);
     assert!(shield.i < strength.i);
-    assert_eq!(strength.after["A1"].p, 3);
+    assert_eq!(strength.after["A1"].p, 2);
     let shot = node(&f, "A1", Shot);
     assert!(matches!(shot.kind, E::Node { a: 3, c: 1, .. }));
     // Original strike of 1 plus missile of 3, less 2 shield.
@@ -188,8 +188,8 @@ fn treant_and_reanimate_feed_both_summon_triggers() {
     woke(&f, "A2", Asummon, 3);
     woke(&f, "B1", Esummon, 3);
     let state = node(&f, "A1", Vitality).after["At1"];
-    assert_eq!((state.p, state.hp, state.max), (1, 7, 7));
-    assert_eq!(node(&f, "A2", Strength).after["At1"].p, 5);
+    assert_eq!((state.p, state.hp, state.max), (2, 7, 7));
+    assert_eq!(node(&f, "A2", Strength).after["At1"].p, 4);
     assert_eq!(node(&f, "B1", Expose).after["At1"].expose, 1);
     let g = play(
         &[
@@ -202,7 +202,7 @@ fn treant_and_reanimate_feed_both_summon_triggers() {
     let state = node(&g, "A2", Reanimate).after["A1"];
     assert_eq!(
         (state.alive, state.hp, state.max, state.rank),
-        (true, 4, 4, 0)
+        (true, 4, 4, 2)
     );
     woke(&g, "A3", Asummon, 4);
     woke(&g, "B1", Esummon, 4)
@@ -225,7 +225,7 @@ fn plague_tick_raises_skeleton_for_opposite_team() {
         f.units.iter().find(|u| u.id == "At1").unwrap().look,
         "Skeleton"
     );
-    assert_eq!((e.after["At1"].p, e.after["At1"].hp), (1, 3));
+    assert_eq!((e.after["At1"].p, e.after["At1"].hp), (2, 3));
     assert!(matches!(f.events[e.cause.unwrap()].kind, E::Death { .. }));
     woke(&f, "A2", Asummon, 3);
     woke(&f, "B2", Esummon, 3);
@@ -244,8 +244,8 @@ fn shield_heal_power_react_to_actual_gain_and_reference() {
     woke(&f, "A2", Ashield, 3);
     woke(&f, "B1", Eshield, 3);
     woke(&f, "A3", Ahp, 5);
-    woke(&f, "A4", Apower, 6);
-    assert_eq!(node(&f, "A3", Strength).after["A1"].p, 7);
+    woke(&f, "A4", Apower, 3);
+    assert_eq!(node(&f, "A3", Strength).after["A1"].p, 4);
     assert_eq!(node(&f, "B1", Expose).after["A1"].expose, 1);
     let g = play(
         &[piece(Taken, Heal, Up, 5), piece(Ahp, Shield, Left, 1)],
@@ -280,7 +280,9 @@ fn summon_limit_and_fatigue() {
     let E::Node { targets, .. } = &node(&f, "A1", Treant).kind else {
         panic!()
     };
-    assert_eq!(targets.len(), 6);
+    assert_eq!(targets.len(), 8);
+    let front = node(&f, "A1", Treant).after["At6"];
+    assert_eq!((front.rank, front.p, front.hp), (0, 10, 15));
     let shield = piece(Start, Shield, Up, 200);
     let g = play(
         &[shield.clone(), piece(Taken, Heal, Up, 3)],
@@ -297,4 +299,151 @@ fn summon_limit_and_fatigue() {
     assert_eq!(fatigue[1].after["A1"].hp, 14);
     assert_eq!(g.stats[1].triggers, 0);
     assert_eq!((g.winner, g.turns), (Winner::Draw, 11))
+}
+
+#[test]
+fn start_changes_the_first_striker_and_its_power_before_damage_lands() {
+    let f = play(
+        &[piece(Start, Strength, Up, 3)],
+        &[piece(Start, Treant, Up, 5)],
+    );
+    let strikes: Vec<_> = f
+        .events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            E::Strike { unit, a, .. } if e.turn == 1 => Some((unit.as_str(), *a)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(strikes, [("A1", 3), ("Bt1", 3)]);
+    let mut c = Content {
+        summon_at: SummonAt::Back,
+        ..Content::default()
+    };
+    c.triggers.get_mut(&Taken).unwrap().mult = [3, 2];
+    let g = fight(
+        &c,
+        &[piece(Taken, Heal, Up, 1)],
+        &[piece(Start, Treant, Up, 5)],
+        0,
+        Log::Full,
+    );
+    assert_eq!(node(&g, "B1", Treant).after["Bt1"].rank, 1);
+    woke(&g, "A1", Taken, 2)
+}
+#[test]
+fn both_damage_triggers_halve_the_blocked_hit_rounding_up() {
+    let f = play(
+        &[piece(Taken, Heal, Up, 1), piece(Start, Shield, Left, 7)],
+        &[Unit { p: 5, ..dummy(5) }, piece(Dealt, Shot, Right, 1)],
+    );
+    woke(&f, "A1", Taken, 3);
+    woke(&f, "B2", Dealt, 3);
+    assert_eq!(node(&f, "A1", Heal).after["A1"].hp, 20);
+}
+#[test]
+fn expose_levels_double_whole_hits_including_the_first_strike() {
+    let f = play(
+        &[child(piece(Start, Expose, Right, 2), Ricochet, 2, 0, Up)],
+        &[dummy(20)],
+    );
+    assert_eq!(node(&f, "A1", Expose).after["B1"].expose, 2);
+    assert_eq!(node(&f, "A1", Ricochet).after["B1"].expose, 1);
+    let slam = f
+        .events
+        .iter()
+        .find(|e| matches!(e.kind, E::Slam { .. }))
+        .unwrap();
+    assert_eq!(slam.after["B1"].hp, 10);
+    assert_eq!(slam.after["B1"].expose, 0)
+}
+#[test]
+fn surviving_plague_bypasses_shield_without_waking_damage_triggers() {
+    let f = play(
+        &[piece(Start, Plague, Right, 3)],
+        &[piece(Taken, Heal, Up, 2), piece(Start, Shield, Left, 10)],
+    );
+    let e = f
+        .events
+        .iter()
+        .find(|e| matches!(&e.kind,E::Slam{kind,..} if kind=="plague"))
+        .unwrap();
+    assert_eq!((e.after["B1"].sh, e.after["B1"].hp), (9, 17));
+    assert_eq!(
+        f.events
+            .iter()
+            .filter(|e| e.turn == 1 && matches!(e.kind, E::Trigger { trigger: Taken, .. }))
+            .count(),
+        1
+    )
+}
+#[test]
+fn left_of_heal_reaches_the_ally_missing_most_hp() {
+    let chain = child(piece(Dealt, Heal, Up, 1), Shield, 1, 0, Left);
+    let f = play(&[dummy(20), chain, dummy(1)], &[dummy(20)]);
+    assert_eq!(node(&f, "A2", Shield).after["A1"].sh, 3);
+}
+#[test]
+fn spent_revival_is_skipped_when_the_same_ally_dies_twice() {
+    // Reanimate brings the front back. A second death reaction sacrifices
+    // that same ally again before the next turn.
+    let f = play(
+        &[
+            dummy(1),
+            piece(Adeath, Reanimate, Up, 1),
+            piece(Adeath, Bone, Up, 1),
+        ],
+        &[dummy(50)],
+    );
+    let results: Vec<_> = f
+        .events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            E::Node {
+                ability: Reanimate,
+                fizzle,
+                ..
+            } if e.turn == 1 => Some(*fizzle),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(results, [false, true]);
+}
+#[test]
+fn optional_per_unit_limit_stops_repeated_reactions() {
+    let c = Content {
+        unit_triggers_per_turn: 1,
+        ..Content::default()
+    };
+    let f = fight(
+        &c,
+        &[
+            piece(Start, Strength, Up, 1),
+            piece(Apower, Strength, Up, 1),
+            piece(Apower, Strength, Up, 1),
+        ],
+        &[dummy(20)],
+        0,
+        Log::Full,
+    );
+    assert_eq!(f.triggers_per_turn[0], 3);
+    assert!(!f.spent)
+}
+#[test]
+fn an_exposed_bone_hit_saturates_instead_of_losing_damage() {
+    let cannon = child(piece(Start, Expose, Right, 1), Bone, 299_999_999, 0, Up);
+    let f = play(&[cannon, dummy(3)], &[dummy(CAP)]);
+    let E::Node { targets, .. } = &node(&f, "A1", Bone).kind else {
+        panic!()
+    };
+    assert_eq!(
+        targets[0].effect,
+        Change::Damage {
+            a: CAP,
+            c: 1,
+            damage: CAP,
+            exposed: true
+        }
+    );
+    assert_eq!(f.biggest_hit, CAP)
 }

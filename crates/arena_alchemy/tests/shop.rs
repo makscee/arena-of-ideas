@@ -14,7 +14,8 @@ fn shop() -> (Content, Tower, Run) {
 }
 #[test]
 fn cancel_restores_a_frozen_purchase_and_moves_persist() {
-    let (c, t, mut r) = shop();
+    let (mut c, t, mut r) = shop();
+    c.fuse_needs_battle = false;
     r.act(&c, &t, Buy { offer: 0, place: 0 }).unwrap();
     r.act(&c, &t, Freeze { offer: 1 }).unwrap();
     let before = r.clone();
@@ -72,10 +73,15 @@ fn colour_stack_waiting_and_caps() {
     assert!(!can_fuse(&c, &a, &d));
     assert!(stack(&c, &a, &d).is_err());
     let stacked = stack(&c, &a, &b).unwrap();
-    assert_eq!((stacked.p, stacked.hp, stacked.nodes[0].level), (4, 8, 5));
+    assert_eq!((stacked.p, stacked.hp, stacked.nodes[0].level), (2, 6, 4));
     assert_eq!(stacked.looks, a.looks);
     let mut big = b.clone();
     big.nodes[0].level = CAP;
+    let a = Unit {
+        p: CAP,
+        hp: CAP,
+        ..a
+    };
     let capped = stack(&c, &a, &big).unwrap();
     assert_eq!(
         (capped.p, capped.hp, capped.nodes[0].level),
@@ -96,7 +102,8 @@ fn colour_stack_waiting_and_caps() {
 }
 #[test]
 fn reach_and_insert_before_preserve_identity() {
-    let (c, _, _) = shop();
+    let (mut c, _, _) = shop();
+    c.fuse_needs_battle = false;
     let a = hero(&c, "Caster", 1);
     let b = hero(&c, "Injector", 2);
     let f = fuse(&c, &a, &b, a.trigger).unwrap();
@@ -198,4 +205,34 @@ fn invalid_data_and_actions_are_rejected() {
     c.heroes[0].side = Side::Up;
     c.fatigue_percent = 0;
     assert!(c.validate().is_err());
+}
+#[test]
+fn four_abilities_and_shop_stacking() {
+    let (c, t, mut r) = shop();
+    assert!(c.fuse_needs_battle);
+    r.act(&c, &t, Buy { offer: 1, place: 0 }).unwrap();
+    assert!(
+        !r.legal_actions(&c)
+            .iter()
+            .any(|a| matches!(a, BuyAndFuse { .. }))
+    );
+    r.act(&c, &t, BuyAndStack { offer: 2, into: 0 }).unwrap();
+    assert_eq!(r.team[0].nodes[0].level, 4);
+    let mut base = r.team[0].clone();
+    for (i, name) in ["Fighter", "Caster", "Injector"].iter().enumerate() {
+        let mut u = hero(&c, name, i as u32 + 10);
+        base.battles = 1;
+        u.battles = 1;
+        base = fuse(&c, &base, &u, base.trigger).unwrap();
+    }
+    let mut extra = hero(&c, "Sensor", 90);
+    extra.battles = 1;
+    base.battles = 1;
+    assert_eq!(base.nodes.len(), 4);
+    assert!(!can_fuse(&c, &base, &extra));
+    let five = Content {
+        max_abilities: 5,
+        ..c
+    };
+    assert!(can_fuse(&five, &base, &extra));
 }

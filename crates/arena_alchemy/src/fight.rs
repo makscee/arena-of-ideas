@@ -251,6 +251,9 @@ impl Row {
     }
     fn add(&mut self, id: Id) {
         let i = self.ids[..self.len].partition_point(|&x| x < id);
+        self.insert(i, id)
+    }
+    fn insert(&mut self, i: usize, id: Id) {
         self.ids.copy_within(i..self.len, i + 1);
         self.ids[i] = id;
         self.len += 1
@@ -274,6 +277,9 @@ struct Actor<'a> {
     unit: Option<&'a Unit>,
     side: usize,
     s: State,
+    revived: bool,
+    joined: usize,
+    used: u32,
 }
 #[derive(Clone, Copy)]
 struct Task {
@@ -305,6 +311,7 @@ struct Battle<'a, const FULL: bool, const OLD: bool> {
     rows: [Row; 2],
     fallen: [Vec<Id>; 2],
     summons: usize,
+    joins: usize,
     queue: VecDeque<Task>,
     pending: Vec<Pending>,
     scratch: Vec<Pending>,
@@ -336,6 +343,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             rows: [Row::default(); 2],
             fallen: Default::default(),
             summons: 0,
+            joins: 0,
             queue: VecDeque::with_capacity(12),
             pending: Vec::with_capacity(16),
             scratch: Vec::with_capacity(16),
@@ -386,13 +394,20 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
     }
     fn enter(&mut self, side: usize, index: usize, unit: Option<&'a Unit>, hp: u32, look: &str) {
         let id = self.all.len();
-        self.rows[side].add(id);
+        let front = unit.is_none() && !OLD && self.content.summon_at == SummonAt::Front;
+        self.rows[side].insert(if front { 0 } else { self.rows[side].len }, id);
+        if unit.is_none() {
+            self.joins += 1;
+        }
         self.all.push(Actor {
             unit,
             side,
+            revived: false,
+            joined: if unit.is_none() { self.joins } else { 0 },
+            used: 0,
             s: State {
                 alive: true,
-                p: unit.map_or(1, |u| u.p),
+                p: unit.map_or(if OLD { 1 } else { hp.div_ceil(2) }, |u| u.p),
                 hp: hp as i32,
                 max: hp,
                 ..State::default()
@@ -459,6 +474,14 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         self.all[id].unit.map(|u| u.trigger)
     }
     fn push(&mut self, id: Id, a: u32, cause: usize, reference: Option<Id>) {
+        let a = if OLD {
+            a
+        } else {
+            let [num, den] = self.content.triggers[&self.trigger(id).unwrap()].mult;
+            (u64::from(a) * u64::from(num))
+                .div_ceil(u64::from(den))
+                .min(u64::from(CAP)) as u32
+        };
         self.queue.push_back(Task {
             id,
             a,
@@ -495,7 +518,13 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             n = if OLD {
                 Number { a: n.a * 2, c: n.c }
             } else {
-                Number::cap(mul(n.a, 2), n.c)
+                // Clipping the count after doubling can make an exposed hit
+                // smaller. Saturate the whole hit when it no longer fits.
+                if n.total() > CAP / 2 {
+                    Number::one(CAP)
+                } else {
+                    Number { a: n.a * 2, c: n.c }
+                }
             }
         }
         self.pending.push(Pending {
@@ -510,6 +539,25 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             damage: n.total(),
             exposed,
         }
+    }
+    // Aggregate overflow repeats in constant time, even at a count of 1e9.
+    fn grow(&mut self, side: usize, power: u32, hp: u32, count: u32) -> Option<(Id, u32, u32)> {
+        let id = self.rows[side]
+            .iter()
+            .filter(|&v| self.all[v].joined > 0)
+            .max_by_key(|&v| self.all[v].joined)?;
+        let s = &mut self.all[id].s;
+        let dp = mul(power, count).min(CAP - s.p);
+        let dh = mul(hp, count).min(CAP - s.max);
+        s.p += dp;
+        s.max += dh;
+        s.hp += dh as i32;
+        Some((id, dp, dh))
+    }
+    fn grew(&mut self, (id, p, h): (Id, u32, u32), src: Option<Id>, cause: usize) {
+        let s = self.all[id].side;
+        self.wake(s, T::Ahp, h, src, cause, Some(id));
+        self.wake(s, T::Apower, p, src, cause, Some(id));
     }
     fn summon(&mut self, s: usize, hp: u32, kind: &str) -> Option<Id> {
         if self.rows[s].len >= self.content.max_side {
@@ -541,7 +589,9 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         w.s.alive = false;
         w.s.sh = 0;
         self.rows[s].remove(id);
-        self.fallen[s].push(id);
+        if OLD || !w.revived {
+            self.fallen[s].push(id);
+        }
         let at = event!(
             self,
             Some(cause),
@@ -586,6 +636,19 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 }
             );
             self.summoned(v, state.plague, None, i);
+        } else if !OLD
+            && state.plague > 0
+            && let Some(g) = self.grow(1 - s, state.plague.div_ceil(2), state.plague, 1)
+        {
+            let i = event!(
+                self,
+                Some(at),
+                E::Summon {
+                    unit: self.id(g.0),
+                    n: state.plague
+                }
+            );
+            self.grew(g, None, i);
         }
     }
     fn turn(&mut self) {
@@ -593,6 +656,11 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         self.round = 0;
         self.left = self.content.budget;
         event!(self, None, E::Turn { n: self.out.turns });
+        if self.content.unit_triggers_per_turn != 0 {
+            for actor in &mut self.all {
+                actor.used = 0;
+            }
+        }
         if self.out.turns == 1 {
             for k in 0..self.rows[0].len.max(self.rows[1].len) {
                 for s in self.order {
@@ -603,6 +671,18 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                         }
                     }
                 }
+            }
+        }
+        // Start actors run before the strikes. Their hits still wait for the
+        // first slam, and their reactions retain FIFO priority over Strike.
+        if !OLD && self.out.turns == 1 {
+            let starts = self.queue.len();
+            for _ in 0..starts {
+                if self.left == 0 {
+                    break;
+                }
+                let q = self.queue.pop_front().unwrap();
+                self.act(q)
             }
         }
         let f = self.rows.map(|r| r.ids[0]);
@@ -681,35 +761,46 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             })
         }
     }
+    fn act(&mut self, q: Task) {
+        if !self.all[q.id].s.alive {
+            return;
+        }
+        let limit = self.content.unit_triggers_per_turn;
+        if !OLD && limit > 0 {
+            if self.all[q.id].used >= limit {
+                return;
+            }
+            self.all[q.id].used += 1;
+        }
+        self.left -= 1;
+        let stat = &mut self.out.stats[q.id];
+        stat.triggers = add(stat.triggers, 1);
+        let at = event!(
+            self,
+            Some(q.cause),
+            E::Trigger {
+                unit: self.id(q.id),
+                trigger: self.trigger(q.id).unwrap(),
+                a: q.a,
+                c: 1
+            }
+        );
+        self.chain(q, at, -1, Number::one(q.a), None, None);
+        event!(
+            self,
+            None,
+            E::Done {
+                unit: self.id(q.id)
+            }
+        );
+    }
     fn settle(&mut self) {
         while !self.queue.is_empty() || !self.pending.is_empty() {
             self.round += 1;
             while self.left > 0
                 && let Some(q) = self.queue.pop_front()
             {
-                if self.all[q.id].s.alive {
-                    self.left -= 1;
-                    let stat = &mut self.out.stats[q.id];
-                    stat.triggers = add(stat.triggers, 1);
-                    let at = event!(
-                        self,
-                        Some(q.cause),
-                        E::Trigger {
-                            unit: self.id(q.id),
-                            trigger: self.trigger(q.id).unwrap(),
-                            a: q.a,
-                            c: 1
-                        }
-                    );
-                    self.chain(q, at, -1, Number::one(q.a), None, None);
-                    event!(
-                        self,
-                        None,
-                        E::Done {
-                            unit: self.id(q.id)
-                        }
-                    );
-                }
+                self.act(q);
             }
             if !self.queue.is_empty() {
                 let dropped = if FULL {
@@ -739,6 +830,14 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         let live = q.reference.filter(|&x| self.all[x].s.alive);
         match r {
             Target::Me => Some(q.id),
+            Target::Hurt => pals
+                .iter()
+                .filter(|&v| v != q.id)
+                .min_by_key(|&v| {
+                    let s = self.all[v].s;
+                    s.hp - s.max as i32
+                })
+                .or(Some(q.id)),
             Target::Same => same,
             Target::ThatAlly if p >= 0 && !OLD => same,
             Target::ThatEnemy if p >= 0 && !OLD => same,
@@ -787,6 +886,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             let mut sacrifice = None;
             let mut second = None;
             let mut fresh = Row::default();
+            let mut growth = None;
             let mut gain = n.total();
             macro_rules! log_node {
                 ($f:expr) => {
@@ -868,42 +968,63 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                             }
                         )
                     }
-                    if fresh.len == 0 {
+                    if !OLD && n.c > fresh.len as u32 {
+                        growth = self.grow(side, n.a.div_ceil(2), n.a, n.c - fresh.len as u32);
+                    }
+                    if fresh.len == 0 && growth.is_none() {
                         fizzle!()
                     }
                 }
                 Reanimate => {
                     if !OLD && self.rows[side].len == self.content.max_side {
-                        fizzle!()
-                    }
-                    let Some(v) = self.fallen[side].pop() else {
-                        fizzle!()
-                    };
-                    if self.rows[side].len == self.content.max_side {
-                        fizzle!()
-                    }
-                    self.rows[side].add(v);
-                    let s = &mut self.all[v].s;
-                    s.alive = true;
-                    s.hp = n.a as i32;
-                    if !OLD {
-                        s.max = s.max.max(n.a)
-                    }
-                    s.expose = 0;
-                    s.plague = 0;
-                    s.bomb = 0;
-                    t = v;
-                    fresh.add(t);
-                    effect!(
-                        t,
-                        Change::Summon {
-                            summon: n.a,
-                            revived: true
+                        let Some(&v) = self.fallen[side].last() else {
+                            fizzle!()
+                        };
+                        growth = self.grow(side, self.all[v].s.p, n.a, 1);
+                        if growth.is_none() {
+                            fizzle!()
                         }
-                    )
+                        self.fallen[side].pop();
+                    } else {
+                        let Some(v) = self.fallen[side].pop() else {
+                            fizzle!()
+                        };
+                        if self.rows[side].len == self.content.max_side {
+                            fizzle!()
+                        }
+                        if OLD {
+                            self.rows[side].add(v)
+                        } else {
+                            self.rows[side].insert(self.rows[side].len, v);
+                            self.joins += 1;
+                            self.all[v].joined = self.joins;
+                            self.all[v].revived = true;
+                        }
+                        let s = &mut self.all[v].s;
+                        s.alive = true;
+                        s.hp = n.a as i32;
+                        if !OLD {
+                            s.max = s.max.max(n.a)
+                        }
+                        s.expose = 0;
+                        s.plague = 0;
+                        s.bomb = 0;
+                        t = v;
+                        fresh.add(t);
+                        effect!(
+                            t,
+                            Change::Summon {
+                                summon: n.a,
+                                revived: true
+                            }
+                        )
+                    }
                 }
                 _ => {
                     let s = &mut self.all[t].s;
+                    if ability == Strength && !OLD {
+                        gain = n.a.div_ceil(2) * n.c
+                    }
                     let increase = |x: &mut u32| {
                         let old = *x;
                         *x = if OLD { old + gain } else { add(old, gain) };
@@ -917,8 +1038,11 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                             bomb: increase(&mut s.bomb),
                         },
                         Expose => {
-                            s.expose = add(s.expose, 1);
-                            Change::Expose { expose: 1 }
+                            let before = s.expose;
+                            s.expose = add(before, if OLD { 1 } else { node.level });
+                            Change::Expose {
+                                expose: s.expose - before,
+                            }
                         }
                         Shield => {
                             gain = increase(&mut s.sh);
@@ -944,6 +1068,11 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     effect!(t, change)
                 }
             }
+            if let Some((v, p, h)) = growth {
+                t = v;
+                effect!(v, Change::Vitality { vitality: h });
+                effect!(v, Change::Strength { strength: p });
+            }
             let cause = log_node!(false);
             if let Some(v) = sacrifice {
                 let death = self.die(v, None, cause);
@@ -951,6 +1080,9 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             }
             for v in fresh.iter() {
                 self.summoned(v, n.a, Some(w), cause)
+            }
+            if let Some(g) = growth {
+                self.grew(g, Some(w), cause)
             }
             let s = self.all[t].side;
             match ability {
@@ -1026,7 +1158,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             let mut hits = vec![];
             for h in impacts.iter_mut() {
                 let s = &mut self.all[h.target].s;
-                if percent == 0 {
+                if percent == 0 && (OLD || kind != "plague") {
                     h.soak = s.sh.min(h.total);
                     s.sh -= h.soak
                 }
@@ -1079,7 +1211,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 }
             }
             if !OLD {
-                if percent == 0 {
+                if percent == 0 && kind != "plague" {
                     for h in impacts.iter() {
                         if self.all[h.target].s.alive
                             && h.total > 0

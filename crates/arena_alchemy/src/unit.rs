@@ -132,7 +132,7 @@ impl Unit {
     }
     pub fn validate(&self, c: &Content) -> RulesResult<()> {
         if self.nodes.is_empty()
-            || self.nodes.len() > Colour::ALL.len()
+            || self.nodes.len() > c.max_abilities
             || self.looks.len() != self.nodes.len()
             || self.p > CAP
             || self.battles > CAP
@@ -377,6 +377,7 @@ impl Unit {
 }
 pub fn can_fuse(c: &Content, a: &Unit, b: &Unit) -> bool {
     a.id != b.id
+        && a.nodes.len() + b.nodes.len() <= c.max_abilities
         && (!c.fuse_needs_battle || a.battles > 0 && b.battles > 0)
         && !a.nodes.iter().any(|x| {
             b.nodes.iter().any(|y| {
@@ -385,6 +386,12 @@ pub fn can_fuse(c: &Content, a: &Unit, b: &Unit) -> bool {
         })
 }
 pub fn fuse(c: &Content, a: &Unit, b: &Unit, t: Trigger) -> RulesResult<Unit> {
+    if c.fuse_needs_battle && (a.battles == 0 || b.battles == 0) {
+        return Err("both units must fight before fusing".into());
+    }
+    if a.nodes.len() + b.nodes.len() > c.max_abilities {
+        return Err(format!("at most {} abilities per unit", c.max_abilities));
+    }
     if !can_fuse(c, a, b) || t != a.trigger && t != b.trigger {
         return Err(
             "fusion needs disjoint colours, eligible units and one of their triggers".into(),
@@ -415,7 +422,7 @@ pub fn stack(c: &Content, a: &Unit, b: &Unit) -> RulesResult<Unit> {
         .find(|n| n.ability == x.ability)
         .ok_or("stack needs the same ability")?;
     n.level = add(n.level, x.level);
-    let bonus = mul(c.stack_bonus, x.level);
+    let bonus = c.stack_bonus;
     u.p = add(u.p, bonus);
     u.hp = add(u.hp, bonus);
     Ok(u)
@@ -434,7 +441,9 @@ pub fn links(c: &Content, team: &[Unit]) -> Vec<Link> {
                     Shot | Split | Ricochet | Plague => match b.trigger {
                         Dealt => foe && x.ability != Plague,
                         Edeath => foe,
-                        Taken => !foe && (who != Target::Me || x.ability == Split),
+                        Taken => {
+                            x.ability != Plague && !foe && (who != Target::Me || x.ability == Split)
+                        }
                         Asummon => foe && x.ability == Plague,
                         _ => false,
                     },
