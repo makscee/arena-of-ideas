@@ -2165,6 +2165,8 @@ mod tests {
         let tower = Tower::default();
         let mut run = Run::new(data(), &tower, 7);
         run.act(data(), &tower, Action::Buy { offer: 0, place: 0 }).unwrap();
+        // More than floor 1 gives, so that another offer can be bought.
+        run.gold = 9;
         let mut t = Table::new(run, tower);
         for _ in 0..120 {
             t.step(Hand { at: pos2(640., 300.), ..Default::default() });

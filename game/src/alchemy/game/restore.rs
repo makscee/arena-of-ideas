@@ -80,6 +80,7 @@ mod tests {
         let mut s = saved(&t, 1);
         s.run.floor = t.floors.len() + 1;
         s.run.wins = s.run.floor as u32 - 1;
+        s.run.spare = rules().lives_banked(s.run.floor);
         s.run.offers.resize(rules().offer_count(s.run.floor), None);
         s.run.opponent = s.top.pop().unwrap().pop().unwrap();
         assert!(s.run.validate(rules()).is_ok());
