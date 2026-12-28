@@ -1,8 +1,10 @@
 <!doctype html><meta charset="utf-8"><title>Arena</title>
 <style>html,body{height:100%;margin:0;overflow:hidden;background:#000}body{display:grid;place-items:center}#stage{width:min(100vw,177.778vh);height:min(56.25vw,100vh);cursor:none;touch-action:none}canvas{display:block;outline:none;cursor:none!important}
 #wait{position:fixed;left:50%;top:50%;width:44px;height:44px;margin:-22px;border-radius:50%;border:2px solid #c4d6ff55;box-sizing:border-box;animation:b 1.2s infinite ease-in-out}@keyframes b{50%{opacity:.25}}
-#speed{position:fixed;left:8px;bottom:8px;margin:0;padding:8px 12px;background:#000c;color:#fff;font:14px/1.4 ui-monospace,monospace;border:1px solid #445;border-radius:6px;pointer-events:none}</style>
-<div id="stage"><canvas id="arena" tabindex="0"></canvas></div><div id="wait"></div>
+#speed{position:fixed;left:8px;bottom:8px;margin:0;padding:8px 12px;background:#000c;color:#fff;font:14px/1.4 ui-monospace,monospace;border:1px solid #445;border-radius:6px;pointer-events:none}
+#mute{position:fixed;right:18px;top:16px;width:34px;height:34px;opacity:0;transition:opacity .25s;pointer-events:none;stroke:#c4d6ff;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}#mute .x{display:none}#mute.off .x{display:block}#mute.off .on{display:none}</style>
+<div id="stage"><canvas id="arena" tabindex="0"></canvas></div><div id="wait"></div><svg id="mute" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="on" d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/><path class="x" d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
+<script type="application/json" id="noise">SOUND_FILES</script>
 <script type="module">
 // `#seed=7` starts a run of its own and stores nothing. `#seed=7&hold` also stops the clock: `game.step(n)` then draws
 // exactly n frames of 1/60 s, so the same pointer script gives the same frames every time.
@@ -20,8 +22,22 @@ globalThis.gameFrame=()=>{if(!game.frames++){game.ready=performance.now();docume
 globalThis.gameKeys=()=>{const k=game.keys;game.keys='';return k};
 addEventListener('keydown',e=>{const k={Space:'p',KeyR:'r',KeyS:'s'}[e.code];if(!k||e.repeat||e.metaKey||e.ctrlKey||e.altKey)return;e.preventDefault();game.keys+=k});
 // `game.state()` is the last frame's state. It is only written down while somebody asks.
-let state=null,asked=-1e9;game.state=()=>{asked=performance.now();return state};globalThis.gameAsked=()=>hold||performance.now()-asked<3000;
+let clock=0,state=null,asked=-1e9;game.state=()=>{asked=performance.now();return state};globalThis.gameAsked=()=>hold||performance.now()-asked<3000;
 globalThis.gameState=s=>{state=JSON.parse(s)};
+// Sound. A browser only lets a page speak after the first click or key. M mutes, and that is remembered.
+const {mixer,decode,render,wav}=await import('data:text/javascript;base64,SOUND_JS'),noise=JSON.parse(document.getElementById('noise').textContent);
+let mute=false,ctx=null,mix=null,mood=null;try{mute=localStorage.getItem(KEY+'-mute')==='1'}catch{}
+globalThis.gameSound=s=>{const e=JSON.parse(s);if(e.mood)mood=e.mood;if(hold){game.sounds.push([clock,e]);return}
+ if(!mix||ctx.state!=='running')return;const t=ctx.currentTime+.004;if(e.mood)mix.mood(t,...e.mood);for(const p of e.play||[])mix.play(t,p)};
+if(!hold){const wake=async()=>{if(ctx){if(ctx.state==='suspended'&&!document.hidden)ctx.resume();return}
+  try{ctx=new AudioContext({latencyHint:'interactive'});ctx.resume();const m=mixer(ctx,await decode(ctx,noise),{mute});m.start(ctx.currentTime+.05);if(mood)m.mood(ctx.currentTime+.05,...mood);mix=m}catch{}};
+ for(const e of['pointerdown','pointerup','keydown'])addEventListener(e,wake);
+ document.addEventListener('visibilitychange',()=>{if(ctx)document.hidden?ctx.suspend():ctx.resume()});
+ const sign=document.getElementById('mute');let gone;
+ addEventListener('keydown',e=>{if(e.code!=='KeyM'||e.repeat||e.metaKey||e.ctrlKey||e.altKey)return;mute=!mute;if(mix)mix.out.gain.setTargetAtTime(mute?0:1,ctx.currentTime,.03);
+  try{localStorage.setItem(KEY+'-mute',mute?'1':'0')}catch{}sign.classList.toggle('off',mute);sign.style.opacity=1;clearTimeout(gone);gone=setTimeout(()=>sign.style.opacity=0,900)})}
+// With the clock held every sound is written down with its frame, and `game.record(seconds)` plays them all into one WAV.
+game.sounds=[];game.record=async s=>wav(await render(game.sounds,s,noise));game.sound=()=>({state:ctx?.state,ready:!!mix,mute});
 // Every pointer event since the last frame: x, y, down. A fast click is never lost.
 globalThis.gameHand=()=>{const e=game.events;game.events=[];game.drawn=game.stamp;game.stamp=0;return new Float32Array(e.flat())};
 game.hand=(x,y,down)=>game.events.push(game.last=[x,y,down]);
@@ -33,7 +49,7 @@ game.hand=(x,y,down)=>game.events.push(game.last=[x,y,down]);
  // Lost outside the window, or to another one: the hand opens.
  const drop=()=>game.hand(game.last[0],game.last[1],0);
  addEventListener('pointercancel',drop);addEventListener('blur',drop);addEventListener('contextmenu',e=>e.preventDefault())}
-let clock=0;globalThis.gameTime=()=>hold?clock:performance.now()/1000;
+globalThis.gameTime=()=>hold?clock:performance.now()/1000;
 const raf=requestAnimationFrame.bind(window);
 if(hold){let next=[];window.requestAnimationFrame=f=>next.push(f);
  const draw=t=>{const a=next;next=[];for(const f of a)f(t)};

@@ -22,6 +22,12 @@ read=lambda f:open(f).read() if os.path.exists(f) else None
 data={'content':read('crates/arena_alchemy/content.json'),'tower':read('crates/arena_alchemy/tower.json')}
 data['data']=hashlib.sha256(json.dumps(data).encode()).hexdigest()[:12]
 page=open('alchemy/page.html').read()
+import re
+js=open('alchemy/sound.js').read()
+files=sorted(set(re.findall(r":\['(\w+)',",js)))
+noise={f:b64(open(f'game/assets/sfx/{f}.ogg','rb').read()) for f in files}
+noise['music']=b64(open('alchemy/sound/music.ogg','rb').read())
+page=page.replace('SOUND_JS',b64(js.encode())).replace('SOUND_FILES',json.dumps(noise))
 page=page.replace('GZIP_DATA',pack(json.dumps(data).encode())).replace('BINDGEN_JS',b64(open(d+'game.js','rb').read())).replace('GZIP_WASM',pack(open(d+'game_bg.wasm','rb').read()))
 open('alchemy/out/'+o,'w').write(page)
 PY

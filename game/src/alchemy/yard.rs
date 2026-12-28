@@ -2,6 +2,7 @@
 use super::content::rules as data;
 use super::pen::*;
 use super::score::*;
+use super::sound::scale;
 use super::table::*;
 use bevy_egui::egui::*;
 
@@ -169,10 +170,11 @@ impl Table {
         if !won && now(at + BREAK) {
             self.wave(pos2(mid, 300.), 7.);
             self.say("heart", 1., 0., mid);
+            self.say("crack", 1., 0., mid);
         }
         if !self.run.over {
             if now(at + if won { HOP } else { LOST - 0.1 }) {
-                self.say(if won { "floor" } else { "step" }, 1., self.face.floor as f32, if won { mid } else { 40. });
+                self.say(if won { "floor" } else { "step" }, 1., if won { scale(self.face.floor) } else { 0. }, if won { mid } else { 40. });
                 if won {
                     self.wave(pos2(mid, 300.), 3.);
                 }
@@ -192,12 +194,12 @@ impl Table {
                     }
                     let x = u.at.x.x;
                     self.wave(pos2(x, self.b.g.rest_y), 2.5);
-                    self.say("light", 0.8, 3. * i as f32, x);
+                    self.say("light", 1., scale(i + 2), x);
                 }
             }
             let (a, h) = (self.risen, self.height());
             if h.floor() > a.floor() {
-                self.say("floor", 0.8, h.floor(), mid);
+                self.say("floor", 0.9, scale(h.floor() as usize), mid);
                 self.thump(mid, 90.);
             }
             self.risen = h;
@@ -209,7 +211,7 @@ impl Table {
                 self.thump(mid, 500.);
                 self.say("won", 1., 0., mid);
             }
-        } else if now(at + BREAK) {
+        } else if now(at + BREAK + 0.3) {
             self.say("lost", 1., 0., mid);
         }
     }

@@ -8,6 +8,7 @@ use super::page;
 use super::pen::*;
 use super::rules as view;
 use super::score::proudest;
+use super::sound::{Ear, Track};
 use super::table::*;
 use super::yard::Best;
 use arena_alchemy::{Action, Opponent, Run, Tower, Winner};
@@ -26,6 +27,7 @@ struct Fight {
     begins: f32,
     won: bool,
     best: Best,
+    track: Track,
 }
 /// What the browser keeps between visits.
 #[derive(Serialize, Deserialize)]
@@ -49,6 +51,7 @@ pub struct Game {
     now: Option<f64>,
     debt: f32,
     hand: Hand,
+    ear: Ear,
     /// How many actions the run had when it was last stored.
     kept: usize,
     /// What the last frame said, for tests: every text, then what is off screen or on top of something.
@@ -75,7 +78,7 @@ impl Game {
         let hand = Hand { at: pos2(640., 300.), down: false };
         let mut table = Table::new(run, tower);
         (table.best, table.path) = (best, path);
-        Self { table, fight: None, data, base, seed, twice: false, now: None, debt: 0., hand, kept: 0, said: vec![], bad: vec![] }
+        Self { table, fight: None, data, base, seed, twice: false, now: None, debt: 0., hand, ear: Ear::default(), kept: 0, said: vec![], bad: vec![] }
     }
     /// `events` are x, y, down since the last frame.
     pub fn frame(&mut self, s: &mut Stage, now: f64, events: &[f32], keys: &str) {
@@ -126,6 +129,8 @@ impl Game {
                 }
             }
             (self.said, self.bad) = draw_table(&self.table, s);
+            let cries = std::mem::take(&mut self.table.cries);
+            self.ear.hear(cries.iter(), 1. - self.table.shop, 0.);
         }
         if self.table.log.len() != self.kept {
             self.kept = self.table.log.len();
@@ -145,6 +150,7 @@ impl Game {
         self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
         let (tower, hand) = (self.table.tower.clone(), self.table.hand);
         self.table = Table::new(Run::new(rules(), &tower, self.seed), tower);
+        self.table.say("new", 1., 0., 640.);
         self.table.hand = hand;
         self.kept = usize::MAX;
     }
@@ -181,21 +187,27 @@ impl Game {
         }
         let mut film = Film::new(b, tb.best.hit);
         let begins = tb.t + ARRIVE;
+        let track = Track::new(&film.show);
         let show = &mut film.show;
         show.base = begins;
         show.phases = team.iter().enumerate().map(|(i, u)| (format!("A{}", i + 1), clock_of(&u.id.to_string()) - tb.unit(&u.id.to_string()).map_or(0., |u| u.lag))).collect();
         tb.enter(show);
-        self.fight = Some(Fight { film, player: Player::new(self.twice), begins, won, best });
+        self.fight = Some(Fight { film, player: Player::new(self.twice), begins, won, best, track });
     }
     fn fight(&mut self, s: &mut Stage, dt: f32, click: bool, keys: &str) {
         let f = self.fight.as_mut().unwrap();
         let end = f.film.show.length();
         f.player.keys(keys, end);
         // Once it is over any click goes home.
-        let over = f.player.at >= end;
+        let was = f.player.at;
+        let over = was >= end;
         let home = over && (click || keys.contains('p')) || f.player.at >= end + TAIL;
         self.bad = f.film.play(s, &mut f.player, Input { pointer: Some(self.hand.at), click: click && !over, dt });
         self.twice = f.player.twice;
+        // Whoever skips hears how it ended, not everything in between at once.
+        let from = if f.player.at - was > 0.4 { end - 1.2 } else { was };
+        let now = f.player.at;
+        self.ear.hear(f.track.between(from, now), if f.player.paused { 0.3 } else { 1. }, f.track.strain(now));
         cursor(&Pen::new(Cam { shift: Vec2::ZERO, zoom: 1., about: Pos2::ZERO }, s), self.hand.at, if self.hand.down { 0.84 } else { 1. });
         if home {
             self.table.t = f.begins + f.player.at;

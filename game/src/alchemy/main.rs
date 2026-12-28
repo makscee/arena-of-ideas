@@ -13,6 +13,7 @@ mod pen;
 mod ropes;
 mod rules;
 mod score;
+mod sound;
 mod table;
 mod yard;
 
@@ -42,6 +43,8 @@ pub mod page {
         pub fn gameAsked() -> bool;
         pub fn gameState(s: &str);
         pub fn gameSave(s: &str);
+        /// What starts to sound on this frame, as JSON.
+        pub fn gameSound(s: &str);
     }
 }
 #[cfg(not(target_arch = "wasm32"))]
@@ -65,6 +68,7 @@ pub mod page {
     }
     pub fn gameState(_: &str) {}
     pub fn gameSave(_: &str) {}
+    pub fn gameSound(_: &str) {}
 }
 
 #[derive(Resource)]
