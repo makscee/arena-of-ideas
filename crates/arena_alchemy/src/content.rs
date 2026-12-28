@@ -227,6 +227,10 @@ impl Single {
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, default)]
 pub struct Probe {
+    /// Matched shop replay only. Keep the node, its level, links and arrow,
+    /// but leave out its action on the player's side. Never a content option.
+    #[serde(skip)]
+    pub omit_node: Option<u32>,
     pub market: Market,
     pub single: Single,
     /// Log source and listener keys so a replay can follow the same parts.

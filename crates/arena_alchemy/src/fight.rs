@@ -1209,6 +1209,12 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 add(from.a, node.level)
             };
             let ability = node.ability;
+            if side == 0 && self.content.law.probe.omit_node == Some(node.key) {
+                if i + 1 < u.nodes.len() {
+                    self.chain(q, at, i as i8, Number::cap(a, from.c), target, None);
+                }
+                continue;
+            }
             let mut n = match ability {
                 Ricochet => Number::cap(1, mul(a, from.c)),
                 Split => Number::cap(a.div_ceil(2), from.c),
