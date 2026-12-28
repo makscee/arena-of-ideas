@@ -24,3 +24,13 @@ Amount and count: `a` × `c`. The total is their product.
 | bomb | a bomb on a dead unit goes off. Its damage waits for the next slam | unit, n, targets |
 
 `targets` on a node: `{unit, a, c, damage, exposed}` for damage (it waits for the slam, `exposed` means it was doubled), or `{unit, shield | heal | vitality | strength | plague | bomb | expose | summon: n}`, which happens at once. A branch gives the full number to each side. `parts.node` is a node index, or "strike", "bomb" or "plague". HP can go below 0 on a kill: show 0.
+
+## Balance experiments
+
+`reaction` in the content selects a comparison. The shared budget resets every turn. `triggers_per_turn` counts actual activations. `spent` on a fight means at least one turn reached zero.
+
+- `normal` keeps the original rules. `first` lets each Damage Dealt unit react to the first qualifying slam each turn. `strikes` counts only allies' ordinary strikes.
+- `half` halves a unit's trigger input on repeats that turn, rounding up. Queue shows the original input, trigger and node show the reduced input. Ability levels still add in full.
+- `rising` charges a unit 1, 2, 3… points for successive activations that turn. `budget` is points remaining. Skip an unaffordable activation and continue down the queue.
+- `split` reserves half the points for each side. `budget` is the sum left. Once a side is out, its queued units are skipped.
+- `unit_triggers_per_turn` separately limits activations per unit. Zero leaves them unlimited.

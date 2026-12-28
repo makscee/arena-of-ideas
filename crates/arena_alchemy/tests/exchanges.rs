@@ -265,17 +265,19 @@ fn shield_heal_power_react_to_actual_gain_and_reference() {
     };
     woke(&f, "A2", Ashield, scaled(Ashield, 3));
     woke(&f, "B1", Eshield, scaled(Eshield, 3));
-    woke(&f, "A3", Ahp, scaled(Ahp, 5));
-    woke(&f, "A4", Apower, scaled(Apower, 3));
-    assert_eq!(node(&f, "A3", Strength).after["A1"].p, 4);
+    let healed = scaled(Ashield, 3) + 2;
+    let power = (scaled(Ahp, healed) + 1).div_ceil(2);
+    woke(&f, "A3", Ahp, scaled(Ahp, healed));
+    woke(&f, "A4", Apower, scaled(Apower, power));
+    assert_eq!(node(&f, "A3", Strength).after["A1"].p, 1 + power);
     assert_eq!(node(&f, "B1", Expose).after["A1"].expose, 1);
     let g = play(
         &[piece(Taken, Heal, Up, 5), piece(Ahp, Shield, Left, 1)],
         &[dummy(20)],
     );
-    woke(&g, "A2", Ahp, 1);
+    woke(&g, "A2", Ahp, scaled(Ahp, 1));
     assert_eq!(node(&g, "A1", Heal).after["A1"].hp, 20);
-    assert_eq!(node(&g, "A2", Shield).after["A1"].sh, 2)
+    assert_eq!(node(&g, "A2", Shield).after["A1"].sh, scaled(Ahp, 1) + 1)
 }
 #[test]
 fn shared_budget_drops_a_repeating_chain() {
@@ -365,13 +367,14 @@ fn start_changes_the_first_striker_and_its_power_before_damage_lands() {
     woke(&g, "A1", Taken, 2)
 }
 #[test]
-fn both_damage_triggers_halve_the_blocked_hit_rounding_up() {
+fn both_damage_triggers_scale_the_blocked_hit_rounding_up() {
     let f = play(
         &[piece(Taken, Heal, Up, 1), piece(Start, Shield, Left, 7)],
         &[Unit { p: 5, ..dummy(5) }, piece(Dealt, Shot, Right, 1)],
     );
     woke(&f, "A1", Taken, 3);
-    woke(&f, "B2", Dealt, 3);
+    let [num, den] = Content::default().triggers[&Dealt].mult;
+    woke(&f, "B2", Dealt, (5 * num).div_ceil(den));
     assert_eq!(node(&f, "A1", Heal).after["A1"].hp, 20);
 }
 #[test]
@@ -479,4 +482,78 @@ fn an_exposed_bone_hit_saturates_instead_of_losing_damage() {
         }
     );
     assert_eq!(f.biggest_hit, CAP)
+}
+
+#[test]
+fn experimental_repeats_charge_the_correct_actor() {
+    let a = [
+        piece(Start, Strength, Up, 3),
+        piece(Apower, Strength, Up, 1),
+        piece(Apower, Strength, Up, 1),
+    ];
+    for (reaction, expected, remaining) in [
+        (Reaction::Normal, 10, 0),
+        (Reaction::Half, 10, 0),
+        (Reaction::Split, 5, 5),
+        (Reaction::Rising, 6, 0),
+    ] {
+        let c = Content {
+            reaction,
+            ..Content::default()
+        };
+        let f = fight(&c, &a, &[dummy(500)], 0, Log::Full);
+        let triggers: Vec<_> = f
+            .events
+            .iter()
+            .filter(|e| e.turn == 1 && matches!(e.kind, E::Trigger { .. }))
+            .collect();
+        assert_eq!(f.triggers_per_turn[0], expected);
+        assert_eq!(triggers.len(), expected as usize);
+        assert_eq!(triggers.last().unwrap().budget, remaining);
+        if reaction == Reaction::Half {
+            // The first two Empowered units each react to a gain of 2 power.
+            // A second activation of A3 halves its own queued 6, rounding up.
+            let E::Trigger { a, .. } = triggers[3].kind else {
+                unreachable!()
+            };
+            assert_eq!(a, 3);
+        }
+        let g = fight(&c, &a, &[dummy(500)], 0, Log::Result);
+        assert_eq!(f.triggers_per_turn, g.triggers_per_turn);
+        assert_eq!(f.winner, g.winner);
+    }
+}
+
+#[test]
+fn dealt_timing_variants_distinguish_ability_hits_and_strikes() {
+    let allies = [
+        piece(Strike, Shot, Right, 4),
+        piece(Dealt, Shot, Right, 1),
+        piece(Dealt, Shot, Right, 1),
+    ];
+    for reaction in [Reaction::Normal, Reaction::Strikes, Reaction::First] {
+        let mut c = Content {
+            reaction,
+            ..Content::default()
+        };
+        c.triggers.get_mut(&Dealt).unwrap().mult = [1, 1];
+        let f = fight(&c, &allies, &[dummy(500)], 0, Log::Full);
+        for turn in 1..=2 {
+            let values: Vec<_> = f
+                .events
+                .iter()
+                .filter_map(|e| match &e.kind {
+                    E::Trigger {
+                        trigger: Dealt, a, ..
+                    } if e.turn == turn => Some(*a),
+                    _ => None,
+                })
+                .collect();
+            match reaction {
+                Reaction::First => assert_eq!(values, [6, 6]),
+                Reaction::Strikes => assert_eq!(values, [1, 1]),
+                _ => assert!(values.starts_with(&[6, 6, 7, 7])),
+            }
+        }
+    }
 }

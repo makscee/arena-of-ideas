@@ -462,7 +462,7 @@ pub fn play_run(c: &Content, tower: &Tower, seed: u32, cfg: BotConfig) -> RunTra
                     }
                 }
                 Action::Stack { from, .. } => {
-                    if let Some(u) = run.team.get(*from) {
+                    if let Some(u) = run.at(*from) {
                         stacked_heroes.push(u.looks[0].clone());
                     }
                 }
@@ -1088,13 +1088,31 @@ fn generate_macro_candidates(
         }
     }
 
-    // 2. Board merges (Fuse, Stack)
-    for from in 0..run.team.len() {
+    // Only search the bench at the root, never again for each hypothetical
+    // reroll and second purchase. Always merge INTO a fighting unit.
+    for (from, source) in run.members() {
+        if from >= BENCH {
+            if !allow_sell_buy {
+                continue;
+            }
+            // In a short row Reorder inserts. In a full row it swaps.
+            let places = if run.team.len() == c.team_size {
+                (0..run.team.len()).collect::<Vec<_>>()
+            } else {
+                vec![0, run.team.len()]
+            };
+            for to in places {
+                let act = Action::Reorder { from, to };
+                if let Some(after) = apply_seq(c, tower, run, std::slice::from_ref(&act)) {
+                    push_eval!(vec![act], after, format!("Field reserve {from} at {to}"));
+                }
+            }
+        }
         for into in 0..run.team.len() {
             if from == into {
                 continue;
             }
-            if opts.allow_fuse && can_fuse(c, &run.team[into], &run.team[from]) {
+            if opts.allow_fuse && can_fuse(c, &run.team[into], source) {
                 let act = Action::Fuse { from, into };
                 if let Some(open) = apply_seq(c, tower, run, std::slice::from_ref(&act)) {
                     let (fin, after, score, cur_wr, fut_wr) = best_fusion_finish(
@@ -1107,7 +1125,7 @@ fn generate_macro_candidates(
                         m_fut,
                         way,
                         strategy,
-                        deep_moves,
+                        deep_moves && from < BENCH,
                     );
                     let mut seq = vec![act];
                     seq.extend(fin);
@@ -1119,13 +1137,13 @@ fn generate_macro_candidates(
                         fut_wr,
                         format!(
                             "Fuse slot {from} ({}) into slot {into} ({})",
-                            run.team[from].looks.join("+"),
+                            source.looks.join("+"),
                             run.team[into].looks.join("+")
                         )
                     );
                 }
             }
-            if opts.allow_stack && stack(&run.team[into], &run.team[from]).is_ok() {
+            if opts.allow_stack && stack(&run.team[into], source).is_ok() {
                 let act = Action::Stack { from, into };
                 if let Some(after) = apply_seq(c, tower, run, std::slice::from_ref(&act)) {
                     push_eval!(
@@ -1133,7 +1151,7 @@ fn generate_macro_candidates(
                         after,
                         format!(
                             "Stack slot {from} ({}) onto slot {into} ({})",
-                            run.team[from].looks.join("+"),
+                            source.looks.join("+"),
                             run.team[into].looks.join("+")
                         )
                     );
@@ -1155,6 +1173,31 @@ fn generate_macro_candidates(
                 let on_way = way.is_some_and(|w| w.unit_is_on_way(u)) as usize;
                 (u.nodes.len(), on_way, u.p + u.hp)
             });
+            // Try the recruit in the weakest slot and save that veteran for a
+            // later fusion or swap. Only a fielded recruit earns battle credit.
+            if need_space && let Some(place) = run.bench_room() {
+                let to = order[0];
+                for (offer, o) in run.offers.iter().enumerate() {
+                    let Some(o) = o else { continue };
+                    let seq = vec![
+                        Action::Buy { offer, place },
+                        Action::Reorder { from: place, to },
+                    ];
+                    if let Some(after) = apply_seq(c, tower, run, &seq) {
+                        push_eval!(
+                            seq,
+                            after,
+                            format!("Park slot {to} for {}", o.unit.looks[0])
+                        );
+                    }
+                }
+            }
+            if need_gold
+                && run.team.len() < c.team_size
+                && let Some((i, _)) = run.members().find(|(i, _)| *i >= BENCH)
+            {
+                order.insert(0, i);
+            }
             for &sell_idx in order.iter().take(1) {
                 let sell_act = Action::Sell { unit: sell_idx };
                 if let Some(after_sell) = apply_seq(c, tower, run, std::slice::from_ref(&sell_act))
@@ -1193,7 +1236,7 @@ fn generate_macro_candidates(
                                 after_buy,
                                 format!(
                                     "Sell {} to Buy {}",
-                                    run.team[sell_idx].looks.join("+"),
+                                    run.at(sell_idx).unwrap().looks.join("+"),
                                     o.unit.looks[0]
                                 )
                             );
@@ -2015,6 +2058,38 @@ pub struct TowerGenStats {
     pub ghosts_per_floor: Vec<usize>,
 }
 
+/// Keep real teams throughout, but ease into the strongest ones. Rank each
+/// floor against the same sample from the previous generation. Both seats
+/// see the same rolls. Even sampling then preserves weak and strong ghosts.
+fn grade_tower(c: &Content, tower: &mut Tower, previous: &Tower, seed: u32) {
+    let reference = previous.sample(48);
+    let span = tower.floors.len().saturating_sub(1).max(1);
+    for (floor, (pool, foes)) in tower.floors.iter_mut().zip(&reference.floors).enumerate() {
+        // The opening pool is exactly one copy of each starter.
+        if floor == 0 {
+            continue;
+        }
+        pool.sort_by_cached_key(|o| {
+            let mut score = 0;
+            for (j, foe) in foes.iter().enumerate() {
+                let s = mix(seed, j as u32) & !1;
+                for initiative in [s, s | 1] {
+                    score += match fight(c, &o.team, &foe.team, initiative, Log::Result).winner {
+                        Winner::A => 2,
+                        Winner::B => 0,
+                        _ => 1,
+                    };
+                }
+            }
+            score
+        });
+        // A gentler start, then a smaller cut on each successive floor.
+        let percent = 32 - 24 * floor / span;
+        let trim = pool.len() * percent / 100;
+        pool.truncate(pool.len() - trim);
+    }
+}
+
 /// Grow a 3-generation realistic tower (Gen 0 bootstrap -> Gen 1 -> Gen 2 skill-mixed pool).
 pub fn grow_tower(
     c: &Content,
@@ -2099,7 +2174,8 @@ pub fn grow_tower(
         ));
     }
     let g2_traces = parallel_map(&g2_jobs, threads, |&(s, cfg)| play_run(c, &t1, s, cfg));
-    let t2 = build_tower_from_traces(c, &t1, &g2_traces, 200, 6);
+    let mut t2 = build_tower_from_traces(c, &t1, &g2_traces, 200, 6);
+    grade_tower(c, &mut t2, &t1, seed);
     stats.push(summarize_gen(2, &g2_traces, &t2));
 
     (t2, stats)
@@ -2739,11 +2815,15 @@ mod tests {
             let mut r = Run::new(&c, &tower, seed);
             r.floor = 4;
             r.gold = 7;
-            for (i, name) in ["Fighter", "Keeper", "Sensor"].iter().enumerate() {
+            for (i, name) in ["Fighter", "Keeper", "Sensor", "Caster", "Prepper"]
+                .iter()
+                .enumerate()
+            {
                 let mut u = make(&c, 100 + i as u32, c.hero(name).unwrap());
                 u.battles = 1;
                 r.team.push(u);
             }
+            r.bench[0] = Some(make(&c, 110, c.hero("Planter").unwrap()));
             let plans = |shop: &Run| {
                 let mut rng = Rng(seed);
                 let free = Strategy::FreePlay;
@@ -2768,6 +2848,68 @@ mod tests {
             r.opponent = tower.champion().clone();
             assert_eq!(plans(&r), baseline);
         }
+    }
+
+    #[test]
+    fn bench_plans_park_a_veteran_and_only_fuse_after_service() {
+        let c = Content::default();
+        let tower = Tower::default();
+        let plans = |r: &Run| {
+            generate_macro_candidates(
+                &c,
+                &tower,
+                r,
+                &[],
+                1,
+                1,
+                0,
+                None,
+                Strategy::FreePlay,
+                false,
+                true,
+                SkilledOpts::default(),
+            )
+        };
+        let mut r = Run::new(&c, &tower, 4);
+        for (i, name) in ["Fighter", "Passer", "Planter", "Keeper", "Sensor"]
+            .iter()
+            .enumerate()
+        {
+            let mut u = make(&c, 100 + i as u32, c.hero(name).unwrap());
+            u.battles = 1;
+            r.team.push(u);
+        }
+        r.offers[0] = Some(Offer {
+            unit: make(&c, 1, c.hero("Virus").unwrap()),
+            frozen: false,
+        });
+        let parked = plans(&r)
+            .into_iter()
+            .find(|p| {
+                matches!(
+                    p.actions.as_slice(),
+                    [
+                        Action::Buy {
+                            offer: 0,
+                            place: BENCH
+                        },
+                        Action::Reorder { from: BENCH, .. }
+                    ]
+                )
+            })
+            .unwrap();
+        let mut next = parked.after;
+        let veteran = next.at(BENCH).unwrap().clone();
+        assert_eq!(veteran.battles, 1);
+        assert!(next.team.iter().any(|u| u.id == 1 && u.battles == 0));
+        let reserve_fusion = |r: &Run| {
+            plans(r)
+                .iter()
+                .any(|p| matches!(p.actions[0], Action::Fuse { from: BENCH, .. }))
+        };
+        assert!(reserve_fusion(&next));
+        next.bench[0].as_mut().unwrap().battles = 0;
+        assert!(!reserve_fusion(&next));
     }
 
     #[test]

@@ -200,7 +200,6 @@ impl Tally {
             x = pen.num(s, pos2(x, 82.), Side::Left, 16., *c, *c, k, ICE, 0.).right();
         }
 
-        self.lines(pen, line, end, k, hand);
         let most = self.sides.iter().flatten().map(|d| d.dealt).max().unwrap_or(1).max(1);
         let rows = self.sides.iter().map(Vec::len).max().unwrap_or(1);
         let step = (376. / rows as f32).min(54.);
@@ -229,6 +228,8 @@ impl Tally {
         pen.plate(next, 11., fade(tint(INK, GOLD, if on { 0.4 } else { 0.12 }), k), fade(GOLD, k), 2.);
         pen.settled(k >= 1.);
         pen.num(content::ui("on"), next.center(), Side::Mid, 21., GOLD, GOLD, k, GOLD, 0.);
+        // Last, so that what it says lies over the lists.
+        self.lines(pen, line, end, k, hand);
         if let Some((d, r, team)) = told.filter(|_| k >= 1.) {
             self.tell(pen, d, r, team);
         }

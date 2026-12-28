@@ -21,18 +21,20 @@ Same place, same idea, so it can be learnt: **up** stays (this unit, or the same
 |---|---|---|---|---|
 | Battle Start `start` | the fight begins, 0 | self | front foe | random ally |
 | Strike `strike` | it strikes, **half** its power | self | the foe it struck | – |
-| Damage Dealt `dealt` | another ally's damage lands on them, **half** of it | self | the foe hit | random ally |
+| Damage Dealt `dealt` | another ally's damage lands on them, **once a turn** for each unit that has it, **a quarter** of that damage | self | the foe hit | random ally |
 | Damage Taken `taken` | it is hit and lives, **half** the hit, blocked part included (M liked "a block can start an answer") | self | the attacker | – |
 | Ally Summon `asummon` | another unit summons for us, **half** the HP | self | front foe | the new ally |
 | Enemy Summon `esummon` | they summon, **half** the HP | self | the new foe | random ally |
-| Ally Death `adeath` | another ally dies, **half** its max HP | self | the killer | random ally |
-| Enemy Death `edeath` | a foe dies, **half** the last hit | self | random foe | random ally |
-| Ally Shielded `ashield` | another unit shields one of ours, the Shield | self | front foe | that ally |
-| Ally Healed `ahp` | another unit gives one of ours HP, that HP | self | front foe | that ally |
+| Ally Death `adeath` | another ally dies, **a quarter** of its max HP | self | the killer | random ally |
+| Enemy Death `edeath` | a foe dies, **a quarter** of the last hit | self | random foe | random ally |
+| Ally Shielded `ashield` | another unit shields one of ours, **double** the Shield | self | front foe | that ally |
+| Ally Healed `ahp` | another unit gives one of ours HP, **double** that HP | self | front foe | that ally |
 | Ally Empowered `apower` | another unit gives one of ours power, **double** that power | self | front foe | that ally |
-| Enemy Shielded `eshield` | a foe gains Shield, the Shield | self | that foe | random ally |
+| Enemy Shielded `eshield` | a foe gains Shield, **double** the Shield | self | that foe | random ally |
 
-**Half** is Maks's idea: "a multiplier on triggers [...] frequent triggers halving the value". It is a number in the data (`mult`), as is a double. Half always rounds up.
+**Half** is Maks's idea: "a multiplier on triggers [...] frequent triggers halving the value". The multiplier lives in the data (`mult`). Fractions round up.
+
+**A, 2026-12-28.** Maks said “damage dealt may be the easiest to retrigger and chain”. Each Damage Dealt unit now reacts once per turn, to the first slam in which another ally hits a foe. Add the other allies’ hits in that slam, including blocked damage. The unit’s own hits never counted. Both sides still share ten activations. See [BALANCE.md](BALANCE.md) for the comparison.
 
 Maks approved the last four names on 2026-12-28.
 

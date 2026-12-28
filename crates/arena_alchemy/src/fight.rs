@@ -320,6 +320,8 @@ struct Battle<'a, const FULL: bool, const OLD: bool> {
     scratch: Vec<Pending>,
     round: u32,
     left: u32,
+    side_left: [u32; 2],
+    fired: u32,
     out: Fight,
 }
 /// Event construction (including every string and snapshot) disappears in Result.
@@ -352,6 +354,8 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             scratch: Vec::with_capacity(16),
             round: 0,
             left: c.budget,
+            side_left: [0; 2],
+            fired: 0,
             out: Fight {
                 name: if FULL { "shop".into() } else { String::new() },
                 seed,
@@ -379,7 +383,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 break;
             }
             b.turn();
-            b.out.triggers_per_turn.push(c.budget - b.left);
+            b.out.triggers_per_turn.push(b.fired);
             b.out.spent |= b.left == 0;
         }
         b.out.survivors = b.rows.map(|r| r.len);
@@ -659,8 +663,15 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         self.out.turns += 1;
         self.round = 0;
         self.left = self.content.budget;
+        self.side_left = [self.left / 2; 2];
+        self.fired = 0;
         event!(self, None, E::Turn { n: self.out.turns });
-        if self.content.unit_triggers_per_turn != 0 {
+        if self.content.unit_triggers_per_turn != 0
+            || matches!(
+                self.content.reaction,
+                Reaction::First | Reaction::Half | Reaction::Rising
+            )
+        {
             for actor in &mut self.all {
                 actor.used = 0;
             }
@@ -765,18 +776,35 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             })
         }
     }
-    fn act(&mut self, q: Task) {
-        if !self.all[q.id].s.alive {
+    fn act(&mut self, mut q: Task) {
+        let actor = &mut self.all[q.id];
+        let limit = self.content.unit_triggers_per_turn;
+        if !actor.s.alive || (!OLD && limit > 0 && actor.used >= limit) {
             return;
         }
-        let limit = self.content.unit_triggers_per_turn;
-        if !OLD && limit > 0 {
-            if self.all[q.id].used >= limit {
-                return;
+        let mut cost = 1;
+        if !OLD {
+            match self.content.reaction {
+                Reaction::Rising => {
+                    cost += actor.used;
+                    if cost > self.left {
+                        return;
+                    }
+                }
+                Reaction::Split => {
+                    let left = &mut self.side_left[actor.side];
+                    if *left == 0 {
+                        return;
+                    }
+                    *left -= 1;
+                }
+                Reaction::Half if actor.used > 0 => q.a = q.a.div_ceil(2),
+                _ => (),
             }
-            self.all[q.id].used += 1;
         }
-        self.left -= 1;
+        actor.used += 1;
+        self.left -= cost;
+        self.fired += 1;
         let stat = &mut self.out.stats[q.id];
         stat.triggers = add(stat.triggers, 1);
         let at = event!(
@@ -1107,13 +1135,19 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         for s in self.order {
             let row = self.rows[s];
             for w in row.iter() {
-                if self.all[w].s.hp <= 0 || self.trigger(w) != Some(T::Dealt) {
+                if self.all[w].s.hp <= 0
+                    || self.trigger(w) != Some(T::Dealt)
+                    || (!OLD && self.content.reaction == Reaction::First && self.all[w].used > 0)
+                {
                     continue;
                 }
                 let mut total = 0;
                 let mut last = None;
                 for p in pending {
                     if let Some(src) = p.src
+                        && (OLD
+                            || self.content.reaction != Reaction::Strikes
+                            || p.node == Kind(DamageKind::Strike))
                         && src != w
                         && self.all[src].side == s
                         && self.all[p.target].side != s

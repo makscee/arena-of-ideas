@@ -41,7 +41,7 @@ export function settle(base,t){let out={};
  for(const[n,v]of Object.entries(t.rules||{}))if(n in base)out=change(base,out,'rules',n,null,v);
  return out}
 export const called=n=>n.replaceAll('_',' ');
-const times=([a,b])=>a===b?'full':a===1&&b===2?'half':a===2&&b===1?'double':`${a}/${b}`;
+const times=([a,b])=>a===b?'full':a===1&&b===2?'half':a===1&&b===4?'a quarter':a===2&&b===1?'double':`${a}/${b}`;
 export{times};
 export function told(base,t,about,whom){
  const names={p:'power',hp:'HP',level:'level',tier:'tier',trigger:'trigger',side:'direction',ability:'ability'},lines=[];
