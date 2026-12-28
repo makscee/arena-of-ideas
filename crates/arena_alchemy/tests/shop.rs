@@ -82,11 +82,7 @@ fn colour_stack_waiting_and_caps() {
     let stacked = stack(&a, &b).unwrap();
     assert_eq!(
         (stacked.p, stacked.hp, stacked.nodes[0].level),
-        (
-            a.p,
-            a.hp,
-            a.nodes[0].level + b.nodes[0].level
-        )
+        (a.p, a.hp, a.nodes[0].level + b.nodes[0].level)
     );
     assert_eq!(stacked.looks, a.looks);
     let mut big = b.clone();
@@ -156,7 +152,7 @@ fn gaps_carry_freeze_tier_and_lives() {
     assert_eq!(r.gold, 1);
     r.act(&c, &t, StartFight).unwrap();
     assert_eq!(r.offers[0], old[0]);
-    assert_eq!((r.floor, r.gold, r.lives), (2, 7, 3));
+    assert_eq!((r.floor, r.gold, r.lives), (2, 1 + c.income(2), 3));
     for _ in 0..3 {
         r.act(&c, &t, StartFight).unwrap();
     }
@@ -239,7 +235,10 @@ fn four_abilities_and_shop_stacking() {
     assert!(r.act(&c, &t, Buy { offer: 2, place: 0 }).is_err());
     r.act(&c, &t, BuyAndStack { offer: 2, into: 0 }).unwrap();
     assert_eq!(r.gold, 0);
-    assert_eq!(r.team[0].nodes[0].level, 4);
+    assert_eq!(
+        r.team[0].nodes[0].level,
+        c.hero("Keeper").unwrap().level + c.hero("Guardian").unwrap().level
+    );
     let mut base = r.team[0].clone();
     let extra_names = ["Fighter", "Caster", "Injector", "Sensor"];
     for (i, name) in extra_names.iter().take(c.max_abilities - 1).enumerate() {
@@ -297,4 +296,26 @@ fn a_banked_life_comes_back_with_a_win() {
         r.validate(&c).unwrap();
     }
     assert_eq!((r.floor, r.lives, r.spare), (6, 4, 1));
+}
+
+#[test]
+fn shipped_openings_are_single_unmodified_starters() {
+    let c = Content::default();
+    let t = Tower::default();
+    let mut missing: std::collections::BTreeSet<_> = c
+        .heroes
+        .iter()
+        .filter(|hero| hero.tier == 1)
+        .map(|hero| &hero.name)
+        .collect();
+    for foe in &t.floors[0] {
+        assert_eq!(foe.team.len(), 1);
+        let unit = &foe.team[0];
+        let h = c.hero(&unit.looks[0]).unwrap();
+        assert!(missing.remove(&h.name), "unexpected or duplicate starter");
+        let mut expected = make(&c, unit.id, h);
+        expected.battles = 1;
+        assert_eq!(*unit, expected);
+    }
+    assert!(missing.is_empty(), "missing starters: {missing:?}");
 }

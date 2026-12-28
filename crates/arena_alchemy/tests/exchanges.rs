@@ -324,7 +324,14 @@ fn summon_limit_and_fatigue() {
     assert_eq!(fatigue[1].after["A1"].hp, 20 - loss0 - loss1);
     assert_eq!(g.stats[1].triggers, 0);
     assert_eq!(g.winner, Winner::Draw);
-    assert!(g.turns >= c.fatigue_turn && g.turns <= c.fatigue_turn + 5)
+    // Both rows lose the same rounded, escalating damage through shields.
+    let mut remaining = 20u32;
+    let mut rounds = 0;
+    while remaining > 0 {
+        rounds += 1;
+        remaining = remaining.saturating_sub((20 * rounds * c.fatigue_percent).div_ceil(100));
+    }
+    assert_eq!(g.turns, c.fatigue_turn + rounds - 1);
 }
 
 #[test]

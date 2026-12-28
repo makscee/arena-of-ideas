@@ -64,7 +64,7 @@ Plague's Skeleton is the real game's rule (2024), lost in the experiment. Bomb i
 4. The queue is empty or the budget is spent: all waiting damage lands together. Shield soaks first.
 5. Deaths, then hurt, dealt and death triggers queue. Back to 3 while there is budget.
 6. End of turn: Plague lands. It wakes only death triggers, with what is left of the budget.
-- **A, fatigue:** from turn 7, every unit loses 10% of its max HP at the end of the turn, then 20%, 30% and so on. Shield does not help. It wakes nobody but death triggers. Every fight ends.
+- **A, fatigue:** from turn 7, every unit loses 5% of its max HP at the end of the turn, then 10%, 15% and so on. Shield does not help. It wakes nobody but death triggers. Every fight ends.
 - Up to 7 units on a side. A summon with no room makes the newest summoned ally bigger instead by the same power and HP.
 - "Random ally" is another ally, or this unit when it is alone.
 - For simulation only, off in the game: `unit_triggers_per_turn`. Maks wants loops, the shared budget is the one guardrail.
@@ -74,7 +74,7 @@ Plague's Skeleton is the real game's rule (2024), lost in the experiment. Bomb i
 - Climb a tower of 10 floors. One shop, then one fight per floor against a team that a real run left on that floor. Go up after a win or a loss.
 - 4 lives. A loss or a draw costs one. At 0 the run is over. Reaching floor 5 and floor 10 banks a life. The next win gives a lost one back, never more than 4 (M).
 - Floor 10 is the champion. Beat it and **your team becomes the champion of floor 11** for the next run (kept in the browser when it allows storage).
-- **Shop:** 4 gold on floor 1, enough for one hero (M), then 6, 6 and 7 a floor. Unspent gold stays. A hero costs 3, a stack straight from the shop 2 (M). Reroll 1. Sell 1. Freeze is free. 3 offers, 4 from floor 2, 5 from floor 4. Five places in the team. The same offers stay after a purchase, the bought one leaves a gap.
+- **Shop:** 4 gold on floor 1, enough for one hero (M), then 6, 6 and 7 a floor. Unspent gold stays. A hero costs 3, a stack straight from the shop 2 (M). Reroll 1. Sell 1. Freeze is free. 3 offers, 4 from floor 2, 5 from floor 4 (A). Five places in the team. The same offers stay after a purchase, the bought one leaves a gap.
 - Tiers open on floors 1, 3, 5 and 7 (M). Every open hero is equally likely.
 - **The next enemy stays hidden** until the fight starts, on every floor (M, 2026-12-28: "previewing next enemy breaks gameplay significantly"). Nothing in the shop hints at it. **A:** the champion is hidden too.
 
