@@ -13,6 +13,8 @@ pub const HOT: Color32 = Color32::from_rgb(255, 74, 38);
 pub const EMBER: Color32 = Color32::from_rgb(255, 142, 84);
 pub const GOLD: Color32 = Color32::from_rgb(255, 200, 70);
 pub const LIFE: Color32 = Color32::from_rgb(255, 92, 96);
+/// Fatigue: no fire in it, only the colour going out.
+pub const ASH: Color32 = Color32::from_rgb(158, 166, 188);
 pub const INK: Color32 = Color32::from_rgb(9, 11, 22);
 pub const PINK: Color32 = Color32::from_rgb(255, 120, 170);
 pub const EYE: Color32 = Color32::from_rgb(255, 214, 0);
@@ -250,8 +252,9 @@ impl Scene<'_, '_, '_> {
         let g = self.g;
         let (to, age) = (self.feet(&l.victim), self.t - l.from);
         if l.unit.is_empty() {
-            self.pen.ring(to, g.r * (0.9 + 0.08 * (age * 5.).sin()), 3., EMBER, 0.7 * k);
-            self.pen.glow(to, g.r * 2., HOT, 0.35 * k);
+            let worn = self.w.slams.last().is_some_and(|s| s.tired.is_some());
+            self.pen.ring(to, g.r * (0.9 + 0.08 * (age * 5.).sin()), 3., if worn { ASH } else { EMBER }, 0.7 * k);
+            self.pen.glow(to, g.r * 2., if worn { ASH } else { HOT }, 0.35 * k);
             return;
         }
         let at = self.feet(&l.unit);
@@ -784,8 +787,18 @@ impl Scene<'_, '_, '_> {
         let s = format!("{used}/10");
         let size = size.min(r * 1.4 / (0.6 * s.len() as f32) * (1. + 0.1 * pop + 0.15 * k));
         self.pen.settled(true);
+        // The first time both sides tire, an hourglass turns over where the turn is counted. Later only the numbers say so.
+        let sand = self.w.slams.iter().find_map(|s| s.tired).filter(|a| (0.0..TIRE + 0.5).contains(&(t - a))).map_or(0., |a| {
+            let q = t - a;
+            let k = smooth(ramp(q, 0., 0.2)) * (1. - smooth(ramp(q, TIRE + 0.15, 0.3)));
+            self.pen.glow(at, r * 2.4, ASH, 0.3 * k);
+            self.pen.ring(at, r + 420. * out3(ramp(q, 0.3, 1.1)), 5., ASH, 0.4 * (1. - ramp(q, 0.3, 1.1)) * ramp(q, 0.3, 0.05));
+            self.pen.settled(false);
+            self.pen.turned("fatigue", at, r * 1.15, PI * back(ramp(q, 0.12, 0.45)), fade(tint(ASH, Color32::WHITE, 0.45), k));
+            k
+        });
         if !(self.look.dim > 0.02) {
-            self.pen.num(&s, at, Side::Mid, size, tint(col, Color32::WHITE, 0.6), col, lum * 0.95, col, 0.5 + k);
+            self.pen.num(&s, at, Side::Mid, size, tint(col, Color32::WHITE, 0.6), col, lum * 0.95 * (1. - sand), col, 0.5 + k);
         }
         // The spent trigger jumps to whoever acts.
         if let Some(a) = self.w.act(t) {
@@ -1189,6 +1202,8 @@ impl Scene<'_, '_, '_> {
                 continue;
             }
             let (from, at) = self.next_hit(id);
+            let tired = self.falling(id).is_some_and(|f| f.0.tired.is_some());
+            let heat = if tired { ASH } else { HOT };
             let hold = ramp(t, from, at - FALL - from);
             let drop = ramp(t, at - FALL, FALL);
             let lum = self.lum(&Thing::Doom(id.clone())) * (1. - drop);
@@ -1200,10 +1215,12 @@ impl Scene<'_, '_, '_> {
             let top = self.crown(id).y;
             let tip = mixp(head, body, c01((top - head.y) / (body.y - head.y)));
             if tip.y > head.y + 6. {
-                self.pen.trail(&[(head, k * 0.5), (mixp(head, tip, 0.6), k), (tip, k * 1.4)], wide, HOT);
+                self.pen.trail(&[(head, k * 0.5), (mixp(head, tip, 0.6), k), (tip, k * 1.4)], wide, heat);
             }
-            self.pen.trail(&[(tip, k * 1.2 * hold), (body, k * 1.6 * hold)], wide, HOT);
-            self.crackle(head, body, v as i64, hold, lum);
+            self.pen.trail(&[(tip, k * 1.2 * hold), (body, k * 1.6 * hold)], wide, heat);
+            if !tired {
+                self.crackle(head, body, v as i64, hold, lum);
+            }
         }
     }
     /// The slam a hanging number waits for, and when it lands on this unit.
@@ -1250,6 +1267,8 @@ impl Scene<'_, '_, '_> {
             let hit = if age > 50. { 0. } else { (1. - ramp(age, 0., 0.26)).powi(2) };
             let mut size = self.w.doom(v, t) * (1. + if v > 99 { 0.17 } else { 0.4 } * hit);
             let hold = ramp(t, from, land - FALL - from);
+            let tired = self.falling(id).is_some_and(|f| f.0.tired.is_some());
+            let heat = if tired { ASH } else { HOT };
             let drop = ramp(t, land - FALL, FALL);
             let f = force(v);
             // Never still: it strains upward on its tether, harder until it lets go.
@@ -1269,14 +1288,17 @@ impl Scene<'_, '_, '_> {
                 size = mix(size, h.tight, drop * drop);
                 let tail = mixp(at, to, (q - 0.45).max(0.));
                 at = mixp(at, to, q);
-                self.pen.trail(&[(tail, 0.), (at, 0.8)], size * 0.8, HOT);
+                self.pen.trail(&[(tail, 0.), (at, 0.8)], size * 0.8, heat);
                 thin = 1. - drop;
             }
             at.x = at.x.clamp(wide(size) + 40., W - wide(size) - 40.);
-            self.pen.glow(at, size * 1.9, HOT, (0.2 + 0.25 * hit + 0.3 * hold) * lum);
+            self.pen.glow(at, size * 1.9, heat, (0.2 + 0.25 * hit + 0.3 * hold) * lum);
             let hot = 0.8 * hit.max(hold);
             self.pen.settled(hold <= 0. && age > 0.3 && d.x.now(t).1 > 0.25);
-            self.pen.num(&s, at, Side::Mid, size, Color32::WHITE, tint(HOT, Color32::WHITE, hot * 0.55), lum, HOT, 1. + hit + hold);
+            self.pen.num(&s, at, Side::Mid, size, Color32::WHITE, tint(heat, Color32::WHITE, hot * 0.55), lum, heat, 1. + hit + hold);
+            if tired {
+                self.pen.icon(false, "fatigue", at + vec2(0., size * 0.42 + 14. + size * 0.3), (size * 0.6).max(24.), fade(tint(ASH, Color32::WHITE, 0.3), lum * thin.min(1. - drop)));
+            }
             // Its history: one layer per hit, as wide as its share.
             let from = self.w.slams.iter().rev().find(|s| s.impact <= t).map_or(-1., |s| s.impact);
             let adds: Vec<&Add> = d.adds.iter().filter(|a| a.t > from && a.t <= t).collect();
@@ -1333,7 +1355,10 @@ impl Scene<'_, '_, '_> {
                 let f = force(h.total);
                 let blocked = h.lost == 0;
                 let first = s.mark > 0 && h.total == s.top;
-                let c = if first { GOLD } else if blocked { PINK } else { HOT };
+                let tired = s.tired.is_some();
+                let c = if first { GOLD } else if blocked { PINK } else if tired { ASH } else { HOT };
+                // It wears them out, it does not strike them.
+                let f = if tired { f * 0.4 } else { f };
                 let r = g.r;
                 self.pen.glow(at, r * (2.5 + f * 0.65), c, 0.75 * (1. - age / 0.5).max(0.));
                 self.pen.glow(at, r * (1.4 + f * 0.25), Color32::WHITE, 0.45 * (1. - age / 0.14).max(0.));
@@ -1346,18 +1371,18 @@ impl Scene<'_, '_, '_> {
                 if first {
                     self.crown_of(at, age, s.mark);
                 }
-                if h.total > 300 {
+                if h.total > 300 && !tired {
                     self.rays(at, age, f, (h.total % 9973) as f32);
                 }
                 // A flat blade of light along the floor.
                 let q = age / 0.4;
                 if q < 1. {
                     let l = (80. + f * 75.) * out3(q * 2.);
-                    self.pen.trail(&[(at - vec2(l, 0.), 0.), (at, 1. - q), (at + vec2(l, 0.), 0.)], (6. + f * 1.6) * (1. - q), EMBER);
+                    self.pen.trail(&[(at - vec2(l, 0.), 0.), (at, 1. - q), (at + vec2(l, 0.), 0.)], (6. + f * 1.6) * (1. - q), if tired { ASH } else { EMBER });
                 }
-                let n = (10. + (h.total as f32).powf(0.62) * 2.6).min(230.) as usize;
+                let n = if tired { 8 } else { (10. + (h.total as f32).powf(0.62) * 2.6).min(230.) as usize };
                 self.sparks(at, n, 140. + f * 68., age, 0.5 + 0.045 * f, c, (h.total % 9973) as f32);
-                if h.huge {
+                if h.huge && !tired {
                     // The room answers late.
                     for (d, w, c) in [(0.28, 26., EMBER), (0.55, 14., HOT), (0.9, 7., EMBER)] {
                         let q = (age - d) / 1.1;
@@ -1385,7 +1410,7 @@ impl Scene<'_, '_, '_> {
                 self.pen.settled(false);
                 self.pen.num(&short(h.total), p, Side::Mid, size, Color32::WHITE, tint(Color32::WHITE, c, 0.7 * ramp(age, 0.03, still)), k * k, c, 2. * k);
             }
-            if white > 0.01 {
+            if white > 0.01 && s.tired.is_none() {
                 let h = s.hits.iter().max_by_key(|h| h.total).unwrap();
                 self.pen.glow(self.feet(&h.unit), 1100., Color32::from_rgb(255, 120, 78), white);
             }
@@ -1572,14 +1597,14 @@ impl Scene<'_, '_, '_> {
     }
     /// A trigger as every card shows it: icon, name, one short line.
     fn trigger_row(&self, id: &str, key: &str) -> Row {
-        let line = content::line(true, key, "");
+        let line = content::line(true, key, "", "");
         Row { icon: Some((true, key.into(), self.team(id))), name: Some(content::name(true, key)), bits: vec![(line.concat(), Color32::WHITE)], end: None, rule: false, ink: None }
     }
     /// An ability the same way, with whom it touches and its number.
     fn ability_row(&self, id: &str, node: usize, end: String) -> Row {
         let n = &self.w.b.unit(id).nodes[node];
         let c = bright(ability_rgb(&n.ability));
-        let [a, whom, b] = content::line(false, &n.ability, &n.whom);
+        let [a, whom, b] = content::line(false, &n.ability, &n.whom, content::how(n.side == "foe", &n.every));
         let side = match n.side.as_str() {
             "" => Color32::WHITE,
             // Theirs is the other side for a unit of theirs.
@@ -1897,7 +1922,7 @@ const STYLES: [Style; 4] = [
 fn layer(key: &str) -> Color32 {
     match key {
         "strike" => EMBER,
-        "fatigue" => ICE,
+        "fatigue" => ASH,
         // Same family, told apart at a glance.
         "ricochet" => Color32::from_rgb(120, 214, 255),
         "split" => Color32::from_rgb(120, 150, 255),
@@ -1997,6 +2022,10 @@ pub fn dots(pen: &Pen, g: &Geo, t: f32, dim: f32, waves: &[Ripple], warp: &dyn F
     }
     pen.s.paint.add(Shape::mesh(m));
 }
+/// Woken by what the other side does: such a trigger stands on its corner, in every place it shows.
+pub fn of_theirs(trigger: &str) -> bool {
+    matches!(trigger, "eshield" | "esummon" | "edeath")
+}
 /// One step of a unit. `level` is what an ability adds to the number that passes, and how clearly it is written.
 #[allow(clippy::too_many_arguments)]
 pub fn plate(pen: &Pen, at: Pos2, size: f32, trigger: bool, key: &str, level: Option<(i64, f32)>, team: Color32, fired: f32, k: f32) {
@@ -2009,13 +2038,18 @@ pub fn plate(pen: &Pen, at: Pos2, size: f32, trigger: bool, key: &str, level: Op
     if k > 0.3 {
         pen.icons.borrow_mut().push(Seen { at: real, what: key.into(), rest: pen.rest.get(), of: pen.of.get() });
     }
-    let round = if trigger { size * 0.5 } else { size * 0.24 };
-    pen.plate(r, round * pen.cam.zoom, fade(tint(INK, c, fired), k), fade(c, k * (0.5 + 0.5 * fired)), (size * 0.034).max(1.4));
+    let edge = (size * 0.034).max(1.4);
+    let theirs = trigger && of_theirs(key);
+    if theirs {
+        pen.gem(at, size, fade(tint(INK, c, fired), k), fade(c, k * (0.5 + 0.5 * fired)), edge);
+    } else {
+        pen.plate(r, if trigger { size * 0.5 } else { size * 0.24 } * pen.cam.zoom, fade(tint(INK, c, fired), k), fade(c, k * (0.5 + 0.5 * fired)), edge);
+    }
     if fired > 0. {
         pen.glow(at, size * 1.4, c, 0.3 * fired * k);
     }
     let ink = tint(tint(c, Color32::WHITE, 0.25), Color32::from_rgb(4, 5, 12), fired);
-    pen.icon(trigger, key, at - vec2(0., size * 0.06 * level.filter(|l| l.0 > 1).map_or(0., |l| l.1)), size * 0.7, fade(ink, k));
+    pen.icon(trigger, key, at - vec2(0., size * 0.06 * level.filter(|l| l.0 > 1).map_or(0., |l| l.1)), size * if theirs { 0.62 } else { 0.7 }, fade(ink, k));
     if let Some((l, clear)) = level.filter(|l| l.1 > 0.01 && l.0 > 1) {
         let k = k * clear;
         let s = format!("+{l}");

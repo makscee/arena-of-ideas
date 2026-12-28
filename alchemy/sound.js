@@ -13,7 +13,7 @@ const KINDS={
  // Fight. `node` is the string a chain climbs on: a clear bell, in the key of the music.
  wake:['click',-21,-3,.08,.06,.6],trigger:['insert_start',-13,0,.3,.05,.5],node:['level_up',-13,-16.3,.42,.045,.32,240],strike:['remote_attack',-17,-2,.3,.05,.4],
  hit:['insert_main',-10,0,1.5,.06,.55],deep:['insert_main',-10,-12,1.5,.1,.5],hurt:['face_hit',-9,0,.4,.06,.5],soak:['absorb',-14,0,.6,.08,.5],
- death:['debuff',-13,2,.6,.08,.5],born:['merge',-17,3,.7,.09,.5],bomb:['remote_attack',-8,-5,.4,.06,.5],spent:['undo',-1,-5,.4,0,0],
+ death:['debuff',-13,2,.6,.08,.5],born:['merge',-17,3,.7,.09,.5],bomb:['remote_attack',-8,-5,.4,.06,.5],spent:['undo',-1,-5,.4,0,0],tire:['move_attached_rotate_left_1',-7,-9,.9,0,0],
  first:['level_up',-6,-16.3,1.3,0,.1,220],win:['field_complete',2,0,3.6,0,0],loss:['field_close',2,0,1.9,0,0]};
 const SHOP=new Set(['land','grab','coin','sell','roll','no','freeze','thaw','swap','put','fuse','seal','stack','step']);
 const db=v=>10**(v/20);

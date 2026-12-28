@@ -40,6 +40,14 @@ fn coins(pen: &Pen, tb: &Table) {
         let new = ramp(t, c.born, 0.12);
         coin(pen, c.at.x + vec2((t * 60.).sin() * 3. * shy, 0.), 6.4 * if hot { 1.15 } else { 1. }, if hot { 1. } else { 0.72 }, k * new);
     }
+    if own.is_empty() && shy > 0. && !tb.over() {
+        // Nothing left to shake: the places of the coins that are missing.
+        let cost = content::rules().cost as usize;
+        for i in 0..cost {
+            let at = b.coins() + vec2((i as f32 - (cost as f32 - 1.) * 0.5) * 17. + (t * 60.).sin() * 3. * shy, 0.);
+            pen.ring(at, 6.4, 2., GOLD, 0.8 * k * shy.sqrt());
+        }
+    }
     for c in tb.coins.iter().filter(|c| c.spent.is_some()) {
         let v = c.at.v;
         pen.trail(&[(c.at.x - v * 0.045, 0.), (c.at.x, 0.8 * k)], 9., GOLD);

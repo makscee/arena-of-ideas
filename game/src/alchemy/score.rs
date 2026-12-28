@@ -170,7 +170,11 @@ pub struct Slam {
     pub impact: f32,
     pub hits: Vec<Hit>,
     pub top: i64,
+    /// Fatigue: since when it shows.
+    pub tired: Option<f32>,
 }
+/// How long the first fatigue of a fight announces itself before it lands.
+pub const TIRE: f32 = 0.75;
 #[derive(Clone, Copy)]
 pub struct Geo {
     pub r: f32,
@@ -619,6 +623,14 @@ impl Show {
                     let news = i == peak || i == last_slam || mark > 0;
                     // Nothing but the two in front hitting each other: one beat.
                     let plain = self.acts.last().is_none_or(|a| a.start < round) && e.more["kind"] != "chain" && !news;
+                    let mut tired = None;
+                    if e.more["kind"] == "fatigue" {
+                        tired = Some(t);
+                        if self.slams.iter().all(|s| s.tired.is_none()) {
+                            self.special.push((t, t + TIRE, 2.));
+                            t += TIRE;
+                        }
+                    }
                     if e.more["kind"] != "chain" {
                         t += if plain { 0.08 } else { 0.24 };
                     }
@@ -644,7 +656,7 @@ impl Show {
                         }
                         hits[order[w]].at = at;
                     }
-                    self.slams.push(Slam { mark, hold: c.at, impact: c.arrive, hits, top });
+                    self.slams.push(Slam { mark, hold: c.at, impact: c.arrive, hits, top, tired });
                     let still = stay(top);
                     t = c.arrive + still + 0.1 * p;
                     mourn = c.arrive + if top > 2000 { 0.75 } else { still * 0.7 };

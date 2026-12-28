@@ -21,6 +21,7 @@ impl Track {
         let at = |id: &str, t: f32| s.x(id, t);
         // How far up the chain is. It starts again from the bottom after every blow.
         let mut climb = 0;
+        let mut worn = false;
         let mut slams = s.slams.iter();
         for (e, c) in evs.iter().zip(&s.cues) {
             let slam = if e.kind == "slam" { slams.next() } else { None };
@@ -45,6 +46,11 @@ impl Track {
                     climb = 0;
                     let Some(slam) = slam else { continue };
                     let kind = e.more["kind"].as_str().unwrap_or("");
+                    if let Some(a) = slam.tired.filter(|_| !worn) {
+                        // Both sides tire from here on: said once.
+                        worn = true;
+                        say(a + 0.1, "tire", 1., 0., W * 0.5);
+                    }
                     let soft = matches!(kind, "plague" | "fatigue");
                     for h in &slam.hits {
                         let x = at(&h.unit, h.at);

@@ -100,7 +100,9 @@ impl Look<'_, '_, '_> {
     fn draw(&mut self) {
         let tb = self.tb;
         let g = self.b.g;
-        self.words = self.sides();
+        let mut taken: Vec<Rect> = tb.units.iter().filter(|u| self.shown(u) > 0.3).flat_map(|u| &u.tiles).map(|x| Rect::from_center_size(x.at.x, Vec2::splat(x.size.x))).collect();
+        self.words = self.turned(&mut taken);
+        self.words.extend(self.sides(&mut taken));
         if let (Some(l), Some(Held::Tile(id, key, _))) = (&tb.lift, &tb.held) {
             if let Some(u) = tb.unit(id).filter(|u| u.tile(key).is_some_and(|x| x.loose)) {
                 self.dots = l.places.iter().map(|p| tb.place_at(u, p)).collect();
@@ -307,7 +309,30 @@ impl Look<'_, '_, '_> {
         // Both ways in show themselves: the ground on your side, and every sky that can take it.
         let full = tb.row().len() >= content::rules().team_size && tb.held_unit().and_then(|h| tb.unit(h)).is_some_and(|u| !u.row());
         let ask = tb.units.iter().filter(|u| tb.held_unit() == Some(&u.id)).map(|u| u.well.abs()).fold(0., f32::max) * (1. - tb.slot_k) * if matches!(tb.aim, Aim::Fuse(_) | Aim::Stack(_) | Aim::Sell) || full { 0.2 } else { 1. };
-        if ask > 0.02 {
+        // An offer sees as many places as a team has, those that are taken and those that are not.
+        let offer = tb.held_unit().and_then(|h| tb.unit(h)).filter(|u| !u.row() && tb.rich());
+        if let Some(me) = offer {
+            let k = me.well.abs().min(1.) * if matches!(tb.aim, Aim::Fuse(_) | Aim::Stack(_)) { 0.25 } else { 1. };
+            let y = self.b.floor_y();
+            let row = tb.places();
+            let mut all: Vec<(f32, f32, f32)> = row.iter().filter(|p| p.0 != me.id).filter_map(|p| Some((p.1.x, self.b.wide(&tb.unit(&p.0)?.data) * 0.5 - 7., 0.65))).collect();
+            let mut left = row.iter().filter_map(|p| Some(p.1.x - self.b.wide(&tb.unit(&p.0)?.data) * 0.5)).fold(W * 0.5 - g.gap, f32::min);
+            let free = content::rules().team_size.saturating_sub(row.len());
+            let each = ((left - 14.) / free.max(1) as f32).clamp(16., g.r * 2. + g.pad);
+            for _ in 0..free {
+                all.push((left - each * 0.5, each * 0.5 - 5., 0.75));
+                left -= each;
+            }
+            for (x, half, lit) in all {
+                let line: Vec<_> = (0..=8).map(|i| {
+                    let x = x + half * (i as f32 / 4. - 1.);
+                    (pos2(x, y + tb.floor_at(x)), k * lit * 0.6)
+                }).collect();
+                self.pen.trail(&line, 3.4, LEFT);
+                self.pen.trail(&line.iter().map(|p| (p.0 + vec2(0., 7.), p.1 * 0.3)).collect::<Vec<_>>(), 16., LEFT);
+            }
+        }
+        if ask > 0.02 && offer.is_none() {
             let y = self.b.floor_y();
             let line: Vec<_> = (0..=30).map(|i| {
                 let u = i as f32 / 30.;
@@ -334,7 +359,7 @@ impl Look<'_, '_, '_> {
             invite(&self.pen, u.at.x + mid, r + 1.6 * (self.t * 3. + u.at.x.x).sin(), self.t, smooth(u.caught), u.open.max(u.caught) * up * other);
         }
         self.repel();
-        let Some((a, b, own)) = self.lead().filter(|_| tb.held_unit().is_some() && matches!(tb.aim, Aim::Home | Aim::Shun(_))) else { return };
+        let Some((a, b, own)) = self.lead().filter(|_| tb.held_unit().is_some() && matches!(tb.aim, Aim::Home | Aim::Shun(_) | Aim::Full)) else { return };
         // Let go here and it flies back.
         let k = ramp(self.t, tb.grabbed + 0.05, 0.2) * ramp((b - a).length(), 26., 60.);
         self.pen.ring(b, g.r * 1.1, 2.2, tint(ICE, LEFT, own), 0.4 * k);
@@ -542,7 +567,7 @@ impl Look<'_, '_, '_> {
         // Ours stay open at the foot until their first fight: such a one cannot fuse yet.
         let gap = if u.foe() { 0. } else { 0.085 * (1. - smooth(u.proven)) * mine };
         self.pen.arc(at, rim, 4.4, 0.5 + gap, 1.5 - gap, team, mix(0.0, 1.05, mine) * lit);
-        if gap > 0.001 && tb_shop > 0.5 && self.tb.why().is_some_and(|(h, m)| matches!(m, Meet::Green(a, b) if a && h.id == u.id || b && me)) {
+        if gap > 0.001 && tb_shop > 0.5 && self.tb.why().is_some_and(|w| matches!(w.what, Some(Meet::Green(a, b)) if a && w.host.as_ref() == Some(&u.id) || b && w.guest == u.id)) {
             // That is what is missing.
             let k = 0.6 + 0.4 * (t * 9.).sin();
             self.pen.arc(at, rim, 6., 0.5 - gap, 0.5 + gap, GOLD, k * lit);
@@ -574,8 +599,11 @@ impl Look<'_, '_, '_> {
         // At the end of a run it is no longer about them.
         let last = if self.tb.over() { 1. - ramp(t, self.tb.hold - 0.5, 0.4) } else { 1. };
         let k = self.rest(0.62, 0.95).max(on(me)) * u.lum * show * last;
-        let plus = if let (true, Aim::Fuse(_)) = (me, &self.tb.aim) { ramp(t, self.tb.aimed, 0.15) } else { 0. };
+        let plus = if let (true, Aim::Fuse(_) | Aim::Stack(_)) = (me, &self.tb.aim) { ramp(t, self.tb.aimed, 0.15) } else { 0. };
         for (s, c) in [(&u.p, GOLD), (&u.hp, LIFE)] {
+            // On the same ability its own numbers do not count, only what a stack adds.
+            let more = Stat { v: content::rules().stack_bonus as i64, ..*s };
+            let s = if plus > 0.5 && matches!(self.tb.aim, Aim::Stack(_)) { &more } else { s };
             self.stat(s, c, mix(g.stat * mix(0.45, 1., u.size.x), g.stat * 0.68, plus), k * (1. - 0.25 * plus), plus > 0.5);
         }
     }
@@ -701,12 +729,10 @@ impl Look<'_, '_, '_> {
             self.pen.settled(!x.loose && x.heat < 0.05 && x.at.v.length() < 4.);
             plate(&self.pen, x.at.x, x.size.x, trigger, &x.icon, (!trigger).then_some((x.level, clear)), team, 0., kk);
             if f > 0.01 {
-                let r = Rect::from_center_size(x.at.x, Vec2::splat(x.size.x));
-                let round = if trigger { x.size.x * 0.5 } else { x.size.x * 0.24 };
-                self.pen.plate(r, round, light(c, 0.3 * f * kk), fade(tint(c, Color32::WHITE, 0.5 * f), f * kk), 2.4);
+                self.frame(x, 0., light(c, 0.3 * f * kk), fade(tint(c, Color32::WHITE, 0.5 * f), f * kk), 2.4);
                 self.pen.glow(x.at.x, x.size.x * 1.5, c, 0.3 * f * kk);
                 let up = if !trigger { x.size.x * 0.06 * clear } else { 0. };
-                self.pen.icon(trigger, &x.icon, x.at.x - vec2(0., up), x.size.x * 0.7, light(Color32::WHITE, 0.6 * f * kk));
+                self.pen.icon(trigger, &x.icon, x.at.x - vec2(0., up), x.size.x * if trigger && of_theirs(&x.icon) { 0.62 } else { 0.7 }, light(Color32::WHITE, 0.6 * f * kk));
             }
             if caught || x.heat > 0.05 {
                 self.pen.glow(x.at.x, x.size.x * 1.3, c, 0.16 + 0.3 * x.heat);
@@ -720,9 +746,49 @@ impl Look<'_, '_, '_> {
                 self.pen.num(&x.level.to_string(), at, Side::Mid, x.size.x * 0.62 * back(ramp(up, 0., 0.25)), Color32::WHITE, GOLD, 1. - ramp(up, 0.7, 0.3), GOLD, 0.8);
             }
             if seen {
-                let r = Rect::from_center_size(x.at.x, Vec2::splat(x.size.x + 9.));
-                self.pen.plate(r, if trigger { r.width() * 0.5 } else { r.width() * 0.26 }, Color32::TRANSPARENT, fade(Color32::WHITE, 0.85), 1.8);
+                self.frame(x, 9., Color32::TRANSPARENT, fade(Color32::WHITE, 0.85), 1.8);
             }
+            if tb.open().is_some_and(|m| m.into == u.id && !inside && now.nodes.iter().any(|n| n.key == x.key && m.turned(n))) {
+                // The fusion has turned it to somebody else.
+                self.frame(x, 9., Color32::TRANSPARENT, fade(GOLD, 0.75 * ramp(t, tb.open().unwrap().open.unwrap(), 0.35)), 2.);
+            }
+        }
+        if let Some(h) = hover.filter(|h| tb.held.is_none() && (h.tile.is_empty() || h.tile == "t")) {
+            self.firing(u, t - h.since - 0.2);
+        }
+    }
+    /// The outline of a node, `more` pixels wider than it is.
+    fn frame(&self, x: &Tile, more: f32, fill: Color32, edge: Color32, w: f32) {
+        let s = x.size.x + more;
+        if x.kind != Kind::Ability && of_theirs(&x.icon) {
+            return self.pen.gem(x.at.x, s, fill, edge, w);
+        }
+        self.pen.plate(Rect::from_center_size(x.at.x, Vec2::splat(s)), s * if x.kind != Kind::Ability { 0.5 } else { 0.25 }, fill, edge, w);
+    }
+    /// The hand rests on a unit: one light runs through it from the trigger, the way it fires, and after a while again.
+    fn firing(&self, u: &Unit, age: f32) {
+        const STEP: f32 = 0.24;
+        let chain = u.data.chain();
+        let age = age.rem_euclid(chain.len() as f32 * STEP + 2.8) * on(age >= 0.);
+        let glow = |x: &Tile, since: f32, c: Color32| {
+            if since >= 0. {
+                self.frame(x, 3., Color32::TRANSPARENT, fade(tint(c, Color32::WHITE, 0.6), (1. - ramp(since, 0., 0.45)).powi(2)), 2.6);
+                self.pen.glow(x.at.x, x.size.x * 1.2, c, 0.35 * (1. - ramp(since, 0., 0.45)).powi(2));
+            }
+        };
+        if age <= 0. {
+            return;
+        }
+        glow(u.root(), age, self.side(u));
+        for (i, n) in chain.iter().enumerate() {
+            let from = if n.parent < 0 { "t" } else { u.data.nodes[n.parent as usize].key.as_str() };
+            let (Some(a), Some(b)) = (u.tile(from), u.tile(&n.key)) else { continue };
+            let q = age / STEP - i as f32;
+            let c = bright(ability_rgb(&b.icon));
+            if (0.0..1.).contains(&q) {
+                self.spark(&[a.at.x, b.at.x], q, c, 0.7);
+            }
+            glow(b, (q - 1.) * STEP, c);
         }
     }
     /// The trigger that was not chosen: it chars, crumbles and drifts up as sparks.
@@ -1006,7 +1072,7 @@ impl Look<'_, '_, '_> {
         }).collect()
     }
     /// The open sides of the node under the pointer: whom an ability hung there would touch.
-    fn sides(&self) -> Vec<Word> {
+    fn sides(&self, taken: &mut Vec<Rect>) -> Vec<Word> {
         let tb = self.tb;
         let Some(h) = tb.hover.as_ref().filter(|h| !h.tile.is_empty() && h.tile != "r") else { return vec![] };
         let Some((u, x)) = tb.unit(&h.unit).and_then(|u| Some((u, u.tile(&h.tile)?))) else { return vec![] };
@@ -1014,9 +1080,7 @@ impl Look<'_, '_, '_> {
         if k < 0.01 || tb.held.is_some() {
             return vec![];
         }
-        // On a crowded board a word looks for the nearest free spot around its side.
         let half = x.size.x * 0.5;
-        let mut taken: Vec<Rect> = tb.units.iter().filter(|u| self.shown(u) > 0.3).flat_map(|o| o.tiles.iter().filter(move |y| o.id != u.id || y.key != x.key)).map(|y| Rect::from_center_size(y.at.x, Vec2::splat(y.size.x))).collect();
         let mut out = vec![];
         for a in u.data.arrows.iter().filter(|a| a.free && a.from == h.tile) {
             let d = way(&a.dir);
@@ -1026,10 +1090,30 @@ impl Look<'_, '_, '_> {
                 [(d * (half + 8.), d), (vec2(half + 6., d.y * half), vec2(1., 0.)), (vec2(-half - 6., d.y * half), vec2(-1., 0.))]
             };
             let tries = spots.map(|(off, face)| self.aside(content::side(&a.says), x.at.x + off, face, tint(side_ink(a.foe), Color32::WHITE, 0.2), k));
-            let hides = |w: &Vec<Word>| w.iter().map(|w| w.room(&self.pen)).flat_map(|r| taken.iter().map(move |t| r.intersect(*t))).filter(|x| x.is_positive()).map(|x| x.area()).sum::<f32>();
-            let best = tries.into_iter().min_by(|a, b| hides(a).total_cmp(&hides(b))).unwrap();
-            taken.extend(best.iter().map(|w| w.room(&self.pen)));
-            out.extend(best);
+            out.extend(self.freest(tries.into(), taken));
+        }
+        out
+    }
+    /// On a crowded board a word looks for the nearest free spot around its side.
+    fn freest(&self, tries: Vec<Vec<Word>>, taken: &mut Vec<Rect>) -> Vec<Word> {
+        let hides = |w: &Vec<Word>| w.iter().map(|w| w.room(&self.pen)).flat_map(|r| taken.iter().map(move |t| r.intersect(*t))).filter(|x| x.is_positive()).map(|x| x.area()).sum::<f32>();
+        let best = tries.into_iter().min_by(|a, b| hides(a).total_cmp(&hides(b))).unwrap_or_default();
+        taken.extend(best.iter().map(|w| w.room(&self.pen)));
+        best
+    }
+    /// Until the seal, every ability that the fusion has turned to somebody else says to whom.
+    fn turned(&self, taken: &mut Vec<Rect>) -> Vec<Word> {
+        let tb = self.tb;
+        let Some((m, u)) = tb.open().and_then(|m| Some((m, tb.unit(&m.into)?))) else { return vec![] };
+        let k = ramp(self.t, m.open.unwrap(), 0.35);
+        taken.extend(tb.seal_at().map(|at| Rect::from_center_size(at, Vec2::splat(self.b.g.rest * 0.9))));
+        let mut out = vec![];
+        for n in tb.shown(u).nodes.iter().filter(|n| content::aims(&n.ability) && m.turned(n)) {
+            let Some(x) = u.tile(&n.key).filter(|_| tb.held_tile(&u.id) != Some(&n.key)) else { continue };
+            let half = x.size.x * 0.5 + 11.;
+            let ink = tint(side_ink(n.foe), Color32::WHITE, 0.2);
+            let tries = [vec2(1., 0.), vec2(-1., 0.), vec2(0., -1.), vec2(0., 1.)].map(|d| self.aside(content::side(&n.whom), x.at.x + d * half, d, ink, k));
+            out.extend(self.freest(tries.into(), taken));
         }
         out
     }
@@ -1147,7 +1231,7 @@ impl Look<'_, '_, '_> {
         let trigger = x.kind != Kind::Ability;
         let ink = if trigger { self.side(u) } else { bright(ability_rgb(&x.icon)) };
         let node = now.nodes.iter().find(|n| n.key == x.key);
-        let [a, whom, b] = content::line(trigger, &x.icon, node.map_or("", |n| &n.whom));
+        let [a, whom, b] = content::line(trigger, &x.icon, node.map_or("", |n| &n.whom), node.map_or("", |n| content::how(n.foe, &n.every)));
         let side = tint(side_ink(node.is_some_and(|n| n.foe)), Color32::WHITE, 0.25);
         let mut bits: Vec<_> = [(a, Color32::WHITE), (whom, side), (b, Color32::WHITE)].into_iter().filter(|b| !b.0.is_empty()).collect();
         if let Some(n) = node.filter(|n| !n.every.is_empty()) {
@@ -1163,15 +1247,29 @@ impl Look<'_, '_, '_> {
         if tb.fight.is_some() {
             return;
         }
-        if let Some((u, m)) = tb.why() {
-            let says = match m {
-                Meet::Green(..) => content::ui("green").to_string(),
-                Meet::Full => content::ui("full").replace("{}", &content::rules().max_abilities.to_string()),
+        if let Some(w) = tb.why() {
+            let says = match w.what {
+                None => content::ui("team").to_string(),
+                Some(Meet::Green(..)) => content::ui("green").to_string(),
+                Some(Meet::Full) => content::ui("full").replace("{}", &content::rules().max_abilities.to_string()),
                 _ => content::ui("colour").to_string(),
             };
             let cols = vec![vec![Row { bits: vec![(says, Color32::WHITE)], ..Default::default() }]];
             let (each, tall) = card::measure(&self.pen, &cols, &LISTED);
-            return self.under(u, vec2(each[0], tall), &cols, &each, &LISTED, tb.aimed, ramp(self.t, tb.aimed + 0.08, 0.1));
+            let size = vec2(each[0], tall);
+            let age = self.t - w.since;
+            if let Some(p) = w.at {
+                // The hand has let go: the reason stays where it did, for as long as it takes to read.
+                let g = self.b.g;
+                let y = if p.y > g.unit_y - g.r * 1.3 { self.foot() } else { p.y + 34. };
+                let r = Rect::from_min_size(pos2((p.x - size.x * 0.5).clamp(14., W - 14. - size.x), y), size);
+                self.pen.settled(false);
+                return card::paint(&self.pen, r, &cols, &each, &LISTED, 9., 0., ICE, ramp(age, 0., 0.06) * (1. - ramp(age, REASON - 0.25, 0.25)));
+            }
+            // Only passing over our own ground is not a wish to stay there.
+            let wait = if w.what.is_none() { 0.3 } else { 0.08 };
+            let Some(u) = tb.unit(w.host.as_ref().unwrap_or(&w.guest)) else { return };
+            return self.under(u, size, &cols, &each, &LISTED, w.since, ramp(age, wait, 0.1));
         }
         let (u, tile, first, k) = match (&tb.held, &tb.hover) {
             (Some(Held::Tile(u, key, _)), _) => (u, key, tb.grabbed - 1., 1.),
@@ -1192,7 +1290,7 @@ impl Look<'_, '_, '_> {
                 Row { icon: Some((x.kind != Kind::Ability, x.icon.clone(), r.ink.unwrap())), name: None, ..r }
             }).collect();
             // Who is in there, then what it does.
-            let names: Vec<Row> = u.data.looks.iter().map(|l| Row { name: Some(l.clone()), ink: Some(bright(look_rgb(l))), ..Default::default() }).collect();
+            let names: Vec<Row> = u.data.looks.iter().map(|l| Row { name: Some(content::called(l)), ink: Some(bright(look_rgb(l))), ..Default::default() }).collect();
             (LISTED, vec![names, rows], 0.)
         } else {
             let Some(x) = live.iter().find(|x| x.key == *tile) else { return };
@@ -1209,9 +1307,13 @@ impl Look<'_, '_, '_> {
         }
         self.under(u, vec2(each.iter().sum(), tall), &cols, &each, &st, first, k);
     }
+    /// Where everything there is to read begins.
+    fn foot(&self) -> f32 {
+        let g = self.b.g;
+        g.unit_y + g.r * 1.1 + g.stat * if self.tb.over() { 0.1 } else { 1.16 } + 10.
+    }
     #[allow(clippy::too_many_arguments)]
     fn under(&self, u: &Unit, size: Vec2, cols: &[Vec<Row>], each: &[f32], st: &Style, first: f32, k: f32) {
-        let g = self.b.g;
         let mut x = (u.at.x.x - size.x * 0.5).clamp(14., W - 14. - size.x);
         // Beside the coins, not over them.
         let pile = if self.tb.over() { 0. } else { self.tb.coins.len().min(7) as f32 * 8.5 + 12. };
@@ -1221,7 +1323,7 @@ impl Look<'_, '_, '_> {
         } else if pile > 0. && u.at.x.x > W * 0.5 && right <= W - 14. - size.x {
             x = x.max(right);
         }
-        let r = Rect::from_min_size(pos2(x, g.unit_y + g.r * 1.1 + g.stat * if self.tb.over() { 0.1 } else { 1.16 } + 10.), size);
+        let r = Rect::from_min_size(pos2(x, self.foot()), size);
         self.pen.settled(true);
         card::paint(&self.pen, r, cols, each, st, self.t - first, 0., ICE, k);
     }

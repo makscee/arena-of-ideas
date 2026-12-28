@@ -303,6 +303,22 @@ impl Pen<'_, '_> {
             .paint
             .rect(r, round, fill, Stroke::new(w, edge), StrokeKind::Middle);
     }
+    /// A square on its corner, as tall as a round plate of that size and a little more.
+    pub fn gem(&self, at: Pos2, size: f32, fill: Color32, edge: Color32, w: f32) {
+        let (h, r) = (size * 0.6, size * 0.1);
+        let mut pts = vec![];
+        for i in 0..4 {
+            let out = Vec2::angled((i as f32 - 1.) * std::f32::consts::FRAC_PI_2);
+            for j in -3..=3 {
+                pts.push(self.cam.at(at + out * (h - r * 1.42) + Vec2::angled(out.angle() + j as f32 / 3. * std::f32::consts::FRAC_PI_4) * r));
+            }
+        }
+        self.s.paint.add(Shape::convex_polygon(pts, fill, Stroke::new(w, edge)));
+    }
+    /// An ability's icon, turned.
+    pub fn turned(&self, key: &str, at: Pos2, size: f32, by: f32, c: Color32) {
+        self.s.turned(key, self.cam.at(at), size * self.cam.zoom, by, c);
+    }
     pub fn icon(&self, trigger: bool, key: &str, at: Pos2, size: f32, c: Color32) {
         self.s
             .icon(trigger, key, self.cam.at(at), size * self.cam.zoom, c);

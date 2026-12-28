@@ -4,7 +4,7 @@
 use super::pen::*;
 use super::ropes::{Rope, Scene, route};
 use super::content::rules as data;
-use super::rules::{self, Link, Meet, ShopUnit, To};
+use super::rules::{self, Link, Meet, ShopNode, ShopUnit, To};
 use super::score::{self, *};
 use super::yard::{Best, Coin, Cry};
 use arena_alchemy::{Action, Run, Tower};
@@ -221,10 +221,25 @@ pub enum Aim {
     Sell,
     /// These two cannot become one.
     Shun(String),
+    /// On our ground, where nobody else fits.
+    Full,
     /// Into a place of its own chain.
     Put(usize),
     Swap,
 }
+/// What the hand wanted and does not get.
+#[derive(Clone)]
+pub struct Refusal {
+    /// Whom it was held to. Nobody when the row is full.
+    pub host: Option<String>,
+    pub guest: String,
+    pub what: Option<Meet>,
+    /// Where the hand let go. While it still holds, there is none.
+    pub at: Option<Pos2>,
+    pub since: f32,
+}
+/// How long the reason stays after the hand has let go.
+pub const REASON: f32 = 1.6;
 /// A place an ability in the hand could go.
 pub struct Place {
     /// From the root, in the shape without it.
@@ -269,6 +284,14 @@ pub struct Merge {
     pub nudge: f32,
     pub reach: Pos2,
     pub near: f32,
+    /// Whom each ability touched while the two were still apart, by key.
+    pub was: Vec<(String, String)>,
+}
+impl Merge {
+    /// Its target is not what it was before the two came together.
+    pub fn turned(&self, n: &ShopNode) -> bool {
+        self.was.iter().any(|w| w.0 == n.key && w.1 != n.whom)
+    }
 }
 #[derive(Clone)]
 pub struct Hover {
@@ -337,6 +360,7 @@ pub struct Table {
     /// What the fusion on offer would be, under either trigger.
     pub joined: Option<Arc<[ShopUnit; 2]>>,
     pub merge: Option<Merge>,
+    refused: Option<Refusal>,
     pub waves: Vec<Wave>,
     pub floor: Vec<f32>,
     fall: Vec<f32>,
@@ -503,6 +527,7 @@ impl Table {
             lift: None,
             joined: None,
             merge: None,
+            refused: None,
             waves: vec![],
             floor: vec![0.; FLOOR],
             fall: vec![0.; FLOOR],
@@ -950,7 +975,7 @@ impl Table {
                 } else if p.x < W * 0.5 + 10. {
                     let others: Vec<f32> = self.row().iter().filter(|u| u.id != *id).map(|u| b.wide(&u.data)).collect();
                     if others.len() >= data().team_size {
-                        Aim::Home
+                        Aim::Full
                     } else {
                         let mine = b.wide(&me.data);
                         let mut best = (1e9, 0);
@@ -1061,6 +1086,7 @@ impl Table {
     fn press(&mut self) {
         let p = self.hand.at;
         self.grip = p;
+        self.refused = None;
         if self.fight.is_some() {
             return;
         }
@@ -1122,10 +1148,14 @@ impl Table {
         self.held_unit()?;
         self.meets.iter().find(|m| m.0 == id).map(|m| m.1)
     }
-    /// Why the one under the hand does not take what the hand holds.
-    pub fn why(&self) -> Option<(&Unit, Meet)> {
-        let Aim::Shun(id) = &self.aim else { return None };
-        Some((self.unit(id)?, self.meet(id)?))
+    /// Why what the hand holds is not taken, and for a moment longer why it was not.
+    pub fn why(&self) -> Option<Refusal> {
+        let guest = || self.held_unit().map(String::from);
+        match &self.aim {
+            Aim::Shun(id) => Some(Refusal { host: Some(id.clone()), guest: guest()?, what: Some(self.meet(id)?), at: None, since: self.aimed }),
+            Aim::Full => Some(Refusal { host: None, guest: guest()?, what: None, at: None, since: self.aimed }),
+            _ => self.refused.clone().filter(|r| self.held.is_none() && self.fight.is_none() && self.t - r.since < REASON),
+        }
     }
     /// A press never waits for the whirl: it is over, and the press counts.
     fn hurry(&mut self) {
@@ -1244,6 +1274,14 @@ impl Table {
         self.sync();
     }
     fn release(&mut self) {
+        self.refused = self.why().map(|r| Refusal { at: Some(self.hand.at), since: self.t, ..r });
+        let poor = !self.rich() && self.held_unit().and_then(|h| self.unit(h)).is_some_and(|u| !u.row()) && (self.hand.at.x < W * 0.5 + 10. || self.sky) && (self.hand.at - self.grip).length() > 40.;
+        if self.refused.is_some() || poor {
+            self.say("no", 0.7, 0., self.hand.at.x);
+        }
+        if poor {
+            self.short = self.t;
+        }
         let Some(held) = self.held.take() else { return };
         // A flick throws it, but never out of the room.
         let flung = |v: Vec2| vec2(v.x.clamp(-2600., 2600.), v.y.clamp(-700., 2600.));
@@ -1382,11 +1420,12 @@ impl Table {
         let t = self.t;
         let b = self.b;
         let u = self.unit_mut(into).unwrap();
+        let was = u.data.nodes.iter().chain(&ghost.data.nodes).map(|n| (n.key.clone(), n.whom.clone())).collect();
         u.tiles.extend(tiles);
         let center = u.at.x + b.middle(&ways[0]).0 - vec2(0., LOFT * b.g.rest * 0.6);
         let start = u.tiles.iter().map(|t| (t.key.clone(), t.at.x - center, t.size.x)).collect();
         u.become_(&ways[0]);
-        self.merge = Some(Merge { t, into: into.into(), from: ghost.at.x, ghost, center, start, ways, open: None, swapped: -9., nudge: -9., reach: Pos2::ZERO, near: 0. });
+        self.merge = Some(Merge { t, into: into.into(), from: ghost.at.x, ghost, center, start, ways, open: None, swapped: -9., nudge: -9., reach: Pos2::ZERO, near: 0., was });
         self.sync();
     }
     /// The same ability twice: the visitor is gone, its level is in the other one.
@@ -1534,7 +1573,8 @@ impl Table {
         let mut now = None;
         let whirl = self.merge.as_ref().is_some_and(|m| m.open.is_none());
         let crowned = self.over() && self.run.won;
-        if self.held.is_none() && self.fight.is_none() && !whirl && !self.hand.down && !crowned {
+        // While a reason is being read nothing else speaks.
+        if self.held.is_none() && self.fight.is_none() && !whirl && !self.hand.down && !crowned && self.why().is_none() {
             let mut best = 1e9;
             for u in self.units.iter().filter(|u| self.there(u)) {
                 for x in u.tiles.iter().filter(|x| x.burn.is_none()) {
@@ -2085,6 +2125,8 @@ impl Table {
             } else {
                 into.as_deref().is_some_and(touches)
             };
+            // What only may happen shows itself once the hand is on one of the two, and never as sure.
+            let near = look.as_ref().map(|l| &l.0).or(part.as_ref().map(|p| &p.0)).or(carried.as_ref()).or(into.as_ref()).is_some_and(|u| touches(u));
             // Nobody is tied to someone who is still falling in from above.
             let high = b.at.x.y < self.b.g.unit_y - 240. || a.at.x.y < self.b.g.unit_y - 240.;
             let goal = if fight || high && !(carried.is_some() || into.is_some()) {
@@ -2092,12 +2134,11 @@ impl Table {
             } else if !tied && !r.real {
                 // It falls where everyone can see it.
                 if t - r.cut < 0.7 { 1. } else { 0. }
+            } else if r.link.maybe {
+                if asked { 0.4 } else if near { 0.3 } else { 0. }
             } else if asked {
                 // Under a pointer the node and its card come first.
                 if look.is_some() { 0.5 } else { 0.8 }
-            } else if r.link.maybe {
-                // Only if somebody dies: said when asked.
-                0.
             } else if t - r.born < 1.2 || won {
                 0.8
             } else {

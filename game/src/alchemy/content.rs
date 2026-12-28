@@ -12,6 +12,8 @@ struct Ui {
     whom: BTreeMap<String, [String; 2]>,
     /// How a line ends when every hit of something above does it again, by ability.
     every: BTreeMap<String, String>,
+    /// Lines that read differently: `ability:us` on our own side, `ability:every` when something repeats it.
+    lines: BTreeMap<String, String>,
     /// What clings to a unit, in a few words.
     on: BTreeMap<String, String>,
     ui: BTreeMap<String, String>,
@@ -67,9 +69,9 @@ fn whom(key: &str) -> Option<&'static [String; 2]> {
     let w = &all().ui.whom;
     w.get(key).or_else(|| w.get(key.rsplit(':').next()?))
 }
-/// A short line in three parts. The middle one is whom it touches.
-pub fn line(trigger: bool, key: &str, to: &str) -> [String; 3] {
-    let line = line_of(trigger, key);
+/// A short line in three parts. The middle one is whom it touches. `how` is `us`, `every` or nothing.
+pub fn line(trigger: bool, key: &str, to: &str, how: &str) -> [String; 3] {
+    let line = all().ui.lines.get(&format!("{key}:{how}")).filter(|_| !trigger).map_or_else(|| line_of(trigger, key), |s| s);
     match line.split_once("{}") {
         Some((a, b)) => {
             let mut who = whom(to).map_or(to.to_string(), |w| w[0].clone());
@@ -80,6 +82,14 @@ pub fn line(trigger: bool, key: &str, to: &str) -> [String; 3] {
         }
         None => [line.into(), String::new(), String::new()],
     }
+}
+/// Which of its lines an ability needs.
+pub fn how(foe: bool, every: &str) -> &'static str {
+    if !every.is_empty() { "every" } else if foe { "" } else { "us" }
+}
+/// A hero's name as it is written.
+pub fn called(look: &str) -> String {
+    look.replace('_', " ")
 }
 /// The end of that line when every hit of something above does it again.
 pub fn every(ability: &str) -> &'static str {

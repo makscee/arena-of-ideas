@@ -200,9 +200,19 @@ impl<'a> Stage<'a> {
     }
     /// `key` is a trigger or an ability name from the battle data.
     pub fn icon(&self, trigger: bool, key: &str, at: Pos2, size: f32, c: Color32) {
+        let r = Rect::from_center_size(at, Vec2::splat(size));
+        self.paint.image(self.picture(trigger, key), r, Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)), c);
+    }
+    pub fn turned(&self, key: &str, at: Pos2, size: f32, by: f32, c: Color32) {
+        let mut m = epaint::Mesh::with_texture(self.picture(false, key));
+        m.add_rect_with_uv(Rect::from_center_size(at, Vec2::splat(size)), Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)), c);
+        m.rotate(emath::Rot2::from_angle(by), at);
+        self.paint.add(Shape::mesh(m));
+    }
+    fn picture(&self, trigger: bool, key: &str) -> TextureId {
         let id = Id::new(("lab-icon", trigger, key));
         let ctx = self.ui.ctx();
-        let tex = ctx
+        ctx
             .data(|d| d.get_temp::<TextureHandle>(id))
             .unwrap_or_else(|| {
                 let alpha = icon_alpha(trigger, key);
@@ -215,13 +225,8 @@ impl<'a> Stage<'a> {
                 let t = ctx.load_texture(format!("{trigger}{key}"), img, opts);
                 ctx.data_mut(|d| d.insert_temp(id, t.clone()));
                 t
-            });
-        self.paint.image(
-            tex.id(),
-            Rect::from_center_size(at, Vec2::splat(size)),
-            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-            c,
-        );
+            })
+            .id()
     }
 }
 
@@ -250,7 +255,7 @@ fn icon_alpha(trigger: bool, key: &str) -> &'static [u8] {
     icons!(trigger, key,
         "tstart" "tstrike" "tdealt" "ttaken" "tasummon" "tesummon" "tadeath" "tedeath" "tashield"
         "teshield" "tahp" "tapower" "ashot" "aricochet" "asplit" "aplague" "abomb" "aexpose"
-        "abone" "atreant" "areanimate" "ashield" "aheal" "avitality" "astrength")
+        "abone" "afatigue" "atreant" "areanimate" "ashield" "aheal" "avitality" "astrength")
 }
 
 const FONTS: &[(&str, &[u8])] = &[

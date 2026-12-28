@@ -236,6 +236,7 @@ impl Game {
             // Moments to look at: numbers of a new size, and the last blow.
             let show = &f.film.show;
             v["marks"] = show.slams.iter().filter(|s| s.mark > 0).map(|s| (show.played(s.hold), s.mark, s.top)).collect::<Vec<_>>().into_iter().map(|m| serde_json::json!(m)).collect();
+            v["tired"] = show.slams.iter().filter_map(|s| s.tired).map(|t| show.played(t)).collect::<Vec<_>>().into();
             v["last"] = show.last.as_ref().map(|l| serde_json::json!([show.played(l.from), show.played(l.to), l.unit, l.victim, l.act.is_some()])).into();
             v["paused"] = f.player.paused.into();
         }
