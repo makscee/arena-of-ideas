@@ -12,7 +12,7 @@ Shop round 4 and the battle look become one game on the crate `arena_alchemy`. R
 7. **The end.** Out of lives: how high, the team, the biggest hit, one button. Champion beaten: the team climbs onto the tower as its new top. This is the moment of the whole run, make it feel like that.
 
 ## Hands
-Everything by dragging. Along the ground reorders, into a constellation fuses or stacks, off to the coins sells. Stacking must look different from fusing before the drop: the ability that grows shows its new level. Reroll and freeze one click each, freeze on the offer itself. Illegal drops push back and never lose anything. Keys: space (pause, or start the fight), R (reroll), F stays the speed readout.
+Everything by dragging. Along the ground reorders, into a constellation fuses or stacks, off to the coins sells. Stacking must look different from fusing before the drop: the ability that grows shows its new level. Reroll and freeze one click each, freeze on the offer itself. A unit that has not fought yet can't fuse. Show that on the unit itself, quietly and without words (for example its ring is still open and closes after the first fight), so the player learns it by looking. The same for a unit that already has its four abilities. Illegal drops push back and never lose anything. Keys: space (pause, or start the fight), R (reroll), F stays the speed readout.
 
 ## Quiet
 The word and line budget of round 4 holds everywhere. New words on all these screens together: "Win", "Loss", "Floor 7", "New run" and numbers. An icon, a place or a motion says the rest. One accent at a time. Our side teal, theirs violet, gold only for "you can do this now".
