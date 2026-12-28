@@ -44,7 +44,7 @@ pub fn draw_table(tb: &Table, s: &mut Stage, level: i64) -> (Vec<String>, Vec<St
     }
     let pen = Pen::new(cam, s);
     pen.warm();
-    let mut look = Look { tb, b: tb.b, t: tb.t, pen, level };
+    let mut look = Look { tb, b: tb.b, t: tb.t, pen, level, words: vec![], dots: vec![] };
     look.draw();
     let said = look.pen.seen.borrow().iter().map(|s| s.what.clone()).collect();
     (said, look.pen.check())
@@ -56,6 +56,29 @@ pub struct Look<'a, 'b, 'c> {
     pub t: f32,
     pub pen: Pen<'b, 'c>,
     level: i64,
+    /// The small words beside nodes on this frame.
+    words: Vec<Word>,
+    /// Where the ability in the hand could go.
+    dots: Vec<Pos2>,
+}
+struct Word {
+    s: String,
+    at: Pos2,
+    side: Side,
+    size: f32,
+    c: Color32,
+    k: f32,
+}
+impl Word {
+    fn room(&self, pen: &Pen) -> Rect {
+        let w = pen.width(&self.s, self.size);
+        let x = match self.side {
+            Side::Left => self.at.x,
+            Side::Mid => self.at.x - w * 0.5,
+            Side::Right => self.at.x - w,
+        };
+        Rect::from_x_y_ranges(x - 1.0..=x + w + 1., self.at.y - self.size * 0.4..=self.at.y + self.size * 0.4)
+    }
 }
 const NAMED: Style = Style { name: 17., line: 20., icon: 0., step: 48., two: true, even: false, mid: true };
 /// A whole unit: one line for each node, two under each other.
@@ -77,6 +100,18 @@ impl Look<'_, '_, '_> {
     fn draw(&mut self) {
         let tb = self.tb;
         let g = self.b.g;
+        self.words = self.sides();
+        if let (Some(l), Some(Held::Tile(id, key, _))) = (&tb.lift, &tb.held) {
+            if let Some(u) = tb.unit(id).filter(|u| u.tile(key).is_some_and(|x| x.loose)) {
+                self.dots = l.places.iter().map(|p| tb.place_at(u, p)).collect();
+            }
+        }
+        self.words.extend(self.places());
+        // At the edge of the table a word leans on its own node rather than off the screen.
+        for i in 0..self.words.len() {
+            let room = self.words[i].room(&self.pen);
+            self.words[i].at.x += (6. - room.left()).max(0.) - (room.right() - W + 6.).max(0.);
+        }
         backdrop(&self.pen, &g, self.t, 1., 1. - tb.shop, 1. - tb.shop);
         self.field();
         floor(&self.pen, &g, 1., &|x| tb.floor_at(x));
@@ -99,7 +134,10 @@ impl Look<'_, '_, '_> {
         self.whirl(true);
         self.sealing();
         self.aiming();
-        self.sides();
+        for w in &self.words {
+            self.pen.settled(true);
+            self.pen.num(&w.s, w.at, w.side, w.size, w.c, w.c, w.k, w.c, 0.);
+        }
         self.card();
         let press = if tb.hand.down { 0.84 } else { 1. };
         self.pen.cam = Cam { shift: Vec2::ZERO, zoom: 1., about: Pos2::ZERO };
@@ -117,7 +155,9 @@ impl Look<'_, '_, '_> {
             if tb.held_unit() == Some(&u.id) {
                 all.push(Well(u.at.x, 0.76 * u.well, 146. + 84. * m));
             } else {
-                all.push(Well(self.heart(u), 0.62 * u.well, 90. + 60. * m));
+                // An open fusion waits: the field around it lets go again.
+                let calm = if tb.open().is_some_and(|o| o.into == u.id) && tb.held.is_none() { 0.35 } else { 1. };
+                all.push(Well(self.heart(u), 0.62 * u.well * calm, 90. + 60. * m));
             }
         }
         if let Some(Held::Tile(u, k, _)) = &tb.held {
@@ -322,7 +362,7 @@ impl Look<'_, '_, '_> {
         self.pen.glow(at, 46., ICE, 0.16 * k + 0.4 * pop);
         // The battle's own counter, with a blade in it until the fight starts.
         let at = self.b.start();
-        let r = self.b.g.gap.min(100.) * 0.5;
+        let r = (self.b.g.gap.min(100.) * 0.5).max(33.);
         let gone = tb.fight.map_or(0., |f| smooth(ramp(t, f + 0.15, 0.4)));
         let hit = tb.fight.map_or(0., |f| (1. - ramp(t, f, 0.5)).powi(2));
         let on = tb.near_fight * (1. - gone);
@@ -420,6 +460,7 @@ impl Look<'_, '_, '_> {
         let look = look_rgb(&u.data.looks[0]);
         let c = bright(look);
         let team = self.side(u);
+        let tb_shop = self.tb.shop;
         let fell = u.squash.x;
         let stretch = vec2(1. + 0.055 * fell, 1. - 0.065 * fell);
         let r = g.r * u.size.x;
@@ -432,8 +473,10 @@ impl Look<'_, '_, '_> {
         let foot = pos2(at.x, g.unit_y + g.r * 1.02 + self.tb.floor_at(at.x));
         self.pen.trail(&[(foot - vec2(g.r * 1.2, 0.), 0.), (foot, 0.1 * lit * (1. - ramp(up, 0., 200.))), (foot + vec2(g.r * 1.2, 0.), 0.)], 5., c);
         let rim = r * 1.1 * stretch.x.min(stretch.y).min(1.);
+        // Yours wear your colour. Nobody's wear only that of their house.
+        let mine = if u.foe() { 1. } else { u.own.max(on(me)).max(1. - tb_shop) };
         self.pen.arc(at, rim, 2.6, 0., 1., team, 0.26 * lit);
-        self.pen.arc(at, rim, 4.4, 0., 1., team, 1.05 * lit);
+        self.pen.arc(at, rim, 4.4, 0., 1., team, mix(0.0, 1.05, mine) * lit);
         if u.caught > 0.01 || me {
             self.pen.ring(at, rim, 12., team, 0.2 * u.caught.max(0.7 * on(me)));
         }
@@ -509,6 +552,7 @@ impl Look<'_, '_, '_> {
         let hover = tb.looks().filter(|h| h.unit == u.id);
         let now = tb.shown(u);
         let part = tb.held_tile(&u.id);
+        let speaks = part.is_some() || hover.is_some();
         // Links: an elastic from each ability to what comes before it.
         if !caught {
             for n in &now.nodes {
@@ -540,6 +584,10 @@ impl Look<'_, '_, '_> {
             let seen = hover.is_some_and(|h| h.tile == x.key);
             let fired = (x.heat * 0.9).max(if inside { 0.55 } else { 0. }).max(if seen { 0.12 } else { 0. });
             let kk = k * if rival && !seen && !inside { 0.6 } else { 1. };
+            // A word beside a neighbour's node needs this place: it steps back for as long.
+            let room = Rect::from_center_size(x.at.x, Vec2::splat(x.size.x));
+            let kk = kk * self.words.iter().filter(|_| !speaks).filter(|w| w.room(&self.pen).intersects(room)).map(|w| 1. - 0.85 * ramp(w.k, 0., 0.6)).fold(1., f32::min);
+            let kk = kk * if !speaks && self.dots.iter().any(|d| room.contains(*d)) { 0.3 } else { 1. };
             let c = if trigger { team } else { bright(ability_rgb(&x.icon)) };
             if star > 0. {
                 self.pen.glow(x.at.x, x.size.x * 1.5, c, 0.9 * star);
@@ -625,7 +673,7 @@ impl Look<'_, '_, '_> {
                 m.add_triangle(0, 1, 2);
                 self.pen.s.paint.add(Shape::mesh(m));
                 // Asked for, a light runs from the one that pulls to the one that wakes.
-                let loud = ramp(r.k, 0.45, 0.3);
+                let loud = ramp(r.k, 0.55, 0.2);
                 if loud > 0. && !self.looped(r) {
                     let run = (t * (150. / total.max(60.)) + hash(total.floor() * 0.01)).fract();
                     self.spark(&pts, run, c, 0.7 * loud * r.taut);
@@ -839,35 +887,72 @@ impl Look<'_, '_, '_> {
         }
     }
     /// One or two small words. `out` is the way they face from what they are about, each word on its own line sideways.
-    fn aside(&self, says: &str, at: Pos2, out: Vec2, c: Color32, k: f32) {
+    fn aside(&self, says: &str, at: Pos2, out: Vec2, c: Color32, k: f32) -> Vec<Word> {
         let words: Vec<&str> = says.split(' ').collect();
         let long = words.iter().map(|w| w.len()).max().unwrap_or(1) as f32;
         let size = (self.b.g.rest * 0.92 / (0.6 * long)).clamp(11.5, 14.5);
-        self.pen.settled(true);
         if out.x == 0. {
-            self.pen.num(says, at + out * size * 0.5, Side::Mid, size, c, c, k, c, 0.);
-            return;
+            return vec![Word { s: says.into(), at: at + out * size * 0.5, side: Side::Mid, size, c, k }];
         }
         let side = if out.x > 0. { Side::Left } else { Side::Right };
-        for (i, w) in words.iter().enumerate() {
+        words.iter().enumerate().map(|(i, w)| {
             let y = (i as f32 - (words.len() as f32 - 1.) * 0.5) * size * 1.02;
-            self.pen.num(w, at + vec2(0., y), side, size, c, c, k, c, 0.);
-        }
+            Word { s: w.to_string(), at: at + vec2(0., y), side, size, c, k }
+        }).collect()
     }
     /// The open sides of the node under the pointer: whom an ability hung there would touch.
-    fn sides(&self) {
+    fn sides(&self) -> Vec<Word> {
         let tb = self.tb;
-        let Some(h) = tb.hover.as_ref().filter(|h| !h.tile.is_empty() && h.tile != "r") else { return };
-        let Some((u, x)) = tb.unit(&h.unit).and_then(|u| Some((u, u.tile(&h.tile)?))) else { return };
+        let Some(h) = tb.hover.as_ref().filter(|h| !h.tile.is_empty() && h.tile != "r") else { return vec![] };
+        let Some((u, x)) = tb.unit(&h.unit).and_then(|u| Some((u, u.tile(&h.tile)?))) else { return vec![] };
         let k = self.look_k(h.since, h.until) * 0.85;
         if k < 0.01 || tb.held.is_some() {
-            return;
+            return vec![];
         }
         let from = if h.tile == "t" { "trigger" } else { h.tile.as_str() };
-        for a in u.data.arrows.iter().filter(|a| a.free && a.from == from) {
+        u.data.arrows.iter().filter(|a| a.free && a.from == from).flat_map(|a| {
             let d = way(&a.dir);
-            self.aside(content::side(&a.says), x.at.x + d * (x.size.x * 0.5 + 8.), d, tint(side_ink(&a.side), Color32::WHITE, 0.2), k);
-        }
+            self.aside(content::side(&a.says), x.at.x + d * (x.size.x * 0.5 + 8.), d, tint(side_ink(&a.side), Color32::WHITE, 0.2), k)
+        }).collect()
+    }
+    /// The same words at every place the ability in the hand could go.
+    fn places(&self) -> Vec<Word> {
+        let tb = self.tb;
+        let (Some(l), Some(Held::Tile(id, key, _))) = (&tb.lift, &tb.held) else { return vec![] };
+        let Some(u) = tb.unit(id).filter(|u| self.aims() && u.tile(key).is_some_and(|x| x.loose)) else { return vec![] };
+        l.places.iter().enumerate().filter(|(i, p)| !p.before && tb.aim != Aim::Put(*i)).flat_map(|(_, p)| {
+            let at = tb.place_at(u, p);
+            let ink = tint(side_ink(&p.side), Color32::WHITE, 0.2);
+            let says = content::side(&p.whom);
+            if self.low(u, at) {
+                return self.aside(says, at + vec2(9., 0.), vec2(1., 0.), ink, 0.6);
+            }
+            let lines: Vec<&str> = says.split(' ').collect();
+            // Two places in one cell: one speaks sideways, the other upwards.
+            let mate = l.places.iter().find(|o| !o.before && o.cell == p.cell && o.lean != p.lean);
+            if let Some(o) = mate {
+                if p.lean.y != 0. {
+                    let first = if o.lean.x < 0. || p.lean.y < 0. && o.lean.x == 0. { 1. } else { -1. };
+                    let free = |x: f32| p.cell[0] + x as i32 != 0 || p.cell[1] != 0;
+                    let free = |x: f32| free(x) && !l.bare.spots.contains(&[p.cell[0] + x as i32, p.cell[1]]);
+                    // With a node on either hand it stays a dot until the hand is near.
+                    let Some(out) = [first, -first].into_iter().find(|x| free(*x)) else { return vec![] };
+                    return self.aside(says, at + vec2(8. * out, 0.), vec2(out, 0.), ink, 0.6);
+                }
+                let at = at - vec2(p.lean.x * self.b.g.rest, 0.);
+                let (up, n) = (p.lean.x > 0. || o.lean.y != 0., lines.len() as f32);
+                return lines.iter().enumerate().flat_map(|(j, w)| {
+                    let y = if up { -6. - 13. * (n - j as f32) } else { 6. + 13. * j as f32 };
+                    self.aside(w, at + vec2(0., y), vec2(0., 1.), ink, 0.6)
+                }).collect();
+            }
+            lines.iter().enumerate().flat_map(|(j, w)| self.aside(w, at + vec2(0., 6. + 13. * j as f32), vec2(0., 1.), ink, 0.6)).collect()
+        }).collect()
+    }
+    /// Between a node and the portrait, where there is only a little room.
+    fn low(&self, u: &Unit, at: Pos2) -> bool {
+        let g = self.b.g;
+        at.y > u.at.x.y + self.tb.loft(u).y + g.rest_y - g.unit_y + g.rest * 0.45
     }
     fn look_k(&self, since: f32, until: f32) -> f32 {
         (0.4 + 0.6 * ramp(self.t, since, 0.08)) * (1. - ramp(self.t, until + 0.04, 0.1))
@@ -887,21 +972,11 @@ impl Look<'_, '_, '_> {
             let ink = if aims { tint(side_ink(&p.side), Color32::WHITE, 0.2) } else { ICE };
             if tb.aim != Aim::Put(i) {
                 self.pen.s.paint.circle_filled(self.pen.cam.at(at), 3.4 * self.pen.cam.zoom, fade(ink, 0.7));
-                if aims && !p.before {
-                    let low = at.y > u.at.x.y + tb.loft(u).y + g.rest_y - g.unit_y + g.rest * 0.5;
-                    if low {
-                        self.aside(content::side(&p.whom), at + vec2(9., 0.), vec2(1., 0.), ink, 0.6);
-                    } else {
-                        for (j, w) in content::side(&p.whom).split(' ').enumerate() {
-                            self.aside(w, at + vec2(0., 6. + 13. * j as f32), vec2(0., 1.), ink, 0.6);
-                        }
-                    }
-                }
                 continue;
             }
             // Here it lands: its own outline, tied to what it will hang on.
             let q = back(ramp(t, tb.aimed, 0.16));
-            let size = g.rest * if p.before { 0.5 } else { 0.62 } * q;
+            let size = g.rest * if p.before || self.low(u, at) { 0.5 } else { 1.02 } * q;
             if let Some(on) = u.tile(&p.parent).filter(|_| !p.before) {
                 let d = at - on.at.x;
                 let n = d.normalized();
@@ -953,7 +1028,7 @@ impl Look<'_, '_, '_> {
         let Some(u) = tb.unit(u).filter(|_| k > 0.01) else { return };
         let of = |x: &Tile| match tb.place().filter(|_| tb.held_tile(&u.id) == Some(&x.key)) {
             Some(p) => self.row(u, x, &p.unit),
-            None if x.loose => Row { bits: vec![], ..self.row(u, x, &u.data) },
+            // Let go between places, it goes back to where it was.
             None => self.row(u, x, &u.data),
         };
         let live: Vec<&Tile> = u.tiles.iter().filter(|x| x.burn.is_none()).collect();

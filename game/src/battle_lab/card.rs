@@ -65,8 +65,8 @@ pub fn paint(pen: &Pen, r: Rect, cols: &[Vec<Row>], each: &[f32], st: &Style, ag
         }
         let right = left + each[c];
         let first = first(pen, rows, st);
-        // The result sits level with the foot of the list.
-        let list = c + 1 < cols.len() || st.mid;
+        // A sum sits level with the foot of its list, everything else starts at the top.
+        let list = c + 1 < cols.len() || rows.first().is_some_and(|r| r.icon.is_some() || r.name.is_some());
         let mut top = if list { r.top() + 7. } else { r.bottom() - 7. - rows.iter().map(|r| st.high(r)).sum::<f32>() };
         for row in rows {
             let k = k * ramp(age, 0.03 + i as f32 * beat, 0.12).max((beat == 0.) as i32 as f32);

@@ -669,7 +669,10 @@ impl Table {
             }
             r.real = real;
         }
-        self.lay();
+        // While an ability looks for its place nothing else moves, ropes neither.
+        if self.held_part().is_none() || changed {
+            self.lay();
+        }
     }
     /// Chooses the way of every rope for the arrangement things are moving into.
     fn lay(&mut self) {
@@ -1674,7 +1677,7 @@ impl Table {
             } else if let Some(u) = &carried {
                 touches(u)
             } else if let Some((u, k)) = &look {
-                (k.is_empty() || k == "r") && touches(u) || k == "t" && r.link.to == *u || r.link.from == *u && r.link.node == *k
+                k == "t" && r.link.to == *u || r.link.from == *u && r.link.node == *k
             } else {
                 into.as_deref().is_some_and(touches)
             };
@@ -1684,7 +1687,8 @@ impl Table {
                 // It falls where everyone can see it.
                 if t - r.cut < 0.7 { 1. } else { 0. }
             } else if asked {
-                0.8
+                // Under a pointer the node and its card come first.
+                if look.is_some() { 0.5 } else { 0.8 }
             } else if r.link.maybe {
                 // Only if somebody dies: said when asked.
                 0.

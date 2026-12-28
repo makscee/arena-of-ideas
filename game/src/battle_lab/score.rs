@@ -218,7 +218,7 @@ impl Geo {
         let g = Self::BASE;
         let (l, r): (Vec<_>, Vec<_>) = (left.collect(), right.collect());
         let wide = |v: &[&[[i32; 2]]]| v.iter().map(|s| width(&g, s, 1.)).sum::<f32>();
-        let k = (W * 0.5 - g.gap - 12.) / wide(&l).max(wide(&r)).max(1.);
+        let k = (W * 0.5 - g.gap - 36.) / wide(&l).max(wide(&r)).max(1.);
         k.min(Self::high(l.into_iter().chain(r))).clamp(0.4, most)
     }
 }
