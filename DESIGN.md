@@ -1741,3 +1741,24 @@ Physicians for 3 + 2 + 2 gold. The last copy raises Heal to 3. Either
 Rose or Physician can start the draft because Physician supplies the
 triple. Only list partners that can actually open a draft. The player
 can keep fighting with the two units separately.
+
+## The constellation game · 2026-12-28
+
+A second complete game stands beside the rebuild: `crates/arena_alchemy` (rules)
+and `game/src/alchemy` (screens). Its rules are its own, for example Battle
+Start exists there. Nothing above this section changes because of it, and the
+live site keeps the rebuild until Maks says otherwise.
+
+- **Decided by Maks** (makscee/games#193): one trigger per unit with abilities
+  hanging off its sides, the numbers each trigger starts with, the queue with
+  10 shared triggers a turn, damage landing together, no spill-over, fusing only
+  different colours with portraits combined, the trigger swapped until the seal,
+  stacking raises an ability's level, dragging on the ground against lifting
+  into a constellation, words as the only sign for directions, a calm screen.
+- **Chosen by agents, open for Maks:** the sides table, the names Ally Shielded,
+  Ally Healed, Ally Empowered and Enemy Shielded, three abilities at most, one
+  fight before fusing, +5/+5 per stack, halved and doubled triggers, fatigue
+  from turn 7, summons joining at the front, the economy, and every hero's
+  trigger, ability and numbers.
+- **Where:** [the rules, M and A marked](alchemy/GAME.md), [how the numbers were
+  found](alchemy/BALANCE.md), [build, play and film](alchemy/README.md).
