@@ -37,10 +37,14 @@ pub struct Row {
 fn first(pen: &Pen, rows: &[Row], st: &Style) -> Option<f32> {
     st.even.then(|| rows.iter().filter_map(|r| r.name.as_ref()).map(|n| pen.width(n, st.name)).fold(0., f32::max) + 16.)
 }
+/// A fraction is two small digits in one letter: it is written larger.
+fn tall(s: &str, st: &Style) -> f32 {
+    st.line * if s.contains(['½', '¼', '¾']) { 1.3 } else { 1. }
+}
 fn wide(pen: &Pen, r: &Row, st: &Style, first: Option<f32>) -> f32 {
     let bits: f32 = r.bits.iter().map(|b| pen.width(&b.0, st.line)).sum();
     let title = r.name.as_ref().map_or(0., |n| pen.width(n, st.name));
-    let end = r.end.as_ref().map_or(0., |e| 26. + pen.width(&e.0, st.line));
+    let end = r.end.as_ref().map_or(0., |e| 26. + pen.width(&e.0, tall(&e.0, st)));
     let icon = if r.icon.is_some() { st.icon + 14. } else { 0. };
     icon + if r.name.is_none() { bits + end } else if st.two { (title + end).max(bits) } else if bits == 0. { title + end } else { first.unwrap_or(title + 12.) + bits + end }
 }
@@ -103,7 +107,7 @@ pub fn paint(pen: &Pen, r: Rect, cols: &[Vec<Row>], each: &[f32], st: &Style, ag
                 x = pen.num(s, pos2(x, line), Side::Left, st.line, *c, *c, k, ICE, 0.).right();
             }
             if let Some((s, c)) = &row.end {
-                pen.num(s, pos2(right - 13., head), Side::Right, st.line, *c, *c, k, halo, 0.3);
+                pen.num(s, pos2(right - 13., head), Side::Right, tall(s, st), *c, *c, k, halo, 0.3);
             }
         }
         left = right;

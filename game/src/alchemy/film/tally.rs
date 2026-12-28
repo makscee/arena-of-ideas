@@ -1,5 +1,5 @@
 //! What a fight came down to: who dealt how much, what everyone gave, who fell when, and how both sides' HP went.
-//! It stays until the player goes on, and any moment on it leads back into the fight.
+//! It stays until the player goes on. A press on the graph tells every number for that moment, and from there a way leads back into the fight.
 use super::bar::{LEFT_END, RIGHT_END, TIP, t_of, x_of};
 use super::super::marks::house_ring;
 use super::*;
@@ -7,6 +7,8 @@ use super::*;
 /// What one unit did. Everything a side summoned of one kind counts together.
 #[derive(Default, Clone, Debug)]
 pub struct Deeds {
+    /// The unit, the kind that was summoned, or what is not a unit.
+    id: String,
     pub looks: Vec<String>,
     /// How many of them there were. 1 for one of the team.
     pub count: usize,
@@ -24,6 +26,10 @@ pub struct Deeds {
     pub fell: Option<i32>,
     /// Not a unit: plague, bombs or fatigue.
     loose: Option<&'static str>,
+    /// HP left and the most it can have, for one that stands.
+    hp: Option<(i64, i64)>,
+    /// What it did in the very moment that is looked at: damage, gifts, whether it acted.
+    news: (i64, BTreeMap<String, i64>, bool),
 }
 pub struct Tally {
     pub won: bool,
@@ -44,6 +50,26 @@ const GIFTS: [&str; 8] = ["shield", "heal", "vitality", "strength", "summon", "p
 
 impl Tally {
     pub fn new(s: &Show) -> Self {
+        Self::upto(s, f32::MAX)
+    }
+    /// The numbers as they stood at a moment, and what that moment added.
+    pub fn at(s: &Show, line: &bar::Line, t: f32) -> Self {
+        let mut now = Self::upto(s, t);
+        let was = Self::upto(s, line.before(t));
+        for i in 0..2 {
+            for d in &mut now.sides[i] {
+                let old = was.sides[i].iter().find(|o| o.id == d.id);
+                let gave = |k: &String| old.and_then(|o| o.gave.get(k)).copied().unwrap_or(0);
+                d.news = (
+                    d.dealt - old.map_or(0, |o| o.dealt),
+                    d.gave.iter().map(|(k, v)| (k.clone(), v - gave(k))).filter(|g| g.1 > 0).collect(),
+                    d.fired > old.map_or(0, |o| o.fired),
+                );
+            }
+        }
+        now
+    }
+    fn upto(s: &Show, until: f32) -> Self {
         let b = &s.b;
         let first = &b.events[0].after;
         let side = |id: &str| (b.unit(id).side != "A") as usize;
@@ -52,7 +78,14 @@ impl Tally {
         let (mut hp, mut falls, mut top) = (vec![], vec![], (0, 0, String::new()));
         let mut turns = 1;
         let mut before = first;
+        let mut told = 0f32;
         for (e, c) in b.events.iter().zip(&s.cues) {
+            if !c.skip {
+                told = told.max(if e.kind == "death" { c.at } else { c.arrive });
+            }
+            if told > until + 0.01 {
+                break;
+            }
             turns = turns.max(e.turn);
             let mine = |each: &mut BTreeMap<String, Deeds>, id: &str, f: &dyn Fn(&mut Deeds)| f(each.entry(id.into()).or_default());
             match e.kind.as_str() {
@@ -122,13 +155,20 @@ impl Tally {
             }
             before = &e.after;
         }
-        let end = &b.events.last().unwrap().after;
+        let end = before;
         let mut sides = [vec![], vec![]];
         for u in &b.units {
             let mut d = each.remove(&u.id).unwrap_or_default();
-            if end.get(&u.id).is_some_and(|s| s.alive) {
-                d.fell = None;
+            let now = end.get(&u.id);
+            if now.is_none() && until < f32::MAX {
+                // Not there yet.
+                continue;
             }
+            if let Some(s) = now.filter(|s| s.alive) {
+                d.fell = None;
+                d.hp = Some((s.hp.max(0), s.max.max(1)));
+            }
+            d.id = u.id.clone();
             (d.looks, d.trigger, d.count) = (u.looks(), u.trigger.clone(), 1);
             let row: &mut Vec<Deeds> = &mut sides[side(&u.id)];
             // The team one by one, whoever joined later by kind.
@@ -138,14 +178,14 @@ impl Tally {
                     k.count += 1;
                     k.dealt += d.dealt;
                     k.over += d.over;
-                    k.fell = None;
+                    (k.fell, k.hp) = (None, None);
                 }
                 None => row.push(d),
             }
         }
         for ((by, k), v) in loose {
             if v > 0 {
-                sides[by].push(Deeds { dealt: v, loose: Some(k), count: 1, ..Default::default() });
+                sides[by].push(Deeds { id: k.into(), dealt: v, loose: Some(k), count: 1, ..Default::default() });
             }
         }
         let won = b.events.last().is_some_and(|e| e.more.get("winner").and_then(|w| w.as_str()) == Some("A"));
@@ -160,6 +200,14 @@ impl Tally {
     pub fn next() -> Rect {
         Rect::from_center_size(pos2(W * 0.5, 652.), vec2(180., 46.))
     }
+    /// Back into the fight at the moment that is told.
+    pub fn open() -> Rect {
+        Rect::from_center_size(pos2(W * 0.5 - 214., 652.), vec2(200., 40.))
+    }
+    /// Back to the numbers of the whole fight.
+    pub fn whole() -> Rect {
+        Rect::from_center_size(pos2(W * 0.5 + 214., 652.), vec2(200., 40.))
+    }
     pub fn graph() -> Rect {
         Rect::from_min_max(pos2(LEFT_END, 108.), pos2(RIGHT_END, 196.))
     }
@@ -167,13 +215,8 @@ impl Tally {
         looks.iter().map(|l| content::called(l)).collect::<Vec<_>>().join(" + ")
     }
 
-    /// `k` is how far it has come in, `hand` the pointer.
-    pub fn draw(&self, pen: &mut Pen, show: &Show, line: &bar::Line, k: f32, clock: f32, hand: Option<Pos2>) {
-        let end = show.end;
-        pen.settled(k >= 1.);
-        let c = if self.won { GOLD } else { LIFE };
-        pen.num(content::ui(if self.won { "win" } else { "loss" }), pos2(W * 0.5, 40.), Side::Mid, 50. * mix(0.7, 1., back(k)), Color32::WHITE, c, k, c, 0.6);
-        // One line that says how it ended.
+    /// One line that says how it ended.
+    fn verdict(&self, show: &Show) -> Vec<(String, Color32)> {
         let mut bits = vec![(format!("{} {}", content::ui("turn"), self.turns), ICE)];
         if let Some((by, to, hit)) = self.last.as_ref().filter(|l| l.2 > 0) {
             let ink = |id: &str| if show.b.unit(id).side == "A" { LEFT } else { RIGHT };
@@ -194,6 +237,25 @@ impl Tally {
             }
             bits.push((short(self.top.0), HOT));
         }
+        bits
+    }
+
+    /// `pin` is the moment that is told instead of the whole, `k` how far it has come in, `hand` the pointer.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(&self, pen: &mut Pen, show: &Show, line: &bar::Line, pin: Option<(f32, &Tally)>, k: f32, clock: f32, hand: Option<Pos2>) {
+        let end = show.end;
+        let c = if self.won { GOLD } else { LIFE };
+        pen.settled(k >= 1.);
+        if let Some((t, _)) = pin {
+            pen.num(&format!("{} {}", content::ui("turn"), line.turn(t)), pos2(W * 0.5, 40.), Side::Mid, 40., Color32::WHITE, ICE, k, ICE, 0.3);
+        } else {
+            pen.num(content::ui(if self.won { "win" } else { "loss" }), pos2(W * 0.5, 40.), Side::Mid, 50. * mix(0.7, 1., back(k)), Color32::WHITE, c, k, c, 0.6);
+        }
+        let bits = pin.map_or_else(|| self.verdict(show), |(t, _)| {
+            let bits = line.about(show, t, 0.3);
+            // The turn is said above.
+            if bits.len() > 2 { bits[2..].to_vec() } else { vec![] }
+        });
         let mut x = W * 0.5 - bits.iter().map(|b| pen.width(&b.0, 16.)).sum::<f32>() * 0.5;
         for (s, c) in &bits {
             pen.settled(k >= 1.);
@@ -204,13 +266,14 @@ impl Tally {
         let rows = self.sides.iter().map(Vec::len).max().unwrap_or(1);
         let step = (376. / rows as f32).min(54.);
         let mut told = None;
+        let now = pin.map_or(self, |p| p.1);
         for (i, x0) in [(0, 78.), (1, 672.)] {
             let team = if i == 0 { LEFT } else { RIGHT };
             pen.settled(k >= 1.);
             pen.num(content::ui(if i == 0 { "us" } else { "them" }), pos2(x0, 222.), Side::Left, 18., team, team, k, team, 0.2);
-            let sum: i64 = self.sides[i].iter().map(|d| d.dealt).sum();
+            let sum: i64 = now.sides[i].iter().map(|d| d.dealt).sum();
             pen.num(&format!("{} {}", short(sum), content::ui("damage")), pos2(x0 + 530., 222.), Side::Right, 16., EMBER, EMBER, k, HOT, 0.);
-            for (j, d) in self.sides[i].iter().enumerate() {
+            for (j, d) in now.sides[i].iter().enumerate() {
                 let y = 242. + step * (j as f32 + 0.5);
                 let k = k * ramp(k, 0.05 * j as f32, 0.6);
                 let r = Rect::from_min_size(pos2(x0 - 8., y - step * 0.5 + 1.), vec2(546., step - 2.));
@@ -218,6 +281,9 @@ impl Tally {
                 if on {
                     pen.plate(r, 8., fade(team, 0.09 * k), fade(team, 0.35 * k), 1.2);
                     told = Some((d, r, team));
+                }
+                if d.news.2 || d.news.0 > 0 || !d.news.1.is_empty() {
+                    pen.plate(r, 8., fade(team, 0.13 * k), Color32::TRANSPARENT, 0.);
                 }
                 self.row(pen, d, x0, y, step, most, team, k, clock + 0.7 * j as f32, i == 1);
             }
@@ -228,14 +294,22 @@ impl Tally {
         pen.plate(next, 11., fade(tint(INK, GOLD, if on { 0.4 } else { 0.12 }), k), fade(GOLD, k), 2.);
         pen.settled(k >= 1.);
         pen.num(content::ui("on"), next.center(), Side::Mid, 21., GOLD, GOLD, k, GOLD, 0.);
+        if pin.is_some() {
+            for (r, word) in [(Self::open(), "open"), (Self::whole(), "whole")] {
+                let on = hand.is_some_and(|h| r.contains(h));
+                pen.plate(r, 10., fade(tint(INK, ICE, if on { 0.3 } else { 0.08 }), k), fade(ICE, if on { 0.95 } else { 0.5 } * k), 1.6);
+                pen.settled(k >= 1.);
+                pen.num(content::ui(word), r.center(), Side::Mid, 17., Color32::WHITE, ICE, k, ICE, 0.);
+            }
+        }
         // Last, so that what it says lies over the lists.
-        self.lines(pen, line, end, k, hand);
+        self.lines(pen, line, end, pin.map(|p| p.0), k, hand);
         if let Some((d, r, team)) = told.filter(|_| k >= 1.) {
             self.tell(pen, d, r, team);
         }
     }
     /// HP of both sides over the same line as the bar below.
-    fn lines(&self, pen: &Pen, line: &bar::Line, end: f32, k: f32, hand: Option<Pos2>) {
+    fn lines(&self, pen: &Pen, line: &bar::Line, end: f32, pin: Option<f32>, k: f32, hand: Option<Pos2>) {
         let r = Self::graph();
         let top = self.hp.iter().flat_map(|h| h.1).max().unwrap_or(1).max(1) as f32;
         let y = |v: i64| mix(r.bottom() - 3., r.top() + 6., v as f32 / top);
@@ -280,8 +354,19 @@ impl Tally {
         }
         pen.settled(k >= 1.);
         pen.num(content::ui("hp"), pos2(LEFT_END - 12., r.center().y), Side::Right, 16., LIFE, LIFE, 0.9 * k, LIFE, 0.);
-        if let Some(h) = hand.filter(|h| r.contains(*h)) {
-            // Here it goes back to.
+        if let Some(t) = pin {
+            // What comes after the moment is dimmed.
+            let x = x_of(t, end);
+            pen.plate(Rect::from_min_max(pos2(x, r.top()), r.max), 0., fade(INK, 0.62 * k), Color32::TRANSPARENT, 0.);
+            pen.line(pos2(x, r.top() - 4.), pos2(x, r.bottom() + 4.), 2.4, Color32::WHITE, k);
+            let v = self.hp[self.hp.partition_point(|x| x.0 <= t + 0.01).max(1) - 1].1;
+            for (i, c) in [(1, RIGHT), (0, LEFT)] {
+                pen.s.paint.circle_filled(pen.cam.at(pos2(x, y(v[i]))), 5.5, fade(Color32::WHITE, k));
+                pen.s.paint.circle_filled(pen.cam.at(pos2(x, y(v[i]))), 4., fade(c, k));
+            }
+        }
+        // Where the moment already is there is nothing more to say.
+        if let Some(h) = hand.filter(|h| r.contains(*h) && pin.is_none_or(|t| (x_of(t, end) - h.x).abs() > 16.)) {
             pen.line(pos2(h.x, r.top()), pos2(h.x, r.bottom()), 1.6, Color32::WHITE, 0.8 * k);
             let i = self.hp.partition_point(|x| x.0 <= t_of(h.x, end)).max(1) - 1;
             let v = self.hp[i].1;
@@ -304,7 +389,10 @@ impl Tally {
             b.face = if left { -1. } else { 1. };
             b.alpha = k * dim;
             pen.body(b);
-            pen.arc(at, r * 1.12, 2., 0., 1., team, 0.8 * k * dim);
+            // The rim is its HP, as in the fight.
+            let left = d.hp.map_or(if d.count > 1 { 1. } else { 0. }, |h| h.0 as f32 / h.1 as f32);
+            pen.arc(at, r * 1.12, 2., 0., 1., team, 0.22 * k);
+            pen.arc(at, r * 1.12, 3., 0., left, team, 0.95 * k);
             house_ring(pen, at, r, &d.looks, 0., 0.7 * k * dim);
         }
         // Damage as a bar, everything it gave under it.
@@ -321,7 +409,11 @@ impl Tally {
             pen.plate(Rect::from_min_size(pos2(x, y - up - 5.), vec2(long.max(3.), 10.)), 3., fade(tint(HOT, EMBER, 0.3), 0.9 * k), Color32::TRANSPARENT, 0.);
         }
         pen.settled(k >= 1.);
-        pen.num(&short(d.dealt), pos2(x + if d.dealt > 0 { long.max(3.) + 9. } else { 0. }, y - up), Side::Left, 17., Color32::WHITE, EMBER, if d.dealt > 0 { k } else { 0.35 * k }, HOT, 0.);
+        let said = pen.num(&short(d.dealt), pos2(x + if d.dealt > 0 { long.max(3.) + 9. } else { 0. }, y - up), Side::Left, 17., Color32::WHITE, EMBER, if d.dealt > 0 { k } else { 0.35 * k }, HOT, 0.);
+        if d.news.0 > 0 {
+            pen.settled(k >= 1.);
+            pen.num(&format!("+{}", short(d.news.0)), pos2(said.right() + 8., y - up), Side::Left, 17., Color32::WHITE, HOT, k, HOT, 0.5);
+        }
         let mut gx = x;
         let size = (step * 0.34).min(17.);
         for (key, v) in gave {
@@ -329,7 +421,12 @@ impl Tally {
             let c = bright(ability_rgb(icon));
             pen.settled(k >= 1.);
             pen.icon(false, icon, pos2(gx + size * 0.5, y + step * 0.24), size, fade(c, k));
-            gx = pen.num(&short(*v), pos2(gx + size + 4., y + step * 0.24), Side::Left, size * 0.9, tint(c, Color32::WHITE, 0.35), tint(c, Color32::WHITE, 0.35), k, c, 0.).right() + 12.;
+            gx = pen.num(&short(*v), pos2(gx + size + 4., y + step * 0.24), Side::Left, size * 0.9, tint(c, Color32::WHITE, 0.35), tint(c, Color32::WHITE, 0.35), k, c, 0.).right();
+            if let Some(n) = d.news.1.get(key) {
+                pen.settled(k >= 1.);
+                gx = pen.num(&format!("+{}", short(*n)), pos2(gx + 5., y + step * 0.24), Side::Left, size * 0.9, Color32::WHITE, Color32::WHITE, k, c, 0.5).right();
+            }
+            gx += 12.;
         }
         // On the far side: how often it acted, and when it fell.
         let far = x0 + 530.;

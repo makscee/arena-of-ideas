@@ -41,9 +41,15 @@ and node indices start at zero, floors at one. Use `--file PATH` for a script.
   to mirror a fight. Only Battle Start itself acts before strikes. Its damage
   waits for the first slam and its queued reactions precede Strike reactions.
   For example, a 1-power unit with Battle Start → Strength 3 strikes for 3.
-- Taken totals all incoming hits per slam. Dealt totals allies' hits on foes,
-  excluding the listener. Both use the last qualifying reference, then apply
-  `mult: [numerator, denominator]` once, rounding up. A missing reference
+- Read `c.triggers[&t].r#where` and `.mult`. `Where::Near` checks the source
+  of an effect or the victim of Ally Death. `Front` checks the enemy victim.
+  `Kill` checks whether the final hit came from the listener or its neighbour.
+  `Any` adds no position check. Use front-first row order for `links` too.
+- Taken adds the hits on a survivor. Dealt adds neighbours' hits on foes.
+  Enemy Hurt adds everyone else's hits on the front foe if it survives.
+  All three include blocked damage. Each queues once per qualifying slam
+  and scales the sum once, rounding up. The last qualifying hit sets the
+  reference. A missing reference
   falls back to a random target as in the lab. Split's missing second target
   fizzles. Heal's left output picks the other ally missing most HP, front first
   on ties, or self when alone. Strength halves each repetition before summing.

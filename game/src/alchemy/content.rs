@@ -95,6 +95,34 @@ pub fn called(look: &str) -> String {
 pub fn tier(look: &str) -> usize {
     rules().hero(look).map_or(0, |h| h.tier as usize)
 }
+/// As the tiers looked before: grey, green, blue, violet.
+pub fn tier_ink(n: usize) -> Color32 {
+    let c = [[0xa8, 0xb3, 0xc7], [0x3f, 0xdc, 0x8f], [0x5a, 0xa7, 0xff], [0xc0, 0x8c, 0xff]][n.clamp(1, 4) - 1];
+    Color32::from_rgb(c[0], c[1], c[2])
+}
+pub fn roman(n: usize) -> &'static str {
+    ["", "I", "II", "III", "IV"][n.min(4)]
+}
+/// What a trigger does to the number it takes over: how it is written, and whether that makes it more. Nothing for one that keeps it.
+pub fn times(trigger: &str) -> Option<(String, bool)> {
+    let [n, d] = all().rules.triggers.iter().find(|t| key(t.0) == trigger)?.1.mult;
+    let s = match (n, d) {
+        _ if n == d => return None,
+        (1, 2) => "×½".into(),
+        (1, 4) => "×¼".into(),
+        (3, 4) => "×¾".into(),
+        (_, 1) => format!("×{n}"),
+        _ => format!("×{n}/{d}"),
+    };
+    Some((s, n > d))
+}
+/// Where its number comes from, and what it does to it: "damage ×½".
+pub fn number(trigger: &str) -> Option<(String, bool)> {
+    let a = all();
+    let from = a.rules.triggers.iter().find(|t| key(t.0) == trigger)?.1.source.map(|s| ui(&format!("from {}", key(s))))?;
+    let (by, more) = times(trigger).unwrap_or_default();
+    Some((format!("{from} {by}").trim().into(), more || by.is_empty()))
+}
 /// The end of that line when every hit of something above does it again.
 pub fn every(ability: &str) -> &'static str {
     let e = &all().ui.every;

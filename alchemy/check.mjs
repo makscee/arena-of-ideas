@@ -33,6 +33,18 @@ const all={
   await h.click(h.st.skip);for(let i=0;i<900&&h.st.fighting;i++){if(h.st.done)await h.key('p');await h.step(10)}await h.step(30);const end=await saved(h);
   is('a save from the middle is the save from the end',JSON.stringify([mid.run,mid.best,mid.path])===JSON.stringify([end.run,end.best,end.path]),`record ${shown} then ${mid.best.hit}`);
   const again=await from(mid);await again.step(60);is('reloaded there, the run goes on with its record',again.st.floor===end.run.floor&&again.st.record===end.best.hit,`floor ${again.st.floor}, record ${again.st.record}`)},
+ /** The line below gives nothing away, and the end tells any moment. */
+ async moments(){
+  const f=await open(b,{page,seed:5});await f.step(60);is('no bench beside a small team',f.st.bench.every(x=>!x));await f.p.close();
+  const h=await from(await late(b,page,5));await h.step(60);is('a bench behind a full team',h.row().length===5&&h.st.bench[0]&&h.st.bench[0][0]<Math.min(...h.row().map(u=>u.at[0])),JSON.stringify(h.st.bench));
+  await h.click(h.st.start);for(let i=0;i<90&&!h.st.playing;i++)await h.step(2);await h.step(120);
+  is('the line holds only what was seen',h.st.seen<3&&h.st.span<h.st.end,`seen ${h.st.seen.toFixed(1)}, holds ${h.st.span.toFixed(1)} of ${h.st.end.toFixed(1)}`);
+  const at=h.st.seen;await h.click([1100,706]);await h.step(2);is('and nobody gets past it',h.st.tau<at+1,`${at} to ${h.st.tau}`);
+  await h.click(h.st.skip);await h.step(130);is('the end is there to read',h.st.done&&h.st.span===h.st.end&&h.st.pin===null);
+  await h.click([640,150]);await h.step(4);const pin=h.st.pin;is('a press on the graph tells that moment',pin>h.st.end*.3&&pin<h.st.end*.7&&h.st.done,`${pin} of ${h.st.end}`);is('nothing is covered',!h.st.bad?.length,JSON.stringify(h.st.bad?.slice(0,3)));
+  await h.click(h.st.whole);await h.step(4);is('and back to the whole',h.st.pin===null&&h.st.done);
+  await h.click([640,150]);await h.step(4);await h.click(h.st.open);await h.step(4);is('the fight opens there',!h.st.done&&!h.st.paused&&h.st.tau>pin-6&&h.st.tau<pin+.5,`${h.st.tau} for ${pin}`);
+  await h.click(h.st.skip);await h.step(60);is('and one press leads back',h.st.done);await h.click(h.st.onward);await h.step(60);is('and on',!h.st.fighting);is('no complaints there',!h.errors.length,h.errors[0])},
  async champions(){
   const s=JSON.parse(await late(b,page,10)),tower=JSON.parse(fs.readFileSync(new URL('../crates/arena_alchemy/tower.json',import.meta.url))).floors;
   const champion=i=>({team:tower[9][0].team,origin:{strategy:'player',wins:i,losses:0}});s.top=Array.from({length:40},(_,i)=>[champion(i+1)]);

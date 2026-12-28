@@ -165,7 +165,15 @@ fn sacrificed_hp_multiplies_hits_and_death_uses_max_hp() {
         (raw as u64 * num as u64).div_ceil(den as u64) as u32
     };
     woke(&f, "A3", Adeath, scaled(Adeath, 2));
-    woke(&f, "B2", Edeath, scaled(Edeath, 2))
+    // A sacrifice has no opposing killer.
+    assert!(!f.events.iter().any(|e| e.turn == 1
+        && matches!(
+            e.kind,
+            E::Queue {
+                trigger: Edeath,
+                ..
+            }
+        )))
 }
 #[test]
 fn bomb_hits_only_surviving_allies_in_next_slam() {
@@ -423,13 +431,18 @@ fn left_of_heal_reaches_the_ally_missing_most_hp() {
 fn spent_revival_is_skipped_when_the_same_ally_dies_twice() {
     // Reanimate brings the front back. A second death reaction sacrifices
     // that same ally again before the next turn.
-    let f = play(
+    let mut c = Content::default();
+    c.triggers.get_mut(&Adeath).unwrap().r#where = Where::Any;
+    let f = fight(
+        &c,
         &[
             dummy(1),
             piece(Adeath, Reanimate, Up, 1),
             piece(Adeath, Bone, Up, 1),
         ],
         &[dummy(50)],
+        0,
+        Log::Full,
     );
     let results: Vec<_> = f
         .events
@@ -497,10 +510,12 @@ fn experimental_repeats_charge_the_correct_actor() {
         (Reaction::Split, 5, 5),
         (Reaction::Rising, 6, 0),
     ] {
-        let c = Content {
+        let mut c = Content {
             reaction,
             ..Content::default()
         };
+        // Isolate repeat pricing from the shop's current multiplier.
+        c.triggers.get_mut(&Apower).unwrap().mult = [2, 1];
         let f = fight(&c, &a, &[dummy(500)], 0, Log::Full);
         let triggers: Vec<_> = f
             .events
@@ -536,6 +551,7 @@ fn dealt_timing_variants_distinguish_ability_hits_and_strikes() {
             reaction,
             ..Content::default()
         };
+        c.triggers.get_mut(&Dealt).unwrap().r#where = Where::Any;
         c.triggers.get_mut(&Dealt).unwrap().mult = [1, 1];
         let f = fight(&c, &allies, &[dummy(500)], 0, Log::Full);
         for turn in 1..=2 {
@@ -556,4 +572,255 @@ fn dealt_timing_variants_distinguish_ability_hits_and_strikes() {
             }
         }
     }
+}
+
+fn first_queues(f: &Fight, t: Trigger) -> Vec<(&str, u32, Option<&str>)> {
+    f.events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            E::Queue {
+                unit,
+                trigger,
+                a,
+                that,
+                ..
+            } if e.turn == 1 && *trigger == t => Some((unit.as_str(), *a, that.as_deref())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn slam_uses_the_old_front_and_neighbours_even_when_both_fronts_die() {
+    let a = [
+        dummy(1),
+        piece(Edeath, Shield, Up, 1),
+        piece(Edeath, Shield, Up, 1),
+        piece(Ehurt, Shield, Up, 1),
+    ];
+    let f = play(&a, &[dummy(1), dummy(50)]);
+    assert_eq!(first_queues(&f, Edeath), [("A2", 1, None)]);
+    // Enemy Hurt wants the front unit alive. Whoever steps up was not hit.
+    assert!(first_queues(&f, Ehurt).is_empty());
+    let f = play(&a[1..], &[dummy(2), dummy(50)]);
+    assert_eq!(first_queues(&f, Ehurt), [("A3", 1, Some("B1"))]);
+
+    let f = play(
+        &[
+            dummy(1),
+            piece(Dealt, Shield, Up, 1),
+            piece(Dealt, Shield, Up, 1),
+        ],
+        &[dummy(50)],
+    );
+    assert_eq!(first_queues(&f, Dealt), [("A2", 1, Some("B1"))]);
+}
+
+#[test]
+fn simultaneous_deaths_do_not_make_a_second_neighbour() {
+    // Split kills the first two. The back unit hears only the second.
+    let a = [dummy(1), dummy(1), piece(Adeath, Shield, Up, 1)];
+    let b = [piece(Start, Split, Right, 4)];
+    let c = Content::default();
+    let f = (0..100)
+        .map(|s| fight(&c, &a, &b, s, Log::Full))
+        .find(|f| {
+            f.events
+                .iter()
+                .any(|e| e.turn == 1 && matches!(&e.kind,E::Death{unit,..} if unit=="A2"))
+        })
+        .unwrap();
+    let deaths: Vec<_> = f
+        .events
+        .iter()
+        .filter_map(|e| match e.kind {
+            E::Queue {
+                trigger: Adeath, ..
+            } if e.turn == 1 => Some(&f.events[e.cause.unwrap()].kind),
+            _ => None,
+        })
+        .collect();
+    assert!(matches!(deaths.as_slice(), [E::Death{unit,..}] if unit=="A2"));
+}
+
+#[test]
+fn new_front_treant_moves_the_strike_next_to_a_different_listener() {
+    let f = play(
+        &[
+            piece(Dealt, Shield, Up, 1),
+            piece(Dealt, Shield, Up, 1),
+            piece(Start, Treant, Up, 2),
+        ],
+        &[dummy(50)],
+    );
+    assert_eq!(first_queues(&f, Dealt), [("A1", 1, Some("B1"))]);
+}
+
+#[test]
+fn enemy_hurt_counts_others_blocked_hits_once_and_ignores_the_back() {
+    let mut c = Content::default();
+    c.triggers.get_mut(&Ehurt).unwrap().mult = [1, 1];
+    let a = [
+        piece(Ehurt, Shot, Right, 2),
+        piece(Start, Split, Right, 4),
+        piece(Start, Shot, Right, 3),
+    ];
+    let b = [piece(Start, Shield, Up, 100), dummy(20)];
+    let f = fight(&c, &a, &b, 0, Log::Full);
+    // The front listener's own strike and follow-up missile never count.
+    assert_eq!(first_queues(&f, Ehurt), [("A1", 5, Some("B1"))]);
+    let f = fight(
+        &c,
+        &[piece(Ehurt, Shot, Right, 2), piece(Start, Plague, Right, 2)],
+        &[dummy(500)],
+        0,
+        Log::Full,
+    );
+    assert!(
+        !f.events
+            .iter()
+            .any(|e| matches!(e.kind, E::Queue { trigger: Ehurt, .. }))
+    );
+}
+
+#[test]
+fn bone_victim_wakes_the_other_neighbour_only() {
+    let f = play(
+        &[
+            dummy(1),
+            piece(Adeath, Bone, Right, 1),
+            dummy(2),
+            piece(Adeath, Shield, Up, 1),
+        ],
+        &[dummy(100)],
+    );
+    assert_eq!(
+        first_queues(&f, Adeath),
+        [("A2", 1, Some("B1")), ("A4", 1, None)]
+    );
+}
+
+#[test]
+fn no_shop_hero_feeds_its_own_trigger() {
+    let c = Content::default();
+    for h in &c.heroes {
+        // Also cover silent first triggers (no partner casts in this test).
+        assert!(
+            !matches!(
+                (h.trigger, h.ability),
+                (Adeath | Dealt | Ehurt, Treant | Reanimate)
+            ),
+            "{}",
+            h.name
+        );
+        for n in 0..=4 {
+            for i in 0..=n {
+                let mut row = vec![dummy(1); n];
+                row.insert(i, make(&c, 9, h));
+                let id = format!("A{}", i + 1);
+                // No opposing summons and no healing on their side, so
+                // the plain bodies on both sides have no active trigger.
+                let wall = Unit {
+                    p: 5,
+                    trigger: Ahp,
+                    ..dummy(100)
+                };
+                let f = fight(&c, &row, &[wall], 0, Log::Full);
+                assert!(
+                    f.stats
+                        .iter()
+                        .enumerate()
+                        .all(|(j, s)| i == j || s.triggers == 0),
+                    "{}",
+                    h.name
+                );
+                for e in &f.events {
+                    let E::Queue { unit, trigger, .. } = &e.kind else {
+                        continue;
+                    };
+                    if *unit != id || *trigger == Edeath {
+                        continue;
+                    }
+                    let cause = &f.events[e.cause.unwrap()];
+                    match &cause.kind {
+                        E::Death { unit: v, .. } => {
+                            assert!(!v.starts_with("At"), "{}", h.name);
+                            assert!(
+                                !matches!(&f.events[cause.cause.unwrap()].kind,E::Node{unit,..} if unit==&id),
+                                "{}",
+                                h.name
+                            );
+                        }
+                        E::Node { unit, .. } => assert_ne!(unit, &id, "{}", h.name),
+                        E::Slam { hits, .. } if matches!(trigger, Ehurt | Dealt) => {
+                            assert!(
+                                hits.iter().any(|hit| hit.unit.starts_with('B')
+                                    && hit.parts.iter().any(|p| p.src.as_ref() != Some(&id))),
+                                "{}",
+                                h.name
+                            );
+                        }
+                        _ => (),
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ropes_check_the_source_neighbour_and_mark_uncertain_front_hits() {
+    let c = Content::default();
+    let mut row = [
+        piece(Start, Shot, Right, 1),
+        piece(Dealt, Shield, Up, 1),
+        piece(Dealt, Shield, Up, 1),
+        piece(Ehurt, Shield, Up, 1),
+    ];
+    for (i, u) in row.iter_mut().enumerate() {
+        u.id = i as u32 + 1;
+    }
+    let edges = |row: &[Unit]| {
+        links(&c, row)
+            .into_iter()
+            .filter(|l| l.from == 1)
+            .map(|l| (l.to, l.maybe))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(edges(&row), [(2, false), (4, true)]);
+    row[0].trigger = Edeath;
+    assert_eq!(edges(&row), [(2, false), (4, true)]);
+    row.swap(1, 2);
+    assert_eq!(edges(&row), [(3, false), (4, true)]);
+}
+
+#[test]
+fn the_killing_hit_belongs_to_the_finisher_and_its_neighbours() {
+    let c = Content::default();
+    let f = play(
+        &[
+            piece(Edeath, Shield, Up, 1),
+            piece(Edeath, Shield, Up, 1),
+            piece(Edeath, Shield, Up, 1),
+        ],
+        &[dummy(1), dummy(50)],
+    );
+    let [num, den] = c.triggers[&Edeath].mult;
+    let a = num.div_ceil(den);
+    assert_eq!(first_queues(&f, Edeath), [("A1", a, None), ("A2", a, None)]);
+}
+
+#[test]
+fn neighbour_damage_adds_both_sources_before_rounding() {
+    let f = play(
+        &[
+            piece(Start, Shot, Right, 2),
+            piece(Dealt, Shield, Up, 1),
+            piece(Start, Shot, Right, 1),
+            piece(Start, Shot, Right, 10),
+        ],
+        &[dummy(100)],
+    );
+    // Two missiles and the normal strike. Ignore the far missile.
+    assert_eq!(first_queues(&f, Dealt), [("A2", 1, Some("B1"))]);
 }

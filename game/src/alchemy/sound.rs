@@ -33,7 +33,10 @@ impl Track {
             let ours = !who.is_empty() && s.b.unit(who).side == "A";
             let mut say = |t: f32, kind: &'static str, gain: f32, pitch: f32, x: f32| out.cries.push((t, Cry { kind, gain, pitch, x }));
             match e.kind.as_str() {
-                "strike" => say(c.land, "strike", 1., 0., x),
+                "strike" => {
+                    say(c.land - LUNGE - 0.05, "swing", 1., 0., x);
+                    say(c.land, "strike", (0.55 + 0.9 * power(e.a.unwrap_or(1))).min(1.), 2. - 4. * power(e.a.unwrap_or(1)).min(1.), W * 0.5);
+                }
                 "queue" => say(c.at, "wake", 1., scale(climb.min(5)) * 0.5, x),
                 "trigger" => say(c.at, "trigger", 1., (climb as f32).min(7.), x),
                 "node" if e.a != Some(0) => {

@@ -11,7 +11,7 @@ const KINDS={
  // What a fight leaves behind
  floor:['level_up',-9,-16.3,.9,0,.1,220],light:['level_up',-8,-16.3,1.1,0,.1,220],crack:['insert_main',-13,5,.5,0,0],heart:['debuff',-4,-2,.8,0,0],won:['win_game',-3,0,2.4,0,0],lost:['lose_game',-9,0,2.7,0,0],
  // Fight. `node` is the string a chain climbs on: a clear bell, in the key of the music.
- wake:['click',-21,-3,.08,.06,.6],trigger:['insert_start',-13,0,.3,.05,.5],node:['level_up',-13,-16.3,.42,.045,.32,240],strike:['remote_attack',-17,-2,.3,.05,.4],
+ wake:['click',-21,-3,.08,.06,.6],trigger:['insert_start',-13,0,.3,.05,.5],node:['level_up',-13,-16.3,.42,.045,.32,240],swing:['move_attached_rotate_right_1',-7,3,.25,.05,0],strike:['insert_main',-10,3,.8,.05,.2],
  hit:['insert_main',-10,0,1.5,.06,.55],deep:['insert_main',-10,-12,1.5,.1,.5],hurt:['face_hit',-9,0,.4,.06,.5],soak:['absorb',-14,0,.6,.08,.5],
  death:['debuff',-13,2,.6,.08,.5],born:['merge',-17,3,.7,.09,.5],bomb:['remote_attack',-8,-5,.4,.06,.5],spent:['undo',-1,-5,.4,0,0],tire:['move_attached_rotate_left_1',-7,-9,.9,0,0],
  first:['level_up',-6,-16.3,1.3,0,.1,220],win:['field_complete',2,0,3.6,0,0],loss:['field_close',2,0,1.9,0,0]};
@@ -44,7 +44,7 @@ export function mixer(ctx,buffers,{mute=false}={}){
    node=node.connect(e);if(ctx.createStereoPanner){const p=ctx.createStereoPanner();p.pan.value=Math.max(-1,Math.min(1,pan))*.55;node=node.connect(p)}
    node.connect(SHOP.has(kind)?shop:fight);s.start(t);s.stop(t+long+.02);
    // A blow pushes the music down, the bigger the further and longer.
-   if(kind==='hit'){const d=Math.min(1,hard);duck.gain.cancelScheduledValues(t);duck.gain.setTargetAtTime(db(-3-15*d),t,.012);duck.gain.setTargetAtTime(1,t+.08+.55*d,.12+.4*d)}
+   if(kind==='hit'||kind==='strike'){const d=Math.min(1,hard)*(kind==='hit'?1:.5);duck.gain.cancelScheduledValues(t);duck.gain.setTargetAtTime(db(-3-15*d),t,.012);duck.gain.setTargetAtTime(1,t+.08+.55*d,.12+.4*d)}
    if(kind==='heart'||kind==='won'||kind==='lost'){duck.gain.cancelScheduledValues(t);duck.gain.setTargetAtTime(db(-10),t,.05);duck.gain.setTargetAtTime(1,t+1.6,.8)}}}}
 /** Needs no click: the files are ready before the first sound is allowed. The music does with fewer samples, it is long. */
 /** A callback for each byte of the music would hold up a picture. */

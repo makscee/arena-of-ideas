@@ -24,7 +24,9 @@ export async function perform(browser,run,{page,floors=99,brisk=[],look=async()=
  /** Moves on with the thing in the hand until the table offers exactly this. */
  const until=async(want,to,step)=>{await go(to,1);for(let i=0;i<40&&h.st.aim!==want;i++){const p=step(i,h.at);await h.run(h.path(p,3,1))}if(h.st.aim!==want)fault(`wanted ${want}, got ${h.st.aim}`)};
  const slot=async place=>{
-  if(place>=100){const p=h.st.bench[place-100];return until(`Bench(${place-100})`,p,()=>p)}
+  if(place>=100){
+   // The bench shows only behind a full team: until then its place is our own ground.
+   const p=h.st.bench[place-100]??[h.st.start[0]-150,h.st.start[1]-8];return until(`Bench(${place-100})`,p,()=>p)}
   // Between the neighbours it will have. The front is on the right.
   const me=/"([^"]+)"/.exec(h.st.held)[1],r=h.row().filter(u=>u.id!==me),y=h.st.start[1]-8,mid=h.st.start[0];
   const x=!r.length?mid-150:place===0?Math.min(mid-20,r[0].at[0]+62):place>=r.length?r.at(-1).at[0]-95:(r[place-1].at[0]+r[place].at[0])/2;
@@ -41,7 +43,8 @@ export async function perform(browser,run,{page,floors=99,brisk=[],look=async()=
   async BuyAndStack({offer:o,into}){await join('Stack',offer(o),row(into),.3)},
   async Fuse({from,into}){await join('Fuse',row(from),row(into),.7)},
   async SwapTrigger(){const t=h.unit(h.st.merge).tiles.find(t=>t.key==='r');await go(t.at);await still(.5,0);await did('SwapTrigger',()=>h.click());await rest(.75)},
-  async Seal(){await go(h.st.seal);await still(.28,0);await did('Seal',()=>h.click());await rest(.95)},
+  // With the same trigger twice there is nothing to choose: that fusion seals itself.
+  async Seal(){if(!h.st.merge&&h.st.last?.[0]==='Seal')return;await go(h.st.seal);await still(.28,0);await did('Seal',()=>h.click());await rest(.95)},
   async MoveAbility({unit,key,to}){const t=()=>row(unit).tiles.find(t=>t.key===String(key));// The moment it is about: nothing hurries it, however late in the run.
    await go(t().at);await still(1/calm,0);
    // Coming home from a fight the row may still have been moving.

@@ -252,6 +252,11 @@ impl Row {
     fn iter(&self) -> impl DoubleEndedIterator<Item = Id> + '_ {
         self.ids[..self.len].iter().copied()
     }
+    fn near(&self, a: Id, b: Id) -> bool {
+        self.ids[..self.len]
+            .windows(2)
+            .any(|pair| pair == [a, b] || pair == [b, a])
+    }
     fn add(&mut self, id: Id) {
         let i = self.ids[..self.len].partition_point(|&x| x < id);
         self.insert(i, id)
@@ -513,7 +518,12 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         }
         let row = self.rows[side];
         for id in row.iter() {
-            if Some(id) != except && self.trigger(id) == Some(t) {
+            if Some(id) != except
+                && self.trigger(id) == Some(t)
+                && (OLD
+                    || self.content.triggers[&t].r#where == Where::Any
+                    || except.is_some_and(|src| row.near(src, id)))
+            {
                 self.push(id, a, cause, r)
             }
         }
@@ -626,11 +636,45 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         }
         at
     }
-    fn mourn(&mut self, id: Id, killer: Option<Id>, last: u32, at: usize) {
+    fn mourn(
+        &mut self,
+        id: Id,
+        killer: Option<Id>,
+        last: u32,
+        at: usize,
+        before: &[Row; 2],
+        sacrifice_by: Option<Id>,
+    ) {
         let s = self.all[id].side;
         let state = self.all[id].s;
-        self.wake(s, T::Adeath, state.max, Some(id), at, killer);
-        self.wake(1 - s, T::Edeath, last, None, at, None);
+        // Only survivors listen, but the victim and killer still occupy
+        // their original places for every death in this slam.
+        let survivors = self.rows;
+        for w in survivors[s].iter() {
+            if self.trigger(w) == Some(T::Adeath)
+                && (OLD
+                    || (Some(w) != sacrifice_by
+                        && (self.content.triggers[&T::Adeath].r#where == Where::Any
+                            || before[s].near(w, id))))
+            {
+                self.push(w, state.max, at, killer);
+            }
+        }
+        for w in survivors[1 - s].iter() {
+            if self.trigger(w) != Some(T::Edeath) || last == 0 {
+                continue;
+            }
+            if OLD
+                || match self.content.triggers[&T::Edeath].r#where {
+                    Where::Any => true,
+                    Where::Front => before[s].iter().next() == Some(id),
+                    Where::Kill => killer.is_some_and(|k| k == w || before[1 - s].near(k, w)),
+                    Where::Near => unreachable!(),
+                }
+            {
+                self.push(w, last, at, None)
+            }
+        }
         if !OLD
             && state.plague > 0
             && let Some(v) = self.summon(1 - s, state.plague, "skeleton")
@@ -1107,8 +1151,9 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             }
             let cause = log_node!(false);
             if let Some(v) = sacrifice {
+                let before = self.rows;
                 let death = self.die(v, None, cause);
-                self.mourn(v, None, self.all[v].s.hp as u32, death)
+                self.mourn(v, None, self.all[v].s.hp as u32, death, &before, Some(w))
             }
             for v in fresh.iter() {
                 self.summoned(v, n.a, Some(w), cause)
@@ -1131,28 +1176,49 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             }
         }
     }
-    fn dealt(&mut self, pending: &[Pending], hits: &[Impact], cause: usize) {
+    fn damage_reactions(
+        &mut self,
+        pending: &[Pending],
+        hits: &[Impact],
+        cause: usize,
+        before: &[Row; 2],
+    ) {
         for s in self.order {
             let row = self.rows[s];
             for w in row.iter() {
+                let Some(t @ (T::Dealt | T::Ehurt)) = self.trigger(w) else {
+                    continue;
+                };
                 if self.all[w].s.hp <= 0
-                    || self.trigger(w) != Some(T::Dealt)
-                    || (!OLD && self.content.reaction == Reaction::First && self.all[w].used > 0)
+                    || (!OLD
+                        && t == T::Dealt
+                        && self.content.reaction == Reaction::First
+                        && self.all[w].used > 0)
                 {
                     continue;
                 }
+                let position = self.content.triggers[&t].r#where;
                 let mut total = 0;
                 let mut last = None;
                 for p in pending {
-                    if let Some(src) = p.src
-                        && (OLD
-                            || self.content.reaction != Reaction::Strikes
-                            || p.node == Kind(DamageKind::Strike))
-                        && src != w
-                        && self.all[src].side == s
-                        && self.all[p.target].side != s
-                        && hits.iter().any(|h| h.target == p.target)
-                    {
+                    if p.src == Some(w) || self.all[p.target].side == s {
+                        continue;
+                    }
+                    let qualifies = if t == T::Dealt {
+                        p.src.is_some_and(|src| {
+                            self.all[src].side == s
+                                && (OLD
+                                    || ((position == Where::Any || before[s].near(src, w))
+                                        && (self.content.reaction != Reaction::Strikes
+                                            || p.node == Kind(DamageKind::Strike))))
+                        })
+                    } else {
+                        // The front unit has to live through it, as Damage Taken does.
+                        position == Where::Any
+                            || (before[1 - s].iter().next() == Some(p.target)
+                                && self.all[p.target].s.alive)
+                    };
+                    if qualifies && hits.iter().any(|h| h.target == p.target) {
                         total = add(total, p.n.total());
                         last = Some(p.target)
                     }
@@ -1233,8 +1299,9 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     E::Fatigue { percent, hits }
                 }
             );
+            let before = self.rows;
             if OLD {
-                self.dealt(&pending, impacts, cause)
+                self.damage_reactions(&pending, impacts, cause, &before)
             }
             for h in impacts.iter_mut() {
                 let t = h.target;
@@ -1242,7 +1309,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 if self.all[t].s.hp <= 0 {
                     h.death = self.die(t, last.src, cause);
                     if OLD {
-                        self.mourn(t, last.src, last.n.total(), h.death)
+                        self.mourn(t, last.src, last.n.total(), h.death, &before, None)
                     }
                 } else if OLD && h.total > h.soak && self.trigger(t) == Some(T::Taken) {
                     self.push(t, h.total - h.soak, cause, last.src)
@@ -1258,12 +1325,12 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                             self.push(h.target, h.total, cause, pending[h.last].src)
                         }
                     }
-                    self.dealt(&pending, impacts, cause);
+                    self.damage_reactions(&pending, impacts, cause, &before);
                 }
                 for h in impacts.iter() {
                     if !self.all[h.target].s.alive {
                         let last = pending[h.last];
-                        self.mourn(h.target, last.src, last.n.total(), h.death)
+                        self.mourn(h.target, last.src, last.n.total(), h.death, &before, None)
                     }
                 }
             }

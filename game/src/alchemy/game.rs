@@ -234,6 +234,7 @@ impl Game {
             // Moments to look at: numbers of a new size, and the last blow.
             let show = &f.film.show;
             v["marks"] = show.slams.iter().filter(|s| s.mark > 0).map(|s| (s.hold, s.mark, s.crown.clone(), s.hits.iter().filter(|h| s.crown.as_ref() == Some(&h.unit)).map(|h| h.total).max(), s.top)).map(|m| serde_json::json!(m)).collect();
+            v["strikes"] = f.film.strikes().into();
             v["tired"] = show.slams.iter().filter_map(|s| s.tired).collect::<Vec<_>>().into();
             v["last"] = show.last.as_ref().map(|l| serde_json::json!([l.from, l.to, l.unit, l.victim, l.act.is_some()])).into();
             v["paused"] = f.player.paused.into();
@@ -241,6 +242,13 @@ impl Game {
             v["skip"] = serde_json::json!([super::film::bar::BUTTONS[3].1, 706.]);
             let next = super::film::tally::Tally::next().center();
             v["onward"] = serde_json::json!([next.x, next.y]);
+            for (name, r) in [("open", super::film::tally::Tally::open()), ("whole", super::film::tally::Tally::whole())] {
+                v[name] = serde_json::json!([r.center().x, r.center().y]);
+            }
+            // How much of the fight the line below holds, and the moment the numbers are told for.
+            v["seen"] = f.player.seen.into();
+            v["span"] = f.player.span.into();
+            v["pin"] = f.player.pin.as_ref().map(|p| p.0).into();
         }
         page::gameState(&v.to_string());
     }

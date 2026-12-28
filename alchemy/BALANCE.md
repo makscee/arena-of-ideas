@@ -1,47 +1,50 @@
-# How the numbers were found
+# How the climb plays
 
-The bots shop blind. Careful and skilled bots can buy into a full row by parking a veteran, then swap, stack or fuse from the bench. Only units in the fight earn credit. The prices, lives, tiers and fusion rules in [settled.rs](../crates/arena_alchemy/tests/settled.rs) stay put.
+The bots shop blind. Careful tries each frontliner. Skilled also tests adjacent swaps and makes up to two passes.
 
-## The climb
+Floor 1 has one of each starter. For floors 2–10 we rank real teams against up to 48 teams from the previous generation, once each way round. We leave out the strongest 30% on floor 2, tapering to 8% on floor 10, and sample 60 evenly from those left.
 
-Floor one has one of each starter. For floors 2–10 we rank real teams against up to 48 teams from the previous generation, once each way round. We leave out the strongest 30% on floor two, tapering to 8% on floor ten, then take 60 evenly from those left.
+## Fresh runs
 
-| Fresh runs | Result |
-|---|---|
-| 700 careless | Won 43%, 39% and 14% on floors 1–3. None cleared. |
-| 3,000 careful | Won 45% on floor 1, 55% on 2 and 44% on 10. Cleared 19%. |
-| 700 skilled | Reached floor 10 in 407 runs and beat it in 219. **31.3% clears.** |
-| 200 skilled per way | Fortress 52%, Grove 41.5%, Plague 40%, Sacrifice 37.5%, Berserk 32.5%, Lifeblood 31%, Gunline 30.5% |
-| 6,022 skilled fights | 5.1 turns on average, 4.1% draws. Ten points spent on 11.9% of turns. |
-| 219 winning teams | All 37 heroes. Injector 50%, Fighter 48% and Gaffer 48% still exceed 45%. |
+Win percentages among those reaching each floor. A draw costs a life.
 
-Fortress won another 251 of 500 fresh runs. That makes 355 of 700 overall, **50.7%**, just above the 50% target.
+| Bot | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | Clear |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Careful, 3,000 | 48.0 | 46.8 | 53.4 | 53.7 | 54.2 | 53.6 | 53.6 | 51.0 | 48.9 | 51.5 | 24.10% |
+| Skilled, 700 | 51.0 | 52.6 | 61.6 | 64.1 | 64.1 | 60.8 | 62.8 | 59.3 | 57.2 | 56.8 | 37.00% |
 
-The opening duel is harder than floor two. From there the careful win rate trends down. The biggest drop is 4.1 points, from floor 6 to 7. Draws still exceed the 3% goal.
+Every careful floor is within 45–60%. None of 700 careless runs cleared.
 
-## What changed
+- All ten starters won 30–60% of their duels, counting mirrors and both initiatives. Only mirrors drew.
+- Across 6,210 skilled fights, turns averaged 4.80 per fight and 3.54% of fights drew. The goal is under 3%.
+- All 37 heroes appeared in the 259 winning teams. Keeper reached 50.2%, Sensor 48.6% and Virus 41.7%. Nine heroes exceeded the longer-term 35% goal.
+- [Trigger results](TRIGGERS.md) cover repeat teams, swaps and early loops.
 
-**Damage Dealt uses a quarter of the damage other allies deal in their first slam each turn.** It used to fire again when another Damage Dealt unit answered. It never counted its own hits. The other loops still get all ten points to fight over.
+## Seven ways
 
-Both deaths also count a quarter. Both shield triggers and Ally Healed count double. Tier I gives less power and HP to a fusion. Each starter wins 30–50% of its duels against all ten. Heal and Vitality get more levels. Tier IV stays at level 10.
+Over 200 skilled runs per way, Sacrifice cleared 46.5%, Berserk and Fortress 46% each, Grove 43.5%, Plague 41%, Lifeblood 33.5% and Gunline 29%.
 
-The gap between the best and worst trigger swaps fell from 12.6 to 8.7 win points. Eleven triggers take at least 5% of the slots in winners, up from nine. Enemy Shielded still takes only 1%. A team repeating Ally Death or Damage Dealt still beats a mixed copy about three times in four. Across all triggers the mixed copy wins 64%.
+In a separate 80-run check per way, 13.8% of Sacrifice and 17.5% of Lifeblood runs both cleared and met the strategy test. It requires two relevant units, two matching triggers or abilities, at least a quarter of purchases and at least a quarter of final-fight ability activations. The other five passed the 20% threshold.
 
-[Trigger results](TRIGGERS.md) has each floor, the swaps and loops, and the rules we tried.
+## Other checks
 
-## Again
+- Across 160 shops, stacking was best in 6.4% of opening decisions where available and 24.5% of follow-ups. Reroll, fuse and go wide all passed 10%. Changing the build swung win chance by at least ten points for 78.3% of 120 fused units.
+- Over 150 runs per bot, skipping stacks cleared 34.7% against 41.3% for free play. One giant, stats alone, skipping fusions and repeating Battle Start each cleared under 1%. This check skipped fixed pairs.
+- In 4,212 fights, the median biggest hit grew from 4 on floor 1 to 360 on floor 10. Before floor 5, 5.09% ended on turn one (goal 5%). From floor 5, 13.3% of turns spent all ten points.
+
+## Reproduce
 
 ```sh
 cargo build --locked --release -p arena_alchemy --bin balance --bin triggers
 R="${CARGO_TARGET_DIR:-target}/release"
 T=crates/arena_alchemy/tower.json
 "$R/balance" starters
-"$R/balance" tower --seed 1337 --keep 60 --out "$T"
-"$R/triggers" --tower "$T" --runs 700 --seed 462563
-"$R/triggers" --tower "$T" --skill careful --runs 3000 --seed 338889
-"$R/triggers" --tower "$T" --runs 0 --ways 200 --seed 253090
-"$R/triggers" --tower "$T" --runs 0 --ways 500 --way Fortress --seed 5151953
-"$R/balance" report --tower "$T" --scale 0.65 --seed 424242
-"$R/balance" break --tower "$T" --no-pairs --runs 300 --seed 87653
+"$R/balance" --threads 7 tower --seed 1337 --keep 60 --out "$T"
+"$R/triggers" --tower "$T" --runs 700 --seed 168233
+"$R/triggers" --tower "$T" --skill careful --runs 3000 --seed 279344
+"$R/triggers" --tower "$T" --runs 0 --ways 200 --seed 390455
+"$R/balance" --threads 5 report --tower "$T" --scale 0.4 --seed 57100
+"$R/balance" --threads 5 break --tower "$T" --no-pairs --runs 150 --seed 74930
 ```
-For other numbers add `--content other.json` before the command and grow a separate tower.
+
+For experiments pass `--content other.json` before the command and grow a separate tower.

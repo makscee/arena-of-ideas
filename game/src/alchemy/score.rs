@@ -50,6 +50,12 @@ pub struct Cue {
     /// Leftovers after the winning kill are not shown.
     pub skip: bool,
 }
+/// A strike: both pull back, throw themselves at each other, stick for a moment and are thrown back.
+/// Near the settings Maks accepted for the first battle (17 December), a little quicker because it comes every turn.
+pub const WIND: f32 = 0.27;
+pub const LUNGE: f32 = 0.12;
+pub const STOP: f32 = 0.17;
+pub const RECOIL: f32 = 0.32;
 /// One stretch of being alive. A revived unit has several.
 #[derive(Clone, Copy, Debug)]
 pub struct Span {
@@ -357,7 +363,7 @@ pub fn source(b: &Battle, ev: usize) -> String {
     let why = &b.events[e.cause.unwrap()];
     match why.kind.as_str() {
         // Never its own hit: the foe that another of its side hurt, as the rules name it.
-        "slam" if e.more["trigger"] == "dealt" => e.more["that"].as_str().unwrap_or(me).into(),
+        "slam" if e.more["trigger"] == "dealt" || e.more["trigger"] == "ehurt" => e.more["that"].as_str().unwrap_or(me).into(),
         "node" => why.more["targets"][0]["unit"].as_str().unwrap_or(me).into(),
         "death" | "strike" | "summon" => why.unit.clone().unwrap(),
         _ => me.into(),
@@ -504,11 +510,11 @@ impl Show {
                     t += 0.3 * p;
                 }
                 "strike" => {
-                    c.dur = 0.62 * p;
-                    c.land = t + 0.2 * p;
-                    c.arrive = t + c.dur;
+                    c.land = t + WIND + LUNGE;
+                    c.arrive = c.land + STOP + 0.22;
+                    c.dur = WIND + LUNGE + STOP + RECOIL;
                     if next != "strike" {
-                        t += 0.66 * p;
+                        t += c.dur - 0.06;
                     }
                 }
                 "queue" => {
