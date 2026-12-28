@@ -106,3 +106,25 @@ fn every_hit() {
         assert_eq!(u.repeated_by(0), None);
     }
 }
+
+/// Damage Dealt never means the unit's own hit: its "that" side is on whom another ally hurt.
+#[test]
+fn a_waking_names_the_foe_another_ally_hurt() {
+    let c = Content::default();
+    let mut seen = 0;
+    for floor in &Tower::default().floors {
+        for p in floor.chunks(2).take(30) {
+            let [a, b] = p else { continue };
+            let f = fight(&c, &a.team, &b.team, 7, Log::Full);
+            for e in &f.events {
+                let EventKind::Queue { unit, trigger: Trigger::Dealt, that, .. } = &e.kind else { continue };
+                let EventKind::Slam { hits, .. } = &f.events[e.cause.unwrap()].kind else { panic!("dealt without a slam") };
+                let foe = hits.iter().find(|h| Some(&h.unit) == that.as_ref()).unwrap();
+                assert!(foe.unit[..1] != unit[..1]);
+                assert!(foe.parts.iter().any(|p| p.src.as_ref().is_some_and(|s| *s != *unit && s[..1] == unit[..1])));
+                seen += 1
+            }
+        }
+    }
+    assert!(seen > 100, "only {seen}")
+}

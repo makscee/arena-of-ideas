@@ -94,6 +94,9 @@ pub enum EventKind {
         trigger: Trigger,
         a: u32,
         c: u32,
+        /// The unit its "that" sides mean: the foe that was hurt, the ally that was touched, the killer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        that: Option<String>,
     },
     Trigger {
         unit: String,
@@ -495,7 +498,8 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 unit: self.id(id),
                 trigger: self.trigger(id).unwrap(),
                 a,
-                c: 1
+                c: 1,
+                that: reference.filter(|_| !OLD).map(|r| self.id(r))
             }
         );
     }

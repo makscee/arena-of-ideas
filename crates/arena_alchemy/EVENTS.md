@@ -14,7 +14,7 @@ Amount and count: `a` × `c`. The total is their product.
 |---|---|---|
 | begin, turn, end | battle starts, turn starts, battle over | end: winner A, B or draw |
 | strike | a front unit strikes. Its damage waits for the slam | unit, target, a |
-| queue | a unit was woken and waits | unit, trigger, a, c, cause |
+| queue | a unit was woken and waits | unit, trigger, a, c, cause, `that`: whom its "that" sides mean, when there is one |
 | trigger | a waiting unit acts, spending 1 budget | unit, trigger, a, c, cause |
 | node | one ability fires | unit, node, parent (-1 is the trigger), ability, level, from {a,c}, a, c, targets, sacrifice?, fizzle? |
 | done | that unit's chain finished | unit |
