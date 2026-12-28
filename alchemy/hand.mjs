@@ -2,7 +2,7 @@
 // Everything goes through the page's own pointer handling, so what it does can be written down and filmed again.
 import {createRequire} from 'node:module';import {pathToFileURL} from 'node:url';import fs from 'node:fs';import path from 'node:path';
 // Any installed Playwright will do: PLAYWRIGHT=path/to/node_modules/playwright.
-const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT||'/Users/admin/Work/void-vault/control/tools/playwright/node_modules/playwright');
+const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT||'playwright');
 export const launch=()=>chromium.launch({args:['--use-gl=angle','--use-angle=metal','--enable-gpu']});
 export async function open(browser,{seed=1,page='alchemy/out/index.html',size=[1280,720],scale=1,hash=''}={}){
  const p=await browser.newPage({viewport:{width:size[0],height:size[1]},deviceScaleFactor:scale}),errors=[];
