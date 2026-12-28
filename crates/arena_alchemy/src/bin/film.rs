@@ -1,6 +1,8 @@
 //! Find three complete, replayable tower climbs that read well on film.
 //! Use the shipped opponents and legal actions exclusively. No shop or fight
 //! RNG state is patched, including when a freeze changes later deals.
+//! Use `film [count] [threads]` to search or `film --seeds S1 S2 S3`
+//! to reproduce a shortlist without repeating the full search.
 use arena_alchemy::{Action::*, *};
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
@@ -12,25 +14,47 @@ struct Script {
     steps: Vec<Vec<Action>>,
 }
 
-fn bot(c: &Content, t: &Tower, i: usize) -> Option<Script> {
-    let seed = 1_234_567u32.wrapping_add(i as u32);
+const FIRST_SEED: u32 = 1_234_567;
+
+// Start each film with a blind pick. A short opening leaves room to
+// explore different continuations without preselecting a known winner.
+fn opening(c: &Content, t: &Tower, i: usize) -> Option<Script> {
+    let seed = FIRST_SEED.checked_add(i.try_into().ok()?)?;
     let way = Way::ALL[i % Way::ALL.len()];
-    let tr = play_run(
-        c,
-        t,
-        seed,
-        BotConfig::new(Skill::Skilled, Strategy::Committed(way)),
-    );
-    if !tr.run.won || tr.run.losses == 0 || tr.run.losses > 2 {
-        return None;
+    let mut r = Run::new(c, t, seed);
+    let mut rng = Rng(seed ^ 0x30913091);
+    let mut acts = vec![];
+    if i.is_multiple_of(2) {
+        step(c, t, &mut r, &mut acts, Reroll)?;
     }
-    let steps = tr
-        .actions
-        .split_inclusive(|a| *a == StartFight)
-        .map(|s| s.to_vec())
+    let samples: Vec<_> = (0..8)
+        .map(|j| (&t.pick(1 + j / 6, &mut rng).team, rng.draw()))
         .collect();
-    Some(Script { seed, way, steps })
+    let offer = r
+        .offers
+        .iter()
+        .enumerate()
+        .filter_map(|(i, o)| {
+            let u = &o.as_ref()?.unit;
+            let wins = samples
+                .iter()
+                .filter(|(op, s)| {
+                    fight(c, std::slice::from_ref(u), op, *s, Log::Result).winner == Winner::A
+                })
+                .count();
+            Some((wins + 2 * usize::from(way.unit_is_on_way(u)), i))
+        })
+        .max()?
+        .1;
+    acts.push(Buy { offer, place: 0 });
+    acts.push(StartFight);
+    Some(Script {
+        seed,
+        way,
+        steps: vec![acts],
+    })
 }
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 struct Film {
     seed: u32,
@@ -83,11 +107,6 @@ fn purchase(a: &Action) -> Option<usize> {
 fn mask(actions: &[Action]) -> u32 {
     actions.iter().fold(0, |m, a| m | choice(a))
 }
-fn test_fight(c: &Content, r: &Run) -> Fight {
-    let mut rng = r.rng;
-    fight(c, &r.team, &r.opponent.team, rng.draw(), Log::Result)
-}
-
 // Only count a reversal if all other actions remain legal unchanged,
 // the enemy and random draws are identical and the fight would be lost.
 fn reversal(
@@ -114,7 +133,9 @@ fn reversal(
         for step in &actions[..i] {
             r.act_with_log(c, t, step.clone(), Log::Result).ok()?;
         }
-        if !r.team.is_empty() && test_fight(c, &r).winner == Winner::B {
+        if !r.team.is_empty()
+            && r.act_with_log(c, t, StartFight, Log::Result).ok()??.winner == Winner::B
+        {
             return Some(i);
         }
     }
@@ -403,7 +424,7 @@ fn step(c: &Content, t: &Tower, r: &mut Run, acts: &mut Vec<Action>, a: Action) 
     acts.push(a);
     Some(())
 }
-// Try a small edit of the bot's continuation. Protect the opening purchase,
+// Try another continuation. Protect the opening purchase,
 // favour further levels and keep a reserved card only if bought next shop.
 fn variant(
     c: &Content,
@@ -425,8 +446,8 @@ fn variant(
             .collect();
         if !candidates.is_empty() {
             let from = candidates[rng.index(candidates.len())];
-            let swap = need & SWAP != 0 || rng.index(2) == 0;
-            let fuse = if swap {
+            let reverse = need & SWAP != 0 || rng.index(2) == 0;
+            let fuse = if reverse {
                 Fuse {
                     from: leader,
                     into: from,
@@ -435,9 +456,21 @@ fn variant(
                 Fuse { from, into: leader }
             };
             step(c, t, &mut r, &mut actions, fuse)?;
-            if swap && r.fusion.as_ref()?.other.trigger != r.team[r.fusion.as_ref()?.unit].trigger {
+            // Explore either trigger independently of which portrait leads.
+            if (reverse != (rng.index(2) == 0))
+                && r.fusion.as_ref()?.other.trigger != r.team[r.fusion.as_ref()?.unit].trigger
+            {
                 step(c, t, &mut r, &mut actions, SwapTrigger)?;
             }
+            step(c, t, &mut r, &mut actions, Seal)?;
+        }
+    }
+    // Once the main chain is built, let the supporting cast fuse as well.
+    if actions.is_empty() && r.team.len() >= 3 && rng.index(2) == 0 {
+        let from = rng.index(r.team.len());
+        let into = rng.index(r.team.len());
+        if from != leader && into != leader && can_fuse(c, &r.team[into], &r.team[from]) {
+            step(c, t, &mut r, &mut actions, Fuse { from, into })?;
             step(c, t, &mut r, &mut actions, Seal)?;
         }
     }
@@ -450,7 +483,7 @@ fn variant(
         }
     }
     if held.is_none()
-        && r.gold >= c.cost + c.reroll
+        && r.gold >= c.stack.min(c.cost) + c.reroll
         && actions.len() < 5
         && rng.index(if need & ROLL != 0 || r.gold > 9 { 2 } else { 7 }) == 0
     {
@@ -458,7 +491,7 @@ fn variant(
     }
     let mut sold = false;
     for _ in 0..4 {
-        if actions.len() >= 6 || r.gold < c.cost {
+        if actions.len() >= 6 || r.gold < c.stack.min(c.cost) {
             break;
         }
         let mut buys = Vec::new();
@@ -467,16 +500,31 @@ fn variant(
             if held.is_some_and(|k| k != offer) {
                 continue;
             }
-            let w = if way.unit_is_on_way(&o.unit) { 4 } else { 1 };
-            buys.extend(std::iter::repeat_n(
-                Buy {
-                    offer,
-                    place: rng.index(r.team.len() + 1),
-                },
-                w,
-            ));
+            let w = if r.team[leader].nodes.len() < 3
+                && (matches!(
+                    o.unit.trigger,
+                    Trigger::Adeath | Trigger::Dealt | Trigger::Apower
+                ) || matches!(
+                    o.unit.nodes[0].ability,
+                    Ability::Shot | Ability::Split | Ability::Bone
+                )) {
+                8
+            } else if way.unit_is_on_way(&o.unit) {
+                4
+            } else {
+                1
+            };
+            if r.gold >= c.cost {
+                buys.extend(std::iter::repeat_n(
+                    Buy {
+                        offer,
+                        place: rng.index(r.team.len() + 1),
+                    },
+                    w,
+                ));
+            }
             for (into, u) in r.team.iter().enumerate() {
-                if stack(u, &o.unit).is_ok() {
+                if r.gold >= c.stack && stack(u, &o.unit).is_ok() {
                     buys.extend(std::iter::repeat_n(
                         BuyAndStack { offer, into },
                         if (follow && u.nodes.iter().any(|n| n.key == key))
@@ -607,23 +655,17 @@ fn focus(c: &Content, t: &Tower, script: &Script) -> Option<u32> {
             .id,
     )
 }
-fn improve(c: &Content, t: &Tower, script: &Script) -> Option<(Score, Script)> {
-    // When a purchase shifts the row, try concentrating stacks on the same
-    // hero and, separately, developing the unit that took its place.
-    // Vary the length of the preserved opening as well as the search seed.
-    [5, 5, 2, 1, 3, 5, 1, 4]
-        .into_iter()
-        .enumerate()
-        .filter_map(|(pass, opening)| search(c, t, script, pass as u32, opening))
-        .max_by_key(|(score, _)| (score.ready(), score.rank()))
+fn direct_damage(u: &Unit) -> bool {
+    u.nodes.iter().any(|n| {
+        matches!(
+            n.ability,
+            Ability::Bone | Ability::Shot | Ability::Split | Ability::Ricochet
+        )
+    })
 }
-fn search(
-    c: &Content,
-    t: &Tower,
-    script: &Script,
-    pass: u32,
-    opening: usize,
-) -> Option<(Score, Script)> {
+
+fn search(c: &Content, t: &Tower, script: &Script) -> Option<(Score, Script)> {
+    let pass = script.seed % 8;
     let key = focus(c, t, script)?;
     let mut cur = Cut {
         r: Run::new(c, t, script.seed),
@@ -634,69 +676,14 @@ fn search(
         steps: vec![],
         held: None,
     };
-    // Keep the longest concise opening. Drop an unused freeze by branching
-    // *before* it changes the next deal, never by editing the random stream.
-    for steps in script.steps.iter().take(opening) {
-        let mut shop = cur.r.clone();
-        let mut acts = vec![];
-        let mut shortened = false;
-        let mut it = steps
-            .strip_suffix(&[StartFight])?
-            .iter()
-            .cloned()
-            .peekable();
-        while let Some(mut a) = it.next() {
-            if let (Buy { offer, place }, Some(Stack { from, into })) = (&a, it.peek())
-                && place == from
-            {
-                a = BuyAndStack {
-                    offer: *offer,
-                    into: into - usize::from(into > from),
-                };
-                it.next();
-            }
-            if let Freeze { offer } = &a
-                && (!script
-                    .steps
-                    .get(shop.floor)
-                    .into_iter()
-                    .flatten()
-                    .take_while(|a| **a != Reroll)
-                    .any(|a| purchase(a) == Some(*offer))
-                    || mask(&acts) & FREEZE != 0)
-            {
-                shortened = true;
-                continue;
-            }
-            if acts.len() >= 6 || step(c, t, &mut shop, &mut acts, a).is_none() {
-                shortened = true;
-                break;
-            }
-        }
-        if shop.fusion.is_some()
-            || cur.held.is_some_and(|i| {
-                !acts
-                    .iter()
-                    .take_while(|a| **a != Reroll)
-                    .any(|a| purchase(a) == Some(i))
-            })
-        {
-            break;
-        }
-        let Some(next) = advance(c, t, &cur, shop, acts) else {
-            break;
-        };
-        cur = next;
-        if shortened {
-            break;
-        }
+    let mut shop = cur.r.clone();
+    let mut acts = vec![];
+    for a in script.steps[0].strip_suffix(&[StartFight])? {
+        step(c, t, &mut shop, &mut acts, a.clone())?;
     }
-    if cur.steps.is_empty() {
-        return None;
-    }
-    // Sample extra champion fights to find a close finish by the opening hero.
-    // Use fast combat to shortlist them, then keep four complete histories
-    // based on their actual event logs, including comebacks and big hits.
+    cur = advance(c, t, &cur, shop, acts)?;
+    // Rank shops on common samples only. After StartFight the editor can
+    // shortlist recorded histories using the actual event logs.
     let follow = pass.is_multiple_of(2);
     let mut rng = Rng(script.seed ^ pass.wrapping_mul(0x9e3779b9));
     let mut beam = vec![cur];
@@ -706,10 +693,19 @@ fn search(
             let mut seen = std::collections::BTreeSet::new();
             let mut candidates = vec![];
             let last = parent.r.floor == t.floors.len();
-            if last && (parent.r.losses == 0 || parent.score.answers == 0) {
+            if parent.score.rich > 1
+                || parent.score.quiet > 1
+                || (last && (parent.r.losses == 0 || parent.score.answers == 0))
+            {
                 continue;
             }
-            for _ in 0..if last { 180 } else { 60 } {
+            let samples: Vec<_> = (0..3)
+                .map(|i| {
+                    let floor = (parent.r.floor + i / 2).min(t.floors.len());
+                    (&t.pick(floor, &mut rng).team, rng.draw())
+                })
+                .collect();
+            for _ in 0..if last { 100 } else { 30 } {
                 let Some((r, acts)) = variant(c, t, parent, script.way, &mut rng, follow) else {
                     continue;
                 };
@@ -717,51 +713,34 @@ fn search(
                 if !seen.insert(sig) {
                     continue;
                 }
-                let f = test_fight(c, &r);
-
-                let won = f.winner == Winner::A;
-                if !(2..=7).contains(&f.turns) || !won && (last || r.losses >= 2) {
-                    continue;
-                }
                 let i = star(&r.team, key)?;
                 let u = &r.team[i];
                 if last
-                    && (!script.way.unit_is_on_way(u)
-                        || u.nodes.len() != 3
-                        || f.stats[i].triggers == 0
-                        || f.stats[i].damage == 0
-                        || (parent.score.peak < 2_000 || parent.score.peak_floor < 8)
-                            && f.biggest_hit < parent.score.peak.max(2_000))
+                    && (u.nodes.len() != 3 || !r.team.iter().any(|u| script.way.unit_is_on_way(u)))
                 {
                     continue;
                 }
-                let mut rating = if won { 32 } else { 0 };
-                if r.losses == 0 && !won && r.floor >= 7 {
-                    rating += 50
+                let mut rating = 0;
+                for &(opp, seed) in &samples {
+                    let f = fight(c, &r.team, opp, seed, Log::Result);
+                    rating += 12 * i32::from(f.winner == Winner::A);
+                    rating += f.stats[i].triggers.min(3) as i32 * 2
+                        + f.stats[i].damage.max(1).ilog10().min(5) as i32 * 2;
+                    if r.floor >= 8 && (2_000..=5_000_000).contains(&f.biggest_hit) {
+                        rating += 10;
+                    }
                 }
                 if acts.len() < 2 || r.gold > 6 {
                     rating -= 35
                 }
-                if last && f.survivors[0] == 1 {
-                    rating += 30
+                if direct_damage(u) {
+                    rating += 60
                 }
-                if r.floor >= 8 && (2_000..=5_000_000).contains(&f.biggest_hit) {
-                    rating += 36
-                }
-                if u.nodes.iter().any(|n| {
-                    matches!(
-                        n.ability,
-                        Ability::Bone | Ability::Shot | Ability::Split | Ability::Ricochet
-                    )
-                }) {
+                // Alternate between straight damage and sacrifice chains.
+                if pass >= 4 && u.nodes.iter().any(|n| n.ability == Ability::Bone) {
                     rating += 20
                 }
-                // Give two passes to every damage source equally. Then seek
-                // multipliers that can reach the late peak on a short clock.
-                if pass >= 2 && u.nodes.iter().any(|n| n.ability == Ability::Bone) {
-                    rating += 20
-                }
-                if pass >= 2
+                if pass >= 4
                     && r.team
                         .iter()
                         .any(|v| v.nodes.iter().any(|n| n.ability == Ability::Treant))
@@ -771,17 +750,11 @@ fn search(
                 rating += ((mask(&acts) & !parent.score.choices).count_ones() * 16) as i32;
                 rating +=
                     u.nodes.len() as i32 * 8 + if script.way.unit_is_on_way(u) { 12 } else { 0 };
-                rating += f.stats[i].triggers.min(3) as i32 * 6
-                    + f.stats[i].damage.max(1).ilog10().min(4) as i32 * 5;
-                rating += f.biggest_hit.max(1).ilog10().min(4) as i32 * 5;
                 rating += rng.index(18) as i32;
-                if parent.score.answers < 2 && reversal(c, t, &parent.r, &acts, &f).is_some() {
-                    rating += 30
-                }
                 candidates.push((rating, r, acts));
             }
             candidates.sort_by_key(|v| -v.0);
-            for (_, r, acts) in candidates.into_iter().take(if last { 20 } else { 4 }) {
+            for (_, r, acts) in candidates.into_iter().take(if last { 40 } else { 10 }) {
                 if let Some(next) = advance(c, t, parent, r, acts) {
                     choices.push(next)
                 }
@@ -795,6 +768,15 @@ fn search(
             (
                 !x.score.ready(),
                 -(x.score.rank()
+                    + if direct_damage(u) { 65 } else { 0 }
+                    + if matches!(
+                        u.trigger,
+                        Trigger::Dealt | Trigger::Adeath | Trigger::Apower | Trigger::Ahp
+                    ) {
+                        35
+                    } else {
+                        0
+                    }
                     + u.nodes.len() as i32 * 16
                     + if script.way.unit_is_on_way(u) { 18 } else { 0 }
                     + if x.r.losses == 0 && x.r.floor > 7 {
@@ -825,28 +807,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let timer = Instant::now();
     let c = Content::default();
     let t = Tower::default();
-    let count = std::env::args()
-        .nth(1)
-        .map(|s| s.parse::<usize>())
-        .transpose()?
-        .unwrap_or(1100);
-    let jobs = (0..count).collect::<Vec<_>>();
-    // The coordinator waits while five workers process independent seeds.
-    let runs: Vec<_> = parallel_map(&jobs, 5, |&i| bot(&c, &t, i))
-        .into_iter()
-        .flatten()
-        .collect();
-    eprintln!(
-        "{}/{} skilled climbs won with 1–2 losses in {:.1?}",
-        runs.len(),
-        count,
-        timer.elapsed()
-    );
-    let mut cuts: Vec<_> = parallel_map(&runs, 5, |s| improve(&c, &t, s))
-        .into_iter()
-        .flatten()
-        .filter(|(score, _)| score.ready())
-        .collect();
+    let mut args = std::env::args().skip(1);
+    let first = args.next();
+    let (jobs, threads) = if first.as_deref() == Some("--seeds") {
+        let mut jobs = vec![];
+        for seed in args {
+            jobs.push(
+                seed.parse::<u32>()?
+                    .checked_sub(FIRST_SEED)
+                    .ok_or("seed below search range")? as usize,
+            );
+        }
+        (jobs, 3)
+    } else {
+        let count = first
+            .map(|s| s.parse::<usize>())
+            .transpose()?
+            .unwrap_or(13_000);
+        let threads = args
+            .next()
+            .map(|s| s.parse::<usize>())
+            .transpose()?
+            .unwrap_or(5)
+            .clamp(1, 5);
+        ((0..count).collect::<Vec<_>>(), threads)
+    };
+    let mut cuts: Vec<_> = parallel_map(&jobs, threads, |&i| {
+        let result = search(&c, &t, &opening(&c, &t, i)?)?;
+        if result.0.ready() {
+            eprintln!("Qualified {:?} {}", result.1.way, result.1.seed);
+        }
+        Some(result)
+    })
+    .into_iter()
+    .flatten()
+    .filter(|(score, _)| score.ready())
+    .collect();
     cuts.sort_by_cached_key(|(score, _)| std::cmp::Reverse(score.rank()));
     let mut selected = vec![];
     for (score, s) in cuts {
