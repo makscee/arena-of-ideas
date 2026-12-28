@@ -39,12 +39,12 @@ export async function perform(browser,run,{page,floors=99,brisk=[],look=async()=
   async Stack({from,into}){await join('Stack',row(from),row(into),.35)},
   async BuyAndStack({offer:o,into}){await join('Stack',offer(o),row(into),.3)},
   async Fuse({from,into}){await join('Fuse',row(from),row(into),.7)},
-  async BuyAndFuse({offer:o,into}){await join('Fuse',offer(o),row(into),.7)},
   async SwapTrigger(){const t=h.unit(h.st.merge).tiles.find(t=>t.key==='r');await go(t.at);await still(.5,0);await did('SwapTrigger',()=>h.click());await rest(.75)},
   async Seal(){await go(h.st.seal);await still(.28,0);await did('Seal',()=>h.click());await rest(.95)},
-  async MoveAbility({unit,key,to}){const u=row(unit),t=u.tiles.find(t=>t.key===String(key));// The moment it is about: nothing hurries it, however late in the run.
-   await go(t.at);await still(1/calm,0);
-   const b=t.at;await h.run([[...h.at,0],[...h.at,1]]);await h.run(h.path([b[0]+14,b[1]-46],16,1));await still(.25,1);
+  async MoveAbility({unit,key,to}){const t=()=>row(unit).tiles.find(t=>t.key===String(key));// The moment it is about: nothing hurries it, however late in the run.
+   await go(t().at);await still(1/calm,0);
+   // Coming home from a fight the row may still have been moving.
+   if(far(h.at,t().at)>4)await go(t().at);const b=t().at;await h.run([[...h.at,0],[...h.at,1]]);await h.run(h.path([b[0]+14,b[1]-46],16,1));await still(.25,1);
    const i=(h.st.tos||[]).findIndex(x=>same(x,to));if(i<0)fault(`no place ${JSON.stringify(to)} among ${JSON.stringify(h.st.tos)}`);
    await until(`Put(${i})`,h.st.places[i],()=>h.st.places[i]);await still(.8/calm,1);await did('MoveAbility',()=>h.drop());await rest(.9/calm)},
   async Sell({unit}){await read(row(unit));await press();await until('Sell',h.st.coins,()=>h.st.coins);await still(.18,1);await did('Sell',()=>h.drop());await rest(.35)},
@@ -57,21 +57,13 @@ export async function perform(browser,run,{page,floors=99,brisk=[],look=async()=
    calm=[1,1,.95,.9,.9,.8,.75,.75,.75,.85][f.floor-1]??.8;if(brisk.includes(f.floor))calm*=.62;
    if(h.st.floor!==f.floor||h.st.gold!==f.gold)fault(`expected floor ${f.floor} with ${f.gold} gold, not ${h.st.gold}`);
    chapters.push({floor:f.floor,shop:h.frame/60});await look('shop',h);
-   const enemy=async()=>{await go(h.st.start);await still(.35,0);const foe=h.st.units.filter(u=>u.there&&u.home.startsWith('Foe')).sort((a,b)=>a.at[0]-b.at[0])[0];if(!foe)fault('the enemy did not show');await go([foe.at[0],foe.at[1]]);await still(.7,0);await go([h.st.start[0]-60,250]);await rest(.25)};
-   // Standing somewhere else, or hanging something elsewhere, only makes sense against somebody.
-   let who=f.actions.findIndex(a=>['Reorder','MoveAbility'].includes(kind(a)));
-   // Nobody can look over while two are being fused: then before that. The last enemy is always worth a look.
-   const open=f.actions.slice(0,Math.max(0,who)).findLastIndex(a=>/Fuse|Seal/.test(kind(a)));
-   if(open>=0&&kind(f.actions[open])!=='Seal')who=open;
-   if(who<0&&f===run.floors.at(-1))who=f.actions.length-1;
-   for(const[i,a]of f.actions.entries()){
+   for(const a of f.actions){
     const k=kind(a);
-    if(i===who){await enemy();await look('enemy',h)}
     if(k==='StartFight'){
      await go(h.st.start);await still(f===run.floors.at(-1)?.9:.12,0);const lives=h.st.lives,at=h.frame/60;await did('StartFight',()=>h.click());await h.step(14);await go([1236,662]);
      for(let n=0;n<200&&h.st.fighting&&!h.st.playing;n++)await h.step(1);chapters.at(-1).fight=h.frame/60;await look('fight',h);const{marks,last,end}=h.st;Object.assign(chapters.at(-1),{marks:marks?.map(m=>[+(h.frame/60+m[0]).toFixed(1),m[2]]),blow:last&&+(h.frame/60+last[0]).toFixed(1)});
      for(let n=0;n<3000&&h.st.fighting;n++)await h.step(n*20<end*60-30?20:2);
-     const won=h.st.over?h.st.won:h.st.lives===lives;Object.assign(chapters.at(-1),{home:h.frame/60,won});
+     const won=h.st.over?h.st.won:h.st.lives>=lives;Object.assign(chapters.at(-1),{home:h.frame/60,won});
      if((f.result==='A')!==won||h.st.lives!==f.lives)fault(`the fight should have ended ${f.result}, with ${f.lives} lives, not ${h.st.lives}`);
      if(!h.st.over)await h.step(won?92:112);await look('home',h)}
     else{if(!act[k])fault(`cannot do ${k}`);await act[k](arg(a));await look(k,h)}
