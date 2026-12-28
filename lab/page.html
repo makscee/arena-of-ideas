@@ -14,9 +14,8 @@ const lab=globalThis.lab={hold:null,time:-1,duration:0,frames:0,start:null,state
 const hash=new URLSearchParams(location.hash.slice(1)),play=hash.has('play')||/play[^/]*$/.test(location.pathname);
 globalThis.labTime=()=>play?performance.now()/1000:lab.hold??(lab.duration?((performance.now()-(lab.start??=performance.now()))/1000)%lab.duration:0);
 globalThis.labFrame=(t,d)=>{lab.time=t;lab.duration=d;lab.frames++};
-// play, seed, a team to start with, and how many real pixels one of the table's 1280 is.
+// play, seed, and a team to start with.
 globalThis.labSetup=()=>JSON.stringify({play,fuzz:hash.has('fuzz')?+hash.get('fuzz'):null,seed:+(hash.get('seed')||Math.floor(Math.random()*1e6)),level:+(hash.get('level')||0),team:lab.team||(hash.get('team')?JSON.parse(hash.get('team')):null)});
-globalThis.labScale=()=>play?devicePixelRatio*document.getElementById('stage').clientWidth/1280:0;
 // Every pointer event since the last frame: x, y, down. A fast click is never lost.
 globalThis.labHand=()=>{const e=lab.events;lab.events=[];return new Float32Array(e.flat())};
 globalThis.labState=s=>{lab.state=JSON.parse(s)};

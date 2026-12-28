@@ -11,10 +11,10 @@ use std::sync::Arc;
 
 pub const DT: f32 = 1. / 240.;
 /// How long two star systems whirl around each other, and when they come to rest side by side.
-pub const WHIRL: f32 = 1.4;
+pub const WHIRL: f32 = 0.95;
 pub const BURST: f32 = 0.6;
 /// When the smaller portrait hits the bigger one.
-pub const FALL: f32 = 0.36;
+pub const FALL: f32 = 0.24;
 /// Floor samples, 10 px apart.
 pub const FLOOR: usize = 129;
 /// Units in a row.
@@ -52,7 +52,7 @@ impl Dial {
     fn at(x: f32) -> Self {
         Self { x, v: 0. }
     }
-    fn pull(&mut self, to: f32, hz: f32, damp: f32) {
+    pub fn pull(&mut self, to: f32, hz: f32, damp: f32) {
         let w = TAU * hz;
         self.v += ((to - self.x) * w * w - self.v * 2. * damp * w) * DT;
         self.x += self.v * DT;
@@ -61,8 +61,24 @@ impl Dial {
 fn ease(x: &mut f32, to: f32, rate: f32) {
     *x += (to - *x) * (1. - (-rate * DT).exp());
 }
+/// Answers at once, lets go softly.
+fn snap(x: &mut f32, to: f32, rate: f32) {
+    if to > *x {
+        *x = to;
+    } else {
+        ease(x, to, rate);
+    }
+}
 fn on(b: bool) -> f32 {
     b as i32 as f32
+}
+impl Spring {
+    /// Exactly there. It still knows how fast it is going, for whatever hangs on it.
+    fn carry(&mut self, to: Pos2) {
+        let v = (to - self.x) / DT;
+        self.v += (v - self.v) * (1. - (-34. * DT).exp());
+        self.x = to;
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -416,7 +432,7 @@ impl Table {
             deck: Arc::new(deck),
             dealt: 0,
             seed,
-            deal: Some(0.45),
+            deal: Some(0.1),
             spent: false,
             roll: Dial::at(0.),
             rolls: 0.,
@@ -583,7 +599,7 @@ impl Table {
         for (i, o) in next.iter().enumerate() {
             let x = self.b.offer(i);
             // Each one starts higher, so they land one after another.
-            self.spawn(o, Home::Offer(i), pos2(x.x, x.y - 440. - 105. * i as f32), 650.);
+            self.spawn(o, Home::Offer(i), pos2(x.x, x.y - 380. - 60. * i as f32), 1300.);
         }
         self.note("deal");
     }
@@ -852,6 +868,7 @@ impl Table {
             return;
         }
         if self.merge.is_some() {
+            self.hurry();
             self.press_open(p);
             return;
         }
@@ -904,6 +921,26 @@ impl Table {
             }
         }
         self.held = Some(h);
+    }
+    /// A press never waits for the whirl: it is over, and the press counts.
+    fn hurry(&mut self) {
+        let t = self.t;
+        let Some(m) = self.merge.as_mut().filter(|m| m.open.is_none()) else { return };
+        let landed = t - m.t >= FALL;
+        m.t = t - WHIRL;
+        m.open = Some(t);
+        let into = m.into.clone();
+        let one = m.ways[0].trigger == m.ways[1].trigger;
+        let u = self.unit_mut(&into).unwrap();
+        if !landed {
+            (u.p.v, u.hp.v) = (u.data.p, u.data.hp);
+            (u.p.hit, u.hp.hit) = (t, t);
+            u.squash.v += 9.;
+        }
+        self.note("open");
+        if one {
+            self.seal();
+        }
     }
     /// While a fusion is open only that unit answers. Reaching for anything else rings its seal, nothing more.
     fn press_open(&mut self, p: Pos2) {
@@ -991,7 +1028,7 @@ impl Table {
         self.wave(at, if only { 9. } else { 13. });
         self.thump(at.x, 420.);
         if m.offer {
-            self.deal = Some(t + 0.75);
+            self.deal = Some(t + 0.15);
         }
         self.refresh(true);
     }
@@ -1021,7 +1058,7 @@ impl Table {
                 }
                 if fresh {
                     self.spent = true;
-                    self.deal = Some(self.t + 0.5);
+                    self.deal = Some(self.t + 0.1);
                     self.note("place");
                 } else if was != Some(r) {
                     self.note("slide");
@@ -1099,7 +1136,7 @@ impl Table {
             let x = show.x(&format!("B{}", i + 1), 0.);
             let mut d = d.clone();
             d.id = format!("B{}", i + 1);
-            self.spawn(&d, Home::Foe(x), pos2(x, self.b.g.unit_y - 900. - 520. * (i as f32).min(1.) - 220. * (i as f32 - 1.).max(0.)), 0.);
+            self.spawn(&d, Home::Foe(x), pos2(x, self.b.g.unit_y - 720. - 200. * (i as f32).min(1.) - 110. * (i as f32 - 1.).max(0.)), 0.);
         }
     }
     /// There is no fight after all.
@@ -1152,12 +1189,12 @@ impl Table {
             u.hp.at = Spring::at(at + b.stat(true));
         }
         self.ropes.clear();
-        self.deal = Some(self.t + 0.6);
+        self.deal = Some(self.t + 0.1);
         self.refresh(true);
     }
 
     fn watch(&mut self) {
-        // Hovering needs a moment of rest, so passing over things stays quiet.
+        // A node answers at once.
         let p = self.hand.at;
         let t = self.t;
         let mut now = None;
@@ -1182,11 +1219,11 @@ impl Table {
             _ => self.near = now.clone().map(|n| (n.0, n.1, t)),
         }
         // A whole unit takes a little longer than one of its parts.
-        let ripe = self.near.as_ref().filter(|n| t - n.2 > if n.1.is_empty() { 0.6 } else { 0.2 });
+        let ripe = self.near.as_ref().filter(|n| t - n.2 >= if n.1.is_empty() { 0.3 } else { 0. });
         match (&mut self.hover, ripe) {
             (Some(h), Some(n)) if h.unit == n.0 && h.tile == n.1 => h.until = t,
             (h, Some(n)) => *h = Some(Hover { unit: n.0.clone(), tile: n.1.clone(), since: t, until: t }),
-            (Some(h), None) if t - h.until > 0.25 || self.held.is_some() => self.hover = None,
+            (Some(h), None) if t - h.until > 0.16 || self.held.is_some() => self.hover = None,
             _ => {}
         }
     }
@@ -1200,7 +1237,7 @@ impl Table {
         let t = self.t;
         let was = self.hand.down;
         let v = (hand.at - self.hand.at).length() / DT;
-        ease(&mut self.pace, v.min(3000.), 24.);
+        ease(&mut self.pace, v.min(3000.), 40.);
         self.hand = hand;
         // New offers never fall while a hand is busy.
         if self.deal.is_some_and(|d| t >= d) && self.held.is_none() && self.fight.is_none() {
@@ -1227,9 +1264,9 @@ impl Table {
         self.settle();
         let b = self.b;
         let free = on(self.held.is_none() && self.merge.is_none());
-        ease(&mut self.near_roll, (1. - ramp((hand.at - b.roll()).length(), 30., 60.)) * free, 14.);
+        snap(&mut self.near_roll, (1. - ramp((hand.at - b.roll()).length(), 30., 60.)) * free, 14.);
         let team = on(!self.row().is_empty());
-        ease(&mut self.near_fight, (1. - ramp((hand.at - b.start()).length(), 40., 60.)) * free * team, 14.);
+        snap(&mut self.near_fight, (1. - ramp((hand.at - b.start()).length(), 40., 60.)) * free * team, 14.);
         ease(&mut self.shop, on(self.fight.is_none()), 6.);
         let foreign = self.held_part().or(self.looks().filter(|h| !h.tile.is_empty()).map(|h| (h.unit.clone(), h.tile.clone())).filter(|h| self.unit(&h.0).is_some_and(|u| u.row())));
         let omen = foreign.is_some_and(|(u, k)| k != "r" && self.unit(&u).is_some_and(|x| x.data.arrows.iter().any(|a| a.side == "foe")));
@@ -1323,12 +1360,6 @@ impl Table {
         let hand = self.hand.at;
         let part = self.held_part();
         let mine: Option<Arc<ShopUnit>> = held.as_ref().and_then(|h| self.unit(h)).map(|u| u.data.clone());
-        // Where the constellation that has caught something is, and how far out the visitor waits.
-        let catch = match (&aim, &self.joined) {
-            (Aim::Fuse(u), Some(j)) => self.unit(u).map(|u| (u.at.x + b.middle(&j[0]).0, b.halo(&j[0]))),
-            _ => None,
-        };
-        let slot = held.as_ref().and_then(|h| places.iter().find(|p| p.0 == *h)).map(|p| p.1);
         // Units of its own colour push it out of their sky.
         let mut shuns: Vec<(String, Pos2, f32)> = vec![];
         if let Some(m) = &mine {
@@ -1337,7 +1368,13 @@ impl Table {
             }
         }
         let grab = match &self.held {
-            Some(Held::Unit(_, g)) => *g * (0.35 + 0.65 * (-(t - self.grabbed) * 5.).exp()),
+            // Held by a star, the portrait swings up under the hand. Held by itself, it is where it was taken.
+            Some(Held::Unit(id, g)) => {
+                let far = g.length();
+                let near = b.g.r * 0.7;
+                let k = if far > b.g.r * 1.12 { mix(near / far, 1., (-(t - self.grabbed) * 14.).exp()) } else { 1. };
+                *g * k * self.unit(id).map_or(1., |u| u.size.x)
+            }
             _ => Vec2::ZERO,
         };
         let looks = self.looks().map(|h| {
@@ -1365,46 +1402,20 @@ impl Table {
             let shun = shuns.iter().find(|s| s.0 == u.id);
             if let (Some(s), false) = (shun, me) {
                 let d = s.1 - (hand + grab);
-                place += d.normalized() * 16. * (1. - ramp(d.length(), s.2 * 0.7, s.2 * 0.8)) * sky;
+                // Like poles: the hand does not give way, so this one does, the closer the harder.
+                let k = (1. - ramp(d.length(), s.2 * 0.5, s.2 * 0.9)) * sky;
+                place += d.normalized() * 40. * k + vec2((t * 31.).sin(), (t * 27.).cos()) * 2.2 * k;
             }
             let mut size = 1.;
             let m = u.mass();
             if me {
-                let p = hand + grab;
-                let mut to = match aim {
-                    // It rides above the row from gap to gap, so whoever makes room is never covered.
-                    Aim::Slot(_) => {
-                        let s = slot.unwrap_or(p);
-                        size = 0.8;
-                        pos2(mix(p.x, s.x, 0.62), mix(p.y, s.y - b.g.r * 0.34, 0.62))
-                    }
-                    // Caught, it waits on the ring, clear of the shape it is about to join.
-                    Aim::Fuse(_) => {
-                        size = 0.4;
-                        let (c, r) = catch.unwrap_or((p, 0.));
-                        // Always above, where no neighbour stands.
-                        let side = ((p.x - c.x) / r.max(1.)).clamp(-0.75, 0.75);
-                        let ring = c + Vec2::angled(-PI * 0.5 + side) * (r + b.g.r * 0.45);
-                        ring + (p - ring) * 0.08
-                    }
-                    _ => {
-                        size = mix(1., 0.6, sky);
-                        p + (place - p) * 0.05
-                    }
+                // The hand has it: exactly there, in this very step. Everything else follows on springs.
+                size = match aim {
+                    Aim::Slot(_) => 0.8,
+                    Aim::Fuse(_) => 0.4,
+                    _ => mix(1., 0.6, sky),
                 };
-                for (_, c, r) in &shuns {
-                    let d = to - *c;
-                    let l = d.length();
-                    let k = sky * (1. - ramp(l, r * 0.72, r * 0.45));
-                    if k > 0. {
-                        let n = if l < 4. { vec2(0.8, -0.6) } else { d / l };
-                        // Like poles: the closer, the harder, and it slides off to a side.
-                        to = *c + n * mix(l, l.max(r * 0.96), k.min(1.)) + vec2((t * 31.).sin(), (t * 27.).cos()) * 2.2 * k;
-                    }
-                }
-                to.x = to.x.clamp(-60., W + 60.);
-                to.y = to.y.clamp(-40., 740.);
-                u.at.pull(to, 5.6 / m.powf(0.4), 0.74);
+                u.at.carry(hand + grab);
                 u.air = true;
             } else if u.gone.is_some() {
                 // The floor lets go of it.
@@ -1618,23 +1629,15 @@ impl Table {
                     continue;
                 }
                 if let Some(grab) = grip {
-                    let p = hand + grab * 0.4;
+                    let p = hand + grab;
                     let home = if g.is_some() { to } else { p };
                     let pull = (p - home).length();
                     if x.kind == Kind::Ability && !x.loose && pull > 0.42 * b.g.rest {
                         // The link gives way.
                         x.loose = true;
                         x.heat = 1.;
-                        x.at.v += (p - home) * 9.;
                     }
-                    to = match aim {
-                        Aim::Put(_) => p + (home - p) * 0.55,
-                        Aim::Swap => p,
-                        // Still tied: it stretches, but does not follow all the way.
-                        _ if x.kind == Kind::Ability && !x.loose => home + (p - home) * 0.6,
-                        _ => p,
-                    };
-                    x.at.pull(to, 7.5, 0.62);
+                    x.at.carry(p);
                     x.size.pull(size * 1.06, 6., 0.6);
                     continue;
                 }
@@ -1723,7 +1726,7 @@ impl Table {
             ease(&mut self.slot_k, 0., 16.);
         }
         let y = self.floor.clone();
-        let still = if self.fight.is_some_and(|f| self.t - f > 1.2) { 2.2 } else { 1. };
+        let still = if self.fight.is_some_and(|f| self.t - f > 0.7) { 2.2 } else { 1. };
         for i in 1..FLOOR - 1 {
             let mut a = 4200. * (y[i - 1] - 2. * y[i] + y[i + 1]) - 240. * y[i] - 9. * still * self.fall[i];
             for (x, f) in &press {

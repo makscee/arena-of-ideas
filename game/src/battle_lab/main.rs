@@ -16,7 +16,7 @@ use arena::spirit_render::{Spirit, ensure_fallback_spirit_shader, ensure_tinted_
 use arena::{expression, hero_visual::visual_linear};
 use bevy::{prelude::*, sprite_render::Material2dPlugin};
 use bevy_egui::egui::{CentralPanel, Frame};
-use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass};
+use bevy_egui::{EguiContextSettings, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 use kit::{Body, Stage};
 use std::collections::HashMap;
 
@@ -29,8 +29,6 @@ unsafe extern "C" {
     fn labFrame(time: f64, duration: f64);
     /// JSON: play, seed, level and a team to start with.
     fn labSetup() -> String;
-    /// Real pixels per pixel of the 1280 wide table, 0 to leave it alone.
-    fn labScale() -> f32;
     /// Pointer events since the last frame: x, y, down.
     fn labHand() -> Vec<f32>;
 }
@@ -39,9 +37,6 @@ mod page {
     pub fn labFrame(_: f64, _: f64) {}
     pub fn labSetup() -> String {
         "{}".into()
-    }
-    pub fn labScale() -> f32 {
-        0.
     }
     pub fn labHand() -> Vec<f32> {
         vec![]
@@ -146,11 +141,13 @@ fn portrait(commands: &mut Commands, quad: &Handle<Mesh>, look: &str, shaders: &
         ))
         .id()
 }
-/// The table is always 1280 by 720, however big the page is.
-fn fit(mut window: Single<&mut Window>) {
-    let k = labScale();
-    if k > 0. && (window.scale_factor() - k).abs() > 1e-4 {
-        window.resolution.set_scale_factor_override(Some(k));
+/// The table is always 1280 by 720, however big the page is, and every real pixel is drawn.
+fn fit(window: Single<&Window>, mut ui: Query<&mut EguiContextSettings>) {
+    let k = window.width() / 1280.;
+    for mut s in &mut ui {
+        if (s.scale_factor - k).abs() > 1e-5 {
+            s.scale_factor = k;
+        }
     }
 }
 
@@ -194,9 +191,10 @@ fn place(
     window: Single<&Window>,
     mut shaders: ResMut<Assets<Shader>>,
     mut materials: ResMut<Assets<Spirit>>,
-    mut portraits: Query<(&MeshMaterial2d<Spirit>, &mut Transform, &mut Visibility), With<Portrait>>,
+    mut portraits: Query<(&MeshMaterial2d<Spirit>, &mut Transform, &mut GlobalTransform, &mut Visibility), With<Portrait>>,
 ) {
     let size = window.size();
+    let zoom = size.x / 1280.;
     let mut used: HashMap<&str, usize> = HashMap::new();
     for b in &lab.bodies {
         for (i, l) in b.layers.iter().enumerate() {
@@ -209,11 +207,13 @@ fn place(
                 all.push(portrait(&mut commands, &quad, &l.look, &mut shaders, &mut materials));
                 continue;
             }
-            let Ok((handle, mut tf, mut vis)) = portraits.get_mut(all[*n - 1]) else { continue };
+            let Ok((handle, mut tf, mut world, mut vis)) = portraits.get_mut(all[*n - 1]) else { continue };
             vis.set_if_neq(Visibility::Visible);
-            tf.translation = ((Vec2::new(b.at.x, b.at.y) - size * 0.5) * Vec2::new(1., -1.)).extend(b.depth + 0.002 * i as f32);
+            tf.translation = ((Vec2::new(b.at.x, b.at.y) * zoom - size * 0.5) * Vec2::new(1., -1.)).extend(b.depth + 0.002 * i as f32);
             tf.rotation = Quat::from_rotation_z(b.turn + l.turn);
-            tf.scale = Vec3::new(4. * b.radius * b.stretch.x * l.size, 4. * b.radius * b.stretch.y * l.size, 1.);
+            tf.scale = Vec3::new(4. * b.radius * b.stretch.x * l.size * zoom, 4. * b.radius * b.stretch.y * l.size * zoom, 1.);
+            // In this very frame: whether Bevy has already passed transforms on is up to chance.
+            *world = GlobalTransform::from(*tf);
             if let Some(m) = materials.get_mut(&handle.0) {
                 m.tint_and_facing.w = b.face;
                 m.focus = Vec4::new(0., 1. + b.clock, -1., 0.);
@@ -226,7 +226,7 @@ fn place(
     }
     for (look, all) in &cast.of {
         for e in all.iter().skip(used.get(look.as_str()).copied().unwrap_or(0)) {
-            let Ok((_, mut tf, mut vis)) = portraits.get_mut(*e) else { continue };
+            let Ok((_, mut tf, _, mut vis)) = portraits.get_mut(*e) else { continue };
             if lab.frames <= 12 {
                 tf.translation = (size * Vec2::new(-0.49, -0.49)).extend(0.);
             } else {

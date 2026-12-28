@@ -13,9 +13,9 @@ use bevy_egui::egui::*;
 /// Snapshots per second.
 const RATE: usize = 60;
 /// From calling the fight until everyone has landed and the battle takes over.
-const ARRIVE: f32 = 2.1;
+const ARRIVE: f32 = 1.5;
 /// The winners get a breath at the end.
-const TAIL: f32 = 1.1;
+const TAIL: f32 = 0.8;
 
 /// The battle this row would fight, ready to take over from the table at `base`.
 fn stage(tb: &mut Table, foes: &[ShopUnit], seed: i64) -> Option<Show> {
@@ -170,7 +170,7 @@ impl Play {
         } else {
             if let (Some(show), Some(f)) = (&self.show, self.table.fight) {
                 // Not the second half of a double click.
-                if click && self.table.t > f + 0.5 {
+                if click && self.table.t > f + 0.3 {
                     self.tau = show.length() - 0.01;
                     self.table.t = show.base;
                 }

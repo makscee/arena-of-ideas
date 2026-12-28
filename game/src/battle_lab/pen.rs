@@ -83,7 +83,10 @@ pub enum Side {
     Right,
 }
 
-const CLASSES: [f32; 6] = [18., 28., 44., 70., 110., 180.];
+/// Every text is drawn from one of these sizes, in real pixels, and scaled as a mesh to what is asked for.
+/// Fixed sizes keep the font texture small in any window: past 80 % egui throws it away and rebuilds all of it,
+/// and with sizes that grow with the window that was every single frame.
+const CLASSES: [f32; 6] = [22., 34., 52., 84., 140., 260.];
 impl Pen<'_, '_> {
     fn v(&self, p: Pos2, c: Color32) -> Vertex {
         Vertex {
@@ -263,7 +266,8 @@ impl Pen<'_, '_> {
         g.0.size().x * size / g.1
     }
     fn galley(&self, s: &str, size: f32) -> (std::sync::Arc<Galley>, f32) {
-        let class = CLASSES.iter().copied().find(|&c| c >= size * 0.98).unwrap_or(180.);
+        let real = self.s.ui.ctx().pixels_per_point();
+        let class = CLASSES.iter().copied().find(|&c| c >= size * real * 0.98).unwrap_or(CLASSES[5]) / real;
         let g = self
             .s
             .paint
@@ -311,10 +315,13 @@ impl Pen<'_, '_> {
     }
     /// Fills the glyph atlas at every size class.
     pub fn warm(&self) {
+        let real = self.s.ui.ctx().pixels_per_point();
         for c in CLASSES {
-            self.galley("0123456789×/+=→ ", c);
+            self.galley("0123456789×/+=→ ", c / real);
         }
-        self.galley("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.,+-", 18.);
+        for size in [18., 22., 28.] {
+            self.galley("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.,:+-", size);
+        }
     }
     /// Text at any size and with any light, centred by its digits. `lo` colours the feet.
     #[allow(clippy::too_many_arguments)]

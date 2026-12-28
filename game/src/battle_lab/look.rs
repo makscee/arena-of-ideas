@@ -35,7 +35,7 @@ pub fn draw_table(tb: &Table, s: &mut Stage, level: i64) {
     }
     // It has to be still when the fight takes over.
     if let Some(f) = tb.fight {
-        let k = 1. - smooth(ramp(tb.t, f + 1.6, 0.4));
+        let k = 1. - smooth(ramp(tb.t, f + 1., 0.4));
         cam.shift *= k;
         cam.zoom = 1. + (cam.zoom - 1.) * k;
     }
@@ -194,7 +194,7 @@ impl Look<'_, '_, '_> {
         let waves: Vec<Ripple> = tb.waves.iter().filter(|w| self.t - w.t < 1.3).map(|w| {
             let age = (self.t - w.t) / 1.3;
             // Still water by the time the fight takes over.
-            let calm = 1. - tb.fight.map_or(0., |f| smooth(ramp(self.t, f + 1.55, 0.5)));
+            let calm = 1. - tb.fight.map_or(0., |f| smooth(ramp(self.t, f + 0.95, 0.5)));
             (w.at, 20. + 900. * out3(age), w.force * 2.4 * (1. - age) * calm, 40. + w.force * 5., false)
         }).collect();
         dots(&self.pen, &self.b.g, self.t, mix(1., 1.3, tb.shop), &waves, &warp);
