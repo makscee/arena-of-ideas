@@ -26,6 +26,8 @@ const LOFT: f32 = 1.42;
 const MAX: f32 = 1.2;
 /// How large a unit is that only waits, and how far behind the team it does.
 pub const WAITS: f32 = 0.86;
+/// Left and right of the shelf.
+pub const EDGE: f32 = 22.;
 const BEHIND: f32 = 12.;
 
 #[derive(Clone, Copy, Default)]
@@ -411,6 +413,8 @@ pub struct Table {
 #[derive(Clone, Copy)]
 pub struct Board {
     pub g: Geo,
+    /// How wide a shelf is on which heroes only stand to be looked at, see `shelf.rs`. Nothing in a game.
+    pub shelf: Option<f32>,
 }
 pub struct Goal {
     pub key: String,
@@ -423,6 +427,9 @@ impl Board {
         score::width(&self.g, &u.spots, 1.)
     }
     pub fn offer(&self, i: usize) -> Pos2 {
+        if self.shelf.is_some() {
+            return pos2(EDGE + (self.g.r * 2. + self.g.pad) * (i as f32 + 0.5), self.g.unit_y);
+        }
         pos2(W * 0.5 + self.g.gap + (self.g.r * 2. + self.g.pad) * (i as f32 + 0.5), self.g.unit_y)
     }
     pub fn roll(&self) -> Pos2 {
@@ -524,7 +531,7 @@ impl Table {
             cries: vec![],
             bought: false,
             healed: -9.,
-            b: Board { g: Geo::shop(MAX) },
+            b: Board { g: Geo::shop(MAX), shelf: None },
             t: 0.,
             units: vec![],
             held: None,
@@ -569,6 +576,26 @@ impl Table {
         t.scale = Dial::at(t.fits());
         t.b.g = Geo::shop(t.scale.x);
         t
+    }
+    /// Units that only stand there, as offers do, and have always done so.
+    pub fn shelf(run: &Run, tower: &Tower, units: &[arena_alchemy::Unit], scale: f32, room: f32, t: f32) -> Self {
+        let mut tb = Self::new(run.clone(), tower.clone());
+        tb.units.clear();
+        tb.coins.clear();
+        tb.cries.clear();
+        (tb.t, tb.bought, tb.scale) = (t, true, Dial::at(scale));
+        tb.b = Board { g: Geo::shop(scale), shelf: Some(room) };
+        for (i, u) in units.iter().enumerate() {
+            let at = tb.b.offer(i);
+            tb.spawn(&rules::view(u), Home::Offer(i), at, 0.);
+            let goals = tb.b.goals(&tb.units[i].data, &tb.units[i].data);
+            let u = &mut tb.units[i];
+            (u.air, u.born) = (false, -9.);
+            for (x, g) in u.tiles.iter_mut().zip(goals) {
+                (x.at, x.size) = (Spring::at(at + g.off), Dial::at(g.size));
+            }
+        }
+        tb
     }
     /// One action in the run. Nothing on the table has changed yet.
     fn act(&mut self, a: Action) -> bool {
@@ -728,7 +755,7 @@ impl Table {
     }
     /// There is gold for this one, as a new hero or as a level for one of ours.
     pub fn affords(&self, u: &Unit) -> bool {
-        self.rich() || self.face.gold >= data().stack && self.units.iter().any(|x| x.ours() && matches!(rules::meet(&x.data, &u.data), Meet::Stack(_)))
+        self.b.shelf.is_some() || self.rich() || self.face.gold >= data().stack && self.units.iter().any(|x| x.ours() && matches!(rules::meet(&x.data, &u.data), Meet::Stack(_)))
     }
     pub fn floor_at(&self, x: f32) -> f32 {
         let x = (x / 10.).clamp(0., FLOOR as f32 - 1.001);
@@ -968,7 +995,7 @@ impl Table {
         u.gone.is_none() && self.t >= u.born && !u.foe()
     }
     /// What lies under the hand: a small thing first, then a portrait.
-    fn under(&self, p: Pos2) -> Option<Held> {
+    pub fn under(&self, p: Pos2) -> Option<Held> {
         let mut best: Option<(f32, Held)> = None;
         for u in self.units.iter().filter(|u| self.there(u) && !u.foe()) {
             for t in u.tiles.iter().filter(|t| t.burn.is_none()) {
@@ -1772,6 +1799,9 @@ impl Table {
     }
     /// The scale at which our row, the offers and the next enemies all have their room.
     fn fits(&self) -> f32 {
+        if self.b.shelf.is_some() {
+            return self.scale.x;
+        }
         let mut row: Vec<Vec<[i32; 2]>> = self.row().iter().map(|u| u.data.spots.clone()).collect();
         if let (Some(id), Aim::Slot(_)) = (self.held_unit(), &self.aim) {
             if let Some(u) = self.unit(id).filter(|u| !u.row() && self.trade().is_none()) {

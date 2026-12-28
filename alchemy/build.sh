@@ -49,6 +49,7 @@ if host:
         return json.dumps({'from':f}) if k=='SOUND_FILES' else f
     open('alchemy/out/host/index.html','w').write(fill(beside))
 PY
-python3 alchemy/gallery/build.py ${HOST:+/}
+G=$O; [ -z "$HOST" ] || G=/
+python3 alchemy/gallery/build.py "$G"
 [ -z "$HOST" ] || mv alchemy/out/gallery.html alchemy/out/host/heroes.html
 echo "alchemy/out/$O"

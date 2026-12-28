@@ -4,16 +4,16 @@ The bot shopped without seeing the next enemy. In each last fight the opening he
 
 | Film | Seed | Estimated time | Reversals | Biggest player hit |
 |---|---:|---:|---:|---:|
-| [01 · Sacrifice](01.json) | 1245947 | 2m 01s | 2 | 2,000 on floor 10 |
-| [02 · Gunline](02.json) | 1235460 | 2m 20s | 5 | 4,308 on floor 10 |
-| [03 · Berserk](03.json) | 1242212 | 2m 25s | 4 | 3,078 on floor 10 |
+| [01 · Lifeblood](01.json) | 1240446 | 2m 13s | 2 | 40,959 on floor 10 |
+| [02 · Plague](02.json) | 1237258 | 2m 00s | 3 | 2,912 on floor 10 |
+| [03 · Sacrifice](03.json) | 1235720 | 2m 10s | 6 | 3,420 on floor 8 |
 
 Times are the search tool’s estimates. Playback uses the screen’s own pace.
 
 ## Reproduce from the repository root
 
 ```sh
-cargo run --locked --release -p arena_alchemy --bin film -- --seeds 1245947 1235460 1242212
+cargo run --locked --release -p arena_alchemy --bin film -- --seeds 1240446 1237258 1235720
 cargo test --locked -p arena_alchemy --bin film shipped_films_replay_through_screen_api
 ```
 

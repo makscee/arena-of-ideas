@@ -4,7 +4,7 @@ use arena_alchemy as al;
 use bevy_egui::egui::Color32;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicPtr, Ordering};
 
 #[derive(Deserialize)]
 struct Ui {
@@ -24,11 +24,17 @@ struct All {
     rules: al::Content,
     ui: Ui,
     /// Name, line and colour by the key icons use.
-    triggers: HashMap<String, (String, String)>,
+    triggers: HashMap<String, (String, String, Option<[u8; 3]>)>,
     abilities: HashMap<String, (String, String, [u8; 3])>,
     looks: HashMap<String, [u8; 3]>,
 }
-static ALL: OnceLock<All> = OnceLock::new();
+/// Set once, and again whenever the gallery changes a number. What was there before stays, somebody may still read it.
+static ALL: AtomicPtr<All> = AtomicPtr::new(std::ptr::null_mut());
+fn put(a: All) -> &'static All {
+    let a = Box::leak(Box::new(a));
+    ALL.store(a, Ordering::Release);
+    a
+}
 
 /// The word the data uses for an enum value.
 pub fn key(v: impl serde::Serialize) -> String {
@@ -37,18 +43,26 @@ pub fn key(v: impl serde::Serialize) -> String {
 /// Reads the rules' data the page carries, or what was compiled in.
 pub fn load(json: Option<&str>) {
     let rules = json.map(al::Content::load).and_then(|c| c.map_err(|e| bevy::log::error!("content: {e}")).ok()).unwrap_or_default();
-    let _ = ALL.set(build(rules));
+    put(build(rules));
+}
+/// Other numbers from now on, if the rules can work with them.
+pub fn change(json: &str) {
+    match al::Content::load(json) {
+        Ok(c) => drop(put(build(c))),
+        Err(e) => bevy::log::error!("content: {e}"),
+    }
 }
 fn build(rules: al::Content) -> All {
     let ui: Ui = serde_json::from_str(include_str!("ui.json")).expect("ui.json");
     let house = |c: al::Colour| ui.colours.get(&key(c)).map_or([0xf2; 3], |h| rgb(h));
-    let triggers = rules.triggers.iter().map(|(t, d)| (key(t), (d.name.clone(), d.line.clone()))).collect();
+    let triggers = rules.triggers.iter().map(|(t, d)| (key(t), (d.name.clone(), d.line.clone(), d.colour.map(house)))).collect();
     let abilities = rules.abilities.iter().map(|(a, d)| (key(a), (d.name.clone(), d.line.clone(), house(d.colour)))).collect();
     let looks = rules.heroes.iter().map(|h| (h.name.clone(), house(rules.abilities[&h.ability].colour))).chain(ui.guests.iter().map(|(n, h)| (n.clone(), rgb(h)))).collect();
     All { rules, triggers, abilities, looks, ui }
 }
 fn all() -> &'static All {
-    ALL.get_or_init(|| build(al::Content::default()))
+    // SAFETY: only ever null or a box that was leaked for good.
+    unsafe { ALL.load(Ordering::Acquire).as_ref() }.unwrap_or_else(|| put(build(al::Content::default())))
 }
 pub fn rules() -> &'static al::Content {
     &all().rules
@@ -106,17 +120,10 @@ pub fn roman(n: usize) -> &'static str {
 /// What a trigger does to the number it takes over: how it is written, and whether that makes it more. Nothing for one that keeps it.
 pub fn times(trigger: &str) -> Option<(String, bool)> {
     let [n, d] = all().rules.triggers.iter().find(|t| key(t.0) == trigger)?.1.mult;
-    let s = match (n, d) {
-        _ if n == d => return None,
-        (1, 2) => "×½".into(),
-        (1, 4) => "×¼".into(),
-        (3, 4) => "×¾".into(),
-        (_, 1) => format!("×{n}"),
-        _ => format!("×{n}/{d}"),
-    };
-    Some((s, n > d))
+    // "×0.5", "×2": as many digits as it needs.
+    (n != d).then(|| (format!("×{}", (n as f32 / d as f32 * 100.).round() / 100.), n > d))
 }
-/// Where its number comes from, and what it does to it: "damage ×½".
+/// Where its number comes from, and what it does to it: "damage ×0.5".
 pub fn number(trigger: &str) -> Option<(String, bool)> {
     let a = all();
     let from = a.rules.triggers.iter().find(|t| key(t.0) == trigger)?.1.source.map(|s| ui(&format!("from {}", key(s))))?;
@@ -145,7 +152,10 @@ fn rgb(hex: &str) -> [u8; 3] {
     let v = u32::from_str_radix(hex, 16).unwrap_or(0xf2f2f2);
     [(v >> 16) as u8, (v >> 8) as u8, v as u8]
 }
-/// Triggers are near white.
+/// A trigger of one house wears its colour, every other that of its side.
+pub fn trigger_ink(key: &str, side: Color32) -> Color32 {
+    all().triggers.get(key).and_then(|t| t.2).map_or(side, bright)
+}
 pub fn ability_rgb(ability: &str) -> [u8; 3] {
     all().abilities.get(ability).map_or([0xf2; 3], |a| a.2)
 }
