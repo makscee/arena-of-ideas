@@ -21,4 +21,4 @@ Those from [Game-icons.net](https://game-icons.net) are used under [CC BY 3.0](h
 | `teshield` | [Shield](https://game-icons.net/1x1/sbed/shield.html) | sbed |
 | `tesummon` | [Dragon head](https://game-icons.net/1x1/lorc/dragon-head.html) | Lorc |
 | `tstrike` | [Crossed swords](https://game-icons.net/1x1/lorc/crossed-swords.html) | Lorc |
-| `ttaken` | [Claw slashes](https://game-icons.net/1x1/lorc/claw-slashes.html) | Lorc |
+| `ttaken`, `tehurt` | [Claw slashes](https://game-icons.net/1x1/lorc/claw-slashes.html) | Lorc |
