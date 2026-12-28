@@ -208,10 +208,6 @@ fn state(c: &Content, r: &Run) {
         print!("You  {i} ");
         show(c, u)
     }
-    for (i, u) in r.opponent.team.iter().enumerate() {
-        print!("Foe  {i} ");
-        show(c, u)
-    }
     if let Some(f) = &r.fusion {
         println!(
             "Fusion open at {} | other trigger {}",
