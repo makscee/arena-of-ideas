@@ -1,6 +1,6 @@
 # Sound Asset Provenance
 
-All 25 sound effects (`game/assets/sfx/`) and all 9 background music themes (`game/assets/music/`) are Maks's original 2024 Arena of Ideas recordings from `aaa319acf:assets/audio/`, preserved byte-for-byte in their original Ogg Vorbis format without transcoding or mono downmixing.
+The sound effects (`game/assets/sfx/`) and the music theme (`game/assets/music/`) are Maks's original 2024 Arena of Ideas recordings from `aaa319acf:assets/audio/`, preserved byte-for-byte in their original Ogg Vorbis format without transcoding or mono downmixing.
 
 ## Sound Effects (`aaa319acf:assets/audio/fx/`)
 
@@ -23,21 +23,11 @@ All 25 sound effects (`game/assets/sfx/`) and all 9 background music themes (`ga
 - `win_game.ogg` — Run Victory (Boss / Champion win) (`48.0 kHz` stereo, `2.307 s`, SHA-256 `1189abe5e76a6d2ee08c702afc46eb912c32185649bc40ecadca99684e4e9630`).
 - `start_game.ogg` — New Run / Enter Run / Tower switch (`48.0 kHz` stereo, `2.128 s`, SHA-256 `4b2c86f0668ac1083fb7cf1b48ec0ce5e5003061b45d9c44c87c70824fb2acc9`).
 - `move_attached_left_1.ogg` — Reorder team unit left / Previous beat (`44.1 kHz` stereo, `0.167 s`, SHA-256 `b7f3ca9e771b8b16c69e8fc1cd4385508fb98769bdc88e0c8b7f55cb36cd53fb`).
-- `move_attached_right_1.ogg` — Reorder team unit right / Next beat (`44.1 kHz` stereo, `0.147 s`, SHA-256 `d843a85a8aa699a4ec20248305ba9b1676aab95bdf909adc5792959250218851`).
 - `move_attached_rotate_left_1.ogg` — Shop reroll (`44.1 kHz` stereo, `0.278 s`, SHA-256 `5ff2c420ac8e8011b072618d70dd3b9fc11b0c4ace957f5835237487704f857d`).
 - `move_attached_rotate_right_1.ogg` — Fusion axis toggle / Swap (`44.1 kHz` stereo, `0.267 s`, SHA-256 `160f3f3fa8d050b92b5c68fe56e96f5ab1edf355ff8dd641c672d4a9841b3a14`).
 - `shape_sides_close.ogg` — Freeze offer (`44.1 kHz` stereo, `0.140 s`, SHA-256 `e0dae1dfd613f5ac51a537b30154335ba06282afa82d9491d005ce8c171ddd3e`).
 - `shape_sides_open.ogg` — Unfreeze offer (`44.1 kHz` stereo, `0.168 s`, SHA-256 `f0e29fd1e8bd21b84bc165e536daa6702b38f4f5086c3c3029b71463725b1b6d`).
-- `buff.ogg` — Archived 2022 chime (replaced on stats gain by `insert_start.ogg` warm synth; `48.0 kHz` stereo, `0.812 s`, SHA-256 `896bcf2dd3910d01ee6899cfaa3a0f814f6007ffe749c4fc567bed150acbbc70`).
 
 ## Background Music (`aaa319acf:assets/audio/bg/` → `game/assets/music/`)
 
-- `game theme 1.ogg` — SHA-256 `30e42b1fb79830b9ee0d40501d49fbbb35bd35a7a81c1a840bbf8d26a8805ebb`
-- `game theme 2.ogg` — SHA-256 `b04f64e5bb8e13d6a5939529c64752f33d4041b21f52d0e7fdb9ffc6d0b852ad`
-- `game theme 3.ogg` — SHA-256 `cca52bfd77358564e4352659b112ad43113ad536b5949cb98ccf170085f9b03c`
 - `game theme 4.ogg` — SHA-256 `64108afd65aeb14996c6cc14feb54e601e10c6402a69287593cf358ecf9bfa6b`
-- `game theme 5.ogg` — SHA-256 `9da47b61b626359a2b07852c11401b5bd06d37149b8ff801aa9c28fdbd4e6641`
-- `game theme 6.ogg` — SHA-256 `3369cd2cbb89ec83a1b0c3f763b8642f22e5081c66401b875073bc840227ba3d`
-- `game theme 7.ogg` — SHA-256 `c08111c161b60b08edc889b1efa21e34dd385726918a78acf91cf729fe8317f1`
-- `game theme 8.ogg` — SHA-256 `26bade036a68ae58c18f90d2d07ae94c34aba5b0f00c212edc6f7aa939104857`
-- `game theme 9.ogg` — SHA-256 `b636b7c635df12f30c79b58a51b52ac26e3bd6d1abe503580d6fc648f6d76e09`

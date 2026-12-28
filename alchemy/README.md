@@ -50,7 +50,7 @@ node alchemy/record.mjs run.json full.mp4 --page=$P --mb=115 --short=short.mp4 -
 | `node alchemy/gallery/check.mjs` | the gallery's "wakes" against the rules, changes, and whether they reach the game |
 | `node alchemy/gallery/look.mjs` | pictures of the gallery at three sizes |
 | `cargo test --locked -p arena_alchemy` | the rules |
-| `cargo test --locked -p arena --features alchemy --bin alchemy` | the hand, the crown, the tower, a stored run, and how long the fights take |
+| `cargo test --locked -p arena --bin alchemy` | the hand, the crown, the tower, a stored run, and how long the fights take |
 
 ## Read more
 [GAME.md](GAME.md) the rules and why, [SCREENS.md](SCREENS.md) what the player sees, [BALANCE.md](BALANCE.md) how the numbers were found, [film/README.md](film/README.md) the runs to film, [EVENTS.md](../crates/arena_alchemy/EVENTS.md) the log of a fight.

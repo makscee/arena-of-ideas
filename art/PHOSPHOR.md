@@ -1,6 +1,6 @@
 # Phosphor Open
 
-Accepted as the 4×3 visual baseline on 14 December 2026. Use this for future mechanics sketches. The [game design](../DESIGN.md) governs play. The replay is a visual study with sample values, incomplete effect handling and illustrative tiers.
+Accepted as the 4×3 visual baseline on 14 December 2026. Use this for future mechanics sketches. The [game rules](../alchemy/GAME.md) govern play. The replay is a visual study with sample values, incomplete effect handling and illustrative tiers.
 
 ## Playable revision · games#70
 
