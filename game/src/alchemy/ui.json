@@ -8,6 +8,7 @@
   "front": ["front foe", "front foe"],
   "enemy": ["random foe", "random foe"],
   "that-enemy": ["that foe", "that foe"],
+  "split:other-ally": ["second ally", "second ally"],
   "other": ["second foe", "second foe"],
   "same": ["the same", "same"],
   "strike:that-enemy": ["struck foe", "struck foe"],
