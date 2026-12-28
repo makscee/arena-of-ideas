@@ -95,6 +95,8 @@ TRIALS = {
         "take observe wait clean push-pass shift blocked thorn share two-routes two-a two-b two-any two-step",
     ),
     "market": Trial("market", 180, 2, 1101000, 529319, 0.21),
+    "single": Trial("single", 160, 3, 1160000, 561481, 0.22),
+    "orient": Trial("orient", 180, 1, 971000, 471703, 0.22, True),
 }
 
 

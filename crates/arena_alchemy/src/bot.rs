@@ -332,7 +332,7 @@ pub fn unit_topology_key(u: &Unit) -> Vec<(Ability, u32, i8, Side)> {
 /// Enumerate sane legal `MoveAbility` actions for a single unit `unit_idx`.
 /// A port is "sane" if its resolved side (`Us` vs `Foe`) matches `ability.likes` (or `Any`).
 pub fn sane_move_actions(c: &Content, u: &Unit, unit_idx: usize) -> Vec<Action> {
-    if u.nodes.len() < 2 {
+    if u.nodes.len() < 2 && !c.law.probe.single.explore() {
         return vec![];
     }
     let mut out = vec![];
@@ -345,7 +345,9 @@ pub fn sane_move_actions(c: &Content, u: &Unit, unit_idx: usize) -> Vec<Action> 
         };
         let likes = c.abilities[&node.ability].likes;
         for arrow in bare.open(c) {
-            let sane = likes == Affinity::Any || likes == arrow.reach.side;
+            let sane = likes == Affinity::Any
+                || likes == arrow.reach.side
+                || (u.nodes.len() == 1 && c.law.probe.single == Single::Free);
             if !sane {
                 continue;
             }
@@ -1421,7 +1423,7 @@ fn plan_floor_careful(
 
     // Light MoveAbility check on fused units (1 pass, up to 4 moves each)
     for unit_idx in 0..run.team.len() {
-        if run.team[unit_idx].nodes.len() < 2 {
+        if run.team[unit_idx].nodes.len() < 2 && !c.law.probe.single.explore() {
             continue;
         }
         let (mut best_sc, _, _) = eval_board(
@@ -1852,7 +1854,7 @@ fn plan_floor_skilled(
     for _pass in 0..2 {
         let mut improved = false;
         for unit_idx in 0..run.team.len() {
-            if run.team[unit_idx].nodes.len() < 2 {
+            if run.team[unit_idx].nodes.len() < 2 && !c.law.probe.single.explore() {
                 continue;
             }
             let (mut best_sc, _, _) = eval_board(

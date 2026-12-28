@@ -18,6 +18,7 @@ import field
 import gain
 import guard
 import horizon
+import hunt
 import market
 import markets
 import menu
@@ -29,9 +30,11 @@ import persist
 import pieces
 import pressure
 import recruit
+import rotate
 import rows
 import seals
 import shelves
+import single
 import support
 import tempo
 import transfer
@@ -44,6 +47,108 @@ def encode(c):
 
 
 class Inputs(unittest.TestCase):
+    def test_selecting_a_supplier_keeps_the_purchase_fixed(self):
+        x, y = [{"fourth": b, "live_pair": b, "fifth": b, "clear": b} for b in (True, False)]
+        row = dict(
+            on_board=None,
+            offered_now=None,
+            rolls=1,
+            added="Bat",
+            free=y,
+            both=y,
+            find=x,
+            matched=dict(sources=[False, False], choice=0, same=[x, y]),
+        )
+        opposite = dict(
+            row, added="Virus", matched=dict(sources=[False, False], choice=1, same=[y, x])
+        )
+        miss = dict(
+            row,
+            rolls=2,
+            added=None,
+            find=y,
+            matched=dict(sources=[False, False], choice=None, same=[y, y]),
+        )
+        self.assertEqual(list(map(hunt.validate, (row, opposite, miss))), [0, 1, None])
+        result = next(hunt.summarize([row, opposite, miss]))
+        self.assertEqual(result["choose"], 66.67)
+        self.assertEqual(result["vsFixedA"], 33.33)
+        self.assertEqual(result["vsFixedB"], 33.33)
+        self.assertEqual(result["vsNoRoll"], 66.67)
+        with self.assertRaises(AssertionError):
+            hunt.validate(dict(row, find=y))
+
+    def test_arrow_improvement_must_repeat_in_both_panels(self):
+        def board(wins, moved):
+            x = dict(
+                wins=wins,
+                options=int(moved),
+                action="move" if moved else None,
+                train=7,
+                card="Bat" if moved else None,
+                reversed=False,
+                new_link=8 if moved else 0,
+                woke=6 if moved else 0,
+                lost_link=0,
+                **{"from": "L", "to": "U"},
+            )
+            return dict(
+                original=[5, 5],
+                original_train=5,
+                tests_per_panel=10,
+                practice_fights=10,
+                choices={"aligned": x, "free": x, "rank": x},
+            )
+
+        rows = [board([6, 6], True), board([9, 4], True), board([5, 5], False)]
+        out = rotate.summary(rows, "free")
+        self.assertEqual(out["helps"], 33.33)
+        self.assertEqual(out["changed"], 66.67)
+        self.assertEqual(out["wokeAndWon"], 33.33)
+        self.assertEqual(out["gain"], 8.33)
+
+    def test_arrow_search_changes_no_card_or_battle_rule(self):
+        examples = single.cases()
+        self.assertEqual(len(examples), 19)
+        for prefix in ("base", "trio", "relay", "share", "current"):
+            record = examples[f"{prefix}-record"]
+            for mode in ("usual", "free"):
+                variant = copy.deepcopy(examples[f"{prefix}-{mode}"])
+                self.assertEqual(variant["law"]["probe"]["single"], mode)
+                variant["law"]["probe"]["single"] = "record"
+                self.assertEqual(record, variant)
+            if prefix == "current":
+                continue
+            printed = examples[f"{prefix}-self"]
+            for h, other in zip(record["heroes"], printed["heroes"], strict=True):
+                if h != other:
+                    self.assertEqual(h["tier"], 1)
+                    self.assertEqual(other, dict(h, side="U"))
+                    self.assertEqual(h["side"], "L")
+                    self.assertEqual(record["triggers"][h["trigger"]]["sides"]["U"], "self")
+
+    def test_only_exchange_an_available_later_ability(self):
+        outputs = single.generated()
+        self.assertEqual(len(outputs), 21)
+        changed = 0
+        for k, c in outputs.items():
+            if not k.endswith("-return"):
+                continue
+            origin = outputs[k.replace("-return", "-self")]
+            self.assertEqual(origin["triggers"], c["triggers"])
+            self.assertEqual(origin["abilities"], c["abilities"])
+            for i in range(0, len(c["heroes"]), 4):
+                a = origin["heroes"][i : i + 4]
+                b = c["heroes"][i : i + 4]
+                self.assertEqual(sorted(v["ability"] for v in a), sorted(v["ability"] for v in b))
+                changed += a != b
+                for u, v in zip(a, b, strict=True):
+                    self.assertEqual(u, dict(v, ability=u["ability"], side=u["side"]))
+                    if u["tier"] == 1:
+                        self.assertEqual(u, v)
+                    self.assertIn(v["side"], c["triggers"][v["trigger"]]["sides"])
+        self.assertEqual(changed, 5)
+
     def test_defence_probes_only_append_a_verb(self):
         for case in guard.CASES:
             inputs = guard.designs(case, True)

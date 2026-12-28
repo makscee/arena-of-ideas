@@ -63,6 +63,18 @@ pub(super) struct Study {
     a: Outcome,
     b: Outcome,
     find: Outcome,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    matched: Option<Matched>,
+}
+
+#[derive(Serialize)]
+struct Matched {
+    // Both arms have spent exactly the same gold and see the same shop.
+    // Only the trigger on their new fusion differs. A failed search lets
+    // both resume from the unsealed state with the same remaining gold.
+    choice: Option<usize>,
+    sources: [bool; 2],
+    same: [Outcome; 2],
 }
 
 // Only use simple sources that start at battle start or strike. Ignore sources
@@ -91,6 +103,7 @@ pub(super) fn trial(
     t: &Tower,
     seed: u32,
     plan: &Plan,
+    match_buys: bool,
 ) -> Option<Study> {
     let quick = prefix(c, train, t, seed, false)?;
     let choices = [
@@ -103,6 +116,7 @@ pub(super) fn trial(
     let allies = r.team.iter().map(|u| u.looks[0].clone()).collect();
     // Plague first if both have supply, as in the original one-question rule.
     let on_board = r.team.iter().filter_map(supplier).max();
+    let sources = [0, 1].map(|j| r.team.iter().any(|u| supplier(u) == Some(j)));
     let free = finish(c, t, r.clone());
     let pick = if let Some(k) = on_board {
         let mut one = r.clone();
@@ -150,7 +164,15 @@ pub(super) fn trial(
     let offered_now = first_offer(&r).map(|z| z.0);
     let mut rolls = 0;
     let mut added = None;
+    let mut matched = None;
     let find = if let Some(k) = on_board {
+        if match_buys {
+            matched = Some(Matched {
+                choice: Some(k),
+                sources,
+                same: [a.clone(), b.clone()],
+            });
+        }
         [&a, &b][k].clone()
     } else {
         // Reserve enough gold for two purchases. At each step see only
@@ -161,11 +183,35 @@ pub(super) fn trial(
         }
         if let Some((k, i)) = first_offer(&r) {
             added = Some(r.offers[i].as_ref().unwrap().unit.looks[0].clone());
-            let mut arm = seals(c, t, r)[k].clone();
-            buy(c, t, &mut arm, i, 4);
-            finish(c, t, arm)
+            let mut arms = seals(c, t, r);
+            for arm in &mut arms {
+                buy(c, t, arm, i, 4);
+            }
+            assert_eq!(arms[0].gold, arms[1].gold);
+            assert_eq!(arms[0].rng, arms[1].rng);
+            assert_eq!(arms[0].offers, arms[1].offers);
+            if match_buys {
+                let same = arms.map(|arm| finish(c, t, arm));
+                let chosen = same[k].clone();
+                matched = Some(Matched {
+                    choice: Some(k),
+                    sources,
+                    same,
+                });
+                chosen
+            } else {
+                finish(c, t, arms[k].clone())
+            }
         } else {
-            finish(c, t, r)
+            let miss = finish(c, t, r);
+            if match_buys {
+                matched = Some(Matched {
+                    choice: None,
+                    sources,
+                    same: [miss.clone(), miss.clone()],
+                });
+            }
+            miss
         }
     };
     Some(Study {
@@ -183,5 +229,6 @@ pub(super) fn trial(
         a,
         b,
         find,
+        matched,
     })
 }

@@ -857,3 +857,37 @@ fn repeated_deferral_cannot_postpone_yesterdays_debt() {
     }
     assert_eq!(impacts(&f, 2, "plague")[0].lost, 4);
 }
+
+#[test]
+fn the_single_node_probe_only_unlocks_existing_moves_for_the_shop_bot() {
+    let mut c = lab();
+    let giver = piece(Start, Y0, Left, 2);
+    assert!(sane_move_actions(&c, &giver, 0).is_empty());
+    c.law.probe.single = Single::Record;
+    assert!(sane_move_actions(&c, &giver, 0).is_empty());
+    for (mode, expected) in [(Single::Usual, vec![Up]), (Single::Free, vec![Up, Right])] {
+        c.law.probe.single = mode;
+        let mut got = vec![];
+        for action in sane_move_actions(&c, &giver, 0) {
+            let Action::MoveAbility {
+                unit: 0,
+                key: 1,
+                to: Place::Arrow { from: None, dir },
+            } = action
+            else {
+                panic!("unexpected move");
+            };
+            let altered = giver
+                .move_ability(&c, 1, Place::Arrow { from: None, dir })
+                .unwrap();
+            altered.validate(&c).unwrap();
+            let mut reference = giver.clone();
+            reference.nodes[0].dir = dir;
+            assert_eq!(reference, altered);
+            got.push(dir);
+        }
+        got.sort();
+        assert_eq!(got.len(), expected.len());
+        assert!(expected.iter().all(|d| got.contains(d)));
+    }
+}

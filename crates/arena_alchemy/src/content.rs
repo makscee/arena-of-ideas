@@ -200,11 +200,31 @@ pub enum Market {
     Fresh,
 }
 
+/// The UI already allows these moves. Only broaden offline bot search.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Single {
+    #[default]
+    Off,
+    /// Keep original search and log the same boards as the two other arms.
+    Record,
+    /// Try the usual side of the field for this ability.
+    Usual,
+    /// Also consider actions on the opposite side.
+    Free,
+}
+impl Single {
+    pub fn explore(self) -> bool {
+        matches!(self, Self::Usual | Self::Free)
+    }
+}
+
 /// Isolated probes for the second content experiment. No live JSON opts in.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, default)]
 pub struct Probe {
     pub market: Market,
+    pub single: Single,
     /// Cover redirects just the first hit in a batch rather than all of them.
     pub cover_once: bool,
     /// Postpone the entire unshielded part, ignoring Defer's normal limit.

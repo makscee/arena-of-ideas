@@ -48,6 +48,10 @@ def openings():
 
 
 def suite(name):
+    if name in ("single", "orient"):
+        import single
+
+        return single.cases() if name == "single" else single.generated()
     if name == "market":
         from market import cases
 

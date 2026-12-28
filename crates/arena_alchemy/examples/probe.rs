@@ -45,6 +45,12 @@ struct BattleLog {
     buys: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     offers: Option<Availability>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lineup: Option<Vec<Unit>>,
+    // Indices of starting units whose own node directly caused another
+    // starting ally to fire. Two units can carry the same ability.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    providers: Option<Vec<usize>>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -197,6 +203,7 @@ fn battle(c: &Content, record: &FloorRecord) -> BattleLog {
         .collect();
     let mut by_turn = vec![(0, 0); actors.len()];
     let mut receivers = BTreeMap::<usize, usize>::new();
+    let mut providers = vec![];
     let mut last = String::new();
     let (mut dropped, mut twins, mut opposing, mut cap) = (0, false, false, false);
     let pos = |s: &str| s.strip_prefix('A')?.parse::<usize>().ok()?.checked_sub(1);
@@ -223,6 +230,14 @@ fn battle(c: &Content, record: &FloorRecord) -> BattleLog {
                 {
                     actor.links.push(*ability);
                     if src.starts_with('A') {
+                        if c.law.probe.single != Single::Off
+                            && let Some(j) = pos(src)
+                            && j != i
+                            && j < record.team.len()
+                            && !providers.contains(&j)
+                        {
+                            providers.push(j);
+                        }
                         if let Some(prev) = receivers.insert(k, i) {
                             twins |= prev != i;
                         }
@@ -276,6 +291,8 @@ fn battle(c: &Content, record: &FloorRecord) -> BattleLog {
         opposing,
         buys: record.bought_heroes.clone(),
         offers: (c.law.probe.market != Market::Off).then(|| availability(c, record)),
+        lineup: (c.law.probe.single != Single::Off).then(|| record.team.clone()),
+        providers: (c.law.probe.single != Single::Off).then_some(providers),
     }
 }
 

@@ -562,7 +562,7 @@ fn main() {
     let a: Vec<_> = env::args().skip(1).collect();
     assert!(
         a.len() >= 6,
-        "pieces CONTENT TRAIN_TOWER TEST_TOWER OUTPUT RUNS SEED [thin|full|follow|adaptive|all|continue|all-follow|menu|menu-follow|rank|rank-follow|seal|seal-rank|seal-follow|recruit|dual|clash|resume|save] [FIGHT_INDEX]"
+        "pieces CONTENT TRAIN_TOWER TEST_TOWER OUTPUT RUNS SEED [thin|full|follow|adaptive|all|continue|all-follow|menu|menu-follow|rank|rank-follow|seal|seal-rank|seal-follow|recruit|hunt|dual|clash|resume|save] [FIGHT_INDEX]"
     );
     let mode = a.get(6).map(String::as_str).unwrap_or("thin");
     if matches!(mode, "rows" | "rows-full") {
@@ -593,6 +593,7 @@ fn main() {
             | "clash"
             | "dual"
             | "recruit"
+            | "hunt"
             | "seal-rank"
             | "seal-follow"
     ));
@@ -618,6 +619,7 @@ fn main() {
                     | "clash"
                     | "dual"
                     | "recruit"
+                    | "hunt"
                     | "seal-rank"
                     | "seal-follow"
             ) {
@@ -645,8 +647,8 @@ fn main() {
             dual::trial(&c, &train, &t, i, &plan, mode == "dual").map(|record| {
                 serde_json::to_writer(&mut out, &record).unwrap();
             })
-        } else if mode == "recruit" {
-            recruit::trial(&c, &train, &t, i, &plan).map(|record| {
+        } else if matches!(mode, "recruit" | "hunt") {
+            recruit::trial(&c, &train, &t, i, &plan, mode == "hunt").map(|record| {
                 serde_json::to_writer(&mut out, &record).unwrap();
             })
         } else if mode.starts_with("seal") {

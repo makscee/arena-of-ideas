@@ -39,6 +39,9 @@ fields() {
     done
     table availability market "$D/market"
     table availability-each market "$D/market" --each
+    table singles single "$D/single"
+    table singles-each single "$D/single" --each
+    table orient-audit authors "$D/orient"
 }
 
 # These report the same input teams with different diagnostics. A rematch
@@ -81,6 +84,8 @@ matches() {
         push-inherit poison-front push-lead-choice push-shift-choice
     for suite in confirm mix fronts; do table "e$suite" edges "$D/$suite" --compute; done
     table scale relay "$D/verify" "$D/scale" --compute --first --only near-room wide-both --modes all
+    table rotate rotate "$D/single" "$D/rotate" --compute
+    table rotate-each rotate "$D/single" "$D/rotate" --each
 }
 
 pools() {
@@ -157,6 +162,10 @@ menus() {
     table real-buy buy "$D/timing" --tempo --valid "$D/real"
     table recruit recruit "$D/third-field" "$D/recruit" --adjusted --compute
     table recruit-each recruit "$D/third-field" "$D/recruit" --adjusted --each
+    table hunt hunt "$D/fourth-field" "$D/hunt" --compute
+    table hunt-each hunt "$D/fourth-field" "$D/hunt" --each
+    table hunt2 hunt "$D/fifth-field" "$D/hunt2" --adjusted --compute
+    table hunt2-each hunt "$D/fifth-field" "$D/hunt2" --adjusted --each
 }
 
 # Both options have the same cards, stats and ability order. The second
