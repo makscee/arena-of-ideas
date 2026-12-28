@@ -1,14 +1,14 @@
 //! Constellation rules. All indices into teams and shops are zero based.
 pub mod content;
-pub mod unit;
 pub mod fight;
 pub mod run;
 pub mod tower;
+pub mod unit;
 pub use content::*;
-pub use unit::*;
 pub use fight::*;
 pub use run::*;
 pub use tower::*;
+pub use unit::*;
 
 use serde::{Deserialize, Serialize};
 /// Mulberry32, with the prototype's floor(random * length) in integer arithmetic.
@@ -27,5 +27,9 @@ impl Rng {
 }
 pub type RulesResult<T> = Result<T, String>;
 pub const CAP: u32 = 1_000_000_000;
-pub(crate) fn add(x:u32,y:u32)->u32 { x.saturating_add(y).min(CAP) }
-pub(crate) fn mul(x:u32,y:u32)->u32 { x.saturating_mul(y).min(CAP) }
+pub(crate) fn add(x: u32, y: u32) -> u32 {
+    x.saturating_add(y).min(CAP)
+}
+pub(crate) fn mul(x: u32, y: u32) -> u32 {
+    x.saturating_mul(y).min(CAP)
+}

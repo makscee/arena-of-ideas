@@ -1,6 +1,6 @@
-use crate::{CAP,RulesResult};
-use serde::{Deserialize,Serialize};
-use std::collections::{BTreeMap,BTreeSet};
+use crate::{CAP, RulesResult};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
 macro_rules! names {
     ($name:ident: $($v:ident),+) => {
@@ -15,50 +15,216 @@ names!(Trigger: Start,Strike,Dealt,Taken,Asummon,Esummon,Adeath,Edeath,Ashield,A
 names!(Colour: Blue,Pink,Orange,Yellow,Teal,Purple,Green,Brown);
 names!(Affinity: Us,Foe,Any);
 names!(Source: Power,Hp,Damage,Shield);
-#[derive(Clone,Copy,Debug,Serialize,Deserialize,PartialEq,Eq,PartialOrd,Ord,Hash)]
-pub enum Side { #[serde(rename="U")] Up, #[serde(rename="R")] Right, #[serde(rename="L")] Left,
-#[cfg(test)] #[serde(rename="D")] Down }
-#[derive(Clone,Copy,Debug,Serialize,Deserialize,PartialEq,Eq,PartialOrd,Ord)]
-#[serde(rename_all="kebab-case")]
-pub enum Target { #[serde(rename="self")] Me,Ally,ThatAlly,Front,Enemy,ThatEnemy,Other,Same }
-impl Target {
- pub fn word(self)->&'static str { match self { Self::Me=>"self",Self::Ally=>"ally",Self::ThatAlly=>"that-ally",Self::Front=>"front",Self::Enemy=>"enemy",Self::ThatEnemy=>"that-enemy",Self::Other=>"other",Self::Same=>"same" } }
- pub fn foe(self)->bool {matches!(self, Self::Front|Self::Enemy|Self::ThatEnemy|Self::Other)}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Side {
+    #[serde(rename = "U")]
+    Up,
+    #[serde(rename = "R")]
+    Right,
+    #[serde(rename = "L")]
+    Left,
+    #[cfg(test)]
+    #[serde(rename = "D")]
+    Down,
 }
-pub type Sides=BTreeMap<Side,Target>;
-#[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+pub enum Target {
+    #[serde(rename = "self")]
+    Me,
+    Ally,
+    ThatAlly,
+    Front,
+    Enemy,
+    ThatEnemy,
+    Other,
+    Same,
+}
+impl Target {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Me => "self",
+            Self::Ally => "ally",
+            Self::ThatAlly => "that-ally",
+            Self::Front => "front",
+            Self::Enemy => "enemy",
+            Self::ThatEnemy => "that-enemy",
+            Self::Other => "other",
+            Self::Same => "same",
+        }
+    }
+    pub fn foe(self) -> bool {
+        matches!(
+            self,
+            Self::Front | Self::Enemy | Self::ThatEnemy | Self::Other
+        )
+    }
+}
+pub type Sides = BTreeMap<Side, Target>;
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct TriggerDef {pub name:String,pub line:String,pub source:Option<Source>,pub sides:Sides}
-#[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
+pub struct TriggerDef {
+    pub name: String,
+    pub line: String,
+    pub source: Option<Source>,
+    pub sides: Sides,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct AbilityDef {pub name:String,pub line:String,pub colour:Colour,pub likes:Affinity,pub sides:Sides}
-#[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
+pub struct AbilityDef {
+    pub name: String,
+    pub line: String,
+    pub colour: Colour,
+    pub likes: Affinity,
+    pub sides: Sides,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct Hero {pub tier:usize,pub name:String,pub p:u32,pub hp:u32,pub trigger:Trigger,pub side:Side,pub ability:Ability,pub level:u32}
-#[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
+pub struct Hero {
+    pub tier: usize,
+    pub name: String,
+    pub p: u32,
+    pub hp: u32,
+    pub trigger: Trigger,
+    pub side: Side,
+    pub ability: Ability,
+    pub level: u32,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Content {
- pub gold:u32,pub cost:u32,pub reroll:u32,pub sell:u32,pub lives:u32,pub floors:usize,
- pub offers:Vec<usize>,pub tiers:Vec<usize>,pub team_size:usize,pub max_side:usize,
- pub budget:u32,pub fatigue_turn:u32,pub fatigue_percent:u32,pub stack_bonus:u32,pub fuse_needs_battle:bool,
- pub words:BTreeMap<String,String>,pub triggers:BTreeMap<Trigger,TriggerDef>,pub abilities:BTreeMap<Ability,AbilityDef>,pub heroes:Vec<Hero>,
+    pub gold: u32,
+    pub cost: u32,
+    pub reroll: u32,
+    pub sell: u32,
+    pub lives: u32,
+    pub floors: usize,
+    pub offers: Vec<usize>,
+    pub tiers: Vec<usize>,
+    pub team_size: usize,
+    pub max_side: usize,
+    pub budget: u32,
+    pub fatigue_turn: u32,
+    pub fatigue_percent: u32,
+    pub stack_bonus: u32,
+    pub fuse_needs_battle: bool,
+    pub words: BTreeMap<String, String>,
+    pub triggers: BTreeMap<Trigger, TriggerDef>,
+    pub abilities: BTreeMap<Ability, AbilityDef>,
+    pub heroes: Vec<Hero>,
 }
-impl Default for Content {fn default()->Self {Self::load(include_str!("../content.json")).expect("embedded content")}}
+impl Default for Content {
+    fn default() -> Self {
+        Self::load(include_str!("../content.json")).expect("embedded content")
+    }
+}
 impl Content {
- pub fn load(json:&str)->RulesResult<Self>{let c:Self=serde_json::from_str(json).map_err(|e|format!("content: {e}"))?; c.validate()?;Ok(c)}
- pub fn hero(&self,name:&str)->Option<&Hero>{self.heroes.iter().find(|h|h.name==name)}
- pub fn tier(&self,floor:usize)->usize { self.tiers.partition_point(|&f|f<=floor) }
- pub fn offer_count(&self,floor:usize)->usize {self.offers[(floor-1).min(self.offers.len()-1)]}
- pub fn validate(&self)->RulesResult<()>{
- if self.team_size==0||self.team_size>self.max_side||self.max_side>7 {return Err("require 1 <= team_size <= max_side <= 7".into())}
- if self.tiers.first()!=Some(&1)||!self.tiers.is_sorted()||self.offers.is_empty()||self.offers.iter().any(|&v|v==0||v>CAP as usize){return Err("tiers must open from floor 1 in order and offers must be positive".into())}
- if self.floors==0||self.floors>CAP as usize||self.lives==0||self.fatigue_turn==0||self.fatigue_percent==0||self.budget==0||[self.gold,self.cost,self.sell,self.reroll,self.stack_bonus,self.lives,self.fatigue_turn,self.fatigue_percent,self.budget].into_iter().any(|n|n>CAP){return Err("invalid economy, floors, lives, fatigue or budget".into())}
- for word in ["self","ally","that-ally","front","enemy","that-enemy","other","same","skeleton","treant"] {if self.words.get(word).is_none_or(|s|s.trim().is_empty()){return Err(format!("missing word {word}"))}}
- let check=|name:&str,line:&str,sides:&Sides|->RulesResult<()>{if name.trim().is_empty()||!(2..=5).contains(&line.split_whitespace().count())||!sides.contains_key(&Side::Up){return Err(format!("invalid name, line or missing up side for {name}"))}Ok(())};
- for t in Trigger::ALL { let d=self.triggers.get(t).ok_or_else(||format!("missing trigger {t:?}"))?; check(&d.name,&d.line,&d.sides)?;if d.sides.values().any(|r|matches!(r,Target::Same|Target::Other)){return Err(format!("invalid target for {t:?}"))} }
- for a in Ability::ALL {let d=self.abilities.get(a).ok_or_else(||format!("missing ability {a:?}"))?;check(&d.name,&d.line,&d.sides)?;}
- let mut names=BTreeSet::new();
- for h in &self.heroes {if h.name.is_empty()||!names.insert(&h.name)||!(1..=self.tiers.len()).contains(&h.tier)||!self.triggers[&h.trigger].sides.contains_key(&h.side)||[h.hp,h.level,h.p].iter().any(|n|!(1..=CAP).contains(n)){return Err(format!("invalid or duplicate hero {}",h.name))}}
- if !self.heroes.iter().any(|h|h.tier==1){return Err("no tier 1 hero".into())}Ok(())
- }
+    pub fn load(json: &str) -> RulesResult<Self> {
+        let c: Self = serde_json::from_str(json).map_err(|e| format!("content: {e}"))?;
+        c.validate()?;
+        Ok(c)
+    }
+    pub fn hero(&self, name: &str) -> Option<&Hero> {
+        self.heroes.iter().find(|h| h.name == name)
+    }
+    pub fn tier(&self, floor: usize) -> usize {
+        self.tiers.partition_point(|&f| f <= floor)
+    }
+    pub fn offer_count(&self, floor: usize) -> usize {
+        self.offers[(floor - 1).min(self.offers.len() - 1)]
+    }
+    pub fn validate(&self) -> RulesResult<()> {
+        if self.team_size == 0 || self.team_size > self.max_side || self.max_side > 7 {
+            return Err("require 1 <= team_size <= max_side <= 7".into());
+        }
+        if self.tiers.first() != Some(&1)
+            || !self.tiers.is_sorted()
+            || self.offers.is_empty()
+            || self.offers.iter().any(|&v| v == 0 || v > CAP as usize)
+        {
+            return Err("tiers must open from floor 1 in order and offers must be positive".into());
+        }
+        if self.floors == 0
+            || self.floors > CAP as usize
+            || self.lives == 0
+            || self.fatigue_turn == 0
+            || self.fatigue_percent == 0
+            || self.budget == 0
+            || [
+                self.gold,
+                self.cost,
+                self.sell,
+                self.reroll,
+                self.stack_bonus,
+                self.lives,
+                self.fatigue_turn,
+                self.fatigue_percent,
+                self.budget,
+            ]
+            .into_iter()
+            .any(|n| n > CAP)
+        {
+            return Err("invalid economy, floors, lives, fatigue or budget".into());
+        }
+        for word in [
+            "self",
+            "ally",
+            "that-ally",
+            "front",
+            "enemy",
+            "that-enemy",
+            "other",
+            "same",
+            "skeleton",
+            "treant",
+        ] {
+            if self.words.get(word).is_none_or(|s| s.trim().is_empty()) {
+                return Err(format!("missing word {word}"));
+            }
+        }
+        let check = |name: &str, line: &str, sides: &Sides| -> RulesResult<()> {
+            if name.trim().is_empty()
+                || !(2..=5).contains(&line.split_whitespace().count())
+                || !sides.contains_key(&Side::Up)
+            {
+                return Err(format!("invalid name, line or missing up side for {name}"));
+            }
+            Ok(())
+        };
+        for t in Trigger::ALL {
+            let d = self
+                .triggers
+                .get(t)
+                .ok_or_else(|| format!("missing trigger {t:?}"))?;
+            check(&d.name, &d.line, &d.sides)?;
+            if d.sides
+                .values()
+                .any(|r| matches!(r, Target::Same | Target::Other))
+            {
+                return Err(format!("invalid target for {t:?}"));
+            }
+        }
+        for a in Ability::ALL {
+            let d = self
+                .abilities
+                .get(a)
+                .ok_or_else(|| format!("missing ability {a:?}"))?;
+            check(&d.name, &d.line, &d.sides)?;
+        }
+        let mut names = BTreeSet::new();
+        for h in &self.heroes {
+            if h.name.is_empty()
+                || !names.insert(&h.name)
+                || !(1..=self.tiers.len()).contains(&h.tier)
+                || !self.triggers[&h.trigger].sides.contains_key(&h.side)
+                || [h.hp, h.level, h.p].iter().any(|n| !(1..=CAP).contains(n))
+            {
+                return Err(format!("invalid or duplicate hero {}", h.name));
+            }
+        }
+        if !self.heroes.iter().any(|h| h.tier == 1) {
+            return Err("no tier 1 hero".into());
+        }
+        Ok(())
+    }
 }
