@@ -10,6 +10,8 @@ use std::sync::OnceLock;
 struct Ui {
     /// In a line, and beside a node.
     whom: BTreeMap<String, [String; 2]>,
+    /// How a line ends when every hit of something above does it again, by ability.
+    every: BTreeMap<String, String>,
     /// What clings to a unit, in a few words.
     on: BTreeMap<String, String>,
     ui: BTreeMap<String, String>,
@@ -78,6 +80,11 @@ pub fn line(trigger: bool, key: &str, to: &str) -> [String; 3] {
         }
         None => [line.into(), String::new(), String::new()],
     }
+}
+/// The end of that line when every hit of something above does it again.
+pub fn every(ability: &str) -> &'static str {
+    let e = &all().ui.every;
+    e.get(ability).or(e.get("")).map_or("", |s| s)
 }
 /// Whether whom it touches depends on the side it hangs on.
 pub fn aims(key: &str) -> bool {

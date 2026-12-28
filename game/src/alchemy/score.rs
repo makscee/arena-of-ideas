@@ -211,6 +211,19 @@ impl Geo {
         g.settle();
         g
     }
+    /// The table of a shop. Room for a card of four lines stays under it, however big its units are.
+    /// With many units the signs use all the width there is.
+    pub fn shop(k: f32) -> Geo {
+        let mut g = Self::fit(k);
+        g.rest *= Self::dense(k);
+        g.unit_y = g.unit_y.min(712. - 114. - 10. - g.r * 1.1 - g.stat * 1.16);
+        g.settle();
+        g
+    }
+    /// How much bigger the signs are for their portraits when it is crowded.
+    pub fn dense(k: f32) -> f32 {
+        1. + 0.07 * ramp(1. - k, 0., 0.16)
+    }
     /// The same arrangement higher up.
     pub fn raised(mut self, by: f32) -> Geo {
         self.unit_y -= by;
@@ -231,7 +244,9 @@ impl Geo {
     }
     /// The scale that keeps the tallest shape on screen.
     pub fn high<'a>(all: impl Iterator<Item = &'a [[i32; 2]]>) -> f32 {
-        394. / (80. + 55. * all.map(rows).max().unwrap_or(1) as f32)
+        let tall = 80. + 55. * all.map(rows).max().unwrap_or(1) as f32;
+        // Bigger units stand higher, see `shop`.
+        (394. / tall).min(466. / (tall + 86.5))
     }
 }
 #[derive(Clone, PartialEq, Debug)]

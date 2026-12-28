@@ -15,6 +15,9 @@ pub struct Node {
     /// Whom it touches, in the words of the rules. Empty in recorded fights.
     #[serde(default)]
     pub whom: String,
+    /// The ability above that repeats it.
+    #[serde(default)]
+    pub every: String,
     #[serde(default)]
     pub side: String,
 }

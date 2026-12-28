@@ -415,7 +415,8 @@ impl Board {
         vec2((at[0] as f32 - mid) * self.g.rest, self.g.rest_y - self.g.unit_y + (at[1] as f32 - down) * self.g.rest)
     }
     pub fn size(&self) -> f32 {
-        self.g.rest * 0.88
+        // On a crowded table a little less air between them.
+        self.g.rest * (0.88 + 0.04 * ramp(1. - self.g.r / Geo::BASE.r, 0., 0.16))
     }
     /// Where the stars of `u` belong. `frame` holds the whole still while one of them is in the hand.
     pub fn goals(&self, u: &ShopUnit, frame: &ShopUnit) -> Vec<Goal> {
@@ -488,7 +489,7 @@ impl Table {
             dwell: 0.,
             seen: -9.,
             stop: 0.,
-            b: Board { g: Geo::fit(MAX) },
+            b: Board { g: Geo::shop(MAX) },
             t: 0.,
             units: vec![],
             held: None,
@@ -528,7 +529,7 @@ impl Table {
         t.bought = !t.run.team.is_empty() || t.run.floor > 1;
         t.sync();
         t.scale = Dial::at(t.fits());
-        t.b.g = Geo::fit(t.scale.x);
+        t.b.g = Geo::shop(t.scale.x);
         t
     }
     /// One action in the run. Nothing on the table has changed yet.
@@ -1643,10 +1644,13 @@ impl Table {
             return k.min(Geo::high(row.iter().map(|v| v.as_slice()))).clamp(0.4, 1.18) * if self.run.won { 0.92 } else { 1. };
         }
         let foes: Vec<Vec<[i32; 2]>> = self.units.iter().filter(|u| u.foe() && u.gone.is_none()).map(|u| u.data.spots.clone()).collect();
-        let g = Geo::BASE;
-        let wide = |v: &[Vec<[i32; 2]>]| v.iter().map(|s| score::width(&g, s, 1.)).sum::<f32>().max(1.);
-        let half = W * 0.5 - g.gap;
-        let k = ((half - 44.) / wide(&row)).min((half - 68.) / ((g.r * 2. + g.pad) * self.run.offers.len().max(3) as f32)).min((half - 14.) / wide(&foes));
+        let half = W * 0.5 - Geo::BASE.gap;
+        let fit = |dense: f32| {
+            let g = Geo { rest: Geo::BASE.rest * dense, ..Geo::BASE };
+            let wide = |v: &[Vec<[i32; 2]>]| v.iter().map(|s| score::width(&g, s, 1.)).sum::<f32>().max(1.);
+            ((half - 26.) / wide(&row)).min((half - 60.) / ((g.r * 2. + g.pad) * self.run.offers.len().max(3) as f32)).min((half - 14.) / wide(&foes))
+        };
+        let k = fit(Geo::dense(fit(1.)));
         k.min(Geo::high(row.iter().chain(&foes).map(|v| v.as_slice()))).clamp(0.4, MAX)
     }
     /// The table shrinks a little for a longer row, as the fight does.
@@ -1661,7 +1665,7 @@ impl Table {
         if (self.scale.x - want).abs() < 1e-4 {
             self.scale = Dial::at(want);
         }
-        let mut to = self.entry.as_ref().map_or_else(|| Geo::fit(self.scale.x), |e| e.0);
+        let mut to = self.entry.as_ref().map_or_else(|| if self.over() { Geo::fit(self.scale.x) } else { Geo::shop(self.scale.x) }, |e| e.0);
         let up = if !self.over() { 0. } else if self.run.won { self.height() / self.path.len().max(1) as f32 } else { 0.34 * smooth(ramp(self.t, self.hold - 0.6, 0.6)) };
         if up > 0. {
             to = to.raised(118. * up);

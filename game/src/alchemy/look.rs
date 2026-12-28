@@ -81,8 +81,8 @@ impl Word {
     }
 }
 const NAMED: Style = Style { name: 17., line: 20., icon: 0., step: 48., two: true, even: false, mid: true };
-/// A whole unit: one line for each node, two under each other.
-const LISTED: Style = Style { name: 17., line: 17., icon: 21., step: 27., two: false, even: false, mid: false };
+/// A whole unit: one line for each node, in the order they fire.
+const LISTED: Style = Style { name: 17., line: 17., icon: 21., step: 25., two: false, even: false, mid: false };
 /// Ours and theirs, the same two colours as the rows of a fight.
 fn side_ink(foe: bool) -> Color32 {
     if foe { RIGHT } else { LEFT }
@@ -1106,6 +1106,11 @@ impl Look<'_, '_, '_> {
             let ink = if aims { tint(side_ink(p.foe), Color32::WHITE, 0.2) } else { ICE };
             if tb.aim != Aim::Put(i) {
                 self.pen.s.paint.circle_filled(self.pen.cam.at(at), 3.4 * self.pen.cam.zoom, fade(ink, 0.7));
+                // Here every hit would do it again: it echoes, in the colour of what repeats it.
+                if let Some(n) = p.unit.nodes.iter().find(|n| n.key == *key && !n.every.is_empty()) {
+                    let c = bright(ability_rgb(&n.every));
+                    self.pen.ring(at, 6., 1.5, c, 0.9);
+                }
                 continue;
             }
             // Here it lands: its own outline, tied to what it will hang on.
@@ -1121,10 +1126,10 @@ impl Look<'_, '_, '_> {
             }
             self.pen.plate(Rect::from_center_size(at, Vec2::splat(size)), size * 0.26 * self.pen.cam.zoom, fade(c, 0.22), c, 2.4);
             self.pen.glow(at, g.rest * 1.2, c, 0.3);
-            // An ability that now touches someone else.
+            // An ability that now touches someone else, or does it more often.
             for n in &p.unit.nodes {
                 let was = u.data.nodes.iter().find(|o| o.key == n.key);
-                if let (true, Some(o)) = (n.key != *key && was.is_some_and(|w| w.whom != n.whom) && content::aims(&n.ability), u.tile(&n.key)) {
+                if let (true, Some(o)) = (n.key != *key && was.is_some_and(|w| w.whom != n.whom && content::aims(&n.ability) || w.every != n.every), u.tile(&n.key)) {
                     self.pen.plate(Rect::from_center_size(o.at.x, Vec2::splat(o.size.x + 9.)), o.size.x * 0.27, Color32::TRANSPARENT, fade(GOLD, 0.95), 2.4);
                 }
             }
@@ -1144,7 +1149,11 @@ impl Look<'_, '_, '_> {
         let node = now.nodes.iter().find(|n| n.key == x.key);
         let [a, whom, b] = content::line(trigger, &x.icon, node.map_or("", |n| &n.whom));
         let side = tint(side_ink(node.is_some_and(|n| n.foe)), Color32::WHITE, 0.25);
-        let bits = [(a, Color32::WHITE), (whom, side), (b, Color32::WHITE)].into_iter().filter(|b| !b.0.is_empty()).collect();
+        let mut bits: Vec<_> = [(a, Color32::WHITE), (whom, side), (b, Color32::WHITE)].into_iter().filter(|b| !b.0.is_empty()).collect();
+        if let Some(n) = node.filter(|n| !n.every.is_empty()) {
+            // In the colour of what repeats it.
+            bits.push((content::every(&x.icon).into(), bright(ability_rgb(&n.every))));
+        }
         Row { name: Some(content::name(trigger, &x.icon)), ink: Some(ink), bits, ..Default::default() }
     }
     /// Everything there is to read about a unit, always in the same place under it and always as wide:
@@ -1177,15 +1186,14 @@ impl Look<'_, '_, '_> {
         };
         let live: Vec<&Tile> = u.tiles.iter().filter(|x| x.burn.is_none()).collect();
         let (st, cols, wide) = if tile.is_empty() {
-            let order = std::iter::once("t").chain(u.data.nodes.iter().map(|n| n.key.as_str()));
+            let order = std::iter::once("t").chain(u.data.chain().into_iter().map(|n| n.key.as_str()));
             let rows: Vec<Row> = order.filter_map(|key| live.iter().find(|x| x.key == key)).map(|x| {
                 let r = of(x);
                 Row { icon: Some((x.kind != Kind::Ability, x.icon.clone(), r.ink.unwrap())), name: None, ..r }
             }).collect();
             // Who is in there, then what it does.
             let names: Vec<Row> = u.data.looks.iter().map(|l| Row { name: Some(l.clone()), ink: Some(bright(look_rgb(l))), ..Default::default() }).collect();
-            let per = names.len().max(2);
-            (LISTED, std::iter::once(names).chain(rows.chunks(per).map(|c| c.to_vec())).collect::<Vec<_>>(), 0.)
+            (LISTED, vec![names, rows], 0.)
         } else {
             let Some(x) = live.iter().find(|x| x.key == *tile) else { return };
             // As wide as the longest thing it can say about this unit, so nothing jumps from node to node.

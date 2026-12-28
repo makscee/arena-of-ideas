@@ -1585,7 +1585,10 @@ impl Scene<'_, '_, '_> {
             // Theirs is the other side for a unit of theirs.
             s => tint(if (s == "foe") == (self.face(id) > 0.) { RIGHT } else { LEFT }, Color32::WHITE, 0.25),
         };
-        let bits = vec![(a, Color32::WHITE), (whom, side), (b, Color32::WHITE)].into_iter().filter(|b| !b.0.is_empty()).collect();
+        let mut bits: Vec<_> = vec![(a, Color32::WHITE), (whom, side), (b, Color32::WHITE)].into_iter().filter(|b| !b.0.is_empty()).collect();
+        if !n.every.is_empty() {
+            bits.push((content::every(&n.ability).into(), bright(ability_rgb(&n.every))));
+        }
         Row { icon: Some((false, n.ability.clone(), c)), name: Some(content::name(false, &n.ability)), bits, end: Some((end, c)), rule: false, ink: None }
     }
     /// The room a hanging number takes, its layers included.

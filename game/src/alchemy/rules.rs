@@ -21,6 +21,20 @@ pub struct ShopUnit {
     pub arrows: Vec<Arrow>,
     pub raw: al::Unit,
 }
+impl ShopUnit {
+    /// Its abilities in the order they fire: everything on one branch before the next.
+    pub fn chain(&self) -> Vec<&ShopNode> {
+        fn walk<'a>(u: &'a ShopUnit, parent: i32, out: &mut Vec<&'a ShopNode>) {
+            for (i, n) in u.nodes.iter().enumerate().filter(|(_, n)| n.parent == parent) {
+                out.push(n);
+                walk(u, i as i32, out);
+            }
+        }
+        let mut out = vec![];
+        walk(self, -1, &mut out);
+        out
+    }
+}
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShopNode {
     /// Stays the same through fusing and moving.
@@ -34,6 +48,8 @@ pub struct ShopNode {
     pub foe: bool,
     /// The same, with the part that decides it in front: `taken:that-enemy`.
     pub whom: String,
+    /// The ability above whose every hit does it again. Empty when nothing does.
+    pub every: String,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Arrow {
@@ -97,7 +113,7 @@ pub fn view(u: &al::Unit) -> ShopUnit {
         p: v.p as i64,
         hp: v.hp as i64,
         trigger: key(v.trigger),
-        nodes: v.nodes.iter().map(|n| ShopNode {
+        nodes: v.nodes.iter().enumerate().map(|(i, n)| ShopNode {
             key: n.node.key.to_string(),
             ability: key(n.node.ability),
             level: n.node.level as i64,
@@ -106,6 +122,7 @@ pub fn view(u: &al::Unit) -> ShopUnit {
             who: n.reach.who.word().into(),
             foe: n.reach.side == al::Affinity::Foe,
             whom: decides(u, n.node.parent, n.node.dir),
+            every: u.repeated_by(i).and_then(|k| u.nodes.iter().find(|n| n.key == k)).map_or(String::new(), |n| key(n.ability)),
         }).collect(),
         spots: v.spots.iter().map(spot).collect(),
         arrows: v.arrows.iter().map(|a| Arrow {
@@ -166,6 +183,7 @@ pub fn battle(f: &al::Fight, teams: [&[al::Unit]; 2]) -> Battle {
     for (u, r) in b.units.iter_mut().zip(raw) {
         for (n, v) in u.nodes.iter_mut().zip(view(r).nodes) {
             n.whom = v.whom;
+            n.every = v.every;
             n.side = if v.foe { "foe" } else { "us" }.into();
         }
     }

@@ -45,7 +45,7 @@
     "bone": {"name":"Bone Cannon","colour":"purple","line":"Sacrifice weakest ally for hits","sides":{"U":"that-enemy","R":"enemy","L":"self"},"likes":"any"},
     "bomb": {"name":"Bomb","colour":"purple","line":"{} explodes on death","sides":{"U":"same","R":"enemy"},"likes":"foe"},
     "plague": {"name":"Plague","colour":"green","line":"Infect {} each turn","sides":{"U":"same","R":"enemy","L":"self"},"likes":"foe"},
-    "strength": {"name":"Strength","colour":"brown","line":"Give {} half power","sides":{"U":"same","R":"front","L":"ally"},"likes":"us"}
+    "strength": {"name":"Strength","colour":"brown","line":"Raise power of {}","sides":{"U":"same","R":"front","L":"ally"},"likes":"us"}
   },
   "heroes": [
     {"tier":1,"name":"Fighter","p":3,"hp":5,"trigger":"taken","side":"U","ability":"strength","level":1},
