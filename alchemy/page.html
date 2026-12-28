@@ -34,7 +34,7 @@ globalThis.gameSave=s=>{game.saved=s;if(fixed)return;
  catch{moved=true;big('readwrite',b=>b.put(s,0)).then(()=>{if(moved)localStorage.removeItem(KEY)}).catch(()=>{})}};
 globalThis.gameFrame=()=>{if(!game.frames++){game.ready=performance.now();document.getElementById('wait').remove()}};
 globalThis.gameKeys=()=>{const k=game.keys;game.keys='';return k};
-addEventListener('keydown',e=>{const k={Space:'p',KeyR:'r',KeyS:'s'}[e.code];if(!k||e.repeat||e.metaKey||e.ctrlKey||e.altKey)return;e.preventDefault();game.keys+=k});
+addEventListener('keydown',e=>{const k={Space:'p',KeyR:'r',KeyS:'s',ArrowLeft:'b',ArrowRight:'n'}[e.code];if(!k||e.repeat&&!/[bn]/.test(k)||e.metaKey||e.ctrlKey||e.altKey)return;e.preventDefault();game.keys+=k});
 // `game.state()` is the last frame's state. It is only written down while somebody asks.
 let clock=0,state=null,asked=-1e9;game.state=()=>{asked=performance.now();return state};globalThis.gameAsked=()=>hold||performance.now()-asked<3000;
 globalThis.gameState=s=>{state=JSON.parse(s)};

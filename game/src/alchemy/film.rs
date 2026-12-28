@@ -7,6 +7,7 @@ use super::marks::house_ring;
 use super::pen::*;
 use super::score::*;
 use bevy_egui::egui::*;
+use std::collections::BTreeMap;
 use std::f32::consts::{PI, TAU};
 
 pub const HOT: Color32 = Color32::from_rgb(255, 74, 38);
@@ -25,16 +26,22 @@ pub const RIGHT: Color32 = Color32::from_rgb(206, 128, 255);
 /// Seconds a number falls.
 const FALL: f32 = 0.14;
 
+mod bar;
 mod play;
+mod tally;
+use tally::Tally;
 pub use play::{Input, Player};
 
 /// One fight on the screen.
 pub struct Film {
     pub show: Show,
+    line: bar::Line,
+    tally: Tally,
 }
 impl Film {
     pub fn new(battle: Battle, best: i64) -> Self {
-        Self { show: Show::new(battle, best) }
+        let show = Show::new(battle, best);
+        Self { line: bar::Line::new(&show), tally: Tally::new(&show), show }
     }
 }
 
@@ -641,7 +648,7 @@ impl Scene<'_, '_, '_> {
         }
         let mut out = vec![];
         // Three lines close up to stay on the screen.
-        let (first, step) = if lines.len() > 2 { (g.stat * 0.74, ((706. - y) / g.stat - 0.74).max(0.4) * 0.5) } else { (g.stat * 0.98, 0.8) };
+        let (first, step) = if lines.len() > 2 { (g.stat * 0.74, ((688. - y) / g.stat - 0.74).max(0.4) * 0.5) } else { (g.stat * 0.98, 0.8) };
         let step = step.min(0.8);
         for (row, line) in lines.into_iter().enumerate() {
             let sum = line.iter().map(|c| c.3).sum::<f32>() + 6. * line.len().saturating_sub(1) as f32;
@@ -797,7 +804,7 @@ impl Scene<'_, '_, '_> {
             self.pen.turned("fatigue", at, r * 1.15, PI * back(ramp(q, 0.12, 0.45)), fade(tint(ASH, Color32::WHITE, 0.45), k));
             k
         });
-        if !(self.look.dim > 0.02) {
+        {
             self.pen.num(&s, at, Side::Mid, size, tint(col, Color32::WHITE, 0.6), col, lum * 0.95 * (1. - sand), col, 0.5 + k);
         }
         // The spent trigger jumps to whoever acts.
@@ -1004,13 +1011,13 @@ impl Scene<'_, '_, '_> {
                     let both = format!("{s}{plus}");
                     let big = self.fitted(id, me, &both, big);
                     let to = self.digits(id, me, &both, big);
-                    let v = smooth(ramp(q, 0.05, 0.6));
+                    let v = smooth(ramp(q, 0.02, 0.45));
                     let at = mixp(from, to, v);
                     self.pen.trail(&[(from + vec2(18., 0.), 0.), (at + vec2(18., 0.), 0.4 * v)], 14., col);
                     self.pen.num(&s, at, Side::Left, big, Color32::WHITE, tint(col, Color32::WHITE, 0.6), lum, col, 1.);
-                    let add = back(ramp(q, 0.42, 0.35));
-                    if q > 0.42 {
-                        self.pen.num(&plus, at + vec2(self.pen.width(&s, big), 0.), Side::Left, big * (0.6 + 0.4 * add), col, tint(col, Color32::WHITE, 0.25), lum * ramp(q, 0.42, 0.15), col, 1.4);
+                    let add = back(ramp(q, 0.4, 0.25));
+                    if q > 0.4 {
+                        self.pen.num(&plus, at + vec2(self.pen.width(&s, big), 0.), Side::Left, big * (0.6 + 0.4 * add), col, tint(col, Color32::WHITE, 0.25), lum * ramp(q, 0.4, 0.12), col, 1.4);
                     }
                     continue;
                 }
@@ -1036,6 +1043,19 @@ impl Scene<'_, '_, '_> {
                 self.pen.settled(!live && calm >= 1. && there >= 1. && self.flex(id) >= 1.);
                 let lo = tint(col, Color32::WHITE, mix(0.55, 0.35, calm));
                 self.pen.num(&s, at, Side::Left, size, Color32::WHITE, lo, lum * there * mix(1., 0.8, calm), col, mix(1., 0.3, calm) + 1.4 * hit);
+                if k > 0 {
+                    // What came up to it and what it put on top: the sum goes on to the next one.
+                    let from = e.more["from"]["a"].as_i64().unwrap_or(0);
+                    let (a, b) = (short(from), format!("+{}", u.nodes[me as usize].level));
+                    let z = (cell * 0.25).clamp(12., 17.);
+                    let (wa, wb) = (self.pen.width(&a, z), self.pen.width(&b, z));
+                    let x = if self.face(id) > 0. { at.x + 1. } else { at.x + self.pen.width(&s, size) - wa - wb - 1. };
+                    let y = at.y + size * 0.5 + z * 0.42;
+                    let k = lum * ramp(age, 0.05, 0.15);
+                    self.pen.settled(false);
+                    self.pen.num(&a, pos2(x, y), Side::Left, z, Color32::WHITE, Color32::WHITE, 0.75 * k, col, 0.);
+                    self.pen.num(&b, pos2(x + wa, y), Side::Left, z, tint(col, Color32::WHITE, 0.25), col, k, col, 0.4);
+                }
                 if live && k > 0 {
                     let q = ramp(age, 0., 0.4);
                     self.pen.ring(self.tile(id, me), cell * (0.5 + 0.9 * out3(q)), 6. * (1. - q) + 1., col, 0.8 * (1. - q));
@@ -1536,19 +1556,6 @@ impl Scene<'_, '_, '_> {
 
     // ---- The player's hand ----
 
-    /// Pause bars take the budget's place. Clicking it is the pause.
-    fn bars(&self, d: f32) {
-        if d <= 0. {
-            return;
-        }
-        let center = self.budget_at();
-        for s in [-1., 1.] {
-            let r = Rect::from_center_size(center + vec2(s * 9., 0.), vec2(8., 30.) * mix(0.6, 1., back(d)));
-            self.pen.plate(r, 2., fade(Color32::WHITE, d), Color32::TRANSPARENT, 0.);
-        }
-        let r = self.dial() + 7.;
-        self.pen.ring(center, r, 5., Color32::WHITE, 0.5 * d);
-    }
     fn focus_ring(&self, th: &Thing, age: f32, k: f32) {
         let g = self.g;
         let at = self.place(th);
@@ -1651,8 +1658,9 @@ impl Scene<'_, '_, '_> {
             Card::Ability(e) => {
                 let e = &evs[*e];
                 let id = e.unit.as_deref().unwrap();
-                let end = text(e.a.unwrap(), e.c.unwrap_or(1));
-                cols[0].push(self.ability_row(id, e.more["node"].as_i64().unwrap() as usize, end));
+                let n = e.more["node"].as_i64().unwrap() as usize;
+                let end = format!("{}+{} = {}", short(e.more["from"]["a"].as_i64().unwrap_or(0)), self.w.b.unit(id).nodes[n].level, text(e.a.unwrap(), e.c.unwrap_or(1)));
+                cols[0].push(self.ability_row(id, n, end));
                 spot = self.crown(id) - vec2(0., 1.);
                 whose = id.into();
             }
@@ -1785,9 +1793,9 @@ Card::Doom(_) => [(22., 36.), (20., 32.), (18., 29.), (18., 25.)].map(|(size, st
             let total: f32 = wide.iter().sum();
             let home = if sum { pos2(spot.x - total, 22.) } else { pos2(spot.x - total * 0.5, spot.y - tall) };
             let xs = [home.x, own_box.left() - total - 10., own_box.right() + 10., own_box.center().x - total * 0.5];
-            let ys = [home.y, own_box.top() - tall - 10., own_box.top(), own_box.center().y - tall * 0.5, sky, own_box.bottom() + 10., 688. - tall];
+            let ys = [home.y, own_box.top() - tall - 10., own_box.top(), own_box.center().y - tall * 0.5, sky, own_box.bottom() + 10., 680. - tall];
             for (n, (y, x)) in ys.iter().flat_map(|y| xs.iter().map(move |x| (*y, *x))).enumerate() {
-                let min = pos2(x.clamp(14., (W - total - 14.).max(14.)), y.clamp(14., (688. - tall).max(14.)));
+                let min = pos2(x.clamp(14., (W - total - 14.).max(14.)), y.clamp(14., (680. - tall).max(14.)));
                 let r = Rect::from_min_size(min, vec2(total, tall));
                 let hidden = hides(r, &told) * 10. + hides(r, &numbers) * 3. + hides(r, &[dial]);
                 let far = (min - home).length();

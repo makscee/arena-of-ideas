@@ -23,7 +23,9 @@
  "every": {"": ", every hit", "bone": ", each repeated", "bomb": ", more every hit", "plague": ", more every hit"},
  "lines": {"plague:us": "Infect {}, corpse joins them", "plague:every": "Infect {}"},
  "on": {"shield": "Blocks damage", "plague": "Hurts every turn", "bomb": "Explodes on death", "expose": "Next hit doubled"},
- "ui": {"power": "Power", "hp": "HP", "strike": "Strike", "fatigue": "Fatigue", "win": "Win", "loss": "Loss", "floor": "Floor", "new": "New run", "green": "Has to fight once first", "full": "{} abilities at most", "team": "Team is full", "colour": "Same colour"},
+ "ui": {"power": "Power", "hp": "HP", "strike": "Strike", "fatigue": "Fatigue", "win": "Win", "loss": "Loss", "floor": "Floor", "new": "New run", "green": "Has to fight once first", "full": "{} abilities at most", "team": "Team is full", "colour": "Same colour",
+  "turn": "Turn", "us": "We", "them": "They", "fell": "fell", "fell in": "fell in turn", "damage": "damage", "last": "Last blow", "biggest": "Biggest hit", "on": "Continue", "rewind": "go back here",
+  "late": "too late", "dealt": "Damage dealt", "gave shield": "Shield given", "gave heal": "HP healed", "gave vitality": "HP added", "gave strength": "Power added", "gave summon": "Summoned or grown", "gave plague": "Plague put on foes", "gave bomb": "Bombs put on foes", "gave expose": "Foes exposed", "fired": "Times it acted", "too late": "Awake, but no triggers were left"},
  "colours": {"blue": "1e88e5", "pink": "f06292", "orange": "ef6c00", "yellow": "ffd600", "teal": "2ed9c3", "purple": "9b4dc2", "green": "7dad2a", "brown": "d9c09a"},
  "guests": {"Treant": "ef6c00", "Skeleton": "7dad2a"}
 }
