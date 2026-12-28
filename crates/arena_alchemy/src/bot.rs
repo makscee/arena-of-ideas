@@ -1820,47 +1820,55 @@ pub fn grow_tower(
     }
     stats.push(summarize_gen(0, &g0_traces, &t0));
 
-    // Gen 1: 200 Careful + 200 Skilled vs Gen 0
-    let mut g1_jobs: Vec<(u32, BotConfig)> = Vec::new();
-    for i in 0..sc(200) {
-        g1_jobs.push((
-            mix(seed, 20_000 + i as u32),
-            BotConfig::new(Skill::Careful, Strategy::FreePlay),
-        ));
-    }
-    for i in 0..sc(200) {
-        let strat = if i % 2 == 0 {
-            Strategy::FreePlay
-        } else {
-            Strategy::Committed(Way::ALL[i % Way::ALL.len()])
-        };
-        g1_jobs.push((mix(seed, 30_000 + i as u32), BotConfig::new(Skill::Skilled, strat)));
+    // Gen 1: 200 Careful + 200 Skilled vs Gen 0 (interleaved so 200-ghost cap preserves 50/50 mix)
+    let g1_cf = sc(200);
+    let g1_sk = sc(200);
+    let mut g1_jobs: Vec<(u32, BotConfig)> = Vec::with_capacity(g1_cf + g1_sk);
+    for i in 0..g1_cf.max(g1_sk) {
+        if i < g1_sk {
+            let strat = if i % 2 == 0 {
+                Strategy::FreePlay
+            } else {
+                Strategy::Committed(Way::ALL[i % Way::ALL.len()])
+            };
+            g1_jobs.push((mix(seed, 30_000 + i as u32), BotConfig::new(Skill::Skilled, strat)));
+        }
+        if i < g1_cf {
+            g1_jobs.push((
+                mix(seed, 20_000 + i as u32),
+                BotConfig::new(Skill::Careful, Strategy::FreePlay),
+            ));
+        }
     }
     let g1_traces = parallel_map(&g1_jobs, threads, |&(s, cfg)| play_run(c, &t0, s, cfg));
     let t1 = build_tower_from_traces(c, &t0, &g1_traces, 200, 6);
     stats.push(summarize_gen(1, &g1_traces, &t1));
 
-    // Gen 2: Realistic skill-mixed pool (~15% Careless, ~30% Careful, ~55% Skilled including all 7 ways)
-    let mut g2_jobs: Vec<(u32, BotConfig)> = Vec::new();
-    for i in 0..sc(100) {
+    // Gen 2: Realistic skill-mixed pool (~14% Careless, ~29% Careful, ~57% Skilled including all 7 ways),
+    // strictly interleaved in ratio 1:2:4 so the 200-ghost cap preserves the exact mix at any scale.
+    let g2_blocks = sc(100);
+    let mut g2_jobs: Vec<(u32, BotConfig)> = Vec::with_capacity(g2_blocks * 7);
+    for b in 0..g2_blocks {
+        for k in 0..4 {
+            let i = b * 4 + k;
+            let strat = if i % 3 != 0 {
+                Strategy::FreePlay
+            } else {
+                Strategy::Committed(Way::ALL[i % Way::ALL.len()])
+            };
+            g2_jobs.push((mix(seed, 60_000 + i as u32), BotConfig::new(Skill::Skilled, strat)));
+        }
+        for k in 0..2 {
+            let i = b * 2 + k;
+            g2_jobs.push((
+                mix(seed, 50_000 + i as u32),
+                BotConfig::new(Skill::Careful, Strategy::FreePlay),
+            ));
+        }
         g2_jobs.push((
-            mix(seed, 40_000 + i as u32),
+            mix(seed, 40_000 + b as u32),
             BotConfig::new(Skill::Careless, Strategy::FreePlay),
         ));
-    }
-    for i in 0..sc(200) {
-        g2_jobs.push((
-            mix(seed, 50_000 + i as u32),
-            BotConfig::new(Skill::Careful, Strategy::FreePlay),
-        ));
-    }
-    for i in 0..sc(400) {
-        let strat = if i % 3 != 0 {
-            Strategy::FreePlay
-        } else {
-            Strategy::Committed(Way::ALL[i % Way::ALL.len()])
-        };
-        g2_jobs.push((mix(seed, 60_000 + i as u32), BotConfig::new(Skill::Skilled, strat)));
     }
     let g2_traces = parallel_map(&g2_jobs, threads, |&(s, cfg)| play_run(c, &t1, s, cfg));
     let t2 = build_tower_from_traces(c, &t1, &g2_traces, 200, 6);
