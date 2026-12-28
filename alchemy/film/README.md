@@ -1,66 +1,73 @@
 # Three runs to film
 
-Run the search again from the repository root with the current content and tower.
+**Film [Grove](03.json) first.** On floor 5 the cannon fires for 130 and the team still loses. On floor 6 the player moves Vitality from the start to the end of the chain. Now the same Treant pays for a shot **and** keeps the shooter alive. The champion eventually has seven units against one. The audience has seen exactly how that one can win.
+
+All three climbs use the tower and content from `4db0cad70`. They share Bone Cannon and Vitality. What sets them apart is what makes the cannon fire, which ally supplies the HP, and what happens when the shooter runs out of allies. Each has two defeats and one survivor in the final fight. [Shop measurements](SHOP.md) cover a separate sample of 400 skilled seeds.
+
+The result column gives win or loss and turn count. **Gold** is the balance at Fight. **Hit** is the player's largest hit against an enemy that floor, including repeated hits in one packet. **★** marks the specific buy or reorder whose omission changes the same seeded win into a loss. Each star is checked in the replay test.
+
+## [01 · Sacrifice](01.json) · seed 1235181 · 2m 15.4s
+
+**When an enemy dies, fire Magic Missile, spend an ally's HP on Bone Cannon and give another ally more HP for a later shot.**
+
+| Floor | Result | Gold | Hit | Decision and payoff |
+|---:|:---:|---:|---:|---|
+| 1 | W2 | 0 | 6 | Stack both Preppers. One 6/9 fighter can take both enemies and gain HP on each kill. |
+| 2 | W5 | 0 | 8 | Buy Caster, then ★ put Sensor in front. Sensor exposes the enemy and its death wakes Caster for a doubled shot. |
+| 3 | L5 | 2 | 16 | Fuse Prepper into Caster, switch to Enemy Death and move Vitality left so allies can gain HP. Reroll for Wizard to upgrade the missile. Sensor goes down too soon for the new placement to help. |
+| 4 | W2 | 2 | 12 | Add Ritualist and Injector, then ★ move the fusion to the front. Its first strike starts the kills. Vitality reaches all three teammates and everyone lives. |
+| 5 | L3 | 5 | 32 | Attach Ritualist's cannon to the missile, buy Cursed and reserve Prepper. The cannon spends Injector for 8 × 4, but the enemy fills seven places. |
+| 6 | W5 | 5 | 108 | Stack the saved Prepper and Caster, then ★ lead with Sensor. The cannon hits for 27 × 4. With nobody left to spend, the missile keeps firing and Vitality falls back to the shooter. |
+| 7 | W2 | 2 | 52 | Add Coach and stack Prepper and Passer. Coach strengthens Sensor. The shooter enters turn two alone against three and finishes them. |
+| 8 | W2 | 0 | 100 | Upgrade Cursed with Harbinger, sell Injector for Pit and add another Passer to the fusion. Pit spends Coach and Cursed, then the main cannon spends Pit. |
+| 9 | W2 | 1 | 112 | Exchange Sensor for Sexton and raise Vitality to level 5. Sexton brings Pit back for a second shot. The shooter survives on 1 HP. |
+| 10 | W2 | 4 | 250,898 | Stack Harbinger on Cursed and ★ move Pit first. Turn two opens three against five, down 57 to 141 in HP and shield. Sexton revives two allies, then supplies 331 HP for a 758 × 331 shot. Alone, the shooter finishes the final summon with Magic Missile. |
+
+## [02 · Lifeblood](02.json) · seed 1235455 · 2m 49s
+
+**When an ally dies, give an ally more HP, fire Bone Cannon using a teammate's HP and send a missile after the killer.**
+
+| Floor | Result | Gold | Hit | Decision and payoff |
+|---:|:---:|---:|---:|---|
+| 1 | W2 | 0 | 6 | Stack two Casters. With no ally to lose yet, the raw attack gets through both enemies. |
+| 2 | W4 | 0 | 5 | Add Spore and put Physician first. When Physician falls, Caster shoots and Spore replaces the lost body with a Treant. |
+| 3 | W5 | 0 | 9 | Buy Ritualist. Fuse Spore with Physician, keep Ally Death and move the summon out from under Heal. Buy Sexton. Ritualist dies, returns, then turns the new Treants into shots. |
+| 4 | W2 | 3 | 28 | Attach Bone Cannon to Caster and ★ buy a second Sexton. One revives the front unit. The other revives the first Sexton after the cannon takes it. |
+| 5 | W5 | 1 | 75 | Stack Ritualist, add Sensor and trade one Sexton for Booster. ★ Put the shooter first. Sexton brings it back while Booster grows the summons. Freeze Nurse for the healer. |
+| 6 | L5 | 1 | 425 | Fuse the shooter with Booster and switch back to Ally Death. Stack Nurse and Ritualist and lead with Sexton. Sensor grows to 25 HP and powers a 17 × 25 shot, but two foes survive. |
+| 7 | W7 | 0 | 880 | Reroll, stack Passer and ★ put Prepper first. Its death starts the revivals. A returning Treant reaches 44 HP for a 20 × 44 shot. |
+| 8 | W3 | 0 | 221 | Add Passer and Surgeon levels, then ★ put Sensor first. Exposure and revivals buy time for the summons. Two Treants are the only survivors. |
+| 9 | L4 | 4 | 2,046 | Replace Sensor with a second Sexton and send the shooter first. The hit breaks 2,000, but the enemy still has five units. |
+| 10 | W4 | 1 | 2,430 | Reroll, stack Prepper and Ritualist, replace one Sexton with Physician and ★ lead with Prepper. Turn two opens down 62 to 131 in HP and shield. The shooter dies and Sexton revives it. On turn four a 90-HP Treant powers a 27 × 90 shot and the missiles finish the fight. |
+
+## [03 · Grove](03.json) · seed 1235521 · 2m 23.9s
+
+**On each strike, grow a Treant, fire it from Bone Cannon and use the same multiplier to grow the shooter.**
+
+| Floor | Result | Gold | Hit | Decision and payoff |
+|---:|:---:|---:|---:|---|
+| 1 | W5 | 0 | 6 | Stack two Planters and freeze the third. The first strike puts a Treant between the planter and the enemy. |
+| 2 | W3 | 0 | 11 | Stack the frozen copy and buy another Planter for the back. The original now has 11 attack and a spare summoner behind it. |
+| 3 | L7 | 2 | 11 | Reroll for Fruiter, stack it on the spare and let that level 5 summon go first. Both Planters get to strike, but they cannot get through the opposing shield. |
+| 4 | W7 | 4 | 40 | Reroll for Ritualist. The first 8-HP Treant becomes a 5 × 8 cannon shot. The original Planter and a Treant survive. |
+| 5 | L4 | 4 | 130 | Fuse the original Planter with Ritualist, switch to Strike and move the cannon so the summon fires first. Stack another Planter and bring in Prepper. Two 10 × 13 shots still leave two enemies. |
+| 6 | W6 | 6 | 182 | Fuse with Prepper, keep Strike and move Vitality below Bone Cannon. Reroll and ★ buy Gaffer. One against seven on turn two, each cycle now hits for 14 × 13 and adds 15 × 13 HP. Leaving Vitality at the start also loses this fight. |
+| 7 | W7 | 2 | 552 | Reroll and stack Gardener and Booster for bigger trees and more HP. Add Harbinger, then ★ put the fusion first so the chain starts immediately. |
+| 8 | W5 | 3 | 552 | Buy Spore and exchange Gaffer for another Planter. The supports fall in the opening turn. The shooter has to make its own ammunition against five enemies. |
+| 9 | W5 | 3 | 930 | Stack Fruiter onto the main summon and Cursed onto Harbinger. Lead with the small Planter. The main unit takes over with a level 13 summon. |
+| 10 | W7 | 3 | 2,176 | Reroll, stack one Ritualist, sell Spore and ★ buy the other Ritualist. By turn four the shooter is alone at 117 HP against seven enemies with 402 combined HP and shield. A doubled 34 × 32 hit sets the record. The same chain takes the last enemy on turn seven. |
+
+## Reproduce
+
+From the repository root, search and then verify the shipped scripts.
 
 ```sh
 CARGO_TARGET_DIR="$PWD/target" cargo run --release --locked -p arena_alchemy --bin film
-```
-
-The default search plays 960 seeds across seven committed strategies with five workers. An optional count after `--` expands the search. It keeps winning skilled-bot openings, then tries shorter continuations with up to 60 alternatives per shop and four histories carried forward. Every purchase, freeze, placement and fight uses the normal game state. Each script includes `StartFight` as its last action on every floor. Gold and enemy are the opening shop state. Lives are counted after combat. `total` is the story score, higher first.
-
-```sh
 CARGO_TARGET_DIR="$PWD/target" cargo test --locked -p arena_alchemy --bin film
 ```
 
-The test replays each JSON file with `Run::act`, checks every field, follows the opening hero by ability key through both fusions, and verifies that the champion wins if that hero is removed. **★** marks a decision that flips a loss to a win. The test removes just that action and repeats the fight with the same opponent and seed. The time estimates allow 1.2 seconds per action including Fight, plus 2 seconds per battle and 0.5 seconds per trigger, capped at 14 seconds per battle. Actual mouse and animation timing can differ.
+The search plays 1,100 seeds across seven committed strategies with five workers and a coordinator. An optional count after `--` expands it. It keeps skilled wins with one or two losses and tries eight continuations per seed, preserving up to five opening shops. Two passes treat direct attacks equally, six favor Bone Cannon and Treants. Fast fights shortlist up to four histories at each step. The champion gets up to 180 sampled shops per history and 20 full replays per shortlist.
 
-## [01 · Sacrifice](01.json) · seed 1234852 · about 2m 37s
+The score rewards new player records, active shops and decisive moves. It requires a first peak of 2,000–5,000,000 from floor 8 onward, at least three new records including the opening, and no hit on either side above 50 million. At most one shop may exceed 6 leftover gold and at most one may have just one action. All 30 selected shops have 2–6 actions before Fight and leave at most 6 gold. A close final requires one survivor or a comeback from fewer units and less effective HP, or a greater than twofold effective HP deficit. All three finals meet both the survival and comeback tests.
 
-**First pick for the film.** Prepper grows every time an enemy dies. On floor five, watch Vitality move to the left of Bone Cannon. Every HP spent on a shot now multiplies the HP that comes back. Fruiter turns that gain into a new Treant for the next shot.
-
-| Floor | Result | Decision and payoff |
-|---|---|---|
-| 1 | Win | Stack two Preppers. Six power kills each front unit in one strike, and every kill adds five HP. |
-| 2 | Loss | Reroll for Physician and put the healer in front. It survives the first two hits, giving the enemy Fighter time to grow from 2 power to 11. |
-| 3 | Win ★ | Buy Fruiter and Gaffer, then **move Prepper to the front**. Gaffer's opening shot and Prepper's strike kill Physician. The HP gain wakes Fruiter, which sends in a 9 HP Treant. |
-| 4 | Win ★ | Fuse Prepper into Gaffer and switch back to Enemy Death so Split Shot repeats. Add Detective and **buy Pit**. Pit gets a battle under its belt while the Treants hold the line. Freeze Sexton. |
-| 5 | Win | Fuse Pit into the pair, keep Enemy Death and move Vitality left off Bone Cannon. Buy Sexton and stack Gardener onto Fruiter. The first shot spends Sexton's five HP. Vitality fires five times, adding 25 HP, and Fruiter grows a Treant. |
-| 6 | Win ★ | Sell Physician, buy Surgeon and **send Sexton to the back**. It lives long enough to revive three allies, including Fruiter. A 49 HP Treant powers a 36 × 49 hit. |
-| 7 | Win | Stack Planter onto Fruiter. Sexton keeps the team alive until turn six. Fruiter grows a 55 HP Treant, and Expose doubles the cannon's 16 × 55 to 1,760. |
-| 8 | Win ★ | Stack Pit and Prepper, then **put the cannon first**. Enemy summons give the team plenty of targets. On turn four a 35 HP Treant powers a 368 × 35 shot for 12,880. |
-| 9 | Loss | Trade Detective for Gardener to make more Treants. The enemy raises Skeletons with 50 and 90 HP. The cannon runs out of allies and a 240 HP Skeleton seals the loss. |
-| 10 | Win ★ | Stack Booster, sell Surgeon and **lead with Coach**. Coach takes the opening blow. Turn two starts at 50 against 173 in HP plus Shield. The cannon spends Gardener's nine HP, gains 153 and wakes Fruiter. Its Treant has 115 HP left when the cannon spends it for the final 1,725 hit. |
-
-## [02 · Plague](02.json) · seed 1235144 · about 1m 54s
-
-**The easiest run to follow.** Watch who stands in front. The Injector needs one strike to turn an enemy into the team's next defender. Four fights depend on moving the right hero forward.
-
-| Floor | Result | Decision and payoff |
-|---|---|---|
-| 1 | Loss | Buy Injector and put Prepper in front to buy time. The stacked Passer kills Prepper in one hit. Injector gets only one chance to infect it. |
-| 2 | Win ★ | Reroll, stack Virus onto Injector and **move Injector first**. Its opening strike leaves nine Plague on the front enemy. A 9 HP Skeleton rises and takes the next two turns. |
-| 3 | Win | Fuse Injector into Prepper and choose Strike. Buy Passer and Digger. Digger absorbs the first hit. Each strike now adds HP and infects the foe, and 20 Plague gets through the opposing shield. |
-| 4 | Win | Fuse in Passer. Move Magic Missile to Plague's right side, stack Booster and freeze Injector. The missile hits a second enemy for 17 while Plague builds to 32 on the first. |
-| 5 | Loss | Stack the saved Injector and a Prepper. The bigger hit still lands on a Treant. The enemy keeps replacing its front row, and a 66 hit ends the fight. |
-| 6 | Win ★ | Stack Detective onto Digger but **let the fused unit lead**. Its 23 power kills the front enemy, its missile hits the back for 28, and the new Skeleton clears the rest. |
-| 7 | Win ★ | Buy Booster and stack Caster. **Move Digger ahead again** to take the opening barrage. The survivor faces five enemies with just 20 HP, then raises a 32 HP Skeleton that wins the last three exchanges. |
-| 8 | Win ★ | Stack Wizard and add Detective. **Put Injector first** so it strikes before it falls. Its 37 HP Skeleton inherits the fight, and Booster gives it another 23 HP. |
-| 9 | Win | Add Battle Mage, sell Booster and buy Spore. The first kill now starts a second attack. Ricochet lands 38 hits on the next enemy, and the Skeleton finishes the third. |
-| 10 | Win | Stack Famine and lead with Spore. Its opening damage wakes Detective. The champion starts turn two ahead 158 to 30 in HP plus Shield, but Expose doubles the 51 missile to 102. A 47 HP Skeleton and 90 Ricochet hits follow. |
-
-## [03 · Grove](03.json) · seed 1235507 · about 1m 56s
-
-**The clearest final comeback.** Planter makes a new front unit every time it strikes. Once Shield and Bone Cannon join the chain, that Treant can protect the team or become a 45-hit volley.
-
-| Floor | Result | Decision and payoff |
-|---|---|---|
-| 1 | Win | Buy Injector and Planter. Three infections kill the enemy healer and raise a 6 HP Skeleton. Planter waits in the back and qualifies for fusion. |
-| 2 | Loss | Reroll for Guardian and move Planter up. A 2 HP Treant buys a turn, but the enemy Keeper blocks the opening hits. Guardian has no friendly shield to react to yet. |
-| 3 | Win ★ | Fuse Planter into Guardian, switch to Strike and move Shield left to protect the summoner. **Buy Ritualist** and freeze Spore. Each 4 HP Treant now powers a 3 × 4 shot. |
-| 4 | Win | Fuse Ritualist into the pair and stack the frozen Spore. After Injector falls, Planter creates a 12 HP Treant, shields itself for 14, then fires 15 × 12 into the 38 HP enemy. |
-| 5 | Win ★ | Stack both Pits and **move Planter forward**. Bone Cannon spends the weaker Injector for 27 × 4 damage. The 22 HP Treant stays alive to finish the fight. |
-| 6 | Loss | Reroll and stack Protector and Spore. The 1,353 hit looks huge but lands on one summon. Six enemies are still standing at the start of the final turn. |
-| 7 | Win | Reroll for another Spore and add Cursed. The opening bomb damages the whole enemy line. A 39 HP Treant takes over and finishes three smaller enemies. |
-| 8 | Win ★ | **Buy Henchman** to punish summons. Henchman arms two enemies that explode, and the second Treant lives long enough to finish the fight. |
-| 9 | Win ★ | Stack Planter and **buy Commander** for another body. By turn three only the fused hero remains. Its new 45 HP Treant becomes 53 × 45 damage. |
-| 10 | Win | Stack Rat onto Injector, sell Cursed and buy Virus. The cannon spends Henchman first. On turn four Planter stands alone against four, down 37 to 189 in HP plus Shield. Each strike now grants 50 Shield and spends a fresh Treant for 2,385 damage. Four volleys win the tower. |
+The test replays every action through `Run::act`, checks each recorded opponent and result, and tracks the opening ability through both fusions. The final unit must fire all three abilities in one activation, land the last enemy kill with an ability, and leave the champion victorious if removed. The JSON records opening gold, post-fight lives, and the biggest hit from either side. Each floor ends in `StartFight`. Time estimates include 1.2 seconds per action including Fight, plus 2 seconds and half a second per trigger for each battle, capped at 14 seconds per battle.

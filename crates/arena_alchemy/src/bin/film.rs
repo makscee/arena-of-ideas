@@ -128,6 +128,11 @@ struct Score {
     swing: usize,
     variety: u32,
     peak: u32,
+    peak_floor: usize,
+    records: usize,
+    rich: usize,
+    quiet: usize,
+    close: bool,
     time: i32, // tenths of a second, including the click to start each fight
     quality: i32,
     star: u32, // first-shop node key, stable even when its portrait is fused away
@@ -145,7 +150,11 @@ impl Score {
             + 45 * self.variety.count_ones() as i32
             + 8 * self.star_active
             + 120 * i32::from(self.star_wins)
-            + 25 * self.peak.max(1).ilog10().min(4) as i32
+            + 12 * self.peak.max(1).ilog10().min(6) as i32
+            + 15 * self.records as i32
+            + 120 * i32::from(self.peak_floor >= 8 && self.peak >= 2_000)
+            + 90 * i32::from(self.close)
+            - 55 * (self.rich + self.quiet) as i32
             - self.time / 35
     }
     fn ready(&self) -> bool {
@@ -153,7 +162,12 @@ impl Score {
             && self.answers >= 2
             && self.swing > 0
             && self.variety == 15
-            && self.peak >= 100
+            && self.peak >= 2_000
+            && self.peak_floor >= 8
+            && self.records >= 3
+            && self.close
+            && self.rich <= 1
+            && self.quiet <= 1
             && self.time < 2400
             && self.star_wins
     }
@@ -168,12 +182,21 @@ impl Score {
     ) -> bool {
         if !(2..=7).contains(&f.turns)
             || actions.len() > 7
+            || f.biggest_hit > 50_000_000
             || end.losses > 2
             || start.floor == 1 && f.biggest_hit >= 10
         {
             return false;
         }
         let win = f.winner == Winner::A;
+        let left = if end.over {
+            end.gold
+        } else {
+            end.gold - c.gold
+        };
+        self.rich += usize::from(left > 6);
+        self.quiet += usize::from(actions.len() < 3);
+        self.quality -= (left.min(15) as i32) * 2;
         self.choices |= mask(actions);
         let triggers = f.triggers_per_turn.iter().sum::<u32>();
         self.time += 12 * actions.len() as i32 + (20 + 5 * triggers as i32).min(140);
@@ -196,6 +219,8 @@ impl Score {
         let mut last_effect = 0;
         let mut best_chain = 0;
         let mut final_peak = 0;
+        let mut floor_peak = 0;
+        let mut last_blow = false;
         for e in &f.events {
             match &e.kind {
                 EventKind::Turn { .. } if win && e.turn > 1 => {
@@ -238,6 +263,17 @@ impl Score {
                     }
                 }
                 EventKind::Summon { .. } => self.variety |= 1,
+                EventKind::Death { unit, killer } if unit.starts_with('B') => {
+                    // A wave can contain hits from several sources. Use the same
+                    // final part as the engine, and require an ability, not Strike.
+                    last_blow = killer.as_ref() == Some(&uid)
+                        && e.cause.is_some_and(|j| {
+                            matches!(&f.events[j].kind, EventKind::Slam { hits, .. }
+                            if hits.iter().find(|h| &h.unit == unit)
+                                .and_then(|h| h.parts.last())
+                                .is_some_and(|p| matches!(p.node, OriginNode::Index(_))))
+                        });
+                }
                 EventKind::Slam { hits, .. } => {
                     for h in hits {
                         for p in &h.parts {
@@ -245,8 +281,10 @@ impl Score {
                             if d > 1 {
                                 last_effect = e.turn
                             }
-                            if p.src.as_ref().is_some_and(|id| id.starts_with('A')) {
-                                self.peak = self.peak.max(d);
+                            if h.unit.starts_with('B')
+                                && p.src.as_ref().is_some_and(|id| id.starts_with('A'))
+                            {
+                                floor_peak = floor_peak.max(d);
                                 if p.src.as_deref() == Some(&uid) {
                                     final_peak = final_peak.max(d)
                                 }
@@ -257,7 +295,12 @@ impl Score {
                 _ => (),
             }
         }
-        if f.turns.saturating_sub(last_effect) > 1 {
+        if floor_peak > self.peak {
+            self.peak = floor_peak;
+            self.peak_floor = start.floor;
+            self.records += 1;
+        }
+        if self.peak > 5_000_000 || f.turns.saturating_sub(last_effect) > 1 {
             return false;
         }
         if end.over {
@@ -266,10 +309,13 @@ impl Score {
             }
             let mut without = end.team.clone();
             without.remove(i);
+            self.close = f.survivors[0] == 1 || self.swing == start.floor;
             self.star_wins = best_chain == 3
+                && last_blow
                 && fight(c, &without, &start.opponent.team, f.seed, Log::Result).winner
                     == Winner::B;
-            self.quality += if final_peak >= 100 { 55 } else { 0 };
+            self.quality += if final_peak == self.peak { 80 } else { 0 };
+            self.quality += if f.survivors[0] == 1 { 50 } else { 0 };
             if f.events.last().unwrap().after[&uid].alive {
                 self.quality += 35
             }
@@ -406,12 +452,12 @@ fn variant(
     if held.is_none()
         && r.gold >= c.cost + c.reroll
         && actions.len() < 5
-        && rng.index(if need & ROLL != 0 { 2 } else { 7 }) == 0
+        && rng.index(if need & ROLL != 0 || r.gold > 9 { 2 } else { 7 }) == 0
     {
         step(c, t, &mut r, &mut actions, Reroll)?;
     }
     let mut sold = false;
-    for _ in 0..2 {
+    for _ in 0..4 {
         if actions.len() >= 6 || r.gold < c.cost {
             break;
         }
@@ -473,7 +519,7 @@ fn variant(
         }
         step(c, t, &mut r, &mut actions, buy)?;
         held = None;
-        if rng.index(3) == 0 {
+        if r.gold <= 6 && rng.index(4) == 0 {
             break;
         }
     }
@@ -564,12 +610,20 @@ fn focus(c: &Content, t: &Tower, script: &Script) -> Option<u32> {
 fn improve(c: &Content, t: &Tower, script: &Script) -> Option<(Score, Script)> {
     // When a purchase shifts the row, try concentrating stacks on the same
     // hero and, separately, developing the unit that took its place.
-    [true, false]
+    // Vary the length of the preserved opening as well as the search seed.
+    [5, 5, 2, 1, 3, 5, 1, 4]
         .into_iter()
-        .filter_map(|follow| search(c, t, script, follow))
+        .enumerate()
+        .filter_map(|(pass, opening)| search(c, t, script, pass as u32, opening))
         .max_by_key(|(score, _)| (score.ready(), score.rank()))
 }
-fn search(c: &Content, t: &Tower, script: &Script, follow: bool) -> Option<(Score, Script)> {
+fn search(
+    c: &Content,
+    t: &Tower,
+    script: &Script,
+    pass: u32,
+    opening: usize,
+) -> Option<(Score, Script)> {
     let key = focus(c, t, script)?;
     let mut cur = Cut {
         r: Run::new(c, t, script.seed),
@@ -582,7 +636,7 @@ fn search(c: &Content, t: &Tower, script: &Script, follow: bool) -> Option<(Scor
     };
     // Keep the longest concise opening. Drop an unused freeze by branching
     // *before* it changes the next deal, never by editing the random stream.
-    for steps in script.steps.iter().take(5) {
+    for steps in script.steps.iter().take(opening) {
         let mut shop = cur.r.clone();
         let mut acts = vec![];
         let mut shortened = false;
@@ -640,17 +694,22 @@ fn search(c: &Content, t: &Tower, script: &Script, follow: bool) -> Option<(Scor
     if cur.steps.is_empty() {
         return None;
     }
-    // At each remaining shop, sample at most 60 neighbours per branch.
+    // Sample extra champion fights to find a close finish by the opening hero.
     // Use fast combat to shortlist them, then keep four complete histories
     // based on their actual event logs, including comebacks and big hits.
-    let mut rng = Rng(script.seed);
+    let follow = pass.is_multiple_of(2);
+    let mut rng = Rng(script.seed ^ pass.wrapping_mul(0x9e3779b9));
     let mut beam = vec![cur];
     while !beam[0].r.over {
         let mut choices = vec![];
         for parent in &beam {
             let mut seen = std::collections::BTreeSet::new();
             let mut candidates = vec![];
-            for _ in 0..60 {
+            let last = parent.r.floor == t.floors.len();
+            if last && (parent.r.losses == 0 || parent.score.answers == 0) {
+                continue;
+            }
+            for _ in 0..if last { 180 } else { 60 } {
                 let Some((r, acts)) = variant(c, t, parent, script.way, &mut rng, follow) else {
                     continue;
                 };
@@ -659,7 +718,7 @@ fn search(c: &Content, t: &Tower, script: &Script, follow: bool) -> Option<(Scor
                     continue;
                 }
                 let f = test_fight(c, &r);
-                let last = r.floor == t.floors.len();
+
                 let won = f.winner == Winner::A;
                 if !(2..=7).contains(&f.turns) || !won && (last || r.losses >= 2) {
                     continue;
@@ -669,11 +728,46 @@ fn search(c: &Content, t: &Tower, script: &Script, follow: bool) -> Option<(Scor
                 if last
                     && (!script.way.unit_is_on_way(u)
                         || u.nodes.len() != 3
-                        || f.stats[i].triggers == 0)
+                        || f.stats[i].triggers == 0
+                        || f.stats[i].damage == 0
+                        || (parent.score.peak < 2_000 || parent.score.peak_floor < 8)
+                            && f.biggest_hit < parent.score.peak.max(2_000))
                 {
                     continue;
                 }
-                let mut rating = if won { 40 } else { 0 };
+                let mut rating = if won { 32 } else { 0 };
+                if r.losses == 0 && !won && r.floor >= 7 {
+                    rating += 50
+                }
+                if acts.len() < 2 || r.gold > 6 {
+                    rating -= 35
+                }
+                if last && f.survivors[0] == 1 {
+                    rating += 30
+                }
+                if r.floor >= 8 && (2_000..=5_000_000).contains(&f.biggest_hit) {
+                    rating += 36
+                }
+                if u.nodes.iter().any(|n| {
+                    matches!(
+                        n.ability,
+                        Ability::Bone | Ability::Shot | Ability::Split | Ability::Ricochet
+                    )
+                }) {
+                    rating += 20
+                }
+                // Give two passes to every damage source equally. Then seek
+                // multipliers that can reach the late peak on a short clock.
+                if pass >= 2 && u.nodes.iter().any(|n| n.ability == Ability::Bone) {
+                    rating += 20
+                }
+                if pass >= 2
+                    && r.team
+                        .iter()
+                        .any(|v| v.nodes.iter().any(|n| n.ability == Ability::Treant))
+                {
+                    rating += 10
+                }
                 rating += ((mask(&acts) & !parent.score.choices).count_ones() * 16) as i32;
                 rating +=
                     u.nodes.len() as i32 * 8 + if script.way.unit_is_on_way(u) { 12 } else { 0 };
@@ -687,7 +781,7 @@ fn search(c: &Content, t: &Tower, script: &Script, follow: bool) -> Option<(Scor
                 candidates.push((rating, r, acts));
             }
             candidates.sort_by_key(|v| -v.0);
-            for (_, r, acts) in candidates.into_iter().take(4) {
+            for (_, r, acts) in candidates.into_iter().take(if last { 20 } else { 4 }) {
                 if let Some(next) = advance(c, t, parent, r, acts) {
                     choices.push(next)
                 }
@@ -698,14 +792,17 @@ fn search(c: &Content, t: &Tower, script: &Script, follow: bool) -> Option<(Scor
         }
         choices.sort_by_cached_key(|x| {
             let u = &x.r.team[star(&x.r.team, key).unwrap()];
-            -(x.score.rank()
-                + u.nodes.len() as i32 * 16
-                + if script.way.unit_is_on_way(u) { 18 } else { 0 }
-                + if x.r.losses == 0 && x.r.floor > 7 {
-                    -40
-                } else {
-                    0
-                })
+            (
+                !x.score.ready(),
+                -(x.score.rank()
+                    + u.nodes.len() as i32 * 16
+                    + if script.way.unit_is_on_way(u) { 18 } else { 0 }
+                    + if x.r.losses == 0 && x.r.floor > 7 {
+                        -40
+                    } else {
+                        0
+                    }),
+            )
         });
         choices.truncate(4);
         beam = choices;
@@ -732,7 +829,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .nth(1)
         .map(|s| s.parse::<usize>())
         .transpose()?
-        .unwrap_or(960);
+        .unwrap_or(1100);
     let jobs = (0..count).collect::<Vec<_>>();
     // The coordinator waits while five workers process independent seeds.
     let runs: Vec<_> = parallel_map(&jobs, 5, |&i| bot(&c, &t, i))
@@ -759,7 +856,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let (verified, film) = review(&c, &t, &s, score.star).ok_or("replay failed")?;
         assert!(verified.ready() && score.rank() == film.total);
         println!(
-            "{} {:?} seed {} score {} • {}.{}s • {} reversals • swing floor {} • player peak {}",
+            "{} {:?} seed {} score {} • {}.{}s • {} reversals • swing floor {} • player peak {} on floor {}",
             selected.len() + 1,
             s.way,
             s.seed,
@@ -768,7 +865,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             score.time % 10,
             score.answers,
             score.swing,
-            score.peak
+            score.peak,
+            score.peak_floor
         );
         selected.push(film);
         if selected.len() == 3 {
@@ -811,14 +909,22 @@ fn shipped_films_replay_through_screen_api() {
             film, replay,
             "including all enemies, gold, lives, results and score"
         );
-        assert!(score.ready());
+        assert!(score.ready(), "{score:?}");
+        assert!((2_000..=5_000_000).contains(&score.peak));
+        assert!(score.peak_floor >= 8 && score.records >= 3);
+        assert!(film.floors.last().is_some_and(|f| f.result == Winner::A));
         let mut r = Run::new(&c, &t, film.seed);
         let mut held = None;
+        let mut surplus = 0;
+        let mut quiet = 0;
         for floor in &film.floors {
             let start = r.clone();
             assert_eq!(floor.actions.last(), Some(&StartFight));
+            assert!((2..=7).contains(&floor.actions.len()));
+            quiet += usize::from(floor.actions.len() == 2);
             for a in &floor.actions {
                 match a {
+                    StartFight => surplus += usize::from(r.gold > 6),
                     Freeze { offer } => {
                         assert!(held.is_none());
                         held = Some(r.offers[*offer].as_ref().unwrap().unit.id)
@@ -853,6 +959,7 @@ fn shipped_films_replay_through_screen_api() {
                 }
             }
         }
+        assert_eq!((surplus, quiet), (score.rich, score.quiet));
         assert!(held.is_none() && r.won && (1..=2).contains(&r.losses));
         assert_eq!(
             r,
