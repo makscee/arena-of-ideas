@@ -1822,7 +1822,11 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             found.push(match h.take {
                 Some(t) if self.all[r].s.alive => {
                     let pool = self.loose(r, t, new);
-                    if probe.deposit { pool.min(n) } else { pool }
+                    if probe.deposit || (probe.receipt && t.event() == on) {
+                        pool.min(n)
+                    } else {
+                        pool
+                    }
                 }
                 Some(_) => 0,
                 None if probe.bank => add(n, std::mem::take(&mut self.all[id].bank)),

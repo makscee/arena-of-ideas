@@ -72,7 +72,7 @@ fn arrange(c: &Content, training: &Tower, r: &Run, plan: &Plan) -> (usize, usize
         let mut team = p.iter().map(|&i| r.team[i].clone()).collect::<Vec<_>>();
         team.extend_from_slice(&r.team[p.len()..]);
         let mut wins = 0;
-        for (i, foe) in training.floors[2].iter().enumerate() {
+        for (i, foe) in training.floors[r.floor - 1].iter().enumerate() {
             for coin in [0, 1] {
                 let s = 7_050_000 + i as u32 * 2 + coin;
                 wins += usize::from(fight(c, &team, &foe.team, s, Log::Result).winner == Winner::A);
@@ -135,7 +135,7 @@ fn score(c: &Content, train: &Tower, test: &Tower, r: &Run, plan: &Plan) -> Scor
         ..Score::default()
     };
     // Estimate over the full unseen floor. Initiative is paired on every board.
-    for (i, foe) in test.floors[2].iter().enumerate() {
+    for (i, foe) in test.floors[r.floor - 1].iter().enumerate() {
         let can_give = |thing| {
             foe.team.iter().flat_map(|u| &u.nodes).any(|n| {
                 c.abilities[&n.ability].acts.iter().any(|a| {
@@ -337,21 +337,85 @@ struct Menu {
     arms: [Score; 3],
 }
 
-fn menu(c: &Content, train: &Tower, t: &Tower, seed: u32, plan: &Plan) -> Option<Menu> {
+fn prefix(c: &Content, train: &Tower, t: &Tower, seed: u32, rank: bool) -> Option<Run> {
     let mut r = Run::new(c, t, seed);
     for floor in [1, 2] {
         assert_eq!(floor, r.floor);
-        for _ in 0..floor {
-            let i = others(c, &r, 1).next()?;
-            let pos = r.team.len();
-            buy(c, t, &mut r, i, pos);
+        if rank {
+            let offers = others(c, &r, 1).collect::<Vec<_>>();
+            let mut best = None;
+            // Trial every ordinary first purchase, then every pair from the
+            // next shop and all permutations of the three purchased units.
+            for (p, &x) in offers.iter().enumerate() {
+                let mut next = r.clone();
+                buy(c, t, &mut next, x, r.team.len());
+                let pairs = if floor == 1 {
+                    vec![None]
+                } else {
+                    offers[p + 1..].iter().copied().map(Some).collect()
+                };
+                for y in pairs {
+                    let mut trial = next.clone();
+                    if let Some(y) = y {
+                        buy(c, t, &mut trial, y, 2);
+                    }
+                    for order in orders(trial.team.len()) {
+                        let row = order
+                            .iter()
+                            .map(|&j| trial.team[j].clone())
+                            .collect::<Vec<_>>();
+                        let mut won = 0;
+                        for (i, foe) in train.floors[floor - 1].iter().enumerate() {
+                            for coin in [0, 1] {
+                                let s = 35_070_000 + i as u32 * 2 + coin;
+                                won += usize::from(
+                                    fight(c, &row, &foe.team, s, Log::Result).winner == Winner::A,
+                                );
+                            }
+                        }
+                        if best.as_ref().is_none_or(|(w, _, _)| won > *w) {
+                            best = Some((won, trial.clone(), row));
+                        }
+                    }
+                }
+            }
+            let (_, mut next, order) = best?;
+            for (to, u) in order.iter().enumerate() {
+                let from = next.team.iter().position(|v| v.id == u.id).unwrap();
+                if from != to {
+                    next.act_with_log(c, t, Action::Reorder { from, to }, Log::Result)
+                        .unwrap();
+                }
+            }
+            assert_eq!(next.team, order);
+            r = next;
+        } else {
+            for _ in 0..floor {
+                let i = others(c, &r, 1).next()?;
+                let pos = r.team.len();
+                buy(c, t, &mut r, i, pos);
+            }
         }
         play(c, t, &mut r);
     }
+    Some(r)
+}
+
+fn menu(c: &Content, train: &Tower, t: &Tower, seed: u32, plan: &Plan, rank: bool) -> Option<Menu> {
+    let mut r = prefix(c, train, t, seed, false)?;
     let a = offered(c, &r, "slot2", 2).0?;
     let (b, ordinary) = offered(c, &r, "slot3", 2);
     let choices = [ordinary?, a, b?];
     let i = others(c, &r, 1).next()?;
+    if rank {
+        // Avoid optimising the many ineligible draws. No later offer informs
+        // the earlier purchases. Verify the shop and enemy remained identical.
+        let next = prefix(c, train, t, seed, true)?;
+        assert_eq!(r.offers, next.offers);
+        assert_eq!(r.opponent, next.opponent);
+        assert_eq!(r.rng, next.rng);
+        r = next;
+    }
     buy(c, t, &mut r, i, 3);
     let allies = r.team.iter().map(|u| u.looks[0].clone()).collect();
     let other = r.offers[choices[0]].as_ref()?.unit.looks[0].clone();
@@ -368,11 +432,105 @@ fn menu(c: &Content, train: &Tower, t: &Tower, seed: u32, plan: &Plan) -> Option
     })
 }
 
+#[derive(Serialize)]
+struct FusionMenu {
+    seed: u32,
+    allies: Vec<String>,
+    third: bool,
+    // Both arms have the same roster, nodes, colours, levels and directions.
+    // Each can choose its own order on the training opponents.
+    arms: [Score; 2],
+    // Also try B in A's order and A in B's order. No later play in the cross-check.
+    swapped: [u32; 2],
+}
+
+fn seal(
+    c: &Content,
+    train: &Tower,
+    t: &Tower,
+    seed: u32,
+    plan: &Plan,
+    rank: bool,
+) -> Option<FusionMenu> {
+    let mut r = prefix(c, train, t, seed, false)?;
+    let a = offered(c, &r, "slot2", 2).0?;
+    let b = offered(c, &r, "slot3", 2).0?;
+    if rank {
+        let next = prefix(c, train, t, seed, true)?;
+        assert_eq!(r.offers, next.offers);
+        assert_eq!(r.opponent, next.opponent);
+        r = next;
+    }
+    buy(c, t, &mut r, a, 1);
+    buy(c, t, &mut r, b, 2);
+    assert!(!can_fuse(c, &r.team[1], &r.team[2]));
+    let third = play(c, t, &mut r).winner == Winner::A;
+    assert_eq!(r.floor, 4);
+    assert!(can_fuse(c, &r.team[1], &r.team[2]));
+    let helper = others(c, &r, 1).next()?;
+    r.act_with_log(c, t, Action::Fuse { from: 2, into: 1 }, Log::Result)
+        .unwrap();
+    let mut variants = [r.clone(), r];
+    for (i, x) in variants.iter_mut().enumerate() {
+        if i == 1 {
+            x.act_with_log(c, t, Action::SwapTrigger, Log::Result)
+                .unwrap();
+        }
+        assert_eq!(x.team[1].trigger, [Trigger::X20, Trigger::X21][i]);
+        let u = &x.team[1];
+        assert_eq!(u.nodes[0].dir, Side::Right);
+        assert_eq!(u.nodes[0].parent, -1);
+        // Both offensive actions follow one foe. Keep that choice fixed when
+        // changing which event starts the chain.
+        if u.nodes[1].parent != 0 || u.nodes[1].dir != Side::Up {
+            let to = Place::Arrow {
+                from: Some(u.nodes[0].key),
+                dir: Side::Up,
+            };
+            let key = u.nodes[1].key;
+            x.act_with_log(c, t, Action::MoveAbility { unit: 1, key, to }, Log::Result)
+                .unwrap();
+        }
+        x.act_with_log(c, t, Action::Seal, Log::Result).unwrap();
+        buy(c, t, x, helper, 4);
+        x.validate(c).unwrap();
+    }
+    let mut comparison = variants[1].team.clone();
+    comparison[1].trigger = Trigger::X20;
+    assert_eq!(comparison, variants[0].team);
+    assert_eq!(variants[0].rng, variants[1].rng);
+    let allies = variants[0]
+        .team
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != 1)
+        .map(|(_, u)| u.looks[0].clone())
+        .collect();
+    let arms = std::array::from_fn(|i| score(c, train, t, &variants[i], plan));
+    let swapped = std::array::from_fn(|j| {
+        let fixed = Plan {
+            full: true,
+            follow: false,
+            adapt: false,
+            layout: vec![plan.layout[arms[j].order].clone()],
+            show: None,
+        };
+        score(c, train, t, &variants[1 - j], &fixed).won
+    });
+    Some(FusionMenu {
+        seed,
+        allies,
+        third,
+        arms,
+        swapped,
+    })
+}
+
 fn main() {
     let a: Vec<_> = env::args().skip(1).collect();
     assert!(
         a.len() >= 6,
-        "pieces CONTENT TRAIN_TOWER TEST_TOWER OUTPUT RUNS SEED [thin|full|follow|adaptive|all|continue|all-follow|menu|menu-follow] [FIGHT_INDEX]"
+        "pieces CONTENT TRAIN_TOWER TEST_TOWER OUTPUT RUNS SEED [thin|full|follow|adaptive|all|continue|all-follow|menu|menu-follow|rank|rank-follow|seal|seal-rank|seal-follow] [FIGHT_INDEX]"
     );
     let mode = a.get(6).map(String::as_str).unwrap_or("thin");
     assert!(matches!(
@@ -386,13 +544,32 @@ fn main() {
             | "all-follow"
             | "menu"
             | "menu-follow"
+            | "rank"
+            | "rank-follow"
+            | "seal"
+            | "seal-rank"
+            | "seal-follow"
     ));
     let plan = Plan {
         full: mode != "thin",
-        follow: matches!(mode, "follow" | "continue" | "all-follow" | "menu-follow"),
+        follow: matches!(
+            mode,
+            "follow" | "continue" | "all-follow" | "menu-follow" | "rank-follow" | "seal-follow"
+        ),
         adapt: matches!(mode, "adaptive" | "all" | "continue" | "all-follow"),
         layout: orders(
-            if matches!(mode, "all" | "all-follow" | "menu" | "menu-follow") {
+            if matches!(
+                mode,
+                "all"
+                    | "all-follow"
+                    | "menu"
+                    | "menu-follow"
+                    | "rank"
+                    | "rank-follow"
+                    | "seal"
+                    | "seal-rank"
+                    | "seal-follow"
+            ) {
                 5
             } else {
                 3
@@ -409,8 +586,12 @@ fn main() {
     let mut n = a[4].parse::<usize>().unwrap();
     let seed = a[5].parse::<u32>().unwrap();
     for i in seed..seed + 2_000_000 {
-        let found = if matches!(mode, "menu" | "menu-follow") {
-            menu(&c, &train, &t, i, &plan).map(|record| {
+        let found = if mode.starts_with("seal") {
+            seal(&c, &train, &t, i, &plan, mode != "seal").map(|record| {
+                serde_json::to_writer(&mut out, &record).unwrap();
+            })
+        } else if matches!(mode, "menu" | "menu-follow" | "rank" | "rank-follow") {
+            menu(&c, &train, &t, i, &plan, mode.starts_with("rank")).map(|record| {
                 serde_json::to_writer(&mut out, &record).unwrap();
             })
         } else {

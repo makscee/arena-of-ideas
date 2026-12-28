@@ -91,11 +91,13 @@ fn separate_the_cost_from_the_amount_heard() {
     for (mode, remains, next) in [
         ("default", 5, 7),
         ("deposit", 5, 5),
+        ("receipt", 5, 5),
         ("drain", 0, 5),
         ("defend", 7, 8),
     ] {
         c.law.probe = Probe {
             deposit: mode == "deposit",
+            receipt: mode == "receipt",
             drain: mode == "drain",
             defend: mode == "defend",
             ..Probe::default()
@@ -600,6 +602,11 @@ fn the_strike_can_spend_stored_overheal_once_and_share_it() {
         assert_eq!(fired(&f, turn, X0), [2, 2]);
     }
     assert!(fired(&f, 4, X0).is_empty());
+    c.law.probe.deposit = false;
+    c.law.probe.receipt = true;
+    let f = play(&c, &team, &[idle()]);
+    assert_eq!(fired(&f, 1, X0), [6, 6]);
+    assert!(fired(&f, 2, X0).is_empty());
     team[0] = idle();
     let f = play(&c, &team, &[idle()]);
     assert!(fired(&f, 1, X0).is_empty());

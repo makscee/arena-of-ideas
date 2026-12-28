@@ -21,6 +21,7 @@ import observations
 import panels
 import pieces
 import pressure
+import seals
 import shelves
 import support
 import tempo
@@ -55,7 +56,7 @@ class Inputs(unittest.TestCase):
                 self.assertEqual(next(h for h in a if h["tier"] == 2)["trigger"], f"x{j // 2}")
 
     def test_every_offer_points_to_a_real_port(self):
-        for options in (shelves.shelves(), menu.kits(), markets.kits(), tempo.kits()):
+        for options in (shelves.shelves(), menu.kits(), markets.kits(), tempo.kits(), seals.kits()):
             for k, c in options.items():
                 for h in c["heroes"]:
                     a, t = c["abilities"][h["ability"]], c["triggers"][h["trigger"]]
@@ -64,6 +65,22 @@ class Inputs(unittest.TestCase):
                         self.assertEqual(a["colour"], t["colour"], k)
                 self.assertEqual(c["budget"], 10)
                 self.assertEqual(c["max_abilities"], 3)
+
+    def test_seal_supplies_match_the_four_starters(self):
+        c = seals.kits()["immediate"]
+        allies = [h for h in c["heroes"] if h["tier"] == 1 and h["name"] != "slot1"]
+        self.assertEqual(len(allies), 13)
+        actual = {}
+        for h in allies:
+            for a in c["abilities"][h["ability"]]["acts"]:
+                if a["verb"] in ("give", "givehalf") and a.get("thing") in ("hp", "plague"):
+                    actual.setdefault(a["thing"], set()).add(h["name"])
+        self.assertEqual(actual, {"hp": {"Physician", "Bat"}, "plague": {"Injector", "Virus"}})
+        for name, cfg in seals.kits().items():
+            a, b = (cfg["abilities"][key] for key in ("y21", "y22"))
+            self.assertNotEqual(a["colour"], b["colour"], name)
+            self.assertEqual([h["tier"] for h in cfg["heroes"][-3:-1]], [2, 2], name)
+            self.assertEqual(b["sides"]["U"], "same")
 
     def test_growth_controls_are_exact_and_keep_the_pieces(self):
         v = gain.gain()
@@ -198,6 +215,26 @@ class Inputs(unittest.TestCase):
 
 
 class Estimates(unittest.TestCase):
+    def test_seal_comparison_swaps_only_the_trigger_in_each_order(self):
+        def row(allies, a, b, same_a, same_b):
+            return {
+                "allies": allies,
+                "arms": [{"won": i, "heard": i, "fights": 10, "later": None} for i in (a, b)],
+                "swapped": [same_a, same_b],
+            }
+
+        # A wins with Bat, B with Virus. A in B's order matches B, while
+        # holding A's order fixed still makes the same visible choice useful.
+        data = [row(["Bat"], 8, 2, 3, 2), row(["Virus"], 1, 7, 5, 7)]
+        result = seals.describe(data)
+        self.assertEqual(result["rule"], 75)
+        self.assertEqual(result["gain"], 30)
+        self.assertEqual(result["lock0"], 20)
+        self.assertEqual(result["lock1"], 0)
+        self.assertEqual(result["hpA"], 80)
+        self.assertEqual(result["plagueB"], 70)
+        self.assertIsNone(result["bothA"])
+
     def test_shop_policy_is_fixed_before_the_test_and_can_see_the_third_offer(self):
         c = tempo.kits()["cross"]
 

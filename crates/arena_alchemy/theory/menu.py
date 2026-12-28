@@ -46,7 +46,7 @@ def kits():
     return {k: pair(v[j], v[z]) for k, (j, z) in TRIALS.items()}
 
 
-def load_case(a, name, c, i):
+def load_case(a, name, c, i, mode=None):
     path = a.out / name
     lib = path / "library.json"
     if a.compute and not lib.exists():
@@ -58,7 +58,10 @@ def load_case(a, name, c, i):
     record = path / f"{i}.json"
     n = a.n
     seed = a.seed + i * 2_000_000
-    mode = "menu-follow" if a.follow else "menu"
+    if mode is None:
+        mode = "menu-follow" if a.follow else "menu"
+        if a.rank:
+            mode = mode.replace("menu", "rank")
     config = {
         "mode": mode,
         "seed": seed,
@@ -214,6 +217,10 @@ def run(a):
     anchor = {}
     for name in a.only or list(dev):
         c = dev[name]
+        if a.adjusted:
+            from shelves import stats
+
+            stats(c)
         rows = []
         for i in range(a.count):
             part = load_case(a, name, c, i)
@@ -222,7 +229,10 @@ def run(a):
             rows.append(part)
         if a.dev:
             base = a.dev / name
-            assert json.loads((base / "library.json").read_text()) == c
+            original = json.loads((base / "library.json").read_text())
+            if a.adjusted:
+                stats(original)
+            assert original == c
             train = [
                 json.loads(line)
                 for p in sorted(base.glob("*.jsonl"))
@@ -259,6 +269,8 @@ if __name__ == "__main__":
     p.add_argument("--dev", type=Path)
     p.add_argument("--more", action="store_true")
     p.add_argument("--tempo", action="store_true")
+    p.add_argument("--adjusted", action="store_true")
+    p.add_argument("--rank", action="store_true")
     p.add_argument("--only", nargs="+")
     p.add_argument("--seed", type=int, default=228000000)
     p.add_argument("--n", type=int, default=160)

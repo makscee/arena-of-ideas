@@ -208,6 +208,9 @@ pub struct Probe {
     pub defend: bool,
     /// A listener cannot take more than this deposit.
     pub deposit: bool,
+    /// Limit a matching receipt to its new amount. On a different event the
+    /// listener can spend stored additions regardless of the event's size.
+    pub receipt: bool,
     /// Take the whole available pool before applying the listener's multiplier.
     pub drain: bool,
     /// If there are no queue slots left, don't take the resources either.
