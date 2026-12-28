@@ -1,6 +1,8 @@
 use crate::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
+mod protection;
+use protection::Protection;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Log {
@@ -157,12 +159,18 @@ pub struct Hit {
     pub unit: String,
     pub total: u32,
     pub soak: u32,
+    /// After ordinary Shield. Due once at the end of the following turn.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub delayed: u32,
     pub lost: u32,
     pub parts: Vec<Part>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Part {
     pub src: Option<String>,
+    /// Original recipient if a different ally took this hit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intended: Option<String>,
     pub node: OriginNode,
     pub a: u32,
     pub c: u32,
@@ -181,6 +189,7 @@ pub enum DamageKind {
     Plague,
     Fatigue,
     Thorns,
+    Debt,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Effect {
@@ -191,6 +200,8 @@ pub struct Effect {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Change {
+    Cover { cover: String },
+    Defer { defer: u32 },
     Damage {
         a: u32,
         c: u32,
@@ -328,6 +339,7 @@ struct Impact {
     target: Id,
     total: u32,
     soak: u32,
+    delayed: u32,
     last: usize,
     death: usize,
 }
@@ -342,6 +354,7 @@ struct Battle<'a, const FULL: bool, const OLD: bool> {
     joins: usize,
     queue: VecDeque<Task>,
     pending: Vec<Pending>,
+    protection: Option<Box<Protection>>,
     scratch: Vec<Pending>,
     round: u32,
     left: u32,
@@ -379,6 +392,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             joins: 0,
             queue: VecDeque::with_capacity(12),
             pending: Vec::with_capacity(16),
+            protection: None,
             scratch: Vec::with_capacity(16),
             round: 0,
             left: c.budget,
@@ -712,6 +726,9 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         }
     }
     fn die(&mut self, id: Id, killer: Option<Id>, cause: usize) -> usize {
+        if let Some(p) = &mut self.protection {
+            p.remove(id);
+        }
         let w = &mut self.all[id];
         let s = w.side;
         w.s.alive = false;
@@ -842,6 +859,9 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         }
     }
     fn turn(&mut self) {
+        if let Some(p) = &mut self.protection {
+            p.clear();
+        }
         self.out.turns += 1;
         self.round = 0;
         self.left = self.content.budget;
@@ -942,6 +962,9 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     self.plague(i)
                 }
             }
+        }
+        if let Some(p) = &mut self.protection {
+            p.collect(&mut self.pending, self.out.turns);
         }
         if !self.pending.is_empty() {
             self.slam("plague", 0);
@@ -1554,6 +1577,12 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
     fn slam(&mut self, kind: &str, percent: u32) {
         let mut pending = std::mem::take(&mut self.pending);
         self.pending = std::mem::take(&mut self.scratch);
+        let mut intended = Vec::new();
+        if kind == "chain"
+            && let Some(p) = &mut self.protection
+        {
+            p.redirect::<FULL>(&mut pending, self.content.law.probe.cover_once, &mut intended);
+        }
         let mut buf = [Impact::default(); 14];
         let mut len = 0;
         for (i, p) in pending.iter().enumerate() {
@@ -1588,19 +1617,28 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     h.soak = s.sh.min(h.total);
                     s.sh -= h.soak
                 }
-                let lost = h.total - h.soak;
+                let mut lost = h.total - h.soak;
+                if kind == "chain"
+                    && let Some(p) = &mut self.protection
+                {
+                    h.delayed = p.postpone(h.target, self.out.turns, lost);
+                    lost -= h.delayed;
+                }
                 s.hp -= lost as i32;
                 if FULL {
                     hits.push(Hit {
                         unit: self.id(h.target),
                         total: h.total,
                         soak: h.soak,
+                        delayed: h.delayed,
                         lost,
                         parts: pending
                             .iter()
-                            .filter(|p| p.target == h.target)
-                            .map(|p| Part {
+                            .enumerate()
+                            .filter(|(_, p)| p.target == h.target)
+                            .map(|(i, p)| Part {
                                 src: p.src.map(|id| self.id(id)),
+                                intended: intended.iter().find(|x| x.0 == i).map(|x| self.id(x.1)),
                                 node: p.node,
                                 a: p.n.a,
                                 c: p.n.c,
@@ -1684,7 +1722,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                                 h.target,
                                 attacker,
                                 sole,
-                                h.total - h.soak,
+                                h.total - h.soak - h.delayed,
                                 cause,
                                 &before,
                             );
@@ -1717,6 +1755,9 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     }
                 }
             }
+        }
+        if kind == "chain" && let Some(p) = &mut self.protection {
+            p.clear();
         }
         pending.clear();
         self.scratch = pending
@@ -1934,6 +1975,26 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 }
             };
             match (verb, act.thing) {
+                (Verb::Cover, _) => {
+                    let Some(t) = touched.filter(|&t| {
+                        t != w && self.all[t].s.alive && self.all[t].side == self.all[w].side
+                    }) else { continue };
+                    let (from, to) = if act.me { (t, w) } else { (w, t) };
+                    self.protection.get_or_insert_with(Default::default).cover(from, to);
+                    if FULL {
+                        note(from, Change::Cover { cover: self.id(to) }, self);
+                    }
+                    did = true;
+                }
+                (Verb::Defer, _) => {
+                    let Some(t) = whom.filter(|&t| {
+                        self.all[t].s.alive && self.all[t].side == self.all[w].side
+                    }) else { continue };
+                    let defer = if self.content.law.probe.defer_all { CAP } else { n };
+                    self.protection.get_or_insert_with(Default::default).delay(t, defer);
+                    note(t, Change::Defer { defer }, self);
+                    did |= defer > 0;
+                }
                 (Verb::Give | Verb::GiveHalf, Some(Thing::Body)) => {
                     let side = self.all[w].side;
                     if let Some(v) = self.summon(side, n, "treant") {

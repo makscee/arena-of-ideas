@@ -20,7 +20,7 @@ names!(Thing: Shield,Power,Hp,Marks,Plague,Thorns,Body);
 names!(On: Shield,Power,Hp,Marks,Plague,Thorns,Body,Hurt,Dies,Strikes,Block,Wound,Mend,Shift,Inherit,Denied,Lead);
 names!(Who: Me,Near,Front,Opposite,Any);
 names!(Whose: Ours,Theirs,Both);
-names!(Verb: Give,Take,Hit,Advance,Retreat,Lean,Late,GiveHalf,Adapt);
+names!(Verb: Give,Take,Hit,Advance,Retreat,Lean,Late,GiveHalf,Adapt,Cover,Defer);
 impl Thing {
     pub fn event(self) -> On {
         match self {
@@ -54,7 +54,7 @@ pub struct Act {
     pub verb: Verb,
     #[serde(default)]
     pub thing: Option<Thing>,
-    /// On the unit that acts, whatever the side points at.
+    /// On the unit that acts. For Cover this selects who receives the hit.
     #[serde(default)]
     pub me: bool,
 }
@@ -205,6 +205,10 @@ pub enum Market {
 #[serde(deny_unknown_fields, default)]
 pub struct Probe {
     pub market: Market,
+    /// Cover redirects just the first hit in a batch rather than all of them.
+    pub cover_once: bool,
+    /// Postpone the entire unshielded part, ignoring Defer's normal limit.
+    pub defer_all: bool,
     /// Omit the shop bot's heuristic bonus for possible links. Combat is identical.
     pub no_links: bool,
     /// Let the bot consider all sensible moves instead of the first few.

@@ -547,6 +547,8 @@ fn seal(
 
 #[path = "pieces/dual.rs"]
 mod dual;
+#[path = "pieces/guard.rs"]
+mod guard;
 #[path = "pieces/horizon.rs"]
 mod horizon;
 #[path = "pieces/recruit.rs"]
@@ -568,6 +570,9 @@ fn main() {
     }
     if mode == "persist" {
         return persist::study(&a);
+    }
+    if matches!(mode, "guard" | "guard-full") {
+        return guard::study(&a, mode == "guard-full");
     }
     assert!(matches!(
         mode,

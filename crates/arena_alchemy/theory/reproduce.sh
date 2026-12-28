@@ -192,6 +192,17 @@ seals() {
 
 follow() {
     table rows rows "$D/third-field" "$D/rows" --n 240 --only base relay two clean take push-pass share --compute
+    python3 "$T/holdout.py" "$D/sixth-field" --offset 20 --count 6 --adjusted
+    local check=("$D/sixth-field" "$D/rowcheck" --n 160 --count 2 --seed 701000000 --only base relay two --full)
+    table rowcheck rows "${check[@]}" --compute
+    table rowcheck-each rows "${check[@]}" --each
+    table guard guard "$D/fourth-field" "$D/guard" --compute
+    local defense=("$D/fifth-field" "$D/guard2" --seed 756000000 --n 88 --count 4 --full --adjusted
+        --only start-power-front strike-power-front strike-thorns-front strike-hp-front start-thorns-front)
+    table guard2 guard "${defense[@]}" --compute
+    table guard2-each guard "${defense[@]}" --each
+    table start-matrix starts "$D/start-matrix" --compute --showcase
+    table start-audit starts "$D/start-matrix" --compute --real "$D"
     local original=("$D/fourth-field" "$D/second-field" "$D/horizon" "$D/persist")
     local adjusted=("$D/fifth-field" "$D/third-field" "$D/horizon2" "$D/persist2")
     table trajectory persist "${original[@]}" --path

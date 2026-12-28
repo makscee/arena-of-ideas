@@ -16,6 +16,7 @@ import edges
 import entry
 import field
 import gain
+import guard
 import horizon
 import market
 import markets
@@ -43,6 +44,23 @@ def encode(c):
 
 
 class Inputs(unittest.TestCase):
+    def test_defence_probes_only_append_a_verb(self):
+        for case in guard.CASES:
+            inputs = guard.designs(case, True)
+            for label, c in inputs.items():
+                base = copy.deepcopy(inputs["plain"])
+                ability = c["abilities"]["y21"]["acts"]
+                self.assertEqual(ability[:1], base["abilities"]["y21"]["acts"])
+                self.assertEqual(len(ability), 1 + len(guard.PROTECT[label]))
+                base["abilities"]["y21"]["acts"] = ability
+                base["abilities"]["y21"]["name"] = c["abilities"]["y21"]["name"]
+                candidates.probe(
+                    base,
+                    cover_once=label in ("guard1", "pass1"),
+                    defer_all=label in ("whole", "own-all"),
+                )
+                self.assertEqual(base, c, label)
+
     def test_shop_pivot_needs_two_disjoint_pairs_and_two_confirmations(self):
         trial = {
             (0, 1): [12, 12, 12],

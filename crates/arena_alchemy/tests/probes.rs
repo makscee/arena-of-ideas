@@ -736,3 +736,124 @@ fn frozen_shop_offers_leave_the_first_open_position_for_a_matching_resource() {
         assert_eq!(r.offers[1].as_ref().unwrap().unit.looks[0], expect);
     }
 }
+
+fn protect(c: &mut Content, verb: Verb, me: bool) {
+    c.abilities.get_mut(&Y0).unwrap().acts = vec![Act {
+        verb,
+        me,
+        thing: None,
+    }];
+}
+
+fn impacts(f: &Fight, turn: u32, kind: &str) -> Vec<Hit> {
+    f.events
+        .iter()
+        .filter(|e| e.turn == turn)
+        .filter_map(|e| match &e.kind {
+            E::Slam { kind: k, hits } if k == kind => Some(hits.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+#[test]
+fn cover_accepts_a_hit_before_shield_and_can_only_redirect_it_once() {
+    let mut c = lab();
+    protect(&mut c, Verb::Cover, true);
+    let enemy = piece(Strike, Y2, Right, 4);
+    // Each ally covers the other. The incoming strike does not bounce back.
+    let team = [piece(Start, Y0, Left, 3), piece(Start, Y0, Left, 3)];
+    let f = play(&c, &team, std::slice::from_ref(&enemy));
+    let before = impacts(&f, 1, "chain");
+    let received = before.iter().find(|h| h.unit == "A2").unwrap();
+    assert_eq!(received.total, 8);
+    assert_eq!(received.parts.len(), 2);
+    assert!(
+        received
+            .parts
+            .iter()
+            .all(|p| p.intended.as_deref() == Some("A1"))
+    );
+    assert!(!before.iter().any(|h| h.unit == "A1"));
+    assert!(impacts(&f, 2, "chain").iter().all(|h| h.unit != "A2"));
+    assert_eq!(
+        serde_json::from_str::<Fight>(&serde_json::to_string(&f).unwrap()).unwrap(),
+        f
+    );
+    c.law.probe.cover_once = true;
+    let f = play(&c, &team, &[enemy]);
+    let first = impacts(&f, 1, "chain");
+    assert_eq!(first.iter().find(|h| h.unit == "A1").unwrap().lost, 6);
+    assert_eq!(first.iter().find(|h| h.unit == "A2").unwrap().lost, 2);
+}
+
+#[test]
+fn a_redirect_uses_the_recipient_shield_and_never_spills_damage() {
+    let mut c = lab();
+    protect(&mut c, Verb::Cover, false);
+    let mut ally = piece(Start, Shield, Up, 4);
+    ally.hp = 1;
+    let mut enemy = idle();
+    enemy.p = 40;
+    let f = play(&c, &[piece(Start, Y0, Left, 1), ally], &[enemy]);
+    let seen = impacts(&f, 1, "chain");
+    let hit = seen.iter().find(|h| h.unit == "A2").unwrap();
+    assert_eq!((hit.total, hit.soak, hit.lost), (40, 4, 36));
+    assert!(!seen.iter().any(|h| h.unit == "A1"));
+    assert!(
+        f.events
+            .iter()
+            .any(|e| e.turn == 1 && matches!(&e.kind,E::Death{unit,..} if unit=="A2"))
+    );
+}
+
+#[test]
+fn debt_is_paid_once_next_turn_after_normal_shield() {
+    let mut c = lab();
+    protect(&mut c, Verb::Defer, false);
+    let mut foe = idle();
+    foe.p = 10;
+    let a = [piece(Start, Shield, Up, 3), piece(Start, Y0, Left, 5)];
+    for (all, day1, due) in [(false, 2, 5), (true, 0, 7)] {
+        c.law.probe.defer_all = all;
+        let f = play(&c, &a, std::slice::from_ref(&foe));
+        let initial = impacts(&f, 1, "chain");
+        let hit = initial.iter().find(|h| h.unit == "A1").unwrap();
+        assert_eq!(
+            (hit.total, hit.soak, hit.delayed, hit.lost),
+            (10, 3, due, day1)
+        );
+        assert!(impacts(&f, 1, "plague").is_empty());
+        let next = impacts(&f, 2, "plague");
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].parts[0].node, OriginNode::Kind(DamageKind::Debt));
+        assert_eq!(
+            (next[0].unit.as_str(), next[0].lost, next[0].delayed),
+            ("A1", due, 0)
+        );
+        assert!(impacts(&f, 3, "plague").is_empty());
+        assert_eq!(
+            serde_json::from_str::<Fight>(&serde_json::to_string(&f).unwrap()).unwrap(),
+            f
+        );
+    }
+}
+
+#[test]
+fn repeated_deferral_cannot_postpone_yesterdays_debt() {
+    let mut c = lab();
+    protect(&mut c, Verb::Defer, true);
+    let mut u = piece(Strike, Y0, Up, 9);
+    u.hp = 3;
+    let mut e = idle();
+    e.p = 4;
+    let f = play(&c, &[u], &[e]);
+    assert_eq!(f.turns, 2);
+    for turn in 1..=2 {
+        let seen = impacts(&f, turn, "chain");
+        let h = seen.iter().find(|h| h.unit == "A1").unwrap();
+        assert_eq!((h.delayed, h.lost), (4, 0));
+    }
+    assert_eq!(impacts(&f, 2, "plague")[0].lost, 4);
+}
