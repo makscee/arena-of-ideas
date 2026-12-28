@@ -774,6 +774,21 @@ fn analyze_shop_choice(c: &Content, tower: &Tower, shop: &Run, seed: u32) -> Sho
                         }
                     }
                 }
+            } else if !shop.team.is_empty() {
+                // Full board: evaluate replacing the weakest single-ability/lowest-stat unit so every offer is fairly priced.
+                let sell_idx = (0..shop.team.len())
+                    .min_by_key(|&i| (shop.team[i].nodes.len(), shop.team[i].p + shop.team[i].hp))
+                    .unwrap_or(0);
+                let mut r = shop.clone();
+                if r.act_with_log(c, tower, Action::Sell { unit: sell_idx }, Log::Result).is_ok()
+                    && r.act_with_log(c, tower, Action::Buy { offer, place: r.team.len() }, Log::Result).is_ok()
+                {
+                    let wr = eval_team(&r.team, &crn_seeds);
+                    best_for_class(ActionClass::Wide, r.team.clone(), wr);
+                    if best_offer_team.as_ref().is_none_or(|b| wr > b.1) {
+                        best_offer_team = Some((r.team, wr));
+                    }
+                }
             }
             for into in 0..shop.team.len() {
                 if can_fuse(c, &shop.team[into], &o.unit) {
@@ -1433,10 +1448,10 @@ fn cmd_sweep(args: &[String], threads: usize) -> Result<(), Box<dyn std::error::
     }
 
     println!(
-        "{:<24} | {:>5} {:>5} {:>6} | {:>11} | {:>5} {:>5} | {:>4} {:>5} {:>5} {:>5}",
-        "File", "CL_Fl", "CF_Fl", "SK_Clr", "Ways(min-mx)", "RealC", "Build", "Dead", "Draws", "T1<5", "Spent"
+        "{:<24} | {:>5} {:>5} {:>6} | {:>11} | {:>5} {:>5} | {:>4} {:>4} {:>5} {:>5} {:>5}",
+        "File", "CL_Fl", "CF_Fl", "SK_Clr", "Ways(min-mx)", "RealC", "Build", "Dead", ">35%", "Draws", "T1<5", "Spent"
     );
-    println!("{}", "-".repeat(106));
+    println!("{}", "-".repeat(112));
     for f in &files {
         let c = Content::load(&fs::read_to_string(f)?)?;
         let r = run_full_report(&c, None, None, seed, threads, scale);
@@ -1451,12 +1466,13 @@ fn cmd_sweep(args: &[String], threads: usize) -> Result<(), Box<dyn std::error::
             .map(|w| w.raw_clear)
             .fold(f64::NEG_INFINITY, f64::max);
         let dead = r.heroes.iter().filter(|h| h.win_raw_pct == 0.0).count();
+        let over = r.heroes.iter().filter(|h| h.win_raw_pct > 0.35).count();
         let label = std::path::Path::new(f)
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or(f);
         println!(
-            "{:<24} | {:>5.2} {:>5.2} {:>5.1}% | {:>4.0}%-{:<4.0}%  | {:>4.0}% {:>4.0}% | {:>4} {:>4.1}% {:>4.1}% {:>4.0}%",
+            "{:<24} | {:>5.2} {:>5.2} {:>5.1}% | {:>4.0}%-{:<4.0}%  | {:>4.0}% {:>4.0}% | {:>4} {:>4} {:>4.1}% {:>4.1}% {:>4.0}%",
             label,
             r.careless_floor,
             r.careful_floor,
@@ -1466,6 +1482,7 @@ fn cmd_sweep(args: &[String], threads: usize) -> Result<(), Box<dyn std::error::
             r.choices.real_choice_rate * 100.0,
             r.building.swing10_sane * 100.0,
             dead,
+            over,
             r.show.draw_rate * 100.0,
             r.show.t1_kill_pre5 * 100.0,
             r.show.budget_spent_f5p * 100.0,
