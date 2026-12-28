@@ -12,7 +12,7 @@
   "other": ["second foe", "second foe"],
   "same": ["the same", "same"],
   "strike:that-enemy": ["struck foe", "struck foe"],
-  "dealt:that-enemy": ["the foe hit", "foe hit"],
+  "dealt:that-enemy": ["the foe hit", "foe hit"], "ehurt:that-enemy": ["the foe hit", "foe hit"],
   "taken:that-enemy": ["the attacker", "attacker"],
   "adeath:that-enemy": ["the killer", "killer"],
   "asummon:that-ally": ["new ally", "new ally"],

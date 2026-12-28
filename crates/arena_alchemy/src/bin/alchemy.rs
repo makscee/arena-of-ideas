@@ -26,9 +26,17 @@ fn go() -> Result<(), Box<dyn std::error::Error>> {
         // Who wakes whom among the heroes of the content on stdin, for the gallery's own check.
         Some("links") => {
             let c = Content::load(&io::read_to_string(io::stdin())?)?;
-            let team: Vec<_> = c.heroes.iter().enumerate().map(|(i, h)| make(&c, i as u32, h)).collect();
-            for l in links(&c, &team) {
-                println!("{} {} {}", l.from, l.to, l.maybe);
+            // Side by side, with somebody else in the team: places decide too.
+            let all: Vec<_> = c.heroes.iter().enumerate().map(|(i, h)| make(&c, i as u32, h)).collect();
+            let mut other = all[0].clone();
+            other.id = u32::MAX;
+            for a in &all {
+                for b in all.iter().filter(|b| b.id != a.id) {
+                    let team = [a.clone(), b.clone(), other.clone()];
+                    if let Some(l) = links(&c, &team).iter().find(|l| l.from == a.id && l.to == b.id) {
+                        println!("{} {} {}", l.from, l.to, l.maybe);
+                    }
+                }
             }
             return Ok(());
         }

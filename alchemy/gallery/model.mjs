@@ -4,20 +4,20 @@ export const TIERS=['I','II','III','IV'];
 /** Whom a hero's one ability touches. */
 export const target=(c,h)=>c.triggers[h.trigger].sides[h.side];
 export const foe=t=>['front','enemy','that-enemy','other'].includes(t);
-/** Triggers one ability can set off in the other units of its team, and whether that needs a hurt or a death first. */
-export function sets(ability,who){
- const f=foe(who),sure=[],maybe=[];
- if(ability==='bone')sure.push('dealt','adeath'),maybe.push('edeath');
- if(['shot','split','ricochet'].includes(ability)){if(f)sure.push('dealt'),maybe.push('edeath');else if(who!=='self'||ability==='split')maybe.push('taken')}
- if(ability==='plague'&&f)maybe.push('edeath','asummon');
- if(ability==='bomb')maybe.push(...(f?['edeath']:['taken','adeath']));
+/** Triggers one ability can set off in the units beside it, and whether that needs a hurt, a death or luck first. */
+export function sets(c,ability,who){
+ const f=foe(who),sure=[],maybe=[],mine=c.triggers.edeath.where==='kill';
+ if(ability==='bone')sure.push('dealt'),maybe.push('ehurt','edeath','adeath');
+ if(['shot','split','ricochet'].includes(ability)){if(f)sure.push('dealt'),(who==='front'?sure:maybe).push('ehurt'),maybe.push('edeath');else{maybe.push('adeath');if(who!=='self'||ability==='split')maybe.push('taken')}}
+ if(ability==='plague')maybe.push(...(f?mine?['asummon']:['edeath','asummon']:['adeath']));
+ if(ability==='bomb')maybe.push(...(f?mine?['ehurt']:['ehurt','edeath']:['taken','adeath']));
  if(ability==='treant')sure.push('asummon');if(ability==='reanimate')maybe.push('asummon');
  if(ability==='shield')sure.push(f?'eshield':'ashield');
  if(!f&&['heal','vitality'].includes(ability))sure.push('ahp');
  if(!f&&ability==='strength')sure.push('apower');
  return{sure,maybe}}
-export function wakes(c,h){const s=sets(h.ability,target(c,h));return c.heroes.filter(x=>x.name!==h.name).flatMap(x=>s.sure.includes(x.trigger)?[{hero:x,maybe:false}]:s.maybe.includes(x.trigger)?[{hero:x,maybe:true}]:[])}
-export const wokenBy=(c,h)=>c.heroes.filter(x=>x.name!==h.name).flatMap(x=>{const s=sets(x.ability,target(c,x));return s.sure.includes(h.trigger)?[{hero:x,maybe:false}]:s.maybe.includes(h.trigger)?[{hero:x,maybe:true}]:[]});
+export function wakes(c,h){const s=sets(c,h.ability,target(c,h));return c.heroes.filter(x=>x.name!==h.name).flatMap(x=>s.sure.includes(x.trigger)?[{hero:x,maybe:false}]:s.maybe.includes(x.trigger)?[{hero:x,maybe:true}]:[])}
+export const wokenBy=(c,h)=>c.heroes.filter(x=>x.name!==h.name).flatMap(x=>{const s=sets(c,x.ability,target(c,x));return s.sure.includes(h.trigger)?[{hero:x,maybe:false}]:s.maybe.includes(h.trigger)?[{hero:x,maybe:true}]:[]});
 
 /** Changes are kept apart from the content: {heroes:{Caster:{hp:6}},triggers:{taken:{mult:[1,1]}},rules:{reroll:2}}. */
 export function tuned(base,t){

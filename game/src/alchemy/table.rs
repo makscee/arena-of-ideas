@@ -847,23 +847,22 @@ impl Table {
     fn would(&self) -> Option<Vec<arena_alchemy::Unit>> {
         let mut team = self.team();
         match (&self.held, &self.aim) {
-            (Some(Held::Unit(id, _)), Aim::Slot(_)) => {
-                let u = self.unit(id)?;
-                if u.row() {
-                    return None;
-                }
-                if let Some((out, _)) = self.trade() {
-                    let out = self.unit(&out)?.data.raw.id;
-                    team.retain(|u| u.id != out);
-                }
-                team.push(u.data.raw.clone());
+            // Neighbours matter: it stands exactly where it would.
+            (Some(Held::Unit(id, _)), Aim::Slot(r)) => {
+                let me = self.unit(id)?.data.raw.clone();
+                let out = self.trade().and_then(|t| Some(self.unit(&t.0)?.data.raw.id));
+                team.retain(|u| u.id != me.id && Some(u.id) != out);
+                team.insert((*r).min(team.len()), me);
                 Some(team)
             }
             (Some(Held::Unit(id, _)), Aim::Bench(_)) => {
                 let u = self.unit(id).filter(|u| u.row())?.data.raw.id;
-                team.retain(|x| x.id != u);
-                if let Some((other, _)) = self.trade() {
-                    team.push(self.unit(&other)?.data.raw.clone());
+                match self.trade() {
+                    Some((other, _)) => {
+                        let i = team.iter().position(|x| x.id == u)?;
+                        team[i] = self.unit(&other)?.data.raw.clone();
+                    }
+                    None => team.retain(|x| x.id != u),
                 }
                 Some(team)
             }
@@ -1007,7 +1006,9 @@ impl Table {
         let aim = match &self.held {
             None => Aim::Home,
             Some(Held::Unit(id, _)) => {
-                let line = b.g.unit_y - b.g.r * 1.12;
+                // The smaller ones on the bench have their sky lower.
+                let low = self.units.iter().any(|u| u.benched() && u.id != *id && (p.x - u.at.x.x).abs() < b.wide(&u.data) * WAITS * 0.5 + 6.);
+                let line = b.g.unit_y - b.g.r * if low { 2.2 * WAITS - 1.1 } else { 1.12 };
                 self.sky = p.y < line + if self.sky { 14. } else { -14. };
                 let Some(me) = self.unit(id) else { return };
                 let shop = !me.ours();
@@ -1124,7 +1125,7 @@ impl Table {
             let near = if self.aim == Aim::Bench(*i) { 10. } else { 0. };
             let taken = self.on_bench(*i).filter(|u| u.id != me.id);
             // Whoever stands there keeps its stars for itself: only the ground under them is the slot.
-            let top = if taken.is_some() { self.b.g.r * 0.85 } else { 200. };
+            let top = if taken.is_some() { self.b.g.r * 1.1 * WAITS } else { 200. };
             let half = self.seat_wide(*i) * 0.5 + near;
             let left = if Some(*i) == last { -99. } else { c.x - half };
             p.x > left && p.x < c.x + half && p.y > c.y - top - near && (me.ours() || taken.is_none())

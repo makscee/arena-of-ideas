@@ -365,7 +365,8 @@ impl Tally {
                 pen.s.paint.circle_filled(pen.cam.at(pos2(x, y(v[i]))), 4., fade(c, k));
             }
         }
-        if let Some(h) = hand.filter(|h| r.contains(*h)) {
+        // Where the moment already is there is nothing more to say.
+        if let Some(h) = hand.filter(|h| r.contains(*h) && pin.is_none_or(|t| (x_of(t, end) - h.x).abs() > 16.)) {
             pen.line(pos2(h.x, r.top()), pos2(h.x, r.bottom()), 1.6, Color32::WHITE, 0.8 * k);
             let i = self.hp.partition_point(|x| x.0 <= t_of(h.x, end)).max(1) - 1;
             let v = self.hp[i].1;

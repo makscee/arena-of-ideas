@@ -363,7 +363,7 @@ pub fn source(b: &Battle, ev: usize) -> String {
     let why = &b.events[e.cause.unwrap()];
     match why.kind.as_str() {
         // Never its own hit: the foe that another of its side hurt, as the rules name it.
-        "slam" if e.more["trigger"] == "dealt" => e.more["that"].as_str().unwrap_or(me).into(),
+        "slam" if e.more["trigger"] == "dealt" || e.more["trigger"] == "ehurt" => e.more["that"].as_str().unwrap_or(me).into(),
         "node" => why.more["targets"][0]["unit"].as_str().unwrap_or(me).into(),
         "death" | "strike" | "summon" => why.unit.clone().unwrap(),
         _ => me.into(),

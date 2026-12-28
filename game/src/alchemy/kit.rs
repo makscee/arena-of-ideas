@@ -253,7 +253,7 @@ macro_rules! icons {
 }
 fn icon_alpha(trigger: bool, key: &str) -> &'static [u8] {
     icons!(trigger, key,
-        "tstart" "tstrike" "tdealt" "ttaken" "tasummon" "tesummon" "tadeath" "tedeath" "tashield"
+        "tstart" "tstrike" "tdealt" "ttaken" "tasummon" "tesummon" "tadeath" "tedeath" "tehurt" "tashield"
         "teshield" "tahp" "tapower" "ashot" "aricochet" "asplit" "aplague" "abomb" "aexpose"
         "abone" "afatigue" "atreant" "areanimate" "ashield" "aheal" "avitality" "astrength")
 }

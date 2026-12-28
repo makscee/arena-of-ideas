@@ -11,6 +11,7 @@ use super::pen::*;
 use super::rules::{Meet, ShopUnit};
 use super::score::*;
 use super::table::{Held, Unit, *};
+use arena_alchemy::Where;
 use bevy_egui::egui::{emath::Rot2, *};
 use std::f32::consts::{PI, TAU};
 
@@ -147,6 +148,7 @@ impl Look<'_, '_, '_> {
         frame::pride(&self.pen, tb);
         self.growing();
         self.aiming();
+        self.listens();
         for w in &self.words {
             self.pen.settled(true);
             self.pen.num(&w.s, w.at, w.side, w.size, w.c, w.c, w.k, w.c, 0.);
@@ -660,7 +662,7 @@ impl Look<'_, '_, '_> {
             }
         }
         // A card needs the place of the word.
-        let Some((a, b)) = ends.filter(|_| tb.looks().is_none()) else { return };
+        let Some((a, b)) = ends.filter(|_| tb.looks().is_none() && tb.why().is_none()) else { return };
         self.pen.settled(true);
         // Under the numbers of whoever stands there.
         let y = self.b.floor_y() + if tb.units.iter().any(|u| u.benched()) { g.stat * 1.16 + 8. } else { 15. };
@@ -1161,8 +1163,15 @@ impl Look<'_, '_, '_> {
             } else {
                 [(d * (half + 8.), d), (vec2(half + 6., d.y * half), vec2(1., 0.)), (vec2(-half - 6., d.y * half), vec2(-1., 0.))]
             };
-            let tries = spots.map(|(off, face)| self.aside(content::side(&a.says), x.at.x + off, face, ink, k));
-            out.extend(self.freest(tries.into(), taken));
+            let mut tries: Vec<_> = spots.map(|(off, face)| self.aside(content::side(&a.says), x.at.x + off, face, ink, k)).into();
+            if d.x != 0. {
+                // Under the node, away from its middle, a word a line: there two sides never meet.
+                tries.push(content::side(&a.says).split(' ').enumerate().flat_map(|(i, w)| {
+                    let at = x.at.x + vec2(d.x * 4., half + 12. + 12. * i as f32);
+                    self.aside(w, at, vec2(d.x, 0.), ink, k)
+                }).collect());
+            }
+            out.extend(self.freest(tries, taken));
         }
         out
     }
@@ -1298,6 +1307,35 @@ impl Look<'_, '_, '_> {
         }
     }
 
+    /// Under the pointer a trigger shows whom it listens to: the units beside it, or the first of theirs.
+    fn listens(&self) {
+        let tb = self.tb;
+        let Some(h) = tb.looks().filter(|h| tb.held.is_none() && (h.tile == "t" || h.tile.is_empty())) else { return };
+        let row = tb.row();
+        let Some(i) = row.iter().position(|u| u.id == h.unit) else { return };
+        let k = ramp(self.t, h.first + 0.1, 0.18) * (1. - ramp(self.t, h.until + 0.02, 0.08));
+        let g = self.b.g;
+        let place = content::rules().triggers[&row[i].data.raw.trigger].r#where;
+        let ring = |at: Pos2, r: f32, c: Color32| {
+            for j in 0..4 {
+                let a = self.t * 0.06 + j as f32 / 4.;
+                self.pen.arc(at, r, 3.4, a, a + 0.17, c, 0.95 * k);
+            }
+            self.pen.glow(at, r * 1.5, c, 0.16 * k);
+        };
+        match place {
+            Where::Near | Where::Kill => {
+                for j in [i.checked_sub(1), Some(i + 1), Some(i).filter(|_| place == Where::Kill)].into_iter().flatten() {
+                    if let Some(u) = row.get(j) {
+                        ring(u.at.x, g.r * 1.27, Color32::WHITE);
+                    }
+                }
+            }
+            // They are not here yet, but this is the way to them.
+            Where::Front => ring(self.b.start(), (g.gap.min(100.) * 0.5).max(33.) + 7., RIGHT),
+            Where::Any => {}
+        }
+    }
     /// Name and one short line of a node, as it is in `now`.
     fn row(&self, u: &Unit, x: &Tile, now: &ShopUnit) -> Row {
         let trigger = x.kind != Kind::Ability;
