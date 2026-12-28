@@ -1,5 +1,5 @@
 {
-  "gold": [4,3,5,5,7],
+  "gold": [4,6,6,7],
   "cost": 3,
   "stack": 2,
   "reroll": 1,
@@ -7,13 +7,13 @@
   "lives": 4,
   "life_every": 5,
   "floors": 10,
-  "offers": [3,3,3,3,5],
+  "offers": [3,4,4,5],
   "tiers": [1,3,5,7],
   "team_size": 5,
   "max_side": 7,
   "budget": 10,
   "fatigue_turn": 7,
-  "fatigue_percent": 1,
+  "fatigue_percent": 5,
   "max_abilities": 3,
   "unit_triggers_per_turn": 0,
   "summon_at": "front",
@@ -78,12 +78,12 @@
     {"tier":3,"name":"Henchman","p":2,"hp":5,"trigger":"esummon","side":"R","ability":"bomb","level":2},
     {"tier":3,"name":"Fruiter","p":3,"hp":7,"trigger":"ahp","side":"U","ability":"treant","level":6},
     {"tier":3,"name":"Pit","p":1,"hp":4,"trigger":"adeath","side":"R","ability":"bone","level":1},
-    {"tier":4,"name":"Ganger","p":4,"hp":8,"trigger":"apower","side":"R","ability":"ricochet","level":24},
-    {"tier":4,"name":"Director","p":4,"hp":8,"trigger":"edeath","side":"R","ability":"split","level":24},
-    {"tier":4,"name":"Gardener","p":4,"hp":9,"trigger":"asummon","side":"U","ability":"treant","level":24},
-    {"tier":4,"name":"King","p":4,"hp":10,"trigger":"dealt","side":"L","ability":"shield","level":24},
-    {"tier":4,"name":"Surgeon","p":4,"hp":9,"trigger":"ashield","side":"L","ability":"vitality","level":24},
-    {"tier":4,"name":"Harbinger","p":4,"hp":9,"trigger":"eshield","side":"R","ability":"bomb","level":24},
-    {"tier":4,"name":"Famine","p":4,"hp":9,"trigger":"esummon","side":"R","ability":"plague","level":24}
+    {"tier":4,"name":"Ganger","p":4,"hp":8,"trigger":"apower","side":"R","ability":"ricochet","level":10},
+    {"tier":4,"name":"Director","p":4,"hp":8,"trigger":"edeath","side":"R","ability":"split","level":10},
+    {"tier":4,"name":"Gardener","p":4,"hp":9,"trigger":"asummon","side":"U","ability":"treant","level":10},
+    {"tier":4,"name":"King","p":4,"hp":10,"trigger":"dealt","side":"L","ability":"shield","level":10},
+    {"tier":4,"name":"Surgeon","p":4,"hp":9,"trigger":"ashield","side":"L","ability":"vitality","level":10},
+    {"tier":4,"name":"Harbinger","p":4,"hp":9,"trigger":"eshield","side":"R","ability":"bomb","level":10},
+    {"tier":4,"name":"Famine","p":4,"hp":9,"trigger":"esummon","side":"R","ability":"plague","level":10}
   ]
 }
