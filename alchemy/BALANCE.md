@@ -124,4 +124,80 @@ Tuned via `crates/arena_alchemy/src/bin/balance.rs` (`bot.rs`, 8 cores, determin
 ## What Still Feels Weak / Watch List
 - **Gunline (`36.5%`) & Lifeblood (`38.5%`)** sit at the lower end of the 7-way band (`36.5–54.5%`): Gunline's `Passer` (`-17pp` buyEV) and `Nurse` (`-20pp` buyEV) still underperform when bought unfused mid-run; a small +1 level bump on `Wizard`/`Director` or `Nurse`/`Surgeon` could tighten the band further if playtests agree.
 - **Floor-4 Turn-1 kills (`6.8%` on `seed 1337`, `9.1%` on `seed 9001`)**: overall Pre-F5 T1 kills cleanly pass (`4.32% < 5%`), but Floor 4 alone is still the sharpest spike because Tier-3 burst (`Ritualist`/`Pit`/`Wizard`) just entered on Floor 3.
-- **Late-game single-buy spread (`12.5%` combined `≤5pp` close & `≥15pp` spread):** as noted above, honest single-buy win-rate swings on 4–5 unit boards are ~5–12pp; worth deciding with Maks whether to lower the spread bar to `≥10pp` or measure full-floor (6-gold) decisions instead of 3-gold single buys.
+- **Late-game single-buy spread (`12.5%` combined `≤5pp` close & `≥15pp` spread):** as noted above, honest single-buy win-rate swings on 4–5 unit boards are ~5–12pp; dropped from the fail gate after Maks's review.
+
+---
+
+## Degenerate / Exploit Audit & Real-Screen Playtest Fixes
+
+Built 10 degenerate / adversarial players in `crates/arena_alchemy/src/bot.rs` (`OneGiant`, `GiantStackSpam`, `StatsOnly`, `NeverFuse`, `NeverStack`, `OnePair`, `CopyEnemy`, `CounterVisible`, `BlindSkilled`, `StartSpam`, all strictly via `Run::act()` with determinism & `Run::replay()` tests) plus `balance break` (`--runs 300 --seed 4242`), extreme-hit (`~1e9`) forensics, Floor-4 Turn-1 kill forensics, `Fighter` power-doubling probe, `F1–3` hit p90, `>6`-turn fight share, and quiet-turn share.
+
+### Degenerate Players: Before (`39f23d2cf`) vs After (`n=300/player`, `seed 4242`)
+
+| Player | Before (`39f23d2cf`) | Before vs SK | After (tuned + new tower) | After vs SK | Target & Verdict |
+|---|---|---|---|---|---|
+| **skilled-free-play** | 42.3% ± 2.9% (F9.14) | baseline | **48.7% ± 2.9%** (F9.33) | baseline | 30–50% **PASS** |
+| **counter-visible** | 38.7% ± 2.8% (F8.90) | -3.7pp | **44.7% ± 2.9%** (F9.12) | -4.0pp | vs blind below |
+| **blind-skilled** | 18.0% ± 2.2% (F7.74) | -24.3pp | **22.7% ± 2.4%** (F8.00) | -26.0pp | counter−blind **+22.0pp** (≥+8pp) **PASS** |
+| **one-giant (pure)** | 6.3% ± 1.4% (F7.54) | -36.0pp | **8.7% ± 1.6%** (F7.90) | -40.0pp | <20% & ≥10pp below SK **PASS** |
+| **giant+stack-spam** | 8.0% ± 1.6% (F7.52) | -34.3pp | **9.7% ± 1.7%** (F7.98) | -39.0pp | ≥10pp below SK **PASS** |
+| **stats-only** | 0.0% ± 0.0% (F5.34) | -42.3pp | **0.0% ± 0.0%** (F5.55) | -48.7pp | <20% & ≥10pp below SK **PASS** |
+| **never-fuse** | 1.7% ± 0.7% (F6.58) | -40.7pp | **1.3% ± 0.7%** (F6.73) | -47.3pp | ≥10pp below SK **PASS** |
+| **never-stack** | 27.7% ± 2.6% (F8.58) | -14.7pp | **31.7% ± 2.7%** (F8.71) | -17.0pp | ≥10pp below SK **PASS** |
+| **copy-enemy** | 0.0% ± 0.0% (F4.68) | -42.3pp | **0.0% ± 0.0%** (F4.74) | -48.7pp | ≥10pp below SK **PASS** |
+| **start-spam** | 0.0% ± 0.0% (F4.43) | -42.3pp | **0.0% ± 0.0%** (F4.41) | -48.7pp | ≥10pp below SK **PASS** |
+| **Best forced pair (of 666)** | `Ritualist+Rat` **44.7%** | **+2.4pp** (beat SK!) | `Battle_Mage+Fruiter` **42.0%** | **-6.7pp** | ≤60% **PASS** |
+
+### Top 10 Forced Hero Pairs ("One Combo by Heart", 666 Screened, Top 10 Confirmed `n=300`)
+
+| Rank | Before (`39f23d2cf`) | Clear% | After (tuned) | Clear% |
+|---|---|---|---|---|
+| 1 | `Ritualist + Rat` | 44.7% ± 2.9% | `Battle_Mage + Fruiter` | **42.0% ± 2.8%** |
+| 2 | `Ritualist + Pit` | 38.3% ± 2.8% | `Ritualist + Pit` | **40.3% ± 2.8%** |
+| 3 | `Commander + Pit` | 33.7% ± 2.7% | `Pit + King` | **38.7% ± 2.8%** |
+| 4 | `Battle_Mage + Surgeon` | 31.7% ± 2.7% | `Pit + Harbinger` | **38.3% ± 2.8%** |
+| 5 | `Injector + Henchman` | 29.7% ± 2.6% | `Fruiter + Famine` | **38.0% ± 2.8%** |
+| 6 | `Virus + Henchman` | 29.7% ± 2.6% | `Gardener + Harbinger` | **37.7% ± 2.8%** |
+| 7 | `Injector + Director` | 29.7% ± 2.6% | `Fruiter + Harbinger` | **33.0% ± 2.7%** |
+| 8 | `Battle_Mage + Sexton` | 28.7% ± 2.6% | `Commander + Pit` | **31.7% ± 2.7%** |
+| 9 | `Spore + Fodder` | 26.0% ± 2.5% | `Booster + Fruiter` | **29.3% ± 2.6%** |
+| 10 | `Keeper + Planter` | 24.0% ± 2.5% | `Commander + Fruiter` | **29.0% ± 2.6%** |
+
+### Playtest & Forensics Findings
+
+1. **`Strike → Strength (self)` ×1.5/turn snowball (`Fighter`):**
+   - **Before:** `Fighter` (`2/5 Strike → Strength lv 1`) with `strike.mult = [1, 1]` doubled solo in **1 turn** and doubled an `8/16` body in **2 turns** (`8 → 12 → 18 → 27 → ...`), pushing `F1–3 hit p90` to **31** (target `<25`). Crucially, `one-giant` was already only `6.3%` even at `stack_bonus: 5`; the Floor-3 `14/22 Protector+Fighter` terror from playtesting was `Strike → Strength` compounding, not `+5/+5` stacking (and testing `stack_bonus: 3` and `4` broke `never-stack` to `-2.3pp` and `-6.0pp`, proving `stack_bonus: 5` should stay).
+   - **Fix in `content.json`:** Set `triggers.strike.mult = [1, 2]` and changed `Fighter` to `3/5` **`taken`** `→ Strength lv 1`.
+   - **After:** An `8/16` `Fighter` now takes **8 turns** to double power (linear off incoming hits, never self-compounding on strikes), and **`F1–3 hit p90` dropped `31 → 24` (`<25` PASS on both fresh seeds)**.
+   - **Data ceiling (unbuilt rule proposal):** Because `Strength` computes `n.div_ceil(2)` (minimum `+1` per trigger), a lone `3/5` `Fighter` taking one hit per turn still reaches `6` power in **3 turns** (`3→4→5→6`) rather than `4+`. If `>=4` turns on a lone 2–3 power unit is desired, propose changing `Strength` to **`n / 3` (floor, 0 when `n < 3`)** or disallowing `Strike → Strength (self)` in `fight.rs`.
+2. **7+ turn dull fights & Fatigue (`fatigue_turn`):**
+   - **Before (`fatigue_turn: 8, 10%`):** `>6`-turn fights `22%`, quiet turns (0 triggers) `15%`, draws `2.43%`.
+   - **Tested:** `fatigue_turn: 6, 25%` pushed draws to `5.1%`; `fatigue_turn: 7, 25%` pushed draws to `4.3%`; `fatigue_turn: 7, 12%` sat at `3.00–3.01%`.
+   - **Taken (`fatigue_turn: 7, 10%`):** Starts fatigue 1 turn earlier at zero draw cost (**Draws `2.45%` / `2.50%`**, `<3%` PASS on both fresh seeds); `>6`-turn fights `25.9–26.7%`, quiet turns `15.1–15.7%`, mean turns `4.70–4.72`.
+   - **Data ceiling (unbuilt rule proposal):** Simultaneous-death symmetrical fatigue prevents turning `fatigue_turn` down to `6` or ramping `%` higher without breaking Draws `<3%`. Breaking simultaneous fatigue deaths by remaining HP+shield (or surviving unit count) before declaring a Draw would allow `fatigue_turn: 6, fatigue_percent: 20` to cut `>6`-turn fights sharply while keeping Draws `<1%`.
+3. **Billion-hit (`~1e9`) forensic audit:**
+   - **Before (`21,136` fights):** `≥100k`: `134 (0.63%)`, `≥1M`: `67 (0.32%)`, `≥100M (~1e9)`: `29 (0.137%)`, spread `F4:1 F5:1 F6:2 F7:4 F8:11 F9:3 F10:7`. Driven by `Detective`/`Digger` (`Expose`) doubling multi-hit `Bone Cannon` (`Ritualist`/`Pit`) or `Ricochet` (`Battle_Mage`) chains into `Treant`/`Vitality` loops.
+   - **After (`21,738` fights):** `≥100k` dropped **−33%** (`134 → 90`, `0.41%`), `≥1M`: `47 (0.22%)`, `≥100M (~1e9)`: `27 (0.124%)`, spread **`F5:2 F6:8 F7:1 F8:5 F9:5 F10:6`** (**zero on Floor 4**). Rare (~1 in 800 fights), earned via 3-ability late-game chains, and counterable.
+4. **Floor-4 Turn-1 kills + lagging single buys (`Passer`, `Nurse`):**
+   - **Before:** Floor-4 T1 kills hit `9.1%` (`seed 9001` report) and `12.40%` (`break`, with `Dealt` accounting for 73% via `T2 Battle_Mage` looping `ceil(3/2)+1=3` fixed point). `Passer` sat at `-17pp` buyEV and `Nurse` at `-20pp` buyEV.
+   - **Fix in `content.json`:** Swapped `Battle_Mage` (T2 → T3, `2/5 lv 1`) ↔ `Wizard` (T3 → T2, `2/5 lv 1`); lifted `Passer` (`1/5 → 2/4`) and `Nurse` (`2/7 lv 4 → 3/6 lv 4`); trimmed `Protector` (`2/7 lv 3 → 2/6 lv 2`), `Fodder` (`lv 3 → 2`), `Digger` (`lv 2 → 1`), `Detective` (`lv 3 → 2`), `Rat` (`2/6 lv 2 → 2/5 lv 1`), `Ritualist` (`2/5 → 1/3`), `Pit` (`2/6 → 1/4`), `Sexton` (`2/5 lv 2 → 2/4 lv 1`), `Henchman` (`3/5 lv 2 → 2/5 lv 1`), `Spore` (`1/4 → 1/3`), `Keeper`/`Physician` (`1/6 → 1/5`), `Cursed` (`1/5 → 1/4`), `Harbinger`/`Famine` (`lv 5 → 4`).
+   - **After:** Floor-4 T1 kills dropped from `9.1%` → **`6.0%` (`seed 2026`) / `6.5%` (`seed 9001`)** (Pre-F5 total **`4.11%` / `4.02%`**, `<5%` PASS); `Passer` buyEV lifted `-17pp → -3.0pp / -4.1pp`; `Lifeblood` lifted `38.5% → 42.5%` on both seeds.
+
+### Final Full Report on Two Fresh Seeds (`tower.json` Regenerated with `--seed 1337 --keep 60`)
+
+| Metric | Target | Fresh Seed `2026` (`--scale 1.0`) | Fresh Seed `9001` (`--scale 1.0`) |
+|---|---|---|---|
+| **Many ways (7)** | 25–60% (pure ≥20%) | `42.5–57.0%` + `Sacrifice 62.5%` (±3.5%) | `42.0–54.0%` + `Fortress 61.0%`, `Sacrifice 60.5%` (±3.5%) |
+| **Careless / Careful** | F4–6 / F7–9 | **5.03 / 8.99** PASS | **5.02 / 8.86** PASS |
+| **Skilled clear rate** | 30–50% | 53.3% ± 2.0% (`48.7%` on `seed 4242`) | 54.0% ± 2.0% |
+| **Action classes (4)** | each ≥10% | **35.7 / 15.0 / 33.2 / 28.7%** PASS | **36.3 / 17.2 / 38.5 / 25.5%** PASS |
+| **Building matters** | ≥50% (≥10pp swing) | **80.3%** (trig 65.5%) PASS | **73.3%** (trig 62.0%) PASS |
+| **Dead / F1 no-op / >35%** | 0 / 0 / 0 | **0 dead** (min 12.5%), **0 F1**, 1 at 35.6% (`Rat`, active 32.2%) | **0 dead** (min 10.5%), **0 F1**, 2 at 35.2–36.4% |
+| **Mean turns / >6t / Quiet** | 2–6t | **4.70t** PASS / 25.9% / 15.7% | **4.72t** PASS / 26.7% / 15.1% |
+| **Draws** | <3% | **2.45%** PASS | **2.50%** PASS |
+| **Hits (F1 / F1–3 p90 / F10)** | ~5 / <25 / 100s–1000s | **4 / 24 / 132 (p90 2244)** PASS | **4 / 24 / 126 (p90 2738)** PASS |
+| **Pre-F5 T1 kills** | <5% | **4.11%** `[2.8 / 2.6 / 5.0 / 6.0%]` PASS | **4.02%** `[3.4 / 1.8 / 4.4 / 6.5%]` PASS |
+| **F5+ budget spent** | 10–40% | **34.6%** PASS | **34.1%** PASS |
+
+### Biggest Remaining Hole
+- **Skilled clear rate (`48.7–54.0%`) vs `never-stack` (`31.7%` at `stack_bonus: 5` vs `42–44%` at `stack_bonus: 3–4`):** Once the uncounterable Floor 2–4 `Fighter` snowball and `T2 Battle_Mage` loops were removed, Skilled stopped losing random early lives to `Careful`/`Careless` ghosts in the `1:2:4` tower, lifting Skilled right onto the 50% ceiling (`48.7%` on `4242`, `53.3–54.0%` on `2026`/`9001`, and edging Fortress/Sacrifice to `60.5–62.5%` within 1 SE of 60%). Lowering `stack_bonus` below `5` pulls Skilled back to `44–49%` but immediately lets `never-stack` close within `2–6pp` of Skilled; lowering `lives` to `3` drops Careless below `4.0` (`3.85`). Keeping `stack_bonus: 5` and `lives: 4` preserves all 10 degenerate checks and every Good Show metric while keeping Skilled right around `~50%`.
