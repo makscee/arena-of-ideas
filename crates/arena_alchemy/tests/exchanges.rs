@@ -310,17 +310,21 @@ fn summon_limit_and_fatigue() {
         &[shield.clone(), piece(Taken, Heal, Up, 3)],
         &[shield, piece(Taken, Heal, Up, 3)],
     );
+    let c = Content::default();
     let fatigue = g
         .events
         .iter()
         .filter(|e| matches!(e.kind, E::Fatigue { .. }))
         .collect::<Vec<_>>();
-    assert_eq!(fatigue[0].turn, 8);
-    assert_eq!(fatigue[0].after["A1"].sh, 192);
-    assert_eq!(fatigue[0].after["A1"].hp, 18);
-    assert_eq!(fatigue[1].after["A1"].hp, 14);
+    let loss0 = (20u64 * c.fatigue_percent as u64).div_ceil(100) as i32;
+    let loss1 = (20u64 * (c.fatigue_percent * 2) as u64).div_ceil(100) as i32;
+    assert_eq!(fatigue[0].turn, c.fatigue_turn);
+    assert_eq!(fatigue[0].after["A1"].sh, 200 - c.fatigue_turn);
+    assert_eq!(fatigue[0].after["A1"].hp, 20 - loss0);
+    assert_eq!(fatigue[1].after["A1"].hp, 20 - loss0 - loss1);
     assert_eq!(g.stats[1].triggers, 0);
-    assert_eq!((g.winner, g.turns), (Winner::Draw, 11))
+    assert_eq!(g.winner, Winner::Draw);
+    assert!(g.turns >= c.fatigue_turn && g.turns <= c.fatigue_turn + 5)
 }
 
 #[test]

@@ -51,7 +51,8 @@ fn cancel_restores_a_frozen_purchase_and_moves_persist() {
         },
     )
     .unwrap();
-    for trigger in [Trigger::Start, Trigger::Strike] {
+    let fighter_trig = c.hero("Fighter").unwrap().trigger;
+    for trigger in [Trigger::Start, fighter_trig] {
         r.act(&c, &t, SwapTrigger).unwrap();
         assert_eq!(r.team[0].trigger, trigger);
         let n = r.team[0].nodes.iter().find(|x| x.key == 2).unwrap();

@@ -160,15 +160,20 @@ struct WayResult {
 struct ShowStats {
     fights: usize,
     mean_turns: f64,
+    over_6_turns_rate: f64,
+    quiet_turn_rate: f64,
     draw_rate: f64,
     f1_hit_median: u32,
     f1_hit_p90: u32,
+    f13_hit_p90: u32,
     f10_hit_median: u32,
     f10_hit_p90: u32,
     f10_hit_max: u32,
     t1_kill_pre5: f64,
     t1_kill_by_floor: [f64; 4],
     budget_spent_f5p: f64,
+    fighter_double_turns_solo: Option<u32>,
+    fighter_double_turns_8_16: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -541,8 +546,12 @@ fn run_full_report(
     // 4. A good show (logged across all climb runs)
     let mut fights = 0usize;
     let mut turn_sum = 0u64;
+    let mut over_6_turns = 0usize;
+    let mut total_turns_all = 0usize;
+    let mut quiet_turns = 0usize;
     let mut draws = 0usize;
     let mut f1_hits = Vec::new();
+    let mut f13_hits = Vec::new();
     let mut f10_hits = Vec::new();
     let mut pre5_fights = 0usize;
     let mut pre5_t1 = 0usize;
@@ -560,11 +569,23 @@ fn run_full_report(
             let f = &fr.fight;
             fights += 1;
             turn_sum += u64::from(f.turns);
+            if f.turns > 6 {
+                over_6_turns += 1;
+            }
+            for &used in &f.triggers_per_turn {
+                total_turns_all += 1;
+                if used == 0 {
+                    quiet_turns += 1;
+                }
+            }
             if f.winner == Winner::Draw {
                 draws += 1;
             }
             if fr.floor == 1 {
                 f1_hits.push(f.biggest_hit);
+            }
+            if fr.floor <= 3 {
+                f13_hits.push(f.biggest_hit);
             }
             if fr.floor == c.floors {
                 f10_hits.push(f.biggest_hit);
@@ -587,23 +608,30 @@ fn run_full_report(
         }
     }
     f1_hits.sort_unstable();
+    f13_hits.sort_unstable();
     f10_hits.sort_unstable();
     let mut t1_kill_by_floor = [0.0; 4];
     for idx in 0..4 {
         t1_kill_by_floor[idx] = pre5_fl_t1[idx] as f64 / pre5_fl_n[idx].max(1) as f64;
     }
+    let (fighter_double_turns_solo, fighter_double_turns_8_16) = measure_fighter_doubling(c);
     let show = ShowStats {
         fights,
         mean_turns: turn_sum as f64 / fights.max(1) as f64,
+        over_6_turns_rate: over_6_turns as f64 / fights.max(1) as f64,
+        quiet_turn_rate: quiet_turns as f64 / total_turns_all.max(1) as f64,
         draw_rate: draws as f64 / fights.max(1) as f64,
         f1_hit_median: percentile(&f1_hits, 0.5),
         f1_hit_p90: percentile(&f1_hits, 0.9),
+        f13_hit_p90: percentile(&f13_hits, 0.9),
         f10_hit_median: percentile(&f10_hits, 0.5),
         f10_hit_p90: percentile(&f10_hits, 0.9),
         f10_hit_max: f10_hits.last().copied().unwrap_or(0),
         t1_kill_pre5: pre5_t1 as f64 / pre5_fights.max(1) as f64,
         t1_kill_by_floor,
         budget_spent_f5p: f5p_spent_turns as f64 / f5p_turns.max(1) as f64,
+        fighter_double_turns_solo,
+        fighter_double_turns_8_16,
     };
 
     // 5. Real choices: sample 400 shops across floors 1..=9 from Skilled runs (CRN + fresh validation)
@@ -1176,6 +1204,44 @@ fn aggregate_building(res: &[BuildingOutcome]) -> BuildingStats {
     }
 }
 
+fn measure_fighter_doubling(c: &Content) -> (Option<u32>, Option<u32>) {
+    let Some(fh) = c.hero("Fighter") else {
+        return (None, None);
+    };
+    let dummy = Unit {
+        id: 99,
+        looks: vec!["Dummy".into()],
+        p: 2,
+        hp: 500,
+        trigger: Trigger::Esummon,
+        nodes: vec![Node {
+            key: 99,
+            ability: Ability::Shield,
+            level: 1,
+            parent: -1,
+            dir: Side::Up,
+        }],
+        battles: 0,
+    };
+    let turns_to_double = |mut u: Unit| -> Option<u32> {
+        let start_p = u.p;
+        u.hp = 500;
+        let f = fight(c, &[u], &[dummy.clone()], 0, Log::Full);
+        for e in &f.events {
+            if let Some(st) = e.after.get("A1")
+                && st.p >= start_p * 2
+            {
+                return Some(e.turn);
+            }
+        }
+        None
+    };
+    let solo = make(c, 1, fh);
+    let mut big = make(c, 1, fh);
+    big.p = 8;
+    (turns_to_double(solo), turns_to_double(big))
+}
+
 fn pass_str(ok: bool) -> &'static str {
     if ok { "PASS" } else { "FAIL" }
 }
@@ -1333,26 +1399,33 @@ fn print_report(c: &Content, r: &FullReport) {
     let t1_ok = r.show.t1_kill_pre5 < 0.05;
     let sp_ok = (0.10..=0.40).contains(&r.show.budget_spent_f5p);
     let h1_ok = (2..=12).contains(&r.show.f1_hit_median);
+    let h13_ok = r.show.f13_hit_p90 < 25;
     let h10_ok = r.show.f10_hit_p90 >= 100;
     println!(
-        "  Mean turns: {:.2} (target 2-6) {} | Draws: {:4.2}% (<3%) {}",
+        "  Mean turns: {:.2} (target 2-6) {} | >6 turns: {:4.1}% | Quiet turns (0 trigs): {:4.1}% | Draws: {:4.2}% (<3%) {}",
         r.show.mean_turns,
         pass_str(t_ok),
+        r.show.over_6_turns_rate * 100.0,
+        r.show.quiet_turn_rate * 100.0,
         r.show.draw_rate * 100.0,
         pass_str(d_ok)
     );
     println!(
-        "  Biggest hit: F1 med {} p90 {} (~5) {} | F10 med {} p90 {} max {} (100s-1000s) {}",
+        "  Biggest hit: F1 med {} p90 {} (~5) {} | F1-3 p90 {} (<25) {} | F10 med {} p90 {} max {} (100s-1000s) {}",
         r.show.f1_hit_median,
         r.show.f1_hit_p90,
         pass_str(h1_ok),
+        r.show.f13_hit_p90,
+        pass_str(h13_ok),
         r.show.f10_hit_median,
         r.show.f10_hit_p90,
         r.show.f10_hit_max,
         pass_str(h10_ok)
     );
     println!(
-        "  Pre-F5 T1 kills: {:4.2}% [F1:{:.1}% F2:{:.1}% F3:{:.1}% F4:{:.1}%] (<5%) {} | F5+ budget spent turns: {:5.1}% (10-40%) {}",
+        "  Fighter double turns: solo {:?} | 8/16 {:?} (target >=4) | Pre-F5 T1 kills: {:4.2}% [F1:{:.1}% F2:{:.1}% F3:{:.1}% F4:{:.1}%] (<5%) {} | F5+ budget spent: {:5.1}% (10-40%) {}",
+        r.show.fighter_double_turns_solo,
+        r.show.fighter_double_turns_8_16,
         r.show.t1_kill_pre5 * 100.0,
         r.show.t1_kill_by_floor[0] * 100.0,
         r.show.t1_kill_by_floor[1] * 100.0,
@@ -1457,10 +1530,10 @@ fn cmd_sweep(args: &[String], threads: usize) -> Result<(), Box<dyn std::error::
     }
 
     println!(
-        "{:<24} | {:>5} {:>5} {:>6} | {:>11} | {:>5} {:>5} | {:>4} {:>4} {:>5} {:>5} {:>5}",
-        "File", "CL_Fl", "CF_Fl", "SK_Clr", "Ways(min-mx)", "RealC", "Build", "Dead", ">35%", "Draws", "T1<5", "Spent"
+        "{:<24} | {:>5} {:>5} {:>6} | {:>11} | {:>5} | {:>4} {:>4} {:>5} {:>5} {:>4} {:>5} {:>4} {:>4}",
+        "File", "CL_Fl", "CF_Fl", "SK_Clr", "Ways(min-mx)", "Build", "Dead", ">35%", "Draws", "T1<5", "F13p", ">6t%", "Qut%", "Fdbl"
     );
-    println!("{}", "-".repeat(112));
+    println!("{}", "-".repeat(126));
     for f in &files {
         let c = Content::load(&fs::read_to_string(f)?)?;
         let r = run_full_report(&c, None, None, seed, threads, scale);
@@ -1480,21 +1553,29 @@ fn cmd_sweep(args: &[String], threads: usize) -> Result<(), Box<dyn std::error::
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or(f);
+        let dbl = match (r.show.fighter_double_turns_solo, r.show.fighter_double_turns_8_16) {
+            (Some(a), Some(b)) => format!("{a}/{b}"),
+            (Some(a), None) => format!("{a}/-"),
+            (None, Some(b)) => format!("-/{b}"),
+            (None, None) => "-/-".into(),
+        };
         println!(
-            "{:<24} | {:>5.2} {:>5.2} {:>5.1}% | {:>4.0}%-{:<4.0}%  | {:>4.0}% {:>4.0}% | {:>4} {:>4} {:>4.1}% {:>4.1}% {:>4.0}%",
+            "{:<24} | {:>5.2} {:>5.2} {:>5.1}% | {:>4.0}%-{:<4.0}%  | {:>4.0}% | {:>4} {:>4} {:>4.1}% {:>4.1}% {:>4} {:>4.0}% {:>3.0}% {:>4}",
             label,
             r.careless_floor,
             r.careful_floor,
             r.skilled_clear * 100.0,
             min_w * 100.0,
             max_w * 100.0,
-            r.choices.real_choice_rate * 100.0,
             r.building.swing10_sane * 100.0,
             dead,
             over,
             r.show.draw_rate * 100.0,
             r.show.t1_kill_pre5 * 100.0,
-            r.show.budget_spent_f5p * 100.0,
+            r.show.f13_hit_p90,
+            r.show.over_6_turns_rate * 100.0,
+            r.show.quiet_turn_rate * 100.0,
+            dbl,
         );
     }
     Ok(())
@@ -1614,6 +1695,7 @@ fn cmd_break(
     let mut runs = 300usize;
     let mut seed = 4242u32;
     let mut scan_pairs = true;
+    let mut pairs_only = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -1632,6 +1714,9 @@ fn cmd_break(
             "--no-pairs" => {
                 scan_pairs = false;
             }
+            "--pairs-only" => {
+                pairs_only = true;
+            }
             a => return Err(format!("unknown arg: {a}").into()),
         }
         i += 1;
@@ -1649,86 +1734,89 @@ fn cmd_break(
     let t0 = Instant::now();
     let seeds: Vec<u32> = (0..runs).map(|k| mix(seed, k as u32)).collect();
 
-    // Baseline Skilled FreePlay
-    let sk_traces = parallel_map(&seeds, threads, |&s| {
-        play_run(c, &tower, s, BotConfig::new(Skill::Skilled, Strategy::FreePlay))
-    });
-    let sk_clear = sk_traces.iter().filter(|t| t.run.won).count() as f64 / runs as f64;
-    let sk_floor = sk_traces.iter().map(|t| t.run.floor as f64).sum::<f64>() / runs as f64;
-    let sk_se = binomial_se(sk_clear, runs);
-
-    let kinds = [
-        Degenerate::CounterVisible,
-        Degenerate::BlindSkilled,
-        Degenerate::OneGiant,
-        Degenerate::GiantStackSpam,
-        Degenerate::StatsOnly,
-        Degenerate::NeverFuse,
-        Degenerate::NeverStack,
-        Degenerate::CopyEnemy,
-        Degenerate::StartSpam,
-    ];
-
-    println!(
-        "=== DEGENERATE & EXPLOIT AUDIT (n={runs}/player, {threads} threads, seed {seed}) ==="
-    );
-    println!(
-        "{:<22} | {:>7} {:>6} | {:>6} | {:>7} | {}",
-        "Player", "Clear%", "±SE", "Floor", "vs SK", "Check"
-    );
-    println!("{}", "-".repeat(76));
-    println!(
-        "{:<22} | {:>6.1}% {:>5.1}% | {:>6.2} | {:>7} | baseline",
-        "skilled-free-play",
-        sk_clear * 100.0,
-        sk_se * 100.0,
-        sk_floor,
-        "0.0pp"
-    );
-
-    let mut all_traces: Vec<RunTrace> = sk_traces;
-    let mut counter_clear = 0.0;
-    let mut blind_clear = 0.0;
-
-    for kind in kinds {
-        let trs = parallel_map(&seeds, threads, |&s| {
-            play_degenerate_run(c, &tower, s, kind, false)
+    let mut all_traces: Vec<RunTrace> = Vec::new();
+    if !pairs_only {
+        // Baseline Skilled FreePlay
+        let sk_traces = parallel_map(&seeds, threads, |&s| {
+            play_run(c, &tower, s, BotConfig::new(Skill::Skilled, Strategy::FreePlay))
         });
-        let clear = trs.iter().filter(|t| t.run.won).count() as f64 / runs as f64;
-        let se = binomial_se(clear, runs);
-        let floor = trs.iter().map(|t| t.run.floor as f64).sum::<f64>() / runs as f64;
-        let diff_pp = (clear - sk_clear) * 100.0;
-        if kind == Degenerate::CounterVisible {
-            counter_clear = clear;
-        }
-        if kind == Degenerate::BlindSkilled {
-            blind_clear = clear;
-        }
-        let verdict = match kind {
-            Degenerate::CounterVisible => "compare vs blind".to_string(),
-            Degenerate::BlindSkilled => {
-                let gap = (counter_clear - blind_clear) * 100.0;
-                format!("counter-blind {:+.1}pp (>=+8) {}", gap, pass_str(gap >= 8.0))
-            }
-            Degenerate::OneGiant | Degenerate::StatsOnly => {
-                let ok = clear < 0.20 && (sk_clear - clear) >= 0.10;
-                format!("<20% & >=10pp below SK: {}", pass_str(ok))
-            }
-            _ => {
-                let ok = (sk_clear - clear) >= 0.10;
-                format!(">=10pp below SK: {}", pass_str(ok))
-            }
-        };
+        let sk_clear = sk_traces.iter().filter(|t| t.run.won).count() as f64 / runs as f64;
+        let sk_floor = sk_traces.iter().map(|t| t.run.floor as f64).sum::<f64>() / runs as f64;
+        let sk_se = binomial_se(sk_clear, runs);
+
+        let kinds = [
+            Degenerate::CounterVisible,
+            Degenerate::BlindSkilled,
+            Degenerate::OneGiant,
+            Degenerate::GiantStackSpam,
+            Degenerate::StatsOnly,
+            Degenerate::NeverFuse,
+            Degenerate::NeverStack,
+            Degenerate::CopyEnemy,
+            Degenerate::StartSpam,
+        ];
+
         println!(
-            "{:<22} | {:>6.1}% {:>5.1}% | {:>6.2} | {:>+6.1}pp | {}",
-            kind.label(c),
-            clear * 100.0,
-            se * 100.0,
-            floor,
-            diff_pp,
-            verdict
+            "=== DEGENERATE & EXPLOIT AUDIT (n={runs}/player, {threads} threads, seed {seed}) ==="
         );
-        all_traces.extend(trs);
+        println!(
+            "{:<22} | {:>7} {:>6} | {:>6} | {:>7} | {}",
+            "Player", "Clear%", "±SE", "Floor", "vs SK", "Check"
+        );
+        println!("{}", "-".repeat(76));
+        println!(
+            "{:<22} | {:>6.1}% {:>5.1}% | {:>6.2} | {:>7} | baseline",
+            "skilled-free-play",
+            sk_clear * 100.0,
+            sk_se * 100.0,
+            sk_floor,
+            "0.0pp"
+        );
+
+        all_traces.extend(sk_traces);
+        let mut counter_clear = 0.0;
+        let mut blind_clear = 0.0;
+
+        for kind in kinds {
+            let trs = parallel_map(&seeds, threads, |&s| {
+                play_degenerate_run(c, &tower, s, kind, false)
+            });
+            let clear = trs.iter().filter(|t| t.run.won).count() as f64 / runs as f64;
+            let se = binomial_se(clear, runs);
+            let floor = trs.iter().map(|t| t.run.floor as f64).sum::<f64>() / runs as f64;
+            let diff_pp = (clear - sk_clear) * 100.0;
+            if kind == Degenerate::CounterVisible {
+                counter_clear = clear;
+            }
+            if kind == Degenerate::BlindSkilled {
+                blind_clear = clear;
+            }
+            let verdict = match kind {
+                Degenerate::CounterVisible => "compare vs blind".to_string(),
+                Degenerate::BlindSkilled => {
+                    let gap = (counter_clear - blind_clear) * 100.0;
+                    format!("counter-blind {:+.1}pp (>=+8) {}", gap, pass_str(gap >= 8.0))
+                }
+                Degenerate::OneGiant | Degenerate::StatsOnly => {
+                    let ok = clear < 0.20 && (sk_clear - clear) >= 0.10;
+                    format!("<20% & >=10pp below SK: {}", pass_str(ok))
+                }
+                _ => {
+                    let ok = (sk_clear - clear) >= 0.10;
+                    format!(">=10pp below SK: {}", pass_str(ok))
+                }
+            };
+            println!(
+                "{:<22} | {:>6.1}% {:>5.1}% | {:>6.2} | {:>+6.1}pp | {}",
+                kind.label(c),
+                clear * 100.0,
+                se * 100.0,
+                floor,
+                diff_pp,
+                verdict
+            );
+            all_traces.extend(trs);
+        }
     }
 
     // 4. One combo by heart: screen all 666 pairs fast (n=20), then confirm top 12 at n=runs (300)!
@@ -1789,7 +1877,8 @@ fn cmd_break(
         }
     }
 
-    // 6. Billion-hit (>=100k, >=1M, >=100M) and Floor-4 Turn-1 kill forensic audit
+    if !pairs_only {
+        // 6. Billion-hit (>=100k, >=1M, >=100M) and Floor-4 Turn-1 kill forensic audit
     let mut tot_fights = 0usize;
     let mut hits_100k = 0usize;
     let mut hits_1m = 0usize;
@@ -1887,6 +1976,9 @@ fn cmd_break(
     for (t, n) in top_f4t.iter().take(6) {
         print!("{t:?}({n}) ");
     }
-    println!("\nDone in {:.1}s", t0.elapsed().as_secs_f64());
+        println!("\nDone in {:.1}s", t0.elapsed().as_secs_f64());
+    } else {
+        println!("\nDone in {:.1}s", t0.elapsed().as_secs_f64());
+    }
     Ok(())
 }
