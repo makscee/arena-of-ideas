@@ -199,3 +199,60 @@ class Cases(unittest.TestCase):
         self.assertAlmostEqual(critical(5), 2.570582, 5)
         self.assertEqual(stats([0] * 6)["p"], 1.0)
         self.assertEqual(bh({"a": 0.01, "b": 0.04, "c": 1}), {"a": 0.03, "b": 0.06, "c": 1.0})
+
+
+class PartnerChecks(unittest.TestCase):
+    def test_inference_does_not_read_the_control_label(self):
+        from shop_pairs import dependence, external_names
+
+        records = {}
+        for i in range(60):
+            e = {"source": "Keeper" if i < 30 else "Protector", "incoming": True, "same": False}
+            t = {
+                "edges": [e, {"source": "Planter", "incoming": False, "same": False}],
+                "n": 40,
+                "heard": 30,
+                "control": {"fires": 30 if i < 30 else 0, "supplier": "ignored"},
+            }
+            for limited, stages in external_names({"trials": [t]}):
+                records.setdefault(("Guardian", limited), []).append(stages)
+        d = list(dependence(records))
+        self.assertEqual(
+            [(r["candidate"], r["limited"]) for r in d if r["required"]], [("Keeper", 1)]
+        )
+
+    def test_interaction_does_not_equate_redundancy_and_conflict(self):
+        from shop_pairs import abilities
+
+        def links(no_source, no_trigger, neither, rescued, redundant):
+            e = {
+                "incoming": True,
+                "same": False,
+                "source": "Planter",
+                "ability": "treant",
+                "no_source": no_source,
+                "no_trigger": no_trigger,
+                "neither": neither,
+                "rescued": rescued,
+                "redundant": redundant,
+                "lost_both": 0,
+                "fired": 1,
+                "completed": 1,
+                "cap_loss": 0,
+            }
+            return dict(abilities({"edges": [e], "n": 1, "wins": 1}))[("in", "ability", "treant")]
+
+        a = links(0, 0, 0, 1, 0)
+        b = links(1, 1, 0, 0, 1)
+        self.assertEqual((a["interaction"], a["rescued"]), (1, 1))
+        self.assertEqual((b["interaction"], b["redundant"], b["conflict"]), (-1, 1, 0))
+
+    def test_counter_comparison_needs_the_same_strength_band(self):
+        from shop_pairs import habits
+
+        # The strong enemy does not donate a further unmatched measurement.
+        r = {"strata": {"0": [10, 2, 2, 1, 2], "1": [10, 6, 5, 3, 3], "17": [18, 2, 0, 0, 2]}}
+        sample = list(habits(r))
+        self.assertEqual(len(sample), 1)
+        self.assertEqual(sample[0][0], ("enemy", "tendency", "summons"))
+        self.assertAlmostEqual(sample[0][1]["jointDifference"], 0.3)

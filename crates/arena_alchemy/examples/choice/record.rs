@@ -10,6 +10,8 @@ pub(super) struct Outcome {
     pub lives: u32,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub stories: Vec<serde_json::Value>,
+    #[serde(skip)]
+    pub boards: Vec<partners::Board>,
 }
 impl Outcome {
     pub fn new(arm: Arm) -> Self {
@@ -19,6 +21,7 @@ impl Outcome {
             clear: false,
             lives: 0,
             stories: vec![],
+            boards: vec![],
         }
     }
 }
@@ -137,6 +140,18 @@ fn other(f: &Fight, n: usize, slot: usize) -> i32 {
         .sum()
 }
 
+pub(super) fn panel(len: usize, n: usize, seed: u32) -> Vec<(usize, u32)> {
+    let mut rng = Rng(seed);
+    let mut pick = (0..len).collect::<Vec<_>>();
+    (0..n.min(len))
+        .map(|i| {
+            let j = i + rng.index(len - i);
+            pick.swap(i, j);
+            (pick[i], rng.draw() & !1)
+        })
+        .collect()
+}
+
 impl Audit<'_> {
     /// Hold both teams, ordering and seed fixed. Trigger match after a
     /// same-trigger fusion is ambiguous. A node always has a unique key.
@@ -166,15 +181,10 @@ impl Audit<'_> {
         } else {
             None
         };
-        let mut rng = Rng(self.seed);
         let mut result = Score::default();
         let pool = &self.field.floors[r.floor - 1];
-        let mut pick = (0..pool.len()).collect::<Vec<_>>();
-        for i in 0..self.n.min(pool.len()) {
-            let j = i + rng.index(pick.len() - i);
-            pick.swap(i, j);
-            let them = &pool[pick[i]].team;
-            let seed = rng.draw() & !1;
+        for (i, seed) in panel(pool.len(), self.n, self.seed) {
+            let them = &pool[i].team;
             for x in [seed, seed | 1] {
                 let score = |c: &Content, us: &[Unit]| fight(c, us, them, x, Log::Result);
                 let live = score(self.content, team);

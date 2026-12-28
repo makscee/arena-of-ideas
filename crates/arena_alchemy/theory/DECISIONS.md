@@ -124,3 +124,46 @@ all copies of a piece across the full run.
   fresh fields before making recommendations from them. Compare normal
   shop permutations and tier-matched repeats. A group deletion changes
   several things at once. No number automatically edits the game.
+
+## Partner and counter checks
+
+For each real Buy replay, reselect the **identical** formations. All three
+turns must reproduce their action summaries, field scores and three muting
+effects. Use the same enemies and initiative on all four versions of a
+match. Silence the trigger of one unit, bypass a node on another, then do
+both. For a purchased listener try other abilities as possible sources.
+For its purchased ability try other triggers as possible listeners.
+
+- Measure how many more actions the receiving unit completes (nodes without
+  a fizzle, including actions of zero effective value), and wins added by
+  each part. Effects on the scale of binary wins can overlap. Keep the
+  interaction, wins requiring both parts, wins either could get alone, and
+  losses that happen only with both. A negative interaction alone cannot
+  diagnose a harmful loop. These are rematches of built teams. They do
+  not prove which actor directly sent a signal in the original event log.
+- Aggregate once per sampled shop for each kind of partner actually present.
+  Check at least 50 such offers across six fields to flag a possible link.
+  Use the largest one-sided p-value for higher wins from each part, a
+  positive interaction and more completed actions on the listener, with
+  Benjamini–Hochberg at 10% over tested directions and resolutions. Fused
+  parts on one unit stay in their own descriptive table. Muting the sole
+  trigger there automatically switches off all its abilities.
+- Grade a position swap by choosing the best position on the practice
+  field and testing that choice on the hidden scoring field. Report the
+  average across **all** three scheduled fights. No opportunity counts zero.
+- For counter roles classify enemy teams before any measured match, using
+  16 practice opponents and both initiatives. Mark a tendency for summons
+  (including Plague and revives), Shields or front survival if observed in
+  at least half the practice matches. Compare the recruit's effect only
+  within the same team, floor and enemy practice strength band (under one
+  third, one to two thirds, or higher). Average matched bands within each
+  purchase. These are conditional associations. No enemy tag reaches a
+  shopper.
+- In the calibration only, additionally replay Guardian allowing its
+  original trigger to hear just a different unit containing Keeper, and
+  Ritualist just a unit containing Planter. The detector sees external
+  names and whether the trigger fired. It flags a possible required donor
+  after at least 20 sampled purchases in each context, 10 active purchases
+  with the donor and none without. Rare or indirect dependencies can be
+  missed. The inactive trigger, identical twin and boosted inert controls
+  run independently of this check. All control flags are offline only.

@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::{env, fs};
 
+#[path = "choice/partners.rs"]
+mod partners;
 #[path = "choice/record.rs"]
 mod record;
 
@@ -88,6 +90,10 @@ struct Job {
     short: bool,
     #[serde(default)]
     story: bool,
+    #[serde(default)]
+    trace: bool,
+    #[serde(default)]
+    stat_factor: Option<u32>,
 }
 struct Study<'a> {
     content: &'a Content,
@@ -220,8 +226,9 @@ impl Study<'_> {
         let alt = muted(&c, self.quiet, trigger);
         if matches!(arm, Stat | StatBlank) {
             // Deliberately conspicuous stat donor, stripped of both effects.
-            offer.unit.hp *= 2;
-            offer.unit.p *= 2;
+            let factor = j.stat_factor.unwrap_or(2);
+            offer.unit.hp = offer.unit.hp.saturating_mul(factor).clamp(1, CAP);
+            offer.unit.p = offer.unit.p.saturating_mul(factor).min(CAP);
         }
         if matches!(arm, Blank | NoTrigger | Stat | StatBlank) {
             c = alt.clone();
@@ -233,7 +240,7 @@ impl Study<'_> {
         }
         let mut out = record::Outcome::new(arm);
         for (i, d) in draws.iter().enumerate() {
-            if r.over || (i > 0 && j.short) {
+            if r.over || (i > 0 && j.short) || (j.trace && i >= 3) {
                 break;
             }
             // The samples used to plan are disjoint from the actual enemy
@@ -289,6 +296,15 @@ impl Study<'_> {
             }
             // Grade the very same formations independently at equal initiative.
             notes.measure(&status, &f, key, owner, carrier);
+            if j.trace {
+                out.boards.push(partners::Board {
+                    floor,
+                    team: status.team.clone(),
+                    key,
+                    owner,
+                    seed: d.check,
+                });
+            }
             if i < 3 && j.panel > 0 {
                 let panel = record::Audit {
                     content: &c,
@@ -363,7 +379,7 @@ fn main() {
             }
             w.flush().unwrap();
         }
-        "branch" => {
+        "branch" | "partners" => {
             assert_eq!(
                 a.len(),
                 9,
@@ -381,14 +397,21 @@ fn main() {
                 check: &check,
                 quiet: quiet_slot(&c),
             };
+            let profiles = (a[0] == "partners").then(|| partners::profiles(&lab));
             for batch in jobs.chunks(32) {
-                for result in parallel_map(batch, n(8), |j| lab.evaluate(&sample[j.index], j)) {
+                for result in parallel_map(batch, n(8), |j| {
+                    if let Some(fields) = &profiles {
+                        partners::evaluate(&lab, &sample[j.index], j, fields)
+                    } else {
+                        lab.evaluate(&sample[j.index], j)
+                    }
+                }) {
                     line(&mut w, &result);
                 }
                 w.flush().unwrap();
             }
         }
-        _ => panic!("expected shops or branch"),
+        _ => panic!("expected shops, branch or partners"),
     }
 }
 

@@ -57,6 +57,8 @@ fn opposite_branches_share_the_hidden_draw_even_after_rerolls() {
         quick: true,
         short: false,
         story: true,
+        trace: false,
+        stat_factor: None,
         panel: 4,
     };
     let draws = futures(123, 10);
@@ -173,4 +175,47 @@ fn shopper_can_upgrade_a_reserve_when_there_is_no_field_target() {
             into: BENCH
         }])
     );
+}
+
+#[test]
+fn one_supplier_control_honours_the_source_and_does_not_change_live_content() {
+    let mut c = Content::default();
+    let first = unit(&c, 710, "Keeper");
+    let listener = unit(&c, 711, "Guardian");
+    let foe = unit(&c, 712, "Rat");
+    let team = [first, listener];
+    let foes = [foe];
+    let plain = serde_json::to_string(&c).unwrap();
+    c.law.probe.count_nodes = true;
+    let run = |x: &Content| fight(x, &team, &foes, 24, Log::Full);
+    let normal = run(&c);
+    assert!(normal.stats[1].completed_nodes > 0);
+    c.law.probe.limit_sources = Some((1, 1));
+    assert_eq!(normal, run(&c));
+    c.law.probe.limit_sources = Some((1, 2));
+    let blocked = run(&c);
+    assert_eq!(blocked.stats[1].triggers, 0);
+    assert_eq!(blocked.stats[1].completed_nodes, 0);
+    assert!(blocked.stats[0].completed_nodes > 0);
+    assert_eq!(serde_json::to_string(&c).unwrap(), plain);
+}
+#[test]
+fn completed_node_counter_agrees_with_logged_actions() {
+    let mut c = Content::default();
+    c.law.probe.count_nodes = true;
+    let t = Tower::default();
+    for enemy in t.floors.iter().flat_map(|x| x.iter().take(1)) {
+        let f = fight(&c, &enemy.team, &enemy.team, 347, Log::Full);
+        let short = fight(&c, &enemy.team, &enemy.team, 347, Log::Result);
+        assert_eq!(short.stats, f.stats);
+        let completed = f
+            .events
+            .iter()
+            .filter(|e| matches!(e.kind, EventKind::Node { fizzle: false, .. }))
+            .count();
+        assert_eq!(
+            completed as u32,
+            short.stats.iter().map(|s| s.completed_nodes).sum::<u32>()
+        );
+    }
 }

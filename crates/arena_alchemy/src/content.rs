@@ -231,6 +231,13 @@ pub struct Probe {
     /// but leave out its action on the player's side. Never a content option.
     #[serde(skip)]
     pub omit_node: Option<u32>,
+    /// Offline factorial rematches only. Count successful nodes on each unit.
+    #[serde(skip)]
+    pub count_nodes: bool,
+    /// Synthetic one-donor control, for the current unmodified ally listeners.
+    /// (starting listener index on team A, allowed source indices as a bit set)
+    #[serde(skip)]
+    pub limit_sources: Option<(usize, u8)>,
     pub market: Market,
     pub single: Single,
     /// Log source and listener keys so a replay can follow the same parts.
@@ -283,7 +290,13 @@ pub struct Probe {
 }
 impl Probe {
     fn off(&self) -> bool {
-        *self == Self::default()
+        // Skipped replay annotations must not make a probe block appear.
+        Self {
+            omit_node: None,
+            count_nodes: false,
+            limit_sources: None,
+            ..*self
+        } == Self::default()
     }
 }
 

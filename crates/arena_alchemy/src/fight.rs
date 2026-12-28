@@ -40,6 +40,8 @@ pub struct Stats {
     pub index: usize,
     pub triggers: u32,
     pub damage: u32,
+    #[serde(skip)]
+    pub completed_nodes: u32,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BattleUnit {
@@ -633,6 +635,13 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         }
         let row = self.rows[side];
         for id in row.iter() {
+            if side == 0
+                && let Some((listener, allowed)) = self.content.law.probe.limit_sources
+                && id == listener
+                && !except.is_some_and(|src| src < 7 && (allowed & (1 << src)) != 0)
+            {
+                continue;
+            }
             if Some(id) != except
                 && self.trigger(id) == Some(t)
                 && (OLD
@@ -1491,6 +1500,9 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 effect!(v, Change::Vitality { vitality: h });
                 effect!(v, Change::Strength { strength: p });
             }
+            if self.content.law.probe.count_nodes {
+                self.out.stats[w].completed_nodes += 1;
+            }
             let cause = log_node!(false);
             if let Some(v) = sacrifice {
                 let before = self.rows;
@@ -2140,6 +2152,9 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     did = true;
                 }
             }
+        }
+        if did && self.content.law.probe.count_nodes {
+            self.out.stats[w].completed_nodes += 1;
         }
         if !did && self.content.law.probe.require {
             run = 0;

@@ -207,6 +207,9 @@ def branch(a, i):
             json.loads(a.reference.read_text()) if a.reference is not None else None,
         )
     )
+    if a.stat_factor is not None:
+        for task in tasks:
+            task["stat_factor"] = a.stat_factor
     if not tasks:
         raise ValueError("no eligible offers")
     fields = [tower(a, i, k) for k in ("practice", "test", "check")]
@@ -240,6 +243,9 @@ if __name__ == "__main__":
     p.add_argument("--neutral", action="store_true")
     p.add_argument("--quick", action="store_true")
     p.add_argument("--short", action="store_true")
+    p.add_argument(
+        "--stat-factor", type=int, help="multiplier on power and HP only in stat controls"
+    )
     p.add_argument("--window", choices=("all", "middle", "opening"), default="middle")
     p.add_argument("--only", nargs="+")
     p.add_argument("--floors", type=int, nargs="+", default=[5, 6, 7, 8])
