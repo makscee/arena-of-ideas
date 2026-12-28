@@ -4,6 +4,7 @@ use arena_alchemy::*;
 fn hero_duels() {
     let c = Content::default();
     assert_eq!(c.heroes.len(), 37);
+    let lethal_turn = c.fatigue_turn - 1 + 100u32.div_ceil(c.fatigue_percent);
     for (i, h) in c.heroes.iter().enumerate() {
         let a = make(&c, 1, h);
         a.validate(&c).unwrap();
@@ -16,7 +17,7 @@ fn hero_duels() {
                 i as u32,
                 Log::Full,
             );
-            assert!(full.turns <= 18);
+            assert!(full.turns <= lethal_turn);
             full.events.clear();
             full.units.clear();
             full.name.clear();

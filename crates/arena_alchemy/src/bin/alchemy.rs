@@ -9,7 +9,7 @@ fn main() {
     }
 }
 const HELP: &str = "Zero-based places and offers. Commands:
-buy OFFER [PLACE] | buy-fuse OFFER INTO | buy-stack OFFER INTO | sell PLACE
+buy OFFER [PLACE] | buy-stack OFFER INTO | sell PLACE
 fuse FROM INTO | stack FROM INTO | swap | seal | cancel | reorder FROM TO
 move PLACE KEY trigger|PARENT U|R|L | move PLACE KEY before KEY
 reroll | freeze OFFER | fight | actions | help | quit
@@ -23,8 +23,17 @@ fn go() -> Result<(), Box<dyn std::error::Error>> {
             bench(&c);
             return Ok(());
         }
+        // Who wakes whom among the heroes of the content on stdin, for the gallery's own check.
+        Some("links") => {
+            let c = Content::load(&io::read_to_string(io::stdin())?)?;
+            let team: Vec<_> = c.heroes.iter().enumerate().map(|(i, h)| make(&c, i as u32, h)).collect();
+            for l in links(&c, &team) {
+                println!("{} {} {}", l.from, l.to, l.maybe);
+            }
+            return Ok(());
+        }
         Some("play") => {}
-        _ => return Err("usage: alchemy bench | play [--seed N] [--file FILE]".into()),
+        _ => return Err("usage: alchemy bench | links | play [--seed N] [--file FILE]".into()),
     }
     let mut seed = 1;
     let mut input: Box<dyn BufRead> = Box::new(io::stdin().lock());
@@ -111,10 +120,6 @@ fn parse(line: &str, r: &Run, c: &Content) -> RulesResult<Action> {
             ["buy", o, p] => Buy {
                 offer: n(o)?,
                 place: n(p)?,
-            },
-            ["buy-fuse", o, i] => BuyAndFuse {
-                offer: n(o)?,
-                into: n(i)?,
             },
             ["buy-stack", o, i] => BuyAndStack {
                 offer: n(o)?,
@@ -210,10 +215,6 @@ fn state(c: &Content, r: &Run) {
     }
     for (i, u) in r.team.iter().enumerate() {
         print!("You  {i} ");
-        show(c, u)
-    }
-    for (i, u) in r.opponent.team.iter().enumerate() {
-        print!("Foe  {i} ");
         show(c, u)
     }
     if let Some(f) = &r.fusion {

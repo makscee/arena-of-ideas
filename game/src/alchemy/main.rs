@@ -76,6 +76,8 @@ struct Play {
     game: game::Game,
     bodies: Vec<Body>,
     frames: u32,
+    /// Nothing but these portraits, eight to a row: the pictures of the gallery (`alchemy/cast.mjs`).
+    cast: Option<Vec<String>>,
 }
 /// Portraits, as many of each hero as were ever needed at once.
 #[derive(Resource)]
@@ -92,9 +94,10 @@ fn main() {
     let c = content::rules();
     let tower = v["tower"].as_str().map(|t| arena_alchemy::Tower::load(c, t)).and_then(|t| t.map_err(|e| error!("tower: {e}")).ok()).unwrap_or_else(|| arena_alchemy::Tower::default());
     let game = game::Game::new(v["seed"].as_u64().unwrap_or(1) as u32, v["data"].as_str().unwrap_or("").into(), tower, v["save"].as_str());
+    let cast = v["cast"].as_array().map(|a| a.iter().filter_map(|n| n.as_str().map(String::from)).collect());
     App::new()
         .insert_resource(ClearColor(Color::BLACK))
-        .insert_resource(Play { game, bodies: vec![], frames: 0 })
+        .insert_resource(Play { game, bodies: vec![], frames: 0, cast })
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {
@@ -175,6 +178,14 @@ fn draw(mut contexts: EguiContexts, mut play: ResMut<Play>) -> Result {
     let t = if ready { page::gameTime() } else { 0. };
     let mut bodies = vec![];
     CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+        if let Some(cast) = &play.cast {
+            let mut stage = Stage::new(ui, &mut bodies);
+            for (i, look) in cast.iter().enumerate() {
+                let at = bevy_egui::egui::pos2(72. + 144. * (i % 8) as f32, 72. + 144. * (i / 8) as f32);
+                stage.body(Body::new(&[look.clone()], at, 56., t as f32 + i as f32 * 0.7));
+            }
+            return;
+        }
         play.game.frame(&mut Stage::new(ui, &mut bodies), t, &page::gameHand(), &page::gameKeys());
     });
     play.bodies = bodies;

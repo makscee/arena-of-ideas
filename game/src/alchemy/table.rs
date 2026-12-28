@@ -77,7 +77,6 @@ fn snap(x: &mut f32, to: f32, rate: f32) {
 fn on(b: bool) -> f32 {
     b as i32 as f32
 }
-use on as on_;
 impl Spring {
     /// Exactly there. It still knows how fast it is going, for whatever hangs on it.
     fn carry(&mut self, to: Pos2) {
@@ -311,6 +310,8 @@ pub struct Hover {
 pub struct Face {
     pub gold: u32,
     pub lives: u32,
+    /// Lives banked for later.
+    pub spare: u32,
     pub floor: usize,
 }
 pub struct Table {
@@ -338,14 +339,8 @@ pub struct Table {
     pub cries: Vec<Cry>,
     /// Something was bought in this run.
     pub bought: bool,
-    /// How much the enemy shows itself where the offers are.
-    pub peek: f32,
-    peeking: bool,
-    /// How long the hand has rested on an enemy.
-    stop: f32,
-    /// Since when the hand is on the fight button, or last was on an enemy.
-    dwell: f32,
-    seen: f32,
+    /// When a banked life came back.
+    pub healed: f32,
     pub b: Board,
     pub t: f32,
     pub units: Vec<Unit>,
@@ -512,11 +507,7 @@ impl Table {
             puffs: vec![],
             cries: vec![],
             bought: false,
-            peek: 0.,
-            peeking: false,
-            dwell: 0.,
-            seen: -9.,
-            stop: 0.,
+            healed: -9.,
             b: Board { g: Geo::shop(MAX) },
             t: 0.,
             units: vec![],
@@ -576,17 +567,16 @@ impl Table {
             }
         }
     }
-    /// Puts on the table what the run says: who stands where, what is on offer, who comes next.
+    /// Puts on the table what the run says: who stands where and what is on offer. Who comes next stays hidden until the fight.
     pub fn sync(&mut self) {
         let t = self.t;
-        self.face = Face { gold: self.run.gold, lives: self.run.lives, floor: self.run.floor };
+        self.face = Face { gold: self.run.gold, lives: self.run.lives, spare: self.run.spare, floor: self.run.floor };
         let mut want: Vec<(ShopUnit, Home, bool)> = self.run.team.iter().enumerate().map(|(i, u)| (rules::view(u), Home::Row(i), false)).collect();
         if !self.run.over {
             want.extend(self.run.offers.iter().enumerate().filter_map(|(i, o)| o.as_ref().map(|o| (rules::view(&o.unit), Home::Offer(i), o.frozen))));
-            want.extend(self.run.opponent.team.iter().enumerate().map(|(i, u)| (ShopUnit { id: format!("B{}", i + 1), ..rules::view(u) }, Home::Foe(i), false)));
         }
         for u in self.units.iter_mut().filter(|u| u.gone.is_none()) {
-            match want.iter().find(|w| w.0.id == u.id && (!u.foe() || w.0 == *u.data)) {
+            match want.iter().find(|w| w.0.id == u.id) {
                 Some(w) => {
                     u.home = w.1;
                     u.frozen = w.2;
@@ -606,7 +596,7 @@ impl Table {
                 Home::Row(i) => (pos2(W * 0.5 - 130. - 110. * i as f32, self.b.g.unit_y - 420. - 60. * i as f32), 500.),
                 // Each one starts higher, so they land one after another.
                 Home::Offer(i) => (pos2(self.b.offer(i).x, self.b.g.unit_y - 380. - 60. * fresh as f32), 1300.),
-                Home::Foe(i) => (self.foe_at(i), 0.),
+                Home::Foe(_) => continue,
             };
             fresh += matches!(home, Home::Offer(_)) as usize;
             self.spawn(&d, home, at, drop);
@@ -616,15 +606,10 @@ impl Table {
                 u.born = u.born.max(hold);
             }
             u.frozen = frozen;
-            u.air = !u.foe();
+            u.air = true;
         }
         self.count();
         self.refresh(true);
-    }
-    /// Where the next enemies stand while they are looked at.
-    fn foe_at(&self, i: usize) -> Pos2 {
-        let wide: Vec<f32> = self.run.opponent.team.iter().map(|u| self.b.wide(&rules::view(u))).collect();
-        pos2(W * 0.5 + self.b.g.gap + wide[..i].iter().sum::<f32>() + wide[i] * 0.5, self.b.g.unit_y)
     }
     pub fn unit(&self, id: &str) -> Option<&Unit> {
         self.units.iter().find(|u| u.id == id && u.gone.is_none())
@@ -650,7 +635,8 @@ impl Table {
     /// How many coins go if the hand does what it is about to do.
     pub fn price(&self) -> u32 {
         let shop = self.held_unit().and_then(|h| self.unit(h)).is_some_and(|u| !u.row());
-        if shop { data().cost } else if self.near_roll > 0.5 { data().reroll } else { 0 }
+        let stack = matches!(self.aim, Aim::Stack(_));
+        if shop { if stack { data().stack } else { data().cost } } else if self.near_roll > 0.5 { data().reroll } else { 0 }
     }
     /// The ability of that unit that would grow.
     pub fn stacks(&self, id: &str) -> Option<String> {
@@ -664,8 +650,13 @@ impl Table {
         (self.aim == Aim::Sell) as usize
     }
     /// Whether the run can pay for one more hero.
+    /// There is gold for a new hero.
     pub fn rich(&self) -> bool {
         self.face.gold >= data().cost
+    }
+    /// There is gold for this one, as a new hero or as a level for one of ours.
+    pub fn affords(&self, u: &Unit) -> bool {
+        self.rich() || self.face.gold >= data().stack && self.row().iter().any(|x| matches!(rules::meet(&x.data, &u.data), Meet::Stack(_)))
     }
     pub fn floor_at(&self, x: f32) -> f32 {
         let x = (x / 10.).clamp(0., FLOOR as f32 - 1.001);
@@ -889,13 +880,9 @@ impl Table {
         }
     }
 
-    /// Whether a hand or an eye can find it now: the enemy hides behind the offers, or they behind the enemy.
+    /// Whether a hand or an eye can find it now.
     fn there(&self, u: &Unit) -> bool {
-        u.gone.is_none() && self.t >= u.born && match u.home {
-            Home::Row(_) => true,
-            Home::Offer(_) => self.peek < 0.5,
-            Home::Foe(_) => self.peek >= 0.5,
-        }
+        u.gone.is_none() && self.t >= u.born && !u.foe()
     }
     /// What lies under the hand: a small thing first, then a portrait.
     fn under(&self, p: Pos2) -> Option<Held> {
@@ -940,7 +927,7 @@ impl Table {
                 self.sky = p.y < line + if self.sky { 14. } else { -14. };
                 let Some(me) = self.unit(id) else { return };
                 let shop = !me.row();
-                if shop && !self.rich() {
+                if shop && !self.affords(me) {
                     Aim::Home
                 } else if !shop && (p - b.coins()).length() < if self.aim == Aim::Sell { 74. } else { 60. } {
                     Aim::Sell
@@ -978,6 +965,8 @@ impl Table {
                         },
                         None => Aim::Home,
                     }
+                } else if shop && !self.rich() {
+                    Aim::Home
                 } else if p.x < W * 0.5 + 10. {
                     let others: Vec<f32> = self.row().iter().filter(|u| u.id != *id).map(|u| b.wide(&u.data)).collect();
                     if others.len() >= data().team_size {
@@ -1109,10 +1098,6 @@ impl Table {
         if (p - self.b.start()).length() < 50. {
             self.go();
             return;
-        }
-        if self.peek > 0. && self.stop < 0.3 {
-            // It came for the shop, not for them.
-            (self.peek, self.peeking, self.seen) = (0., false, -9.);
         }
         let Some(h) = self.under(p) else { return };
         self.grab(h);
@@ -1285,7 +1270,7 @@ impl Table {
             self.aim = Aim::Home;
         }
         self.refused = self.why().map(|r| Refusal { at: Some(self.hand.at), since: self.t, ..r });
-        let poor = !lost && !self.rich() && self.held_unit().and_then(|h| self.unit(h)).is_some_and(|u| !u.row()) && (self.hand.at.x < W * 0.5 + 10. || self.sky) && (self.hand.at - self.grip).length() > 40.;
+        let poor = !lost && !self.rich() && !matches!(self.aim, Aim::Stack(_)) && self.held_unit().and_then(|h| self.unit(h)).is_some_and(|u| !u.row()) && (self.hand.at.x < W * 0.5 + 10. || self.sky) && (self.hand.at - self.grip).length() > 40.;
         if self.refused.is_some() || poor {
             self.say("no", 0.7, 0., self.hand.at.x);
         }
@@ -1351,7 +1336,6 @@ impl Table {
             (Held::Unit(id, _), Aim::Fuse(host)) => {
                 if let (Some(j), Some(into)) = (joined, self.index(&host)) {
                     let a = match self.unit(&id).map(|u| u.home) {
-                        Some(Home::Offer(offer)) => Action::BuyAndFuse { offer, into },
                         Some(Home::Row(from)) => Action::Fuse { from, into },
                         _ => return,
                     };
@@ -1445,8 +1429,6 @@ impl Table {
         self.units.remove(i);
         self.sync();
         let u = self.unit_mut(into).unwrap();
-        (u.p.v, u.hp.v) = (u.data.p, u.data.hp);
-        (u.p.hit, u.hp.hit) = (t, t);
         u.squash.v += 8.;
         let mut at = u.at.x;
         if let Some(x) = u.tiles.iter_mut().find(|x| x.key == node) {
@@ -1461,27 +1443,19 @@ impl Table {
     }
 
     /// The fight is on: what is left of the shop drops away, the enemies walk in to where it wants them.
-    pub fn enter(&mut self, show: &Show) {
+    pub fn enter(&mut self, show: &Show, foes: &[arena_alchemy::Unit]) {
         let t = self.t;
+        for (i, u) in foes.iter().enumerate() {
+            let d = ShopUnit { id: format!("B{}", i + 1), ..rules::view(u) };
+            self.spawn(&d, Home::Foe(i), pos2(W + 150. + 190. * i as f32, self.b.g.unit_y), 0.);
+            self.units.last_mut().unwrap().air = false;
+        }
         for u in self.units.iter_mut().filter(|u| matches!(u.home, Home::Offer(_)) && u.gone.is_none()) {
             u.gone = Some(t);
         }
         let xs = |side: &str, n: usize| (0..n).map(|i| show.x(&format!("{side}{}", i + 1), 0.)).collect();
-        let foes = self.units.iter().filter(|u| u.foe() && u.gone.is_none()).count();
-        self.entry = Some(Arc::new((show.geo_at(0.), [xs("A", self.row().len()), xs("B", foes)])));
+        self.entry = Some(Arc::new((show.geo_at(0.), [xs("A", self.row().len()), xs("B", foes.len())])));
         self.glide = Some((self.b.g, t, 0.7));
-        let far = self.peek < 0.5;
-        for u in self.units.iter_mut() {
-            if let (Home::Foe(i), true) = (u.home, far) {
-                let to = W + 150. + 190. * i as f32 - u.at.x.x;
-                u.at.x.x += to;
-                u.p.at.x.x += to;
-                u.hp.at.x.x += to;
-                for x in &mut u.tiles {
-                    x.at.x.x += to;
-                }
-            }
-        }
     }
     pub fn state(&self) -> serde_json::Value {
         let p = |p: Pos2| [p.x, p.y];
@@ -1491,7 +1465,7 @@ impl Table {
             "tos": self.lift.as_ref().map(|l| l.places.iter().map(|p| serde_json::json!(p.to)).collect::<Vec<_>>()),
             "whom": self.lift.as_ref().map(|l| l.places.iter().map(|p| p.whom.clone()).collect::<Vec<_>>()), "fight": self.fight.is_some(), "held": self.held.as_ref().map(|h| format!("{h:?}")), "aim": format!("{:?}", self.aim),
             "roll": p(self.b.roll()), "start": p(self.b.start()), "coins": p(self.b.coins()), "seal": self.seal_at().map(p), "merge": self.merge.as_ref().map(|m| &m.into), "open": self.open().is_some(),
-            "scale": self.scale.x, "peek": self.peek, "links": self.links.len(), "ropes": self.ropes.iter().filter(|r| r.real).map(|r| r.k).collect::<Vec<_>>(),
+            "scale": self.scale.x, "links": self.links.len(), "ropes": self.ropes.iter().filter(|r| r.real).map(|r| r.k).collect::<Vec<_>>(),
             "log": self.deeds, "last": self.log.last(), "legal": self.run.legal_actions(data()),
             "places": self.lift.as_ref().and_then(|l| self.held.as_ref().and_then(|h| self.unit(h.unit())).map(|u| l.places.iter().map(|x| p(self.place_at(u, x))).collect::<Vec<_>>())),
             "units": self.units.iter().filter(|u| u.gone.is_none()).map(|u| serde_json::json!({
@@ -1505,19 +1479,19 @@ impl Table {
         self.path.push(won);
         self.risen = 0.;
         self.hold = self.t + Self::pause(won);
+        if self.run.lives > self.face.lives {
+            self.healed = self.t;
+        }
     }
     /// There was no fight to see.
     pub fn back(&mut self, won: bool) {
         self.ends(won);
         self.fight = None;
-        // The hand still rests where it called the fight. It has to come back to ask about the next enemy.
-        self.dwell = f32::INFINITY;
         self.sync();
     }
     /// Back from the fight: everyone walks home from where it left them.
     pub fn leave(&mut self, show: &Show, tau: f32, won: bool) {
         self.ends(won);
-        (self.peek, self.peeking, self.dwell) = (0., false, f32::INFINITY);
         self.units.retain(|u| u.row());
         self.fight = None;
         self.entry = None;
@@ -1552,30 +1526,6 @@ impl Table {
         self.ropes.clear();
         self.sync();
     }
-    /// The hand asks the fight button who is next. On its way elsewhere the shop comes back,
-    /// unless it stops on one of them.
-    fn peeks(&mut self) {
-        let (p, t) = (self.hand.at, self.t);
-        let idle = self.held.is_none() && self.merge.is_none() && self.fight.is_none() && !self.run.over;
-        let on = (p - self.b.start()).length() < 46.;
-        if !on {
-            self.dwell = t;
-        }
-        let g = self.b.g;
-        let near = self.units.iter().filter(|u| u.foe() && u.gone.is_none()).any(|u| (u.at.x - p).length() < g.r * 1.2 || u.tiles.iter().any(|x| (x.at.x - p).length() < g.rest * 0.7));
-        // How long it has been resting on one of them.
-        if !near || self.pace > if self.stop > 0.12 { 900. } else { 130. } {
-            self.stop = 0.;
-        } else if self.peeking || t - self.seen < 0.9 {
-            self.stop += DT;
-        }
-        if on && t - self.dwell > 0.12 || self.stop > 0.05 {
-            self.seen = t;
-        }
-        self.peeking = idle && t - self.seen < 0.22;
-        ease(&mut self.peek, on_(self.peeking), if self.peeking { 16. } else { 24. });
-    }
-
     fn watch(&mut self) {
         // A node answers at once.
         let p = self.hand.at;
@@ -1645,7 +1595,6 @@ impl Table {
             let board = Rect::from_min_size(Pos2::ZERO, vec2(W, 720.));
             self.release(hand.lost || !board.contains(hand.at));
         }
-        self.peeks();
         self.watch();
         self.roll.pull(self.rolls, 1.9, 0.62);
         self.settle();
@@ -1788,15 +1737,15 @@ impl Table {
         let floor = self.floor.clone();
         let floor_at = |x: f32| floor[(x / 10.).clamp(0., FLOOR as f32 - 1.) as usize];
         let fight = self.fight.is_some();
-        let poor = !self.rich();
+        let poor: Vec<String> = self.units.iter().filter(|u| matches!(u.home, Home::Offer(_)) && !self.affords(u)).map(|u| u.id.clone()).collect();
         let looked = self.looks().map(|h| h.unit.clone());
         let foes: Vec<Pos2> = match &self.entry {
             Some(e) => e.1[1].iter().map(|x| pos2(*x, b.g.unit_y)).collect(),
-            None => (0..self.run.opponent.team.len()).map(|i| self.foe_at(i) + vec2(46. * (1. - self.peek), 0.)).collect(),
+            None => vec![],
         };
         let sky = smooth(ramp(b.g.unit_y - 30. - hand.y, 0., 130.));
         let mut hits = vec![];
-        let invites = !self.bought && self.held.is_none() && self.fight.is_none() && self.peek < 0.1;
+        let invites = !self.bought && self.held.is_none() && self.fight.is_none();
         for u in &mut self.units {
             let me = held.as_ref() == Some(&u.id) && u.gone.is_none();
             let row = matches!(u.home, Home::Row(_));
@@ -1874,7 +1823,7 @@ impl Table {
                 if !row { 0.24 } else if shun.is_some() { 0.45 } else { 0.95 }
             } else if merge.is_some() {
                 if merging.is_some() { 1. } else if row { 0.6 } else { 0.35 }
-            } else if poor && matches!(u.home, Home::Offer(_)) {
+            } else if poor.contains(&u.id) {
                 // Out of reach. Still there to read.
                 if looked.as_ref() == Some(&u.id) { 0.75 } else { 0.42 }
             } else {
@@ -2216,6 +2165,8 @@ mod tests {
         let tower = Tower::default();
         let mut run = Run::new(data(), &tower, 7);
         run.act(data(), &tower, Action::Buy { offer: 0, place: 0 }).unwrap();
+        // More than floor 1 gives, so that another offer can be bought.
+        run.gold = 9;
         let mut t = Table::new(run, tower);
         for _ in 0..120 {
             t.step(Hand { at: pos2(640., 300.), ..Default::default() });

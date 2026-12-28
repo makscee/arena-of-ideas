@@ -1,0 +1,46 @@
+{
+ "about": "What the gallery says beyond the game's own short lines: one full sentence for each trigger and ability, and what the numbers of the rules mean. {n} is the number that arrives.",
+ "triggers": {
+  "start": "Once, before the first strike. The number starts at 0, so only levels count.",
+  "strike": "Each time this unit strikes. Starts with its power.",
+  "dealt": "Another ally's damage lands on a foe. Starts with that damage.",
+  "taken": "This unit is hit and lives. Starts with the whole hit, the blocked part too.",
+  "asummon": "Another unit summons for us. Starts with the HP of whoever joined.",
+  "esummon": "They summon someone. Starts with the HP of whoever joined.",
+  "adeath": "Another ally dies. Starts with its max HP.",
+  "edeath": "A foe dies. Starts with the last hit it took.",
+  "ashield": "Another unit shields one of ours. Starts with that Shield.",
+  "ahp": "Another unit heals one of ours or adds HP. Starts with that HP.",
+  "apower": "Another unit gives one of ours power. Starts with that power.",
+  "eshield": "A foe gains Shield. Starts with that Shield."
+ },
+ "abilities": {
+  "shot": "Hits for {n}.",
+  "ricochet": "Hits {n} times for 1. What hangs behind it repeats as often.",
+  "split": "Half of {n} to the target, half to one more.",
+  "shield": "Blocks {n} damage.",
+  "reanimate": "The last fallen ally returns at the back with {n} HP. Each unit once a fight.",
+  "treant": "A Treant with half of {n} as power and {n} HP joins at the front.",
+  "expose": "The next hit is doubled, once per level.",
+  "heal": "Restores {n} HP.",
+  "vitality": "Adds {n} max HP.",
+  "bone": "Gives up the weakest other ally and hits for {n}, once per HP it had.",
+  "bomb": "On death it hits all its allies for {n}.",
+  "plague": "{n} damage every turn, past any Shield. Whoever dies infected rises as a Skeleton on the other side.",
+  "strength": "Adds half of {n} as power."
+ },
+ "rules": {
+  "gold": ["Gold by floor", "the last one repeats"],
+  "cost": ["New hero", "gold"],
+  "stack": ["Stack from the shop", "gold"],
+  "reroll": ["Reroll", "gold"],
+  "sell": ["Selling gives", "gold"],
+  "offers": ["Offers by floor", "at most 5, the last one repeats"],
+  "tiers": ["Tiers open on floor", "I, II, III, IV"],
+  "lives": ["Lives", ""],
+  "life_every": ["A life back every", "floors, with the next win"],
+  "budget": ["Triggers a turn", "shared by both teams"],
+  "fatigue_turn": ["Fatigue from turn", ""],
+  "fatigue_percent": ["Fatigue", "% of max HP, more each turn"]
+ }
+}

@@ -406,7 +406,8 @@ impl Unit {
 pub fn can_fuse(c: &Content, a: &Unit, b: &Unit) -> bool {
     a.id != b.id
         && a.nodes.len() + b.nodes.len() <= c.max_abilities
-        && (!c.fuse_needs_battle || a.battles > 0 && b.battles > 0)
+        && a.battles > 0
+        && b.battles > 0
         && !a.nodes.iter().any(|x| {
             b.nodes.iter().any(|y| {
                 x.key == y.key || c.abilities[&x.ability].colour == c.abilities[&y.ability].colour
@@ -414,7 +415,7 @@ pub fn can_fuse(c: &Content, a: &Unit, b: &Unit) -> bool {
         })
 }
 pub fn fuse(c: &Content, a: &Unit, b: &Unit, t: Trigger) -> RulesResult<Unit> {
-    if c.fuse_needs_battle && (a.battles == 0 || b.battles == 0) {
+    if a.battles == 0 || b.battles == 0 {
         return Err("both units must fight before fusing".into());
     }
     if a.nodes.len() + b.nodes.len() > c.max_abilities {
@@ -438,7 +439,8 @@ pub fn fuse(c: &Content, a: &Unit, b: &Unit, t: Trigger) -> RulesResult<Unit> {
     }
     Ok(u)
 }
-pub fn stack(c: &Content, a: &Unit, b: &Unit) -> RulesResult<Unit> {
+/// Raises the level of the ability they share, and nothing else.
+pub fn stack(a: &Unit, b: &Unit) -> RulesResult<Unit> {
     if a.id == b.id || b.nodes.len() != 1 {
         return Err("drop a different single-ability unit".into());
     }
@@ -450,9 +452,6 @@ pub fn stack(c: &Content, a: &Unit, b: &Unit) -> RulesResult<Unit> {
         .find(|n| n.ability == x.ability)
         .ok_or("stack needs the same ability")?;
     n.level = add(n.level, x.level);
-    let bonus = c.stack_bonus;
-    u.p = add(u.p, bonus);
-    u.hp = add(u.hp, bonus);
     Ok(u)
 }
 pub fn links(c: &Content, team: &[Unit]) -> Vec<Link> {

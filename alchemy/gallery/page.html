@@ -1,0 +1,147 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Arena heroes</title>
+<style>
+@font-face{font-family:Type;src:url(FONT_REGULAR)}@font-face{font-family:Type;font-weight:700;src:url(FONT_BOLD)}
+:root{color-scheme:dark;--ink:#e8edfb;--soft:#98a3c2;--line:#262c40;--lift:#11141f;--gold:#ffc94d;--life:#ff5f6b;--teal:#4fe0c8}
+*{box-sizing:border-box}html{scrollbar-gutter:stable}body{margin:0;background:#000;color:var(--ink);font:15px/1.45 Type,ui-monospace,monospace;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}button{cursor:pointer;background:none;border:0;padding:0;text-align:inherit}
+:focus-visible{outline:2px solid var(--teal);outline-offset:2px}h1,h2,h3,p{margin:0}
+header{position:sticky;top:0;z-index:3;background:#000;border-bottom:1px solid var(--line);padding:14px 24px 12px;display:grid;gap:12px}
+.bar{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center}
+.tabs{display:flex;gap:18px;margin-right:6px}.tabs button{font-size:21px;font-weight:700;color:var(--soft);padding:2px 0;border-bottom:2px solid transparent}.tabs button[aria-selected=true]{color:var(--ink);border-color:var(--teal)}
+.field{height:36px;background:var(--lift);border:1px solid var(--line);border-radius:8px;padding:0 10px}.field:hover{border-color:#46506f}
+#q{width:210px}label.pick{display:flex;align-items:center;gap:8px;color:var(--soft)}label.pick select{color:var(--ink)}
+.end{margin-left:auto;display:flex;gap:10px;align-items:center}
+.go{height:36px;padding:0 16px;border-radius:8px;background:var(--teal);color:#00110e;font-weight:700;text-decoration:none;display:inline-flex;align-items:center}.go:hover{background:#7ff0de}
+.set{display:flex;gap:4px;align-items:center;padding-right:12px;border-right:1px solid var(--line)}.set:last-of-type{border:0}
+.chip{min-width:34px;height:34px;border-radius:8px;border:1px solid transparent;display:grid;place-items:center;font-weight:700;color:var(--soft)}
+.chip:hover{background:var(--lift)}.chip[aria-pressed=true]{background:#1b2133;border-color:currentColor}.chip i{width:24px;height:24px}.set.on .chip[aria-pressed=false]{opacity:.42}
+i.icon{display:inline-block;background:currentColor;-webkit-mask:var(--i) center/contain no-repeat;mask:var(--i) center/contain no-repeat;flex:none}
+.quiet{color:var(--soft);text-decoration:underline;text-underline-offset:3px;text-decoration-color:#46506f}.quiet:hover{color:var(--ink)}
+main{display:grid;grid-template-columns:minmax(0,1fr) 400px;align-items:start}
+#list{padding:8px 24px 120px}
+.group>h2{display:flex;gap:10px;align-items:center;font-size:16px;padding:22px 0 10px}.group>h2 i{width:22px;height:22px}.group>h2 small{font-weight:400;color:var(--soft);font-size:15px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(212px,1fr));gap:10px}
+.card{display:grid;grid-template-columns:76px 1fr;gap:2px 10px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:10px 12px 11px 8px;width:100%;position:relative;background:#000}
+.card:hover{border-color:#46506f}.card[aria-current=true]{border-color:var(--teal);box-shadow:0 0 0 1px var(--teal)}
+.card.linked{border-color:var(--c)}
+.card canvas{width:76px;height:76px}.card b{font-size:16px;display:block;line-height:1.25}
+.nums{display:flex;gap:12px;font-weight:700;font-size:17px}.p{color:var(--gold)}.h{color:var(--life)}.t{color:var(--soft);margin-left:auto;font-size:14px;align-self:center}
+.part{grid-column:1/3;display:flex;align-items:center;gap:8px;padding-left:6px;line-height:1.3;white-space:nowrap;overflow:hidden}.part i{width:20px;height:20px}.way{padding-left:34px;color:var(--soft)}
+.dot::after{content:"";position:absolute;right:9px;top:9px;width:8px;height:8px;border-radius:50%;background:var(--gold)}
+aside{position:sticky;top:var(--top,112px);max-height:calc(100vh - var(--top,112px));overflow:auto;border-left:1px solid var(--line);padding:20px 24px 110px}
+.face{display:flex;gap:14px;align-items:center;margin-bottom:12px}.face canvas{width:128px;height:128px;margin-left:-10px}.face h2{font-size:25px;line-height:1.15}.face p{color:var(--soft)}
+.edit{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:10px}.edit.two{grid-template-columns:1fr}
+.edit label{display:grid;gap:3px;color:var(--soft);font-size:14px}.edit .field{width:100%;color:var(--ink);font-size:16px;height:40px}.edit input{font-weight:700;font-size:19px}
+.row{display:grid;grid-template-columns:92px 1fr;align-items:center;gap:10px}.row>span{color:var(--soft);font-size:14px}
+.was{color:var(--gold);font-size:13px;min-height:1.35em}.moved .field{border-color:var(--gold)}
+section{border-top:1px solid var(--line);padding:14px 0}section h3{font-size:14px;color:var(--soft);font-weight:400;margin-bottom:8px}
+.say{display:grid;grid-template-columns:26px 1fr;gap:10px;margin-bottom:10px}.say i{width:26px;height:26px}.say b{display:block}
+.sum{font-weight:700;font-size:16px}
+.sides{display:grid;grid-template-columns:26px 1fr;gap:4px 10px;color:var(--soft)}.sides b{color:var(--ink);font-weight:400}.sides .on{color:var(--teal);font-weight:700}
+.links{display:flex;flex-wrap:wrap;gap:6px}.links button{border:1px solid var(--line);border-radius:7px;padding:4px 9px;color:var(--c)}.links button:hover{border-color:var(--c)}.links .maybe{border-style:dashed}
+.none{color:var(--soft);padding:60px 0;text-align:center}
+#rules{padding:10px 24px 120px;grid-column:1/3;max-width:1500px}.credit{margin:40px 0 0;font-size:13px;opacity:.6}.credit a{color:inherit}#rules h2{font-size:18px;margin:26px 0 12px}
+.numbers{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px 20px}.numbers label{display:grid;gap:4px}.numbers small{color:var(--soft);font-size:14px}
+table{border-collapse:collapse;width:100%}td,th{padding:11px 16px 11px 0;border-top:1px solid var(--line);text-align:left;vertical-align:top}th{font-weight:400;color:var(--soft);border:0;font-size:14px}td:first-child{white-space:nowrap;font-weight:700}td i{width:24px;height:24px;vertical-align:-6px;margin-right:10px}td .sides{grid-template-columns:20px 1fr;gap:0 6px;white-space:nowrap}td .links button{padding:1px 7px}
+#changes{position:fixed;left:0;right:0;bottom:0;z-index:4;background:#171307;border-top:1px solid var(--gold);padding:12px 24px;display:flex;gap:18px;align-items:center}
+#changes[hidden]{display:none}#changes p{color:var(--gold);flex:1;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}#changes .go{background:var(--gold)}#changes button:not(.go){flex:none}
+.bad .field,.field.bad{border-color:var(--life)}#close{display:none}
+@media(max-width:1080px){main{display:block}header{position:static;padding:12px 16px}#list,#rules{padding-left:16px;padding-right:16px}aside{position:fixed;inset:auto 0 0;z-index:5;max-height:82vh;background:#05060b;border:0;border-top:1px solid var(--teal);display:none;padding:16px 16px 100px}aside.open{display:block}#close{display:block;position:absolute;right:16px;top:14px;height:36px;padding:0 12px}#changes{flex-wrap:wrap;padding:10px 16px;gap:10px 18px}#changes p{flex-basis:100%;-webkit-line-clamp:1}#rules .wide{overflow-x:auto}.end{margin-left:0}}
+@media(max-width:520px){.grid{grid-template-columns:repeat(2,1fr);gap:8px}.card{grid-template-columns:1fr;padding:8px}.card canvas{margin:auto}.part{grid-column:1;padding:0}.way{padding-left:28px}.set{border:0;flex-wrap:wrap;padding:0}#q{width:100%}}
+</style>
+<header><div class="bar"><div class="tabs" role="tablist"><button role="tab" id="tab-heroes">Heroes</button><button role="tab" id="tab-rules">Rules</button></div>
+<input id="q" class="field" type="search" placeholder="Search" aria-label="Search heroes"><label class="pick">Group <select id="group" class="field"></select></label><label class="pick">Sort <select id="sort" class="field"></select></label>
+<div class="end"><span id="count" class="t"></span><a class="go" id="play">Play</a></div></div><div class="bar" id="filters"></div></header>
+<main><div id="list"></div><aside aria-live="polite"></aside><div id="rules" hidden></div></main>
+<div id="changes" hidden><p></p><button class="quiet" id="undo">Undo all</button><button class="quiet" id="copy">Copy for the chat</button><a class="go" id="try">Play with these</a></div>
+<video id="cast" muted loop playsinline autoplay hidden src="CAST_VIDEO"></video>
+<script type="module">
+const D=DATA_JSON;
+MODEL_JS
+const {content:BASE,ui:UI,about:ABOUT,late:LATE,cast:CAST}=D,$=s=>document.querySelector(s),KEY='arena-gallery';
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
+const keep={get:k=>{try{return JSON.parse(localStorage.getItem(k))}catch{return null}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+let tune=settle(BASE,keep.get(KEY)||{}),now=tuned(BASE,tune),f={q:'',tiers:[],triggers:[],abilities:[],changed:false,group:'tier',sort:'tier',...keep.get(KEY+'-view'),q:''},tab='heroes',me=null;
+{const n=decodeURIComponent(location.hash.slice(1));if(n==='rules')tab='rules';else if(BASE.heroes.some(h=>h.name===n))me=n}
+const root=document.documentElement.style;for(const[k,v]of Object.entries(D.icons))root.setProperty('--'+k,`url(${v})`);
+const ink=a=>'#'+UI.colours[BASE.abilities[a].colour],icon=(t,k)=>`<i class="icon" style="--i:var(--${t?'t':'a'}${k})"></i>`;
+const whom=h=>{const t=target(now,h);return(UI.whom[`${h.trigger}:${t}`]||UI.whom[t])[0]},side=(part,t)=>(UI.whom[`${part}:${t}`]||UI.whom[t])[0],WAY={U:'↑',R:'→',L:'←'};
+const x={late:LATE,links:h=>wakes(now,h).length+wokenBy(now,h).length,changed:n=>!!tune.heroes?.[n]},hero=n=>now.heroes.find(h=>h.name===n),was=n=>BASE.heroes.find(h=>h.name===n);
+const SOURCE={power:'power',hp:'HP',damage:'damage',shield:'Shield'};
+/** What arrives at the one ability of a hero that stands alone. */
+function sum(h){const d=now.triggers[h.trigger],[a,b]=d.mult,part={full:'the',half:'half the',double:'double the'}[times([a,b])]||`${a}/${b} of the`;
+ if(!d.source)return`${h.level}`;if(h.trigger==='strike')return`${part==='the'?'its':part.replace('the','its')} power (${Math.ceil(h.p*a/b)}) + ${h.level} = ${Math.ceil(h.p*a/b)+h.level}`;return`${part} ${h.trigger==='adeath'?'max HP':SOURCE[d.source]} + ${h.level}`}
+
+const card=h=>`<button class="card${x.changed(h.name)?' dot':''}" data-hero="${h.name}" style="--c:${ink(h.ability)}"><canvas data-look="${h.name}" width="168" height="168"></canvas><div><b>${esc(called(h.name))}</b><div class="nums"><span class="p" title="Power">${h.p}</span><span class="h" title="HP">${h.hp}</span><span class="t">${TIERS[h.tier-1]}</span></div></div>
+<div class="part">${icon(1,h.trigger)}${esc(now.triggers[h.trigger].name)}</div><div class="part" style="color:var(--c)">${icon(0,h.ability)}${esc(now.abilities[h.ability].name)} ${h.level}</div><div class="part way"><span>${WAY[h.side]} ${esc(whom(h))}</span></div></button>`;
+const head=(g,n)=>f.group==='none'?'':`<h2>${f.group==='tier'?`Tier ${TIERS[g.key-1]}`:f.group==='trigger'?icon(1,g.key)+esc(now.triggers[g.key].name):`<span style="display:flex;gap:10px;color:${ink(g.key)}">${icon(0,g.key)}${esc(now.abilities[g.key].name)}</span>`} <small>${n===1?'1 hero':n+' heroes'}${f.group==='tier'?`, from floor ${now.tiers[g.key-1]}`:''}</small></h2>`;
+function list(){const g=view(now,f,x),n=g.reduce((s,g)=>s+g.heroes.length,0);
+ $('#list').innerHTML=g.map(g=>`<div class="group">${head(g,g.heroes.length)}<div class="grid">${g.heroes.map(card).join('')}</div></div>`).join('')||`<p class="none">Nobody fits. <button class="quiet" data-clear>Clear filters</button></p>`;
+ $('#count').textContent=n===now.heroes.length?`${n} heroes`:`${n} of ${now.heroes.length}`;mark();watch()}
+function mark(){const h=me&&hero(me),near=h?new Set([...wakes(now,h),...wokenBy(now,h)].map(l=>l.hero.name)):new Set();
+ for(const c of document.querySelectorAll('.card')){c.setAttribute('aria-current',c.dataset.hero===me);c.classList.toggle('linked',near.has(c.dataset.hero))}}
+const links=(l,none)=>l.length?`<div class="links">${l.map(l=>`<button data-hero="${l.hero.name}" class="${l.maybe?'maybe':''}" style="--c:${ink(l.hero.ability)}" title="${l.maybe?'Only if someone falls or gets hurt':''}">${esc(called(l.hero.name))}</button>`).join('')}</div>`:`<p class="t" style="margin:0">${none}</p>`;
+const sides=(part,s,on)=>`<div class="sides">${['U','R','L'].filter(d=>s[d]).map(d=>`<span class="${d===on?'on':''}">${WAY[d]}</span><b class="${d===on?'on':''}">${esc(side(part,s[d]))}</b>`).join('')}</div>`;
+const opts=(o,v)=>Object.entries(o).map(([k,n])=>`<option value="${k}"${String(v)===k?' selected':''}>${esc(n)}</option>`).join('');
+function detail(){const a=$('aside');if(!me){a.innerHTML='';return}
+ const h=hero(me),w=was(me),t=now.triggers[h.trigger],b=now.abilities[h.ability],old=(k,say)=>h[k]===w[k]?'':`was ${esc(say?say(w[k]):w[k])}`;
+ const num=(k,n)=>`<label class="${old(k)&&'moved'}">${n}<input class="field" type="number" inputmode="numeric" min="1" max="999" data-field="${k}" value="${h[k]}" style="color:${k==='p'?'var(--gold)':k==='hp'?'var(--life)':ink(h.ability)}"><span class="was">${old(k)}</span></label>`;
+ const pick=(k,n,o,say)=>`<label class="row ${old(k)&&'moved'}"><span>${n}</span><span><select class="field" data-field="${k}">${opts(o,h[k])}</select>${old(k)&&`<span class="was">${old(k,say)}</span>`}</span></label>`;
+ const from=wokenBy(now,h),to=wakes(now,h);
+ a.innerHTML=`<button id="close" class="quiet">Close</button><div class="face"><canvas data-look="${h.name}" width="256" height="256"></canvas><div><h2>${esc(called(h.name))}</h2><p>In ${LATE[h.name]||0}% of late bot teams</p>${x.changed(me)?'<button class="quiet" data-reset>Undo changes</button>':''}</div></div>
+ <div class="edit">${num('p','Power')}${num('hp','HP')}${num('level','Level')}</div><div class="edit two">${pick('tier','Tier',{1:'I',2:'II',3:'III',4:'IV'},v=>TIERS[v-1])}${pick('trigger','Trigger',Object.fromEntries(Object.entries(now.triggers).map(([k,d])=>[k,d.name])),v=>now.triggers[v].name)}${pick('side','Direction',Object.fromEntries(['U','R','L'].filter(d=>t.sides[d]).map(d=>[d,`${WAY[d]} ${side(h.trigger,t.sides[d])}`])),v=>WAY[v])}${pick('ability','Ability',Object.fromEntries(Object.entries(now.abilities).map(([k,d])=>[k,d.name])),v=>now.abilities[v].name)}</div>
+ <section><div class="say">${icon(1,h.trigger)}<div><b>${esc(t.name)}</b>${esc(ABOUT.triggers[h.trigger])}${times(t.mult)==='full'?'':` Counts ${times(t.mult)}.`}</div></div><div class="say" style="color:${ink(h.ability)}">${icon(0,h.ability)}<div><b>${esc(b.name)} ${WAY[h.side]} ${esc(whom(h))}</b><span style="color:var(--ink)">${esc(ABOUT.abilities[h.ability].replaceAll('{n}','n'))}</span></div></div><p class="sum">n = ${esc(sum(h))}</p></section>
+ <section><h3>Woken by ${from.length}</h3>${links(from,h.trigger==='start'?'Nobody needed':h.trigger==='strike'?'Its own strikes':h.trigger==='taken'?'Enemy hits':'Nobody yet')}</section><section><h3>Wakes ${to.length}</h3>${links(to,'Nobody')}</section>
+ <section><h3>What can hang on ${esc(b.name)}</h3>${sides(h.ability,b.sides)}</section>`;watch()}
+function filters(){const chip=(set,v,body,name,c='')=>`<button class="chip" aria-pressed="${f[set].includes(v)}" data-set="${set}" data-v="${v}" title="${esc(name)}" aria-label="${esc(name)}" style="${c&&`color:${c}`}">${body}</button>`,on=s=>f[s].length?' on':'';
+ $('#filters').innerHTML=`<div class="set${on('tiers')}">${TIERS.map((t,i)=>chip('tiers',i+1,t,`Tier ${t}`)).join('')}</div><div class="set${on('triggers')}">${Object.entries(now.triggers).map(([k,d])=>chip('triggers',k,icon(1,k),d.name)).join('')}</div><div class="set${on('abilities')}">${Object.entries(now.abilities).map(([k,d])=>chip('abilities',k,icon(0,k),d.name,ink(k))).join('')}</div>${tune.heroes?`<button class="chip" style="padding:0 10px;color:var(--gold)" aria-pressed="${f.changed}" id="changed">Changed</button>`:''}${f.tiers.length||f.triggers.length||f.abilities.length||f.changed||f.q?'<button class="quiet" data-clear>Clear</button>':''}`}
+const TIMES={'1,2':'half','1,1':'full','2,1':'double'};
+function rules(){const n=k=>{const list=Array.isArray(BASE[k]),moved=JSON.stringify(BASE[k])!==JSON.stringify(now[k]);return`<label class="${moved?'moved':''}">${esc(ABOUT.rules[k][0])}<input class="field" data-rule="${k}" value="${esc([now[k]].flat().join(' '))}" inputmode="numeric"><small>${moved?`<span class="was">was ${esc([BASE[k]].flat().join(' '))}</span>`:esc(ABOUT.rules[k][1])||'&nbsp;'}</small></label>`};
+ const who=(k,v)=>links(now.heroes.filter(h=>h[k]===v).map(hero=>({hero})),'Nobody');
+ $('#rules').innerHTML=`<h2>Numbers</h2><div class="numbers">${Object.keys(ABOUT.rules).map(n).join('')}</div>
+ <h2>Triggers</h2><div class="wide"><table><tr><th>Name<th>When, and the number it starts with<th>Counts<th>Whom it can reach<th>Heroes</tr>${Object.entries(now.triggers).map(([k,d])=>{const o=BASE.triggers[k].mult,m=String(o)!==String(d.mult);return`<tr><td>${icon(1,k)}${esc(d.name)}<td>${esc(ABOUT.triggers[k])}<td class="${m?'moved':''}"><select class="field" data-times="${k}" aria-label="How much ${esc(d.name)} counts">${opts(TIMES[d.mult]?TIMES:{...TIMES,[d.mult]:times(d.mult)},String(d.mult))}</select>${m?`<div class="was">was ${times(o)}</div>`:''}<td>${sides(k,d.sides)}<td>${who('trigger',k)}</tr>`}).join('')}</table></div>
+ <h2>Abilities</h2><div class="wide"><table><tr><th>Name<th>What it does with the number n<th>What can hang on it<th>Heroes</tr>${Object.entries(now.abilities).map(([k,d])=>`<tr><td style="color:${ink(k)}">${icon(0,k)}${esc(d.name)}<td>${esc(ABOUT.abilities[k].replaceAll('{n}','n'))}<td>${sides(k,d.sides)}<td>${who('ability',k)}</tr>`).join('')}</table></div>
+ <p class="credit">Some icons by Lorc, Delapouite and sbed, <a href="https://game-icons.net">game-icons.net</a>, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>, changed.</p>`}
+const PLAY=D.play||'play.html';
+function bar(){const l=told(BASE,tune,ABOUT,whom);$('#changes').hidden=!l.length;$('#changes p').textContent=l.join('; ');$('#try').href=`${PLAY}#tune=${pack(tune)}`;$('#play').href=PLAY}
+function show(){$('#tab-heroes').setAttribute('aria-selected',tab==='heroes');$('#tab-rules').setAttribute('aria-selected',tab==='rules');for(const e of[$('#list'),$('aside'),$('#filters'),...document.querySelectorAll('.pick'),$('#q'),$('#count')])e.hidden=tab!=='heroes',e.style.display=tab==='heroes'?'':'none';$('#rules').hidden=tab!=='rules';if(tab==='rules')rules();bar();place()}
+const place=()=>root.setProperty('--top',$('header').offsetHeight+'px');addEventListener('resize',place);
+function all(){now=tuned(BASE,tune);keep.set(KEY,tune);filters();list();detail();show()}
+function pickHero(n,open=true){me=n;tab='heroes';history.replaceState(null,'','#'+n);detail();mark();show();if(open)$('aside').classList.add('open')}
+function set(kind,name,field,v){
+ // A direction the new trigger does not have would be no hero at all.
+ tune=change(BASE,tune,kind,name,field,v);if(field==='trigger'){const h=tuned(BASE,tune).heroes.find(h=>h.name===name),s=BASE.triggers[h.trigger].sides;if(!s[h.side])tune=change(BASE,tune,kind,name,'side',s.R?'R':'U')}
+ all()}
+/** The number or list somebody typed, or nothing when the game could not run on it. */
+function read(k,s){const v=s.trim().split(/[\s,]+/).map(Number);if(!s.trim()||v.some(n=>!Number.isInteger(n)||n<0||n>999))return null;
+ if(!Array.isArray(BASE[k]))return v.length===1&&(v[0]>0||['reroll','sell','stack','cost'].includes(k))?v[0]:null;
+ if(k==='offers'&&v.some(n=>n<1||n>5))return null;if(k==='tiers'&&(v.length!==4||v[0]!==1||v.some((n,i)=>n<1||i&&n<v[i-1])))return null;return v.length<=10?v:null}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+ if(d.hero)return pickHero(d.hero);if(b.id==='tab-heroes'||b.id==='tab-rules'){tab=b.id.slice(4);history.replaceState(null,'',tab==='rules'?'#rules':me?'#'+me:'#');scrollTo(0,0);return show()}
+ if(d.set){const v=d.set==='tiers'?+d.v:d.v;f[d.set]=f[d.set].includes(v)?f[d.set].filter(o=>o!==v):[...f[d.set],v]}else if(b.id==='changed')f.changed=!f.changed;else if('clear'in d){f={...f,q:'',tiers:[],triggers:[],abilities:[],changed:false};$('#q').value=''}
+ else if('reset'in d){const t=structuredClone(tune);delete t.heroes[me];tune=settle(BASE,t);return all()}
+ else if(b.id==='undo'){tune={};f.changed=false;return all()}else if(b.id==='close')return $('aside').classList.remove('open');
+ else if(b.id==='copy'){const s='Arena numbers\n'+told(BASE,tune,ABOUT,whom).join('\n');copy(s).then(()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy for the chat',1400)});return}else return;
+ const at=d.set?`[data-set="${d.set}"][data-v="${d.v}"]`:null;keep.set(KEY+'-view',f);filters();list();place();if(at)$(at)?.focus()});
+async function copy(s){try{await navigator.clipboard.writeText(s)}catch{const t=document.createElement('textarea');t.value=s;document.body.append(t);t.select();document.execCommand('copy');t.remove()}}
+document.addEventListener('change',e=>{const d=e.target.dataset,v=e.target.value;
+ if(d.field){const n=['p','hp','level','tier'].includes(d.field)?+v:v;if(typeof n==='number'&&(!Number.isInteger(n)||n<1||n>999)){e.target.value=hero(me)[d.field];return}set('heroes',me,d.field,n);$(`aside [data-field=${d.field}]`)?.focus()}
+ else if(d.times){set('triggers',d.times,'mult',v.split(',').map(Number));$(`[data-times=${d.times}]`).focus()}
+ else if(d.rule){const n=read(d.rule,v);if(n===null){e.target.closest('label').classList.add('bad');return}set('rules',d.rule,null,n);$(`[data-rule=${d.rule}]`).focus()}
+ else if(e.target.id==='group'||e.target.id==='sort'){f[e.target.id]=v;keep.set(KEY+'-view',f);list()}});
+$('#q').addEventListener('input',e=>{f.q=e.target.value;filters();list()});
+addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey||e.altKey)return;const typing=e.target.matches('input,select');
+ if(e.key==='/'&&!typing){e.preventDefault();$('#q').focus()}else if(e.key==='Escape'){$('aside').classList.remove('open');if(e.target===$('#q')&&f.q){f.q=$('#q').value='';filters();list()}}
+ else if(e.key.startsWith('Arrow')&&e.target.matches('.card')){const c=[...document.querySelectorAll('.card')],i=c.indexOf(e.target),a=e.target.getBoundingClientRect();let to;
+  if(e.key==='ArrowRight')to=c[i+1];else if(e.key==='ArrowLeft')to=c[i-1];else{const s=e.key==='ArrowDown'?1:-1,m=o=>{const r=o.getBoundingClientRect();return[Math.round(s*(r.top-a.top)),Math.abs(r.left-a.left)]};to=c.filter(o=>m(o)[0]>4).sort((p,q)=>m(p)[0]-m(q)[0]||m(p)[1]-m(q)[1])[0]}
+  if(to){e.preventDefault();to.focus();pickHero(to.dataset.hero,false)}}});
+// One film holds every portrait. Each canvas on screen shows its own corner of it.
+const film=$('#cast'),seen=new Set(),eye=new IntersectionObserver(l=>{for(const e of l)e.isIntersecting?(seen.add(e.target),paint(e.target)):seen.delete(e.target)},{rootMargin:'80px'});
+function watch(){for(const c of seen)if(!c.isConnected)seen.delete(c);for(const c of document.querySelectorAll('canvas:not([data-on])')){c.dataset.on=1;eye.observe(c)}}
+function paint(c){if(film.readyState<2)return;const i=CAST.indexOf(c.dataset.look),s=film.videoWidth/8,g=c.ctx||=c.getContext('2d');if(i<0)return;g.drawImage(film,i%8*s,Math.floor(i/8)*s,s,s,0,0,c.width,c.height)}
+let last=-1;(function tick(){requestAnimationFrame(tick);if(film.currentTime===last)return;last=film.currentTime;for(const c of seen)paint(c)})();
+film.addEventListener('loadeddata',()=>{for(const c of seen)paint(c)});if(matchMedia('(prefers-reduced-motion:reduce)').matches){film.autoplay=false;film.pause()}else film.play().catch(()=>{});
+$('#group').innerHTML=opts(GROUPS,f.group);$('#sort').innerHTML=opts(Object.fromEntries(Object.entries(SORTS).map(([k,v])=>[k,v[0]])),f.sort);
+if(!me)me=view(now,f,x)[0]?.heroes[0].name||BASE.heroes[0].name;
+all();globalThis.gallery={get tune(){return tune},get now(){return now}};
+</script></html>

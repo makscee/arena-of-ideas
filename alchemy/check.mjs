@@ -11,7 +11,9 @@ const point=(h,kind,at,more={})=>h.p.evaluate(([kind,at,more])=>{const r=documen
 const stands=h=>JSON.stringify([h.st.gold,h.row().map(u=>u.id),h.offers().map(u=>[u.id,u.frozen])]);
 const all={
  async hands(){
-  const h=await open(b,{page,seed:5});await h.step(100);await h.drag(h.offers()[0].at,[420,h.st.start[1]]);await h.drop();await h.step(90);
+  const g=await open(b,{page,seed:5});await g.step(100);await g.drag(g.offers()[0].at,[420,g.st.start[1]]);await g.drop();await g.step(90);
+  // One unit stands. With more gold than floor 1 gives, so that an offer can still be bought.
+  const s=await saved(g);s.run.gold=9;await g.p.close();const h=await from(s);await h.step(100);
   const carry=async(from,to)=>{await h.step(80);for(const [k,p] of [['pointermove',from],['pointerdown',from],['pointermove',to],['pointermove',to]]){await point(h,k,p,k==='pointermove'&&p===from?{buttons:0}:{});await h.step(6)}};
   for(const [how,go] of [['blur',()=>h.p.evaluate(()=>{dispatchEvent(new Event('blur'));game.step()})],['pointercancel',at=>point(h,'pointercancel',at)]]){
    await h.step(60);const was=stands(h);await carry(h.row()[0].at,h.st.coins);is(`${how}: a unit hangs over the coins first`,h.st.aim==='Sell',h.st.aim);await go(h.st.coins);await h.step(60);is(`${how} over the coins sells nothing`,stands(h)===was&&!h.st.held);
@@ -35,7 +37,7 @@ const all={
   const s=JSON.parse(await late(b,page,10)),tower=JSON.parse(fs.readFileSync(new URL('../crates/arena_alchemy/tower.json',import.meta.url))).floors;
   const champion=i=>({team:tower[9][0].team,origin:{strategy:'player',wins:i,losses:0}});s.top=Array.from({length:40},(_,i)=>[champion(i+1)]);
   // On the last floor, against the last of them, with a team that cannot lose.
-  Object.assign(s.run,{floor:50,wins:49,losses:0});s.run.opponent=champion(40);for(const u of s.run.team){u.p=9e6;u.hp=9e6}
+  Object.assign(s.run,{floor:50,wins:49,losses:0,spare:Math.floor(50/JSON.parse(fs.readFileSync(new URL('../crates/arena_alchemy/content.json',import.meta.url))).life_every)});s.run.opponent=champion(40);for(const u of s.run.team){u.p=9e6;u.hp=9e6}
   const h=await from(s);await h.step(60);is('a tower of 50 floors opens',h.st.floor===50,`floor ${h.st.floor}`);await h.click(h.st.start);for(let i=0;i<90&&!h.st.playing;i++)await h.step(2);
   await h.key('p');for(let i=0;i<900&&h.st.fighting;i++){if(i===3)await h.key('p');await h.step(10)}await h.step(600);const end=await saved(h);
   is('it is won',h.st.won);is('40 champions stay, the oldest leaves, the newest is on top',end.top.length===40&&end.top[0][0].origin.wins===2&&end.top[39][0].origin.wins===50,`${end.top.length}, ${end.top[0][0].origin.wins} to ${end.top.at(-1)[0].origin.wins}`);is('nothing is off the screen or covered',!h.st.bad?.length,JSON.stringify(h.st.bad?.slice(0,3)));

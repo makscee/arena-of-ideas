@@ -97,11 +97,16 @@ pub struct Hero {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Content {
-    pub gold: u32,
+    /// By floor, the last one repeats.
+    pub gold: Vec<u32>,
     pub cost: u32,
+    /// What a hero costs that only raises a level.
+    pub stack: u32,
     pub reroll: u32,
     pub sell: u32,
     pub lives: u32,
+    /// Reaching a floor this divides banks a life.
+    pub life_every: usize,
     pub floors: usize,
     pub offers: Vec<usize>,
     pub tiers: Vec<usize>,
@@ -113,8 +118,6 @@ pub struct Content {
     pub budget: u32,
     pub fatigue_turn: u32,
     pub fatigue_percent: u32,
-    pub stack_bonus: u32,
-    pub fuse_needs_battle: bool,
     pub words: BTreeMap<String, String>,
     pub triggers: BTreeMap<Trigger, TriggerDef>,
     pub abilities: BTreeMap<Ability, AbilityDef>,
@@ -136,6 +139,12 @@ impl Content {
     }
     pub fn tier(&self, floor: usize) -> usize {
         self.tiers.partition_point(|&f| f <= floor)
+    }
+    pub fn income(&self, floor: usize) -> u32 {
+        self.gold[(floor - 1).min(self.gold.len() - 1)]
+    }
+    pub fn lives_banked(&self, floor: usize) -> u32 {
+        (floor / self.life_every) as u32
     }
     pub fn offer_count(&self, floor: usize) -> usize {
         self.offers[(floor - 1).min(self.offers.len() - 1)]
@@ -162,12 +171,14 @@ impl Content {
             || self.fatigue_turn == 0
             || self.fatigue_percent == 0
             || self.budget == 0
+            || self.gold.is_empty()
+            || self.life_every == 0
+            || self.gold.iter().any(|&g| g > CAP)
             || [
-                self.gold,
                 self.cost,
+                self.stack,
                 self.sell,
                 self.reroll,
-                self.stack_bonus,
                 self.lives,
                 self.fatigue_turn,
                 self.fatigue_percent,

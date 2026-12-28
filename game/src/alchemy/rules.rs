@@ -141,7 +141,7 @@ pub fn view(u: &al::Unit) -> ShopUnit {
 }
 pub fn meet(host: &ShopUnit, guest: &ShopUnit) -> Meet {
     let (c, a, b) = (rules(), &host.raw, &guest.raw);
-    if al::stack(c, a, b).is_ok() {
+    if al::stack(a, b).is_ok() {
         return Meet::Stack(a.nodes.iter().find(|n| n.ability == b.nodes[0].ability).unwrap().key);
     }
     if al::can_fuse(c, a, b) {
@@ -161,7 +161,7 @@ pub fn fuse(host: &ShopUnit, guest: &ShopUnit) -> Option<[ShopUnit; 2]> {
     Some([one(host.raw.trigger)?, one(guest.raw.trigger)?])
 }
 pub fn stack(host: &ShopUnit, guest: &ShopUnit) -> Option<ShopUnit> {
-    al::stack(rules(), &host.raw, &guest.raw).ok().map(|u| view(&u))
+    al::stack(&host.raw, &guest.raw).ok().map(|u| view(&u))
 }
 pub fn without(u: &ShopUnit, node: u32) -> Option<ShopUnit> {
     u.raw.without(rules(), node).ok().map(|u| view(&u))

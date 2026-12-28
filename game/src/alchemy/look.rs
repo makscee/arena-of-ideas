@@ -418,8 +418,7 @@ impl Look<'_, '_, '_> {
         // Reroll: two arrows chasing each other.
         let at = self.b.roll();
         let pop = (1. - ramp(t - tb.rolled, 0., 0.45)).powi(2);
-        // The enemy may stand here.
-        let k = tb.shop * held * (1. - ramp(tb.peek, 0., 0.45)) * (0.45 + 0.55 * tb.near_roll.max(pop));
+        let k = tb.shop * held * (0.45 + 0.55 * tb.near_roll.max(pop));
         let r = 17. * (1. + 0.12 * tb.near_roll + 0.2 * pop);
         let spin = tb.roll.x + 0.06 * tb.near_roll;
         let c = tint(ICE, Color32::WHITE, pop);
@@ -450,17 +449,6 @@ impl Look<'_, '_, '_> {
             let a = turn + i as f32 / 10. + 0.012;
             self.pen.arc(at, r + 4. * on + 5. * hit, 3. + 2. * on, a, a + 0.076, shut, mix(0.2 + 0.75 * on, 0.2, gone) * mix(held * ready, 1., gone));
         }
-        // Whoever stands in front over there looks out of it.
-        if let Some(u) = tb.units.iter().find(|u| u.home == Home::Foe(0) && u.gone.is_none()) {
-            let here = (1. - tb.peek) * (1. - gone) * held * (1. - ramp(tb.hold - t, 0., 0.3));
-            if here > 0.01 {
-                let mut b = Body::new(&u.data.looks, at, r * 0.74, t + phase(&u.id));
-                b.face = -1.;
-                b.alpha = mix(0.42, 0.25, on) * here;
-                b.depth = -0.5;
-                self.pen.body(b);
-            }
-        }
         go_icon(&self.pen, at + vec2(12. * hit, 0.), 1. + 0.16 * on + 0.5 * hit, tint(tint(ICE, LEFT, 0.3), Color32::WHITE, on), (0.8 + 0.2 * on) * held * ready * (1. - gone));
         self.pen.glow(at, 70., LEFT, 0.22 * on + 0.8 * hit);
         if hit > 0. && tb.fight.is_some() {
@@ -484,13 +472,7 @@ impl Look<'_, '_, '_> {
     }
     fn shown(&self, u: &Unit) -> f32 {
         let born = if u.foe() { ramp(u.at.x.y, -160., 160.) } else { ramp(u.at.x.y, 60., 170.).max(ramp(self.t, u.born + 0.25, 0.1)) };
-        let turn = match u.home {
-            // One leaves before the other comes: they stand in the same place.
-            Home::Foe(_) if self.tb.fight.is_none() => ramp(self.tb.peek, 0.45, 0.5),
-            Home::Offer(_) => 1. - ramp(self.tb.peek, 0., 0.45),
-            _ => 1.,
-        } * on(self.t >= u.born);
-        born * turn * u.gone.map_or(1., |g| 1. - ramp(self.t, g, 0.17))
+        born * on(self.t >= u.born) * u.gone.map_or(1., |g| 1. - ramp(self.t, g, 0.17))
     }
     fn side(&self, u: &Unit) -> Color32 {
         if u.foe() { RIGHT } else { tint(ICE, LEFT, u.own) }
@@ -601,9 +583,8 @@ impl Look<'_, '_, '_> {
         let k = self.rest(0.62, 0.95).max(on(me)) * u.lum * show * last;
         let plus = if let (true, Aim::Fuse(_) | Aim::Stack(_)) = (me, &self.tb.aim) { ramp(t, self.tb.aimed, 0.15) } else { 0. };
         for (s, c) in [(&u.p, GOLD), (&u.hp, LIFE)] {
-            // On the same ability its own numbers do not count, only what a stack adds.
-            let more = Stat { v: content::rules().stack_bonus as i64, ..*s };
-            let s = if plus > 0.5 && matches!(self.tb.aim, Aim::Stack(_)) { &more } else { s };
+            // On the same ability its own numbers do not count: a stack only adds the level.
+            let k = if matches!(self.tb.aim, Aim::Stack(_)) { k * (1. - plus) } else { k };
             self.stat(s, c, mix(g.stat * mix(0.45, 1., u.size.x), g.stat * 0.68, plus), k * (1. - 0.25 * plus), plus > 0.5);
         }
     }

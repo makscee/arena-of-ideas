@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Action {
     Buy { offer: usize, place: usize },
-    BuyAndFuse { offer: usize, into: usize },
     BuyAndStack { offer: usize, into: usize },
     Fuse { from: usize, into: usize },
     Stack { from: usize, into: usize },
@@ -38,6 +37,8 @@ pub struct Run {
     pub lives: u32,
     pub wins: u32,
     pub losses: u32,
+    /// Lives banked on the way up. A win spends one when a life is missing.
+    pub spare: u32,
     pub team: Vec<Unit>,
     pub offers: Vec<Option<Offer>>,
     pub opponent: Opponent,
@@ -55,10 +56,11 @@ impl Run {
             seed,
             rng,
             floor: 1,
-            gold: c.gold,
+            gold: c.income(1),
             lives: c.lives,
             wins: 0,
             losses: 0,
+            spare: 0,
             team: vec![],
             offers: vec![],
             opponent,
@@ -100,7 +102,7 @@ impl Run {
             || self.gold > CAP
             || self.offers.len() != c.offer_count(self.floor)
             || self.wins as u64 + self.losses as u64 != self.floor as u64 - u64::from(!self.over)
-            || self.lives != c.lives.saturating_sub(self.losses)
+            || self.lives + self.losses + self.spare != c.lives + c.lives_banked(self.floor)
             || self.won && !self.over
             || self.lives == 0 && !self.over
         {
@@ -138,54 +140,35 @@ impl Run {
             .map(|o| &o.unit)
             .ok_or_else(|| format!("no offer at {i}"))
     }
-    fn take(&mut self, c: &Content, offer: usize) -> RulesResult<Unit> {
+    fn take(&mut self, offer: usize, price: u32) -> RulesResult<Unit> {
         self.offer(offer)?;
         self.gold = self
             .gold
-            .checked_sub(c.cost)
+            .checked_sub(price)
             .ok_or("not enough gold to buy")?;
         Ok(self.offers[offer].take().unwrap().unit)
     }
     fn combine(
         &mut self,
         c: &Content,
-        offer: Option<usize>,
-        from: Option<usize>,
+        from: usize,
         into: usize,
         stacking: bool,
     ) -> RulesResult<()> {
-        let base = self.member(into)?;
-        let drop = match offer {
-            Some(i) => self.offer(i)?,
-            None => self.member(from.unwrap())?,
-        };
-        let built = if stacking {
-            stack(c, base, drop)?
+        let (base, drop) = (self.member(into)?, self.member(from)?);
+        let (built, open) = if stacking {
+            (stack(base, drop)?, None)
         } else {
-            fuse(c, base, drop, base.trigger)?
-        };
-        let mut open = if stacking {
-            None
-        } else {
-            Some(Fusion {
-                unit: into,
+            let open = Fusion {
+                unit: into - usize::from(from < into),
                 other: fuse(c, base, drop, drop.trigger)?,
                 moved: vec![],
                 before: Box::new(self.clone()),
-            })
+            };
+            (fuse(c, base, drop, base.trigger)?, Some(open))
         };
-        if let Some(i) = offer {
-            self.take(c, i)?;
-        }
         self.team[into] = built;
-        if let Some(i) = from {
-            self.team.remove(i);
-            if let Some(f) = &mut open
-                && i < into
-            {
-                f.unit -= 1
-            }
-        }
+        self.team.remove(from);
         self.fusion = open;
         Ok(())
     }
@@ -219,13 +202,16 @@ impl Run {
                 if place > self.team.len() || self.team.len() >= c.team_size {
                     return Err("no room at this place".into());
                 }
-                let u = self.take(c, offer)?;
+                let u = self.take(offer, c.cost)?;
                 self.team.insert(place, u)
             }
-            BuyAndFuse { offer, into } => self.combine(c, Some(offer), None, into, false)?,
-            BuyAndStack { offer, into } => self.combine(c, Some(offer), None, into, true)?,
-            Fuse { from, into } => self.combine(c, None, Some(from), into, false)?,
-            Stack { from, into } => self.combine(c, None, Some(from), into, true)?,
+            BuyAndStack { offer, into } => {
+                let built = stack(self.member(into)?, self.offer(offer)?)?;
+                self.take(offer, c.stack)?;
+                self.team[into] = built
+            }
+            Fuse { from, into } => self.combine(c, from, into, false)?,
+            Stack { from, into } => self.combine(c, from, into, true)?,
             Seal => {
                 self.fusion.take().ok_or("no open fusion")?;
             }
@@ -284,7 +270,11 @@ impl Run {
                     u.battles = add(u.battles, 1)
                 }
                 if result.winner == Winner::A {
-                    self.wins = add(self.wins, 1)
+                    self.wins = add(self.wins, 1);
+                    if self.spare > 0 && self.lives < c.lives {
+                        self.spare -= 1;
+                        self.lives += 1
+                    }
                 } else {
                     self.lives -= 1;
                     self.losses = add(self.losses, 1)
@@ -293,7 +283,8 @@ impl Run {
                 self.won = self.over && result.winner == Winner::A;
                 if !self.over {
                     self.floor += 1;
-                    self.gold = add(self.gold, c.gold);
+                    self.spare += c.lives_banked(self.floor) - c.lives_banked(self.floor - 1);
+                    self.gold = add(self.gold, c.income(self.floor));
                     self.opponent = tower.pick(self.floor, &mut self.rng).clone();
                     self.roll(c, true)
                 }
@@ -347,19 +338,13 @@ impl Run {
         for (offer, slot) in self.offers.iter().enumerate() {
             let Some(o) = slot else { continue };
             out.push(Freeze { offer });
-            if self.gold < c.cost {
-                continue;
-            }
-            if self.team.len() < c.team_size {
+            if self.gold >= c.cost && self.team.len() < c.team_size {
                 for place in 0..=self.team.len() {
                     out.push(Buy { offer, place })
                 }
             }
             for (into, a) in self.team.iter().enumerate() {
-                if can_fuse(c, a, &o.unit) {
-                    out.push(BuyAndFuse { offer, into })
-                }
-                if stack(c, a, &o.unit).is_ok() {
+                if self.gold >= c.stack && stack(a, &o.unit).is_ok() {
                     out.push(BuyAndStack { offer, into })
                 }
             }
@@ -374,7 +359,7 @@ impl Run {
                 if can_fuse(c, a, b) {
                     out.push(Fuse { from, into })
                 }
-                if stack(c, a, b).is_ok() {
+                if stack(a, b).is_ok() {
                     out.push(Stack { from, into })
                 }
             }
