@@ -221,6 +221,9 @@ pub enum Change {
     Thorns {
         thorns: u32,
     },
+    Shift {
+        rank: usize,
+    },
     Rob {
         rob: u32,
         what: Source,
@@ -302,6 +305,8 @@ struct Actor<'a> {
     joined: usize,
     used: u32,
     heard: u32,
+    bank: u32,
+    denied: u32,
     hear: Option<Hear>,
 }
 #[derive(Clone, Copy)]
@@ -342,6 +347,7 @@ struct Battle<'a, const FULL: bool, const OLD: bool> {
     left: u32,
     side_left: [u32; 2],
     fired: u32,
+    previous_side: Option<usize>,
     /// Which events anybody here could hear, a bit each.
     ears: u32,
     out: Fight,
@@ -378,6 +384,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             left: c.budget,
             side_left: [0; 2],
             fired: 0,
+            previous_side: None,
             ears: 0,
             out: Fight {
                 name: if FULL { "shop".into() } else { String::new() },
@@ -437,6 +444,8 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             joined: if unit.is_none() { self.joins } else { 0 },
             used: 0,
             heard: 0,
+            bank: 0,
+            denied: 0,
             hear: unit.and_then(|u| self.content.triggers[&u.trigger].hear),
             s: State {
                 alive: true,
@@ -697,6 +706,10 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         let s = self.all[id].side;
         self.wake(s, T::Asummon, hp, src, cause, Some(id));
         self.wake(1 - s, T::Esummon, hp, None, cause, Some(id));
+        if self.ears >> On::Lead as u32 & 1 != 0 && self.rows[s].iter().next() == Some(id) {
+            let rows = self.rows;
+            self.happens(On::Lead, id, src, src, self.all[id].s.p, cause, &rows);
+        }
     }
     fn die(&mut self, id: Id, killer: Option<Id>, cause: usize) -> usize {
         let w = &mut self.all[id];
@@ -757,7 +770,32 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 self.push(w, state.max, at, killer);
             }
         }
-        self.happens(On::Dies, id, killer, None, state.max, at, before);
+        let exclude = if self.content.law.probe.external {
+            sacrifice_by
+        } else {
+            None
+        };
+        self.happens(On::Dies, id, killer, exclude, state.max, at, before);
+        if self.ears & ((1 << On::Inherit as u32) | (1 << On::Lead as u32)) != 0
+            && before[s].iter().next() == Some(id)
+            && let Some(next) = survivors[s].iter().next()
+        {
+            self.happens(On::Inherit, next, killer, None, state.max, at, &survivors);
+            let source = if self.content.law.probe.pass {
+                killer.or(sacrifice_by)
+            } else {
+                exclude
+            };
+            self.happens(
+                On::Lead,
+                next,
+                killer,
+                source,
+                self.all[next].s.p,
+                at,
+                &survivors,
+            );
+        }
         for w in survivors[1 - s].iter() {
             if self.trigger(w) != Some(T::Edeath) || last == 0 {
                 continue;
@@ -809,7 +847,17 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         self.left = self.content.budget;
         self.side_left = [self.left / 2; 2];
         self.fired = 0;
-        event!(self, None, E::Turn { n: self.out.turns });
+        self.previous_side = None;
+        let turn_event = event!(self, None, E::Turn { n: self.out.turns });
+        if self.ears >> On::Denied as u32 & 1 != 0 && self.out.turns > 1 {
+            let rows = self.rows;
+            for side in self.order {
+                for id in rows[side].iter() {
+                    let missed = std::mem::take(&mut self.all[id].denied);
+                    self.happens(On::Denied, id, None, None, missed, turn_event, &rows);
+                }
+            }
+        }
         if self.content.unit_triggers_per_turn != 0
             || matches!(
                 self.content.reaction,
@@ -845,6 +893,13 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             }
         }
         let f = self.rows.map(|r| r.ids[0]);
+        let bonus = mul(
+            self.content.law.probe.frenzy,
+            self.out
+                .turns
+                .saturating_sub(self.content.fatigue_turn.saturating_sub(1)),
+        );
+        let strengths = f.map(|id| add(self.all[id].s.p, bonus));
         let mut cause = [0; 2];
         for s in self.order {
             cause[s] = event!(
@@ -853,13 +908,13 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 E::Strike {
                     unit: self.id(f[s]),
                     target: self.id(f[1 - s]),
-                    a: self.all[f[s]].s.p
+                    a: strengths[s]
                 }
             )
         }
         for s in self.order {
             let w = f[s];
-            let a = self.all[w].s.p;
+            let a = strengths[s];
             self.hit(Some(w), Kind(DamageKind::Strike), f[1 - s], Number::one(a));
             if self.trigger(w) == Some(T::Strike) {
                 self.push(w, a, cause[s], Some(f[1 - s]))
@@ -867,7 +922,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         }
         let rows = self.rows;
         for s in self.order {
-            let a = self.all[f[s]].s.p;
+            let a = strengths[s];
             self.happens(On::Strikes, f[s], Some(f[1 - s]), None, a, cause[s], &rows);
         }
         self.settle();
@@ -900,8 +955,11 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             .min(100);
             for s in self.order {
                 for target in self.rows[s].iter() {
-                    let loss =
-                        (self.all[target].s.max as u64 * percent as u64).div_ceil(100) as u32;
+                    let loss = if self.content.law.probe.flat {
+                        (1u32 << (self.out.turns - self.content.fatigue_turn).min(30)).min(CAP)
+                    } else {
+                        (self.all[target].s.max as u64 * percent as u64).div_ceil(100) as u32
+                    };
                     self.pending.push(Pending {
                         src: None,
                         target,
@@ -952,6 +1010,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             }
         }
         actor.used += 1;
+        self.previous_side = Some(actor.side);
         self.left -= cost;
         self.fired += 1;
         let stat = &mut self.out.stats[q.id];
@@ -978,12 +1037,27 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
     fn settle(&mut self) {
         while !self.queue.is_empty() || !self.pending.is_empty() {
             self.round += 1;
-            while self.left > 0
-                && let Some(q) = self.queue.pop_front()
-            {
+            while self.left > 0 && !self.queue.is_empty() {
+                let q = if self.content.law.probe.alternate
+                    && let Some(side) = self.previous_side
+                {
+                    let i = self
+                        .queue
+                        .iter()
+                        .position(|t| self.all[t.id].side != side)
+                        .unwrap_or(0);
+                    self.queue.remove(i).unwrap()
+                } else {
+                    self.queue.pop_front().unwrap()
+                };
                 self.act(q);
             }
             if !self.queue.is_empty() {
+                if self.ears >> On::Denied as u32 & 1 != 0 {
+                    for task in &self.queue {
+                        self.all[task.id].denied += 1;
+                    }
+                }
                 let dropped = if FULL {
                     self.queue.iter().map(|q| self.id(q.id)).collect()
                 } else {
@@ -1008,7 +1082,10 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         let side = self.all[q.id].side;
         let pals = self.rows[side];
         let foes = self.rows[1 - side];
-        let live = q.reference.filter(|&x| self.all[x].s.alive);
+        let probe = self.content.law.probe;
+        let live = q.reference.filter(|&x| {
+            self.all[x].s.alive && (!probe.safe || (self.all[x].side != side) == r.foe())
+        });
         match r {
             Target::Me => Some(q.id),
             Target::Hurt => pals
@@ -1024,13 +1101,41 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             Target::ThatEnemy if p >= 0 && !OLD => same,
             Target::Other if !OLD => other,
             Target::ThatAlly if p < 0 && live.is_some() => live,
-            Target::Ally | Target::ThatAlly => pals.pick(&mut self.rng, Some(q.id)).or(Some(q.id)),
+            Target::Ally | Target::ThatAlly => {
+                let mut others = pals.iter().filter(|&v| v != q.id);
+                match probe.ally {
+                    Aim::Front => others.next(),
+                    Aim::Back => others.next_back(),
+                    Aim::Near | Aim::Behind => {
+                        let k = pals.iter().position(|v| v == q.id).unwrap();
+                        let next = pals.iter().nth(k + 1);
+                        let prev = k.checked_sub(1).map(|p| pals.ids[p]);
+                        if probe.ally == Aim::Near {
+                            prev.or(next)
+                        } else {
+                            next.or(prev)
+                        }
+                    }
+                    Aim::Weak => others.min_by_key(|&v| self.all[v].s.hp),
+                    _ => pals.pick(&mut self.rng, Some(q.id)),
+                }
+                .or(Some(q.id))
+            }
             Target::ThatEnemy if p < 0 && live.is_some() => live,
             Target::Front => foes.iter().next(),
             Target::ThatEnemy if self.trigger(q.id) == Some(T::Strike) && p < 0 => {
                 foes.iter().next()
             }
-            _ => foes.pick(&mut self.rng, None),
+            _ => match probe.foe {
+                Aim::Front => foes.iter().next(),
+                Aim::Back => foes.iter().next_back(),
+                Aim::Weak => foes.iter().min_by_key(|&v| self.all[v].s.hp),
+                Aim::Opposite => {
+                    let k = pals.iter().position(|v| v == q.id).unwrap();
+                    foes.iter().nth(k).or_else(|| foes.iter().next())
+                }
+                _ => foes.pick(&mut self.rng, None),
+            },
         }
     }
     fn chain(
@@ -1065,7 +1170,13 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             };
             if !self.content.abilities[&ability].acts.is_empty() {
                 let (n, t) = self.perform(q, at, i, parent, from, a, target);
-                if i + 1 < u.nodes.len() && (t.is_some() || n.a > 0) {
+                if i + 1 < u.nodes.len()
+                    && (if self.content.law.probe.require {
+                        n.a > 0
+                    } else {
+                        t.is_some() || n.a > 0
+                    })
+                {
                     self.chain(q, at, i as i8, n, t.or(target), None)
                 }
                 continue;
@@ -1484,7 +1595,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                         hits,
                     }
                 } else {
-                    E::Fatigue { percent, hits }
+                    E::Fatigue { percent: if self.content.law.probe.flat { 0 } else { percent }, hits }
                 }
             );
             let before = self.rows;
@@ -1516,7 +1627,44 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     self.damage_reactions(&pending, impacts, cause, &before);
                     for h in impacts.iter() {
                         if self.all[h.target].s.alive && h.total > 0 {
-                            self.happens(On::Hurt, h.target, pending[h.last].src, None, h.total, cause, &before);
+                            let attacker = pending[h.last].src;
+                            let sole = if self.content.law.probe.external
+                                && pending
+                                    .iter()
+                                    .filter(|p| p.target == h.target)
+                                    .all(|p| p.src == attacker)
+                            {
+                                attacker
+                            } else {
+                                None
+                            };
+                            self.happens(
+                                On::Hurt,
+                                h.target,
+                                attacker,
+                                sole,
+                                h.total,
+                                cause,
+                                &before,
+                            );
+                            self.happens(
+                                On::Block,
+                                h.target,
+                                attacker,
+                                sole,
+                                h.soak,
+                                cause,
+                                &before,
+                            );
+                            self.happens(
+                                On::Wound,
+                                h.target,
+                                attacker,
+                                sole,
+                                h.total - h.soak,
+                                cause,
+                                &before,
+                            );
                         }
                     }
                     // Whoever hits a unit with Thorns is hit back, once a slam. Thorns do not answer Thorns.
@@ -1588,8 +1736,21 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
     }
     /// Something happened to `r`. Whoever hears it gets a number, all at the same moment.
     #[allow(clippy::too_many_arguments)]
-    fn happens(&mut self, on: On, r: Id, other: Option<Id>, src: Option<Id>, n: u32, cause: usize, rows: &[Row; 2]) {
+    fn happens(
+        &mut self,
+        on: On,
+        r: Id,
+        other: Option<Id>,
+        src: Option<Id>,
+        n: u32,
+        cause: usize,
+        rows: &[Row; 2],
+    ) {
         if n == 0 || self.ears >> on as u32 & 1 == 0 {
+            return;
+        }
+        let probe = self.content.law.probe;
+        if n < probe.minimum {
             return;
         }
         let s = self.all[r].side;
@@ -1599,7 +1760,12 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             for id in self.rows[side].iter() {
                 let Some(h) = self.all[id].hear else { continue };
                 if h.on != on
-                    || h.whose == if side == s { Whose::Theirs } else { Whose::Ours }
+                    || h.whose
+                        == if side == s {
+                            Whose::Theirs
+                        } else {
+                            Whose::Ours
+                        }
                     || (Some(id) == src && !self.content.law.alone)
                 {
                     continue;
@@ -1617,6 +1783,8 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     if w.heard >= h.every {
                         w.heard = 0;
                         who.push((id, h))
+                    } else if probe.bank && h.take.is_none() {
+                        w.bank = add(w.bank, n);
                     }
                 }
             }
@@ -1625,20 +1793,48 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             return;
         }
         let new = on == On::Body;
-        let pipe = self.content.law.pipe;
-        let found: Vec<u32> = who.iter().map(|(_, h)| match h.take {
-            Some(t) if self.all[r].s.alive => self.loose(r, t, new),
-            Some(_) => 0,
-            None => n,
-        }).collect();
+        let pipe = self.content.law.pipe && (!probe.room || self.queue.len() < self.left as usize);
+        let mut found = Vec::with_capacity(who.len());
+        for &(id, h) in &who {
+            found.push(match h.take {
+                Some(t) if self.all[r].s.alive => {
+                    let pool = self.loose(r, t, new);
+                    if probe.deposit { pool.min(n) } else { pool }
+                }
+                Some(_) => 0,
+                None if probe.bank => add(n, std::mem::take(&mut self.all[id].bank)),
+                None => n,
+            });
+        }
         if pipe {
             for thing in Thing::ALL {
                 // Whoever takes the biggest part decides what is left.
-                let gone = who.iter().zip(&found).filter(|((_, h), _)| h.take == Some(*thing)).map(|((id, h), &v)| {
-                    let [a, b] = self.content.triggers[&self.trigger(*id).unwrap()].mult;
-                    let part = (u64::from(v) * u64::from(a)).div_ceil(u64::from(b)).min(u64::from(v)) as u32;
-                    if h.whose == Whose::Ours { part - (u64::from(part) * u64::from(self.content.law.leave.min(8)) / 8) as u32 } else { part }
-                }).max().unwrap_or(0);
+                let gone = who
+                    .iter()
+                    .zip(&found)
+                    .filter(|((_, h), _)| h.take == Some(*thing))
+                    .map(|((id, h), &v)| {
+                        let [a, b] = self.content.triggers[&self.trigger(*id).unwrap()].mult;
+                        let part = if probe.drain {
+                            v
+                        } else {
+                            (u64::from(v) * u64::from(a))
+                                .div_ceil(u64::from(b))
+                                .min(u64::from(v)) as u32
+                        };
+                        let leave = if probe.defend && matches!(thing, Thing::Shield | Thing::Hp) {
+                            4
+                        } else {
+                            self.content.law.leave.min(8)
+                        };
+                        if h.whose == Whose::Ours {
+                            part - (u64::from(part) * u64::from(leave) / 8) as u32
+                        } else {
+                            part
+                        }
+                    })
+                    .max()
+                    .unwrap_or(0);
                 if gone > 0 {
                     self.lose(r, *thing, gone, new)
                 }
@@ -1646,14 +1842,31 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         }
         for ((id, h), v) in who.into_iter().zip(found) {
             if v > 0 {
-                let that = if matches!(h.on, On::Hurt | On::Dies | On::Strikes) && self.all[r].side == self.all[id].side { other } else { Some(r) };
+                let that = if matches!(
+                    h.on,
+                    On::Hurt | On::Dies | On::Strikes | On::Wound | On::Block | On::Inherit
+                ) && self.all[r].side == self.all[id].side
+                {
+                    other
+                } else {
+                    Some(r)
+                };
                 self.push(id, v, cause, that)
             }
         }
     }
     /// An ability made of data. Returns the number it passes on and whom it touched.
     #[allow(clippy::too_many_arguments)]
-    fn perform(&mut self, q: Task, at: usize, i: usize, parent: i8, from: Number, a: u32, target: Option<Id>) -> (Number, Option<Id>) {
+    fn perform(
+        &mut self,
+        q: Task,
+        at: usize,
+        i: usize,
+        parent: i8,
+        from: Number,
+        a: u32,
+        target: Option<Id>,
+    ) -> (Number, Option<Id>) {
         let w = q.id;
         let node = self.all[w].unit.unwrap().nodes[i];
         let d = &self.content.abilities[&node.ability];
@@ -1665,15 +1878,52 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         let mut dead = None;
         let mut did = false;
         for act in &d.acts {
-            let n = ((u64::from(run) * u64::from(num)).div_ceil(u64::from(den))).min(u64::from(CAP)) as u32;
+            let scaled = match act.verb {
+                Verb::Lean => add(run, self.left),
+                Verb::Late => add(run, self.content.budget - self.left),
+                _ => run,
+            };
+            let n = ((u64::from(scaled) * u64::from(num)).div_ceil(u64::from(den)))
+                .min(u64::from(CAP)) as u32;
+            let n = if act.verb == Verb::GiveHalf {
+                n.div_ceil(2)
+            } else {
+                n
+            };
             let whom = if act.me { Some(w) } else { touched };
-            let mut note = |unit: Id, effect: Change, b: &Self| if FULL { targets.push(Effect { unit: b.id(unit), effect }) };
-            match (act.verb, act.thing) {
-                (Verb::Give, Some(Thing::Body)) => {
+            let verb = if act.verb == Verb::Adapt
+                && whom.is_some_and(|t| self.all[t].side != self.all[w].side)
+            {
+                Verb::Hit
+            } else {
+                act.verb
+            };
+            let mut note = |unit: Id, effect: Change, b: &Self| {
+                if FULL {
+                    targets.push(Effect {
+                        unit: b.id(unit),
+                        effect,
+                    })
+                }
+            };
+            match (verb, act.thing) {
+                (Verb::Give | Verb::GiveHalf, Some(Thing::Body)) => {
                     let side = self.all[w].side;
                     if let Some(v) = self.summon(side, n, "treant") {
-                        note(v, Change::Summon { summon: n, revived: false }, self);
+                        note(
+                            v,
+                            Change::Summon {
+                                summon: n,
+                                revived: false,
+                            },
+                            self,
+                        );
                         lands.push((v, On::Body, n));
+                        if self.content.summon_at == SummonAt::Front
+                            && self.ears >> On::Lead as u32 & 1 != 0
+                        {
+                            lands.push((v, On::Lead, self.all[v].s.p));
+                        }
                         touched = Some(v);
                         did = true;
                     } else if let Some((v, p, h)) = self.grow(side, n.div_ceil(2), n, 1) {
@@ -1684,7 +1934,10 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     }
                 }
                 (Verb::Take, Some(Thing::Body)) => {
-                    let v = self.rows[self.all[w].side].iter().filter(|&v| v != w).min_by_key(|&v| self.all[v].s.hp);
+                    let v = self.rows[self.all[w].side]
+                        .iter()
+                        .filter(|&v| v != w)
+                        .min_by_key(|&v| self.all[v].s.hp);
                     if let (Some(v), None) = (v, dead) {
                         run = add(run, self.all[v].s.hp.max(0) as u32);
                         dead = Some(v);
@@ -1692,24 +1945,64 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     }
                 }
                 (Verb::Take, thing) => {
-                    let Some(t) = whom.filter(|&t| self.all[t].s.alive) else { continue };
-                    let thing = thing.unwrap_or_else(|| [Thing::Power, Thing::Hp, Thing::Thorns, Thing::Shield].into_iter().max_by_key(|&x| self.loose(t, x, false)).unwrap());
+                    let Some(t) = whom.filter(|&t| self.all[t].s.alive) else {
+                        continue;
+                    };
+                    let thing = thing.unwrap_or_else(|| {
+                        [Thing::Power, Thing::Hp, Thing::Thorns, Thing::Shield]
+                            .into_iter()
+                            .max_by_key(|&x| self.loose(t, x, false))
+                            .unwrap()
+                    });
                     let got = n.min(self.loose(t, thing, false));
                     if got > 0 {
                         self.lose(t, thing, got, false);
                         run = add(run, got);
-                        note(t, Change::Rob { rob: got, what: Source::Power }, self);
+                        note(
+                            t,
+                            Change::Rob {
+                                rob: got,
+                                what: Source::Power,
+                            },
+                            self,
+                        );
                         did = true;
                     }
                 }
-                (Verb::Hit, _) => {
+                (Verb::Advance | Verb::Retreat, _) => {
+                    let Some(t) = whom.filter(|&t| self.all[t].s.alive) else {
+                        continue;
+                    };
+                    let row = &mut self.rows[self.all[t].side];
+                    let Some(old) = row.iter().position(|v| v == t) else {
+                        continue;
+                    };
+                    let new = if act.verb == Verb::Advance {
+                        old.saturating_sub(1)
+                    } else {
+                        (old + 1).min(row.len - 1)
+                    };
+                    if old != new {
+                        row.ids.swap(old, new);
+                        let front = row.ids[0];
+                        note(t, Change::Shift { rank: new }, self);
+                        lands.push((t, On::Shift, self.all[t].s.p));
+                        if old == 0 || new == 0 {
+                            lands.push((front, On::Lead, self.all[front].s.p));
+                        }
+                        did = true;
+                    }
+                }
+                (Verb::Hit | Verb::Lean | Verb::Late, _) => {
                     let Some(t) = whom else { continue };
                     let hit = self.hit(Some(w), OriginNode::Index(i), t, Number::cap(n, from.c));
                     note(t, hit, self);
                     did = true;
                 }
-                (Verb::Give, thing) => {
-                    let Some(t) = whom.filter(|&t| self.all[t].s.alive) else { continue };
+                (Verb::Give | Verb::GiveHalf | Verb::Adapt, thing) => {
+                    let Some(t) = whom.filter(|&t| self.all[t].s.alive) else {
+                        continue;
+                    };
                     let s = &mut self.all[t].s;
                     let more = |x: &mut u32| {
                         let old = *x;
@@ -1717,14 +2010,31 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                         *x - old
                     };
                     let (on, change, landed) = match thing.unwrap_or(Thing::Shield) {
-                        Thing::Shield => (On::Shield, Change::Shield { shield: n }, more(&mut s.sh)),
-                        Thing::Power => (On::Power, Change::Strength { strength: n }, more(&mut s.p)),
-                        Thing::Marks => (On::Marks, Change::Expose { expose: n }, more(&mut s.expose)),
-                        Thing::Plague => (On::Plague, Change::Plague { plague: n }, more(&mut s.plague)),
-                        Thing::Thorns => (On::Thorns, Change::Thorns { thorns: n }, more(&mut s.thorns)),
+                        Thing::Shield => {
+                            (On::Shield, Change::Shield { shield: n }, more(&mut s.sh))
+                        }
+                        Thing::Power => {
+                            (On::Power, Change::Strength { strength: n }, more(&mut s.p))
+                        }
+                        Thing::Marks => {
+                            (On::Marks, Change::Expose { expose: n }, more(&mut s.expose))
+                        }
+                        Thing::Plague => (
+                            On::Plague,
+                            Change::Plague { plague: n },
+                            more(&mut s.plague),
+                        ),
+                        Thing::Thorns => (
+                            On::Thorns,
+                            Change::Thorns { thorns: n },
+                            more(&mut s.thorns),
+                        ),
                         _ => {
                             let back = (s.max as i32 - s.hp).clamp(0, n as i32);
                             s.hp += back;
+                            if back > 0 {
+                                lands.push((t, On::Mend, back as u32));
+                            }
                             let over = (n - back as u32).min(CAP - s.max.min(CAP));
                             s.max += over;
                             s.hp += over as i32;
@@ -1736,6 +2046,13 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     did = true;
                 }
             }
+        }
+        if !did && self.content.law.probe.require {
+            run = 0;
+        } else if self.content.law.probe.output {
+            run = (u64::from(run) * u64::from(num))
+                .div_ceil(u64::from(den))
+                .min(u64::from(CAP)) as u32;
         }
         let cause = event!(
             self,
@@ -1757,7 +2074,14 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         let before = self.rows;
         if let Some(v) = dead {
             let death = self.die(v, None, cause);
-            self.mourn(v, None, self.all[v].s.hp.max(0) as u32, death, &before, Some(w))
+            self.mourn(
+                v,
+                None,
+                self.all[v].s.hp.max(0) as u32,
+                death,
+                &before,
+                Some(w),
+            )
         }
         for (r, on, n) in lands {
             if self.all[r].s.alive {

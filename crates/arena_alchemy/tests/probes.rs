@@ -1,0 +1,488 @@
+//! Focused fights for optional rules that do not appear in the live content.
+use arena_alchemy::{Ability::*, EventKind as E, Side::*, Trigger::*, *};
+
+fn piece(t: Trigger, a: Ability, dir: Side, level: u32) -> Unit {
+    Unit {
+        id: 1,
+        looks: vec!["test".into()],
+        p: 2,
+        hp: 100,
+        trigger: t,
+        battles: 1,
+        nodes: vec![Node {
+            key: 1,
+            ability: a,
+            level,
+            parent: -1,
+            dir,
+        }],
+    }
+}
+fn idle() -> Unit {
+    piece(Esummon, Shield, Up, 1)
+}
+fn listener(c: &mut Content, t: Trigger, on: On, who: Who, whose: Whose) {
+    let mut d = c.triggers[&Ashield].clone();
+    d.mult = [1, 1];
+    d.hear = Some(Hear {
+        on,
+        who,
+        whose,
+        take: None,
+        every: 1,
+    });
+    c.triggers.insert(t, d);
+}
+fn give(c: &mut Content, a: Ability, item: Thing) {
+    let mut d = c.abilities[&Shield].clone();
+    d.acts = vec![Act {
+        verb: Verb::Give,
+        thing: Some(item),
+        me: false,
+    }];
+    c.abilities.insert(a, d);
+}
+fn lab() -> Content {
+    let mut c = Content::default();
+    c.law.pipe = true;
+    give(&mut c, Y0, Thing::Shield);
+    give(&mut c, Y1, Thing::Hp);
+    let mut bolt = c.abilities[&Shot].clone();
+    bolt.acts = vec![Act {
+        verb: Verb::Hit,
+        thing: None,
+        me: false,
+    }];
+    c.abilities.insert(Y2, bolt);
+    listener(&mut c, X0, On::Shield, Who::Near, Whose::Ours);
+    c
+}
+fn play(c: &Content, team: &[Unit], foes: &[Unit]) -> Fight {
+    c.validate().unwrap();
+    for u in team.iter().chain(foes) {
+        u.validate(c).unwrap();
+    }
+    let f = fight(c, team, foes, 0, Log::Full);
+    let quick = fight(c, team, foes, 0, Log::Result);
+    assert_eq!(f.stats, quick.stats);
+    assert_eq!(f.winner, quick.winner);
+    assert_eq!(f.turns, quick.turns);
+    assert_eq!(f.triggers_per_turn, quick.triggers_per_turn);
+    assert!(f.triggers_per_turn.iter().all(|n| *n <= c.budget));
+    f
+}
+fn fired(f: &Fight, turn: u32, t: Trigger) -> Vec<u32> {
+    f.events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            E::Trigger { trigger, a, .. } if e.turn == turn && *trigger == t => Some(*a),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn separate_the_cost_from_the_amount_heard() {
+    let mut c = lab();
+    let d = c.triggers.get_mut(&X0).unwrap();
+    d.mult = [1, 2];
+    d.hear.as_mut().unwrap().take = Some(Thing::Shield);
+    let team = [piece(Strike, Y0, Up, 8), piece(X0, Y2, Right, 1)];
+    for (mode, remains, next) in [
+        ("default", 5, 7),
+        ("deposit", 5, 5),
+        ("drain", 0, 5),
+        ("defend", 7, 8),
+    ] {
+        c.law.probe = Probe {
+            deposit: mode == "deposit",
+            drain: mode == "drain",
+            defend: mode == "defend",
+            ..Probe::default()
+        };
+        let f = play(&c, &team, &[idle()]);
+        assert_eq!(fired(&f, 1, X0), [5]);
+        assert_eq!(fired(&f, 2, X0), [next]);
+        let q = f
+            .events
+            .iter()
+            .find(|e| matches!(e.kind, E::Queue { trigger: X0, .. }))
+            .unwrap();
+        assert_eq!(q.after["A1"].sh, remains);
+    }
+}
+
+#[test]
+fn accumulate_only_skipped_events_without_a_resource_pool() {
+    let mut c = lab();
+    listener(&mut c, X0, On::Strikes, Who::Near, Whose::Ours);
+    c.triggers
+        .get_mut(&X0)
+        .unwrap()
+        .hear
+        .as_mut()
+        .unwrap()
+        .every = 2;
+    for (bank, amount) in [(false, 2), (true, 4)] {
+        c.law.probe.bank = bank;
+        let f = play(&c, &[idle(), piece(X0, Y2, Right, 1)], &[idle()]);
+        assert!(fired(&f, 1, X0).is_empty());
+        assert_eq!(fired(&f, 2, X0), [amount]);
+        assert_eq!(fired(&f, 4, X0), [amount]);
+    }
+}
+
+#[test]
+fn stop_the_hit_from_bouncing_back_to_its_only_author() {
+    let mut c = lab();
+    listener(&mut c, X0, On::Hurt, Who::Front, Whose::Theirs);
+    for (external, count) in [(false, 10), (true, 1)] {
+        c.law.probe.external = external;
+        let f = play(&c, &[idle(), piece(X0, Y2, Right, 1)], &[idle()]);
+        assert_eq!(fired(&f, 1, X0).len(), count);
+    }
+}
+
+#[test]
+fn a_missed_action_can_be_heard_but_only_on_the_next_turn() {
+    let mut c = lab();
+    c.budget = 1; // tiny fixture to make the missed action unambiguous
+    c.triggers.get_mut(&X0).unwrap().hear.as_mut().unwrap().take = Some(Thing::Shield);
+    listener(&mut c, X1, On::Denied, Who::Near, Whose::Ours);
+    for (room, left) in [(false, 0), (true, 8)] {
+        c.law.probe.room = room;
+        let f = play(
+            &c,
+            &[
+                piece(Start, Y0, Up, 8),
+                piece(X0, Y2, Right, 1),
+                piece(X1, Y2, Right, 1),
+            ],
+            &[idle()],
+        );
+        let spent = f
+            .events
+            .iter()
+            .find(|e| matches!(e.kind, E::Spent { .. }))
+            .unwrap();
+        assert_eq!(spent.after["A1"].sh, left);
+        assert!(fired(&f, 1, X1).is_empty());
+        assert_eq!(fired(&f, 2, X1), [1]);
+        assert!(fired(&f, 3, X1).is_empty());
+    }
+}
+
+#[test]
+fn blocked_damage_and_health_lost_are_distinct() {
+    let mut c = lab();
+    listener(&mut c, X0, On::Block, Who::Near, Whose::Ours);
+    listener(&mut c, X1, On::Wound, Who::Any, Whose::Ours);
+    let mut foe = idle();
+    foe.p = 7;
+    let f = play(
+        &c,
+        &[
+            piece(Start, Y0, Up, 3),
+            piece(X0, Y2, Right, 1),
+            piece(X1, Y2, Right, 1),
+        ],
+        &[foe],
+    );
+    assert_eq!(fired(&f, 1, X0), [3]);
+    assert_eq!(fired(&f, 1, X1), [4]);
+}
+#[test]
+fn actual_healing_is_separate_from_overheal() {
+    let mut c = lab();
+    listener(&mut c, X0, On::Mend, Who::Near, Whose::Ours);
+    listener(&mut c, X1, On::Hp, Who::Any, Whose::Ours);
+    let f = play(
+        &c,
+        &[
+            piece(Strike, Y1, Up, 8),
+            piece(X0, Y2, Right, 1),
+            piece(X1, Y2, Right, 1),
+        ],
+        &[idle()],
+    );
+    assert!(fired(&f, 1, X0).is_empty());
+    assert_eq!(fired(&f, 1, X1), [10]);
+    assert_eq!(fired(&f, 2, X0), [2]);
+    assert_eq!(fired(&f, 2, X1), [8]);
+}
+
+#[test]
+fn the_new_front_inherits_only_the_fallen_front() {
+    let mut c = lab();
+    listener(&mut c, X0, On::Inherit, Who::Me, Whose::Ours);
+    let mut first = idle();
+    first.hp = 2;
+    let f = play(
+        &c,
+        &[first, piece(X0, Y2, Right, 1), piece(X0, Y2, Right, 1)],
+        &[idle()],
+    );
+    assert_eq!(fired(&f, 1, X0), [2]);
+}
+
+#[test]
+fn retreat_swaps_one_pair_and_only_the_moved_unit_emits_its_power() {
+    let mut c = lab();
+    listener(&mut c, X0, On::Shift, Who::Near, Whose::Ours);
+    c.abilities.get_mut(&Y0).unwrap().acts.push(Act {
+        verb: Verb::Retreat,
+        thing: None,
+        me: true,
+    });
+    let mut v = piece(Start, Y0, Up, 4);
+    v.p = 9;
+    let f = play(&c, &[v, piece(X0, Y2, Right, 1), idle()], &[idle()]);
+    assert_eq!(fired(&f, 1, X0), [9]);
+    let e = f
+        .events
+        .iter()
+        .find(|e| matches!(e.kind, E::Strike { .. }))
+        .unwrap();
+    assert_eq!(
+        (e.after["A1"].rank, e.after["A2"].rank, e.after["A3"].rank),
+        (1, 0, 2)
+    );
+    assert!(matches!(&e.kind,E::Strike{unit,..} if unit=="A2"));
+}
+
+#[test]
+fn a_neighbour_can_be_selected_before_or_after_the_donor() {
+    let mut c = lab();
+    for (aim, receiver) in [(Aim::Near, "A1"), (Aim::Behind, "A3")] {
+        c.law.probe.ally = aim;
+        let f = play(&c, &[idle(), piece(Start, Y0, Left, 5), idle()], &[idle()]);
+        let e = f
+            .events
+            .iter()
+            .find(|e| matches!(e.kind, E::Node { .. }))
+            .unwrap();
+        assert_eq!(e.after[receiver].sh, 5);
+    }
+}
+
+#[test]
+fn alternating_reactions_never_gives_a_free_action() {
+    let mut c = lab();
+    listener(&mut c, X0, On::Shield, Who::Any, Whose::Ours);
+    let first = piece(Start, Y0, Up, 5);
+    let other = piece(X0, Y2, Right, 1);
+    let a = [first.clone(), other.clone(), other.clone()];
+    let b = [first, other];
+    for (alternate, expected) in [
+        (false, vec!["A1", "B1", "A2", "A3", "B2"]),
+        (true, vec!["A1", "B1", "A2", "B2", "A3"]),
+    ] {
+        c.law.probe.alternate = alternate;
+        let f = play(&c, &a, &b);
+        let order: Vec<_> = f
+            .events
+            .iter()
+            .filter_map(|e| match &e.kind {
+                E::Trigger { unit, .. } if e.turn == 1 => Some(unit.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(order, expected);
+    }
+}
+
+#[test]
+fn the_aura_can_seed_the_opponent_and_a_different_body_collects_it() {
+    let mut c = lab();
+    let d = c.abilities.get_mut(&Y0).unwrap();
+    d.acts[0].verb = Verb::GiveHalf;
+    d.acts.push(Act {
+        verb: Verb::Give,
+        thing: Some(Thing::Marks),
+        me: false,
+    });
+    listener(&mut c, X0, On::Shield, Who::Any, Whose::Theirs);
+    c.triggers.get_mut(&X0).unwrap().hear.as_mut().unwrap().take = Some(Thing::Shield);
+    c.law.plain = true;
+    let f = play(
+        &c,
+        &[piece(Start, Y0, Right, 7), piece(X0, Y2, Right, 1)],
+        &[idle()],
+    );
+    let queued = f
+        .events
+        .iter()
+        .find(|e| matches!(e.kind, E::Queue { trigger: X0, .. }))
+        .unwrap();
+    assert_eq!((queued.after["B1"].sh, queued.after["B1"].expose), (0, 7));
+    assert_eq!(fired(&f, 1, X0), [4]);
+    let first = f
+        .events
+        .iter()
+        .find_map(|e| match &e.kind {
+            E::Slam { hits, .. } => hits.iter().find(|h| h.unit == "B1"),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!((first.total, first.soak), (14, 0)); // 2+7 on the strike, 4+1 on the response
+}
+
+#[test]
+fn tempo_bonus_uses_the_same_ten_actions_and_the_fork_copies_the_input() {
+    for (verb, expected) in [(Verb::Lean, 11), (Verb::Late, 3), (Verb::Hit, 2)] {
+        let mut c = lab();
+        c.abilities.get_mut(&Y2).unwrap().acts[0].verb = verb;
+        let mut unit = piece(Start, Y2, Right, 2);
+        unit.looks.push("test".into());
+        unit.nodes.push(Node {
+            key: 2,
+            ability: Y0,
+            dir: Up,
+            level: 2,
+            parent: -1,
+        });
+        let f = play(&c, &[unit], &[idle()]);
+        assert_eq!(f.triggers_per_turn[0], 1);
+        assert!(f.events.iter().any(|e| match &e.kind {
+            E::Node {
+                ability: Y2,
+                targets,
+                ..
+            } => matches!(targets[0].effect,Change::Damage{damage,..} if damage==expected),
+            _ => false,
+        }));
+        assert!(f.events.iter().any(|e| matches!(
+            e.kind,
+            E::Node {
+                ability: Y0,
+                a: 2,
+                ..
+            }
+        )));
+    }
+}
+
+#[test]
+fn pass_the_converted_amount_only_in_the_explicit_output_test() {
+    let mut c = lab();
+    c.abilities.get_mut(&Y2).unwrap().worth = [1, 2];
+    let mut u = piece(Start, Y2, Right, 8);
+    u.looks.push("test".into());
+    u.nodes.push(Node {
+        key: 2,
+        ability: Y1,
+        dir: Up,
+        level: 2,
+        parent: 0,
+    });
+    for (flag, value) in [(false, 8), (true, 4)] {
+        c.law.probe.output = flag;
+        let f = play(&c, std::slice::from_ref(&u), &[idle()]);
+        let from = f.events.iter().find_map(|e| match &e.kind {
+            E::Node { node: 1, from, .. } => Some(from.a),
+            _ => None,
+        });
+        assert_eq!(from, Some(value));
+    }
+}
+
+#[test]
+fn an_allied_arrival_does_not_redirect_a_hostile_shot_in_the_safe_test() {
+    let mut c = lab();
+    listener(&mut c, X0, On::Body, Who::Any, Whose::Both);
+    c.triggers
+        .get_mut(&X0)
+        .unwrap()
+        .sides
+        .insert(Right, Target::ThatEnemy);
+    give(&mut c, Y0, Thing::Body);
+    let a = [piece(Start, Y0, Up, 8), piece(X0, Y2, Right, 1)];
+    for (safe, side) in [(false, 'A'), (true, 'B')] {
+        c.law.probe.safe = safe;
+        let f = play(&c, &a, &[idle()]);
+        let target = f.events.iter().find_map(|e| match &e.kind {
+            E::Node {
+                ability: Y2,
+                targets,
+                ..
+            } => targets[0].unit.chars().next(),
+            _ => None,
+        });
+        assert_eq!(target, Some(side));
+    }
+}
+
+#[test]
+fn the_new_leader_is_the_same_event_after_a_push_a_summon_or_a_death() {
+    let mut c = lab();
+    listener(&mut c, X0, On::Lead, Who::Any, Whose::Theirs);
+    let watch = piece(X0, Y2, Right, 1);
+    let mut second = idle();
+    second.p = 7;
+    let mut first = idle();
+    first.hp = 2;
+    let f = play(&c, &[idle(), watch.clone()], &[first, second.clone()]);
+    assert_eq!(fired(&f, 1, X0), [7]);
+    c.abilities.get_mut(&Y0).unwrap().acts = vec![Act {
+        verb: Verb::Retreat,
+        me: false,
+        thing: None,
+    }];
+    let f = play(
+        &c,
+        &[piece(Start, Y0, Right, 2), watch.clone()],
+        &[idle(), second],
+    );
+    assert_eq!(fired(&f, 1, X0), [7]);
+    give(&mut c, Y0, Thing::Body);
+    let f = play(&c, &[idle(), watch.clone()], &[piece(Start, Y0, Up, 9)]);
+    assert_eq!(fired(&f, 1, X0), [5]);
+    c.summon_at = SummonAt::Back;
+    let f = play(&c, &[idle(), watch], &[piece(Start, Y0, Up, 9)]);
+    assert!(fired(&f, 1, X0).is_empty());
+}
+
+#[test]
+fn flexible_targets_choose_exactly_one_effect() {
+    let mut c = lab();
+    c.abilities.get_mut(&Y0).unwrap().acts[0].verb = Verb::Adapt;
+    for (dir, ours, enemy) in [(Left, 5, 0), (Right, 0, 5)] {
+        let f = play(&c, &[piece(Start, Y0, dir, 5), idle()], &[idle()]);
+        let e = f
+            .events
+            .iter()
+            .find(|e| matches!(&e.kind, E::Node { .. }))
+            .unwrap();
+        assert_eq!(e.after["A2"].sh, ours);
+        assert_eq!(e.after["B1"].sh, 0);
+        let hit = f
+            .events
+            .iter()
+            .find_map(|e| match &e.kind {
+                E::Slam { hits, .. } => hits.iter().find(|h| h.unit == "B1"),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(hit.total, 2 + enemy);
+    }
+    c.abilities.get_mut(&Y0).unwrap().acts[0].thing = Some(Thing::Body);
+    assert!(c.validate().is_err());
+}
+
+#[test]
+fn the_killing_blow_can_be_excluded_without_blocking_a_teammate() {
+    let mut c = lab();
+    listener(&mut c, X0, On::Lead, Who::Any, Whose::Theirs);
+    let watch = piece(X0, Y2, Right, 7);
+    let mut weak = idle();
+    weak.hp = 2;
+    let foes = [weak.clone(), weak.clone(), weak.clone(), weak];
+    for (pass, n) in [(false, 3), (true, 1)] {
+        c.law.probe.pass = pass;
+        let f = play(&c, &[idle(), watch.clone()], &foes);
+        assert_eq!(fired(&f, 1, X0).len(), n);
+    }
+    let f = play(&c, &[idle(), watch.clone(), watch], &foes);
+    // Both hear the first change. The last hitter cannot hear the next one.
+    assert_eq!(fired(&f, 1, X0).len(), 4);
+}

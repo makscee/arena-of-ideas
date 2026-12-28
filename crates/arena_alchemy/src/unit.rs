@@ -459,20 +459,36 @@ pub fn links(c: &Content, team: &[Unit]) -> Vec<Link> {
         for x in &a.nodes {
             // What data gives, data hears.
             for act in &c.abilities[&x.ability].acts {
-                let us = act.me || act.thing == Some(Thing::Body) || a.resolved(c, x.parent, x.dir).side == Affinity::Us;
+                let us = act.me
+                    || act.thing == Some(Thing::Body)
+                    || a.resolved(c, x.parent, x.dir).side == Affinity::Us;
                 for (j, b) in team.iter().enumerate().filter(|(_, b)| b.id != a.id) {
-                    let Some(h) = c.triggers[&b.trigger].hear else { continue };
+                    let Some(h) = c.triggers[&b.trigger].hear else {
+                        continue;
+                    };
                     let on = match (act.verb, act.thing) {
-                        (Verb::Give, Some(t)) => format!("{t:?}") == format!("{:?}", h.on),
+                        (Verb::Give | Verb::GiveHalf, Some(Thing::Hp)) if h.on == On::Mend => true,
+                        (Verb::Give | Verb::GiveHalf, Some(t)) => t.event() == h.on,
                         (Verb::Take, Some(Thing::Body)) => h.on == On::Dies,
-                        (Verb::Hit, _) => h.on == On::Hurt,
+                        (Verb::Hit | Verb::Late | Verb::Lean, _) => {
+                            matches!(h.on, On::Hurt | On::Block | On::Wound)
+                        }
+                        (Verb::Advance | Verb::Retreat, _) => h.on == On::Shift,
+                        (Verb::Adapt, Some(t)) if us => t.event() == h.on,
+                        (Verb::Adapt, _) => matches!(h.on, On::Hurt | On::Block | On::Wound),
                         _ => false,
                     };
                     if on
                         && h.whose != if us { Whose::Theirs } else { Whose::Ours }
                         && (h.who != Who::Near || !act.me || i.abs_diff(j) == 1)
                     {
-                        out.push(Link { from: a.id, node: x.key, to: b.id, trigger: b.trigger, maybe: h.who != Who::Any })
+                        out.push(Link {
+                            from: a.id,
+                            node: x.key,
+                            to: b.id,
+                            trigger: b.trigger,
+                            maybe: h.who != Who::Any,
+                        })
                     }
                 }
             }

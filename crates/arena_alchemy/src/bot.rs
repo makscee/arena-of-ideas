@@ -387,10 +387,17 @@ pub fn sane_move_actions(c: &Content, u: &Unit, unit_idx: usize) -> Vec<Action> 
 
 /// Play one complete run deterministically via `Run::act`, returning full trace and replayable actions.
 pub fn play_run(c: &Content, tower: &Tower, seed: u32, cfg: BotConfig) -> RunTrace {
+    continue_run(c, tower, Run::new(c, tower, seed), cfg)
+}
+
+/// Evaluate an opening from the first untouched shop after it. The game RNG,
+/// purchases, bench and lives are carried forward. Search restarts at this
+/// shop. Only actions and fights after the supplied prefix appear in the trace.
+pub fn continue_run(c: &Content, tower: &Tower, mut run: Run, cfg: BotConfig) -> RunTrace {
     // Use the existing shallow search for large surveys, including tower growth.
     // Full search is the default and is used again for independent checks.
     let quick = std::env::var_os("ALCHEMY_QUICK").is_some();
-    let mut run = Run::new(c, tower, seed);
+    let seed = run.seed;
     let mut bot_rng = Rng(mix(seed, 0x51a7_c0de ^ (cfg.skill as u32 + 1)));
     let mut chosen_way = match cfg.strategy {
         Strategy::Committed(w) => Some(w),
@@ -607,7 +614,11 @@ fn team_potential(
     if team.is_empty() {
         return 0.0;
     }
-    let link_count = links(c, team).len() as f64;
+    let link_count = if c.law.probe.no_links {
+        0.0
+    } else {
+        links(c, team).len() as f64
+    };
     let total_nodes: usize = team.iter().map(|u| u.nodes.len()).sum();
     let total_levels: u32 = team
         .iter()
@@ -752,7 +763,8 @@ fn best_fusion_finish(
         if optimize_moves {
             let moves = sane_move_actions(c, &state.team[unit_idx], unit_idx);
             let mut best_mv: Option<(Action, Run, f64, f64, f64)> = None;
-            for mv in moves.into_iter().take(10) {
+            let limit = if c.law.probe.all_moves { usize::MAX } else { 10 };
+            for mv in moves.into_iter().take(limit) {
                 if let Some(next) = apply_seq(c, tower, &state, std::slice::from_ref(&mv)) {
                     let (sc, cw, fw) = eval_board(
                         c,
@@ -1426,7 +1438,8 @@ fn plan_floor_careful(
         );
         let moves = sane_move_actions(c, &run.team[unit_idx], unit_idx);
         let mut best_mv = None;
-        for mv in moves.into_iter().take(4) {
+        let limit = if c.law.probe.all_moves { usize::MAX } else { 4 };
+        for mv in moves.into_iter().take(limit) {
             if let Some(next) = apply_seq(c, tower, &run, std::slice::from_ref(&mv)) {
                 let (sc, _, _) = eval_board(
                     c,
@@ -1856,7 +1869,8 @@ fn plan_floor_skilled(
             );
             let moves = sane_move_actions(c, &run.team[unit_idx], unit_idx);
             let mut best_mv = None;
-            for mv in moves.into_iter().take(12) {
+            let limit = if c.law.probe.all_moves { usize::MAX } else { 12 };
+            for mv in moves.into_iter().take(limit) {
                 if let Some(next) = apply_seq(c, tower, &run, std::slice::from_ref(&mv)) {
                     let (sc, _, _) = eval_board(
                         c,
@@ -2258,6 +2272,7 @@ pub fn side_a_hero_activity(fight: &Fight, team: &[Unit]) -> BTreeMap<String, (u
                     Change::Summon { summon, .. } => summon > 0,
                     Change::Thorns { thorns } => thorns > 0,
                     Change::Rob { rob, .. } => rob > 0,
+                    Change::Shift { .. } => true,
                 });
                 if nonzero {
                     active_hits += 1;

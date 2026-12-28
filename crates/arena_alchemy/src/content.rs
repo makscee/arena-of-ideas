@@ -17,10 +17,23 @@ names!(Trigger: Start,Strike,Dealt,Taken,Asummon,Esummon,Adeath,Edeath,Ashield,A
 names!(Where: Any,Near,Front,Kill);
 // Triggers and abilities made of data, for content nobody wrote code for (X and Y above).
 names!(Thing: Shield,Power,Hp,Marks,Plague,Thorns,Body);
-names!(On: Shield,Power,Hp,Marks,Plague,Thorns,Body,Hurt,Dies,Strikes);
+names!(On: Shield,Power,Hp,Marks,Plague,Thorns,Body,Hurt,Dies,Strikes,Block,Wound,Mend,Shift,Inherit,Denied,Lead);
 names!(Who: Me,Near,Front,Opposite,Any);
 names!(Whose: Ours,Theirs,Both);
-names!(Verb: Give,Take,Hit);
+names!(Verb: Give,Take,Hit,Advance,Retreat,Lean,Late,GiveHalf,Adapt);
+impl Thing {
+    pub(crate) fn event(self) -> On {
+        match self {
+            Self::Shield => On::Shield,
+            Self::Power => On::Power,
+            Self::Hp => On::Hp,
+            Self::Marks => On::Marks,
+            Self::Plague => On::Plague,
+            Self::Thorns => On::Thorns,
+            Self::Body => On::Body,
+        }
+    }
+}
 /// What a trigger hears, on whom, and what it takes from them. Without `take` it copies.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -154,10 +167,72 @@ pub struct Hero {
     pub ability: Ability,
     pub level: u32,
 }
+/// Optional routing for otherwise random targets in the simulation. The same
+/// node, front, strike and event references keep their usual precedence.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Aim {
+    #[default]
+    Random,
+    Front,
+    Near,
+    Behind,
+    Back,
+    Opposite,
+    Weak,
+}
+
+/// Isolated probes for the second content experiment. No live JSON opts in.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, default)]
+pub struct Probe {
+    /// Omit the shop bot's heuristic bonus for possible links. Combat is identical.
+    pub no_links: bool,
+    /// Let the bot consider all sensible moves instead of the first few.
+    pub all_moves: bool,
+    pub ally: Aim,
+    pub foe: Aim,
+    /// Always honour the indicated side even when one event can name either team.
+    pub safe: bool,
+    /// A hit caused by the listener alone or its own sacrifice cannot wake it.
+    pub external: bool,
+    /// A listener cannot use its own killing blow to restart on the new front.
+    pub pass: bool,
+    /// A skipped non-resource event banks its number until the next activation.
+    pub bank: bool,
+    /// Half the cost of allied Shield and overheal remains.
+    pub defend: bool,
+    /// A listener cannot take more than this deposit.
+    pub deposit: bool,
+    /// Take the whole available pool before applying the listener's multiplier.
+    pub drain: bool,
+    /// If there are no queue slots left, don't take the resources either.
+    pub room: bool,
+    /// Ignore events smaller than this amount.
+    pub minimum: u32,
+    /// When both sides have reactions pending, give the next action to the other.
+    pub alternate: bool,
+    /// Pass the converted strength of the ability to its children.
+    pub output: bool,
+    /// A node that did nothing sends nothing to its children.
+    pub require: bool,
+    /// Escalating flat fatigue damage instead of a fraction of max HP.
+    pub flat: bool,
+    /// Increase front strike damage by this much each turn from the fatigue turn.
+    pub frenzy: u32,
+}
+impl Probe {
+    fn off(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Rules under test. All off is the game as it is played.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, default)]
 pub struct Law {
+    #[serde(skip_serializing_if = "Probe::off")]
+    pub probe: Probe,
     /// A trigger takes what was added to the unit it happened to. Everybody who hears it gets the whole of it.
     pub pipe: bool,
     /// Bone Cannon adds the HP it was given and Ricochet repeats nothing.
@@ -236,6 +311,11 @@ impl Content {
         self.offers[(floor - 1).min(self.offers.len() - 1)]
     }
     pub fn validate(&self) -> RulesResult<()> {
+        if matches!(self.law.probe.ally, Aim::Opposite)
+            || matches!(self.law.probe.foe, Aim::Near | Aim::Behind)
+        {
+            return Err("target rule for the wrong team".into());
+        }
         if !(1..=Colour::ALL.len()).contains(&self.max_abilities)
             || self.unit_triggers_per_turn > CAP
         {
@@ -352,6 +432,15 @@ impl Content {
             check(&d.name, &d.line, &d.sides)?;
             if d.worth[1] == 0 || d.worth.iter().any(|&v| v > CAP) {
                 return Err(format!("invalid worth for {a:?}"));
+            }
+            if d.acts.iter().any(|act| {
+                act.verb == Verb::Adapt
+                    && !matches!(
+                        act.thing,
+                        Some(Thing::Shield | Thing::Power | Thing::Thorns | Thing::Hp)
+                    )
+            }) {
+                return Err(format!("missing friendly effect for {a:?}"));
             }
         }
         let mut names = BTreeSet::new();

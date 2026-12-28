@@ -11,21 +11,23 @@ struct Outcome {
     instant: u32,
 }
 struct Table {
-    stats: Vec<(u32, u32)>,
+    stats: Vec<(u32, u32, u32)>,
     names: Vec<String>,
     outcomes: Vec<Vec<Outcome>>,
 }
 impl Table {
-    fn new(c: &Content, max_hp: u32) -> Self {
+    fn new(c: &Content, max_hp: u32, levels: bool) -> Self {
         let starters: Vec<_> = c.heroes.iter().filter(|h| h.tier == 1).collect();
         let stats: Vec<_> = (1..=4)
             .flat_map(|p| (4..=max_hp).map(move |hp| (p, hp)))
+            .flat_map(|(p, hp)| (if levels { 1..=3 } else { 2..=2 }).map(move |lv| (p, hp, lv)))
             .collect();
         let mut units = vec![];
         for h in &starters {
-            for &(p, hp) in &stats {
+            for &(p, hp, lv) in &stats {
                 let mut u = make(c, 1, h);
                 (u.p, u.hp) = (p, hp);
+                u.nodes[0].level = lv;
                 units.push([u]);
             }
         }
@@ -66,18 +68,27 @@ impl Table {
                 d += r.draw;
                 k += r.instant;
             }
-            let (p, hp) = self.stats[v];
+            let (p, hp, lv) = self.stats[v];
             total.0 += d;
             total.1 += k;
             // [0,2n] outright victories. The real climb charges a life for a draw.
             let delta = (w as i32 - choices.len() as i32 + 1).abs();
-            penalty += d as i32 * 28
-                + k as i32 * 15
-                + fair * (delta.saturating_sub(3).max(0).pow(2) + delta) / 2
-                + 6 * (p as i32 - 2).abs()
+            // Negative values tighten the band of viable starts. Penalise an
+            // automatic win or a starter with no useful matchup directly.
+            penalty += if fair < 0 {
+                d as i32 * 28
+                    + k as i32 * 24
+                    + 3 * delta
+                    + 100 * (delta + fair).max(0).pow(2)
+                    + 4 * (lv as i32 - 2).abs()
+            } else {
+                d as i32 * 28
+                    + k as i32 * 15
+                    + fair * (delta.saturating_sub(3).max(0).pow(2) + delta) / 2
+            } + 6 * (p as i32 - 2).abs()
                 + 2 * (hp as i32 - 6).abs();
             if show {
-                data.insert(&self.names[i], (p, hp, w, d, k));
+                data.insert(&self.names[i], (p, hp, w, d, k, lv));
             }
         }
         if show {
@@ -92,11 +103,19 @@ impl Table {
 fn main() {
     let a: Vec<_> = env::args().skip(1).collect();
     let c = Content::load(&fs::read_to_string(&a[0]).unwrap()).unwrap();
-    let t = Table::new(&c, a[1].parse().unwrap());
-    let base = vec![t.stats.iter().position(|&x| x == (2, 5)).unwrap(); t.names.len()];
+    let t = Table::new(
+        &c,
+        a[1].parse().unwrap(),
+        a.get(2).is_some_and(|s| s == "levels"),
+    );
+    let base = vec![t.stats.iter().position(|&x| x == (2, 5, 2)).unwrap(); t.names.len()];
     t.eval(&base, 0, true);
-    for fair in [1, 4, 12, 30] {
-        let mut rng = Rng(2371);
+    for fair in if a.len() > 2 {
+        [-8, -7, -6, -5]
+    } else {
+        [1, 4, 12, 30]
+    } {
+        let mut rng = Rng(a.get(3).map_or(2371, |s| s.parse().unwrap()));
         let mut best = base.clone();
         let mut best_score = i32::MAX;
         for _ in 0..15 {
