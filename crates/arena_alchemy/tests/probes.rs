@@ -486,3 +486,94 @@ fn the_killing_blow_can_be_excluded_without_blocking_a_teammate() {
     // Both hear the first change. The last hitter cannot hear the next one.
     assert_eq!(fired(&f, 1, X0).len(), 4);
 }
+
+#[test]
+fn the_next_arrow_uses_the_previous_target_without_changing_up_or_a_fork() {
+    let mut c = lab();
+    c.law.probe.foe = Aim::Front;
+    c.abilities
+        .get_mut(&Y0)
+        .unwrap()
+        .sides
+        .insert(Right, Target::Enemy);
+    c.abilities
+        .get_mut(&Y0)
+        .unwrap()
+        .sides
+        .insert(Up, Target::Same);
+    let mut u = piece(Start, Y0, Right, 3);
+    u.looks.push("test".into());
+    u.nodes.push(Node {
+        key: 2,
+        ability: Y2,
+        dir: Right,
+        level: 2,
+        parent: 0,
+    });
+    for (enabled, dir, expected) in [(false, Right, "B1"), (true, Right, "B2"), (true, Up, "B1")] {
+        c.law.probe.step = enabled;
+        u.nodes[1].dir = dir;
+        let f = play(&c, std::slice::from_ref(&u), &[idle(), idle(), idle()]);
+        assert!(f.events.iter().any(|e| matches!(&e.kind,
+            E::Node {node:1,targets,a:5,..} if targets[0].unit==expected)));
+    }
+    u.nodes[1].dir = Right;
+    let f = play(&c, &[u], &[idle()]);
+    assert!(f.events.iter().any(|e| matches!(&e.kind,
+        E::Node{node:1,targets,..} if targets[0].unit=="B1")));
+}
+
+#[test]
+fn across_follows_the_receiver_even_when_the_caster_is_elsewhere() {
+    let mut c = lab();
+    c.law.probe.foe = Aim::Front;
+    c.law.probe.ally = Aim::Back;
+    c.abilities
+        .get_mut(&Y1)
+        .unwrap()
+        .sides
+        .insert(Right, Target::Enemy);
+    c.triggers
+        .get_mut(&Start)
+        .unwrap()
+        .sides
+        .insert(Left, Target::Ally);
+    c.abilities.get_mut(&Y1).unwrap().colour = Colour::Teal;
+    c.abilities
+        .get_mut(&Y0)
+        .unwrap()
+        .sides
+        .insert(Up, Target::Same);
+    let mut u = piece(Start, Y0, Left, 3);
+    // Left, up, right returns over the trigger without colliding with it.
+    u.looks.push("test".into());
+    u.nodes.push(Node {
+        key: 2,
+        ability: Y1,
+        dir: Up,
+        level: 2,
+        parent: 0,
+    });
+    u.looks.push("test".into());
+    u.nodes.push(Node {
+        key: 3,
+        ability: Y2,
+        dir: Right,
+        level: 2,
+        parent: 1,
+    });
+    for (enabled, expected) in [(false, "B1"), (true, "B3")] {
+        c.law.probe.across = enabled;
+        let f = play(&c, &[u.clone(), idle(), idle()], &[idle(), idle(), idle()]);
+        assert!(
+            f.events
+                .iter()
+                .any(|e| matches!(&e.kind,E::Node{node:0,targets,..} if targets[0].unit=="A3"))
+        );
+        assert!(
+            f.events
+                .iter()
+                .any(|e| matches!(&e.kind,E::Node{node:2,targets,..} if targets[0].unit==expected))
+        );
+    }
+}

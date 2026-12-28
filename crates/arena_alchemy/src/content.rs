@@ -192,6 +192,10 @@ pub struct Probe {
     pub all_moves: bool,
     pub ally: Aim,
     pub foe: Aim,
+    /// A generic child arrow staying on that team goes one rank farther back.
+    pub step: bool,
+    /// A generic child arrow changing teams keeps its parent's target rank.
+    pub across: bool,
     /// Always honour the indicated side even when one event can name either team.
     pub safe: bool,
     /// A hit caused by the listener alone or its own sacrifice cannot wake it.

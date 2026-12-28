@@ -25,6 +25,17 @@ ROUTES = {
     "behind": ("behind", "opposite"),
     "nearest": ("front", "opposite"),
 }
+CHILDREN = {
+    "step": ("near", "opposite", {"step": True}),
+    "across": ("near", "opposite", {"across": True}),
+    "both": ("near", "opposite", {"step": True, "across": True}),
+    "behind-step": ("behind", "opposite", {"step": True}),
+    "behind-both": ("behind", "opposite", {"step": True, "across": True}),
+    "step-output": ("near", "opposite", {"step": True, "output": True}),
+    "both-output": ("near", "opposite", {"across": True, "step": True, "output": True}),
+    "converted": ("near", "opposite", {"output": True}),
+    "strict": ("near", "opposite", {"require": True}),
+}
 
 
 def refight(root, out, roster, mode, a):
@@ -34,8 +45,12 @@ def refight(root, out, roster, mode, a):
     assert parts and len({json.loads((p / "settings.json").read_text())["sha"] for p in parts}) == 1
     baseline = json.loads((parts[0] / "library.json").read_text())
     c = copy.deepcopy(baseline)
-    ally, foe = ROUTES[mode]
-    c["law"].setdefault("probe", {}).update(ally=ally, foe=foe)
+    if mode in CHILDREN:
+        ally, foe, extra = CHILDREN[mode]
+    else:
+        ally, foe = ROUTES[mode]
+        extra = {}
+    c["law"].setdefault("probe", {}).update(ally=ally, foe=foe, **extra)
     lib = target / "library.json"
     if a.compute:
         target.mkdir(exist_ok=True, parents=True)

@@ -9,12 +9,16 @@ from collections import Counter
 import bridge
 import candidates
 import edges
+import entry
 import field
 import mix
 import observations
 import panels
 import pieces
 import pressure
+import support
+import transfer
+import visible
 import visitors
 
 
@@ -113,8 +117,57 @@ class Inputs(unittest.TestCase):
             else:
                 self.assertEqual(u, v)
 
+    def test_select_opening_and_matched_costs(self):
+        self.assertEqual(len(entry.designs()), 118)
+        v = entry.comparisons()
+        self.assertEqual(len(v), 80)
+        self.assertEqual(len(transfer.confirmed()), 11)
+        for variant in ("both-4_read", "both-4_own", "tax-any-keep-8", "tax-any-strike-8"):
+            before, after = v[variant], v[variant + "-no-gift"]
+            self.assertEqual(before["heroes"], after["heroes"])
+            self.assertEqual(before["triggers"], after["triggers"])
+            y = before["abilities"]["y20"]["acts"]
+            self.assertEqual(after["abilities"]["y20"]["acts"], y[1:])
+            self.assertEqual(y[0], {"verb": "givehalf", "thing": "shield"})
+        self.assertEqual(v["tax-any-keep-8"]["heroes"][-4]["hp"], 9)
+        self.assertEqual(v["both-4_read"]["heroes"][-4]["hp"], 7)
+        self.assertEqual(v["both-4_own-even"]["abilities"], v["both-4_read"]["abilities"])
+        self.assertEqual(v["both-4_read"]["abilities"]["y20"]["acts"][1]["me"], True)
+
+    def test_support_slots_change_the_same_body(self):
+        offers = support.options()
+        self.assertEqual(len({t["tag"] for t, _ in offers}), 45)
+        self.assertEqual(sum(f is None for _, f in offers), 25)
+        for row, feeder in offers:
+            h = row["unit"]
+            self.assertEqual([h[key] for key in ("p", "hp", "level")], [4, 9, 8])
+            if feeder:
+                self.assertNotEqual(feeder["unit"]["ability"], h["ability"])
+            if row["trigger"]:
+                self.assertIn(h["side"], row["trigger"]["sides"])
+
 
 class Estimates(unittest.TestCase):
+    def test_switch_needs_a_visible_change_and_two_confirmations(self):
+        r = {
+            "seed": 1,
+            "train": [5, 8, 8, 5],
+            "trained": 10,
+            "tests": 20,
+            "action": "swap",
+            "first": [10, 14, 14, 10],
+            "second": [10, 14, 14, 10],
+        }
+        no_option = dict(r, seed=2, action=None, train=[4, 4, 4, 4])
+        noise = dict(r, seed=3, second=[10, 10, 14, 10])
+        marginal = dict(r, seed=4, first=[5, 18, 8, 3], second=[5, 18, 8, 3])
+        self.assertEqual(visible.measure(r), (0.2, 0.2, 0.0, 0.1))
+        rows = [r, no_option, noise, marginal]
+        result = visible.stats("test", "best", "either", rows)
+        self.assertEqual(result["count"], 1)
+        self.assertEqual(result["coverage"], 25)
+        self.assertEqual(result["sign"], 50)
+
     def test_four_arms_have_the_expected_sign(self):
         def row(scores):
             return {

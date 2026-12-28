@@ -1086,6 +1086,29 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         let live = q.reference.filter(|&x| {
             self.all[x].s.alive && (!probe.safe || (self.all[x].side != side) == r.foe())
         });
+        // Only generic child arrows. Up, named targets, the original trigger
+        // and any direct reference remain exact. Use the live rows after a move.
+        if p >= 0 && (probe.step || probe.across)
+            && matches!(r, Target::Ally | Target::Enemy)
+            && let Some(parent) = same
+            && let Some(k) = self.rows[self.all[parent].side].iter().position(|v| v == parent)
+        {
+            let row = if r == Target::Ally { pals } else { foes };
+            let switch = self.all[parent].side != if r.foe() { 1 - side } else { side };
+            let rank = if switch && probe.across {
+                Some(k)
+            } else if !switch && probe.step {
+                Some(k + 1)
+            } else {
+                None
+            };
+            if let Some(rank) = rank
+                && let Some(v) = row.iter().nth(rank.min(row.len.saturating_sub(1)))
+                && v != q.id
+            {
+                return Some(v);
+            }
+        }
         match r {
             Target::Me => Some(q.id),
             Target::Hurt => pals
