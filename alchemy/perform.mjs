@@ -43,7 +43,8 @@ export async function perform(browser,run,{page,floors=99,brisk=[],look=async()=
   async BuyAndStack({offer:o,into}){await join('Stack',offer(o),row(into),.3)},
   async Fuse({from,into}){await join('Fuse',row(from),row(into),.7)},
   async SwapTrigger(){const t=h.unit(h.st.merge).tiles.find(t=>t.key==='r');await go(t.at);await still(.5,0);await did('SwapTrigger',()=>h.click());await rest(.75)},
-  async Seal(){await go(h.st.seal);await still(.28,0);await did('Seal',()=>h.click());await rest(.95)},
+  // With the same trigger twice there is nothing to choose: that fusion seals itself.
+  async Seal(){if(!h.st.merge&&h.st.last?.[0]==='Seal')return;await go(h.st.seal);await still(.28,0);await did('Seal',()=>h.click());await rest(.95)},
   async MoveAbility({unit,key,to}){const t=()=>row(unit).tiles.find(t=>t.key===String(key));// The moment it is about: nothing hurries it, however late in the run.
    await go(t().at);await still(1/calm,0);
    // Coming home from a fight the row may still have been moving.
