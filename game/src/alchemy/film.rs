@@ -66,6 +66,17 @@ fn camera(w: &Show, t: f32) -> Cam {
             about = pos2(W * 0.5, 330.);
         }
     }
+    // A strike knocks on the camera itself.
+    for (e, c) in w.b.events.iter().zip(&w.cues).filter(|(e, c)| e.kind == "strike" && !c.skip && (-0.2..1.).contains(&(t - c.land))) {
+        let (age, f) = (t - c.land, 3. + force(e.a.unwrap_or(1)));
+        if age < 0. {
+            zoom = f32::max(zoom, 1. + 0.012 * smooth(ramp(age, -0.2, 0.2)));
+        } else {
+            shift += vec2((age * 63.).cos() * 0.35, (age * 51.).sin() * 0.7) * f * (-age * 7.).exp() * 0.75;
+            zoom = f32::max(zoom, 1. + 0.03 * (-age * 6.).exp());
+        }
+        about = pos2(W * 0.5, w.geo_at(t).unit_y);
+    }
     Cam { shift, zoom, about }
 }
 
@@ -74,6 +85,20 @@ struct Look {
     hot: Vec<Thing>,
     /// Cursor. Things wake up as it passes.
     hand: Option<Pos2>,
+}
+impl Film {
+    /// When the fronts crash into each other.
+    pub fn strikes(&self) -> Vec<f32> {
+        let mut out: Vec<f32> = self.show.b.events.iter().zip(&self.show.cues).filter(|(e, c)| e.kind == "strike" && !c.skip).map(|(_, c)| c.land).collect();
+        out.dedup();
+        out
+    }
+}
+struct Clash {
+    who: Vec<String>,
+    at: Pos2,
+    land: f32,
+    weight: f32,
 }
 struct Scene<'a, 'b, 'c> {
     w: &'a Show,
@@ -410,6 +435,7 @@ impl Scene<'_, '_, '_> {
         self.dooms();
         self.verdict();
         self.impacts();
+        self.crash();
         self.pen.travellers();
     }
 
@@ -437,6 +463,7 @@ impl Scene<'_, '_, '_> {
         let t = self.t;
         let hush = self.hush();
         let ids: Vec<String> = self.w.lives.keys().cloned().collect();
+        let clash = self.clash();
         for id in ids {
             let l = &self.w.lives[&id];
             let u = self.w.b.unit(&id);
@@ -458,17 +485,39 @@ impl Scene<'_, '_, '_> {
             let act = self.open(&id);
             let wait = self.waiting(&id).map_or(0., |w| smooth(ramp(t, w.t1, 0.2)));
             let mut lit = 0.62f32.max(0.85 * wait).max(act);
-            // Strike: step in, hit, step back.
-            for (i, e) in self.w.b.events.iter().enumerate() {
-                let c = self.w.cues[i];
-                if e.kind == "strike" && e.unit.as_deref() == Some(&id) && t > c.at - 0.2 && t < c.at + 0.8 {
-                    let q = ramp(t, c.at, c.dur * 0.7);
-                    let push = if q < 0.3 { -0.25 * smooth(q / 0.3) } else { mix(-0.25, 1., out3((q - 0.3) / 0.12)) * (1. - smooth((q - 0.42) / 0.58)) };
-                    at.x += push * g.gap * 0.42 * side;
+            let mut stretch = Vec2::splat(1. + 0.1 * act * (1. - 0.3 * (t * 7.).sin().abs()));
+            // Strike: pull back, crash into the other in the middle, stick, fly back.
+            if let Some(hit) = &clash {
+                let age = t - hit.land;
+                if hit.who.contains(&id) {
+                    let way = ((hit.at.x - at.x).abs() - g.r * 0.9).max(g.r * 0.4);
+                    let wind = smooth(ramp(age, -LUNGE - WIND, WIND * 0.8));
+                    let fly = ramp(age, -LUNGE, LUNGE);
+                    let back = ramp(age, STOP, RECOIL);
+                    let push = if age < 0. {
+                        mix(-0.24 * wind, 1., fly * fly * fly)
+                    } else {
+                        // Thrown back past its place, then it settles.
+                        1. - out3(back) - 0.16 * (back * PI).sin()
+                    };
+                    at.x += push * way * side;
+                    let long = fly * (1. - ramp(age, -0.02, 0.02));
+                    let flat = if age < 0. { 0. } else if age < STOP { 1. - 0.25 * ramp(age, 0., STOP) } else { 0.75 * (-(age - STOP) * 9.).exp() * ((age - STOP) * 24.).cos() };
+                    stretch = stretch * vec2(1. - 0.1 * wind * (1. - fly) + 0.3 * long - 0.3 * flat, 1. + 0.09 * wind * (1. - fly) - 0.2 * long + 0.2 * flat);
+                    if (0.0..STOP).contains(&age) {
+                        at += vec2((t * 97.).sin(), (t * 83.).cos()) * (1.5 + 0.4 * hit.weight) * (1. - age / STOP);
+                    }
+                    b.flash = (1. - age / 0.16).clamp(0., 1.) * (age >= 0.) as i32 as f32;
                     lit = 1.;
+                } else if age > 0. {
+                    // The blow goes through the ranks behind.
+                    let far = (at.x - hit.at.x).abs() / (g.r * 2.);
+                    let q = age - 0.035 * far;
+                    if q > 0. {
+                        at.x -= side * (3. + 1.1 * hit.weight) * (-q * 7.).exp() * (q * 17.).sin() / far.max(1.).sqrt();
+                    }
                 }
             }
-            let mut stretch = Vec2::splat(1. + 0.1 * act * (1. - 0.3 * (t * 7.).sin().abs()));
             let mut struck = 0f32;
             for s in &self.w.slams {
                 let Some(h) = s.hits.iter().find(|h| h.unit == id) else { continue };
@@ -758,6 +807,13 @@ impl Scene<'_, '_, '_> {
     fn dial(&self) -> f32 {
         (self.g.gap.min(100.) * 0.5).max(33.)
     }
+    /// How far the ring in the middle makes room for two who meet there.
+    fn meeting(&self) -> f32 {
+        self.clash().map_or(0., |h| {
+            let age = self.t - h.land;
+            ramp(age, -LUNGE - 0.1, 0.1) * (1. - ramp(age, STOP + 0.16, 0.2))
+        })
+    }
     fn budget(&self) {
         let t = self.t;
         let at = self.budget_at();
@@ -770,7 +826,7 @@ impl Scene<'_, '_, '_> {
         let used = spent.len();
         let heat = used as f32 / 10.;
         let over = ramp(t, self.w.cues.last().unwrap().at, 0.3);
-        let lum = self.lum(&Thing::Budget) * (1. - 0.5 * self.hush()) * (1. - over) * self.clear(at.x);
+        let lum = self.lum(&Thing::Budget) * (1. - 0.5 * self.hush()) * (1. - over) * self.clear(at.x) * (1. - self.meeting());
         let col = tint(ICE, HOT, smooth(heat * 1.2 - 0.2));
         for i in 0..10 {
             let a = i as f32 / 10. + 0.012;
@@ -1106,17 +1162,12 @@ impl Scene<'_, '_, '_> {
             let late = (t - c.arrive) / 0.4;
             match e.kind.as_str() {
                 "strike" => {
-                    let u = ramp(t, c.land, c.arrive - c.land);
-                    let side = self.face(unit);
-                    let from = self.feet(unit) + vec2(side * g.r * 0.7, -g.r * 0.5);
+                    // The number springs from where they met and goes up over the one who was hit.
+                    let u = ramp(t, c.land + 0.05, c.arrive - c.land - 0.05);
+                    let from = self.clash().map_or(self.feet(unit), |h| h.at) + vec2(self.face(unit) * g.r * 0.5, -g.r * 0.7);
                     let to = self.under(e.more["target"].as_str().unwrap());
-                    // Two blows pass each other: one low, one high.
-                    let m = pos2(mix(from.x, to.x, 0.6), if side > 0. { from.y } else { mix(from.y, to.y, 0.8) });
-                    self.carry(from, m, to, u, 1, EMBER, &short(e.a.unwrap()), g.cell * 0.6, late);
-                    if t > c.land {
-                        let k = 1. - ramp(t, c.land, 0.3);
-                        self.pen.glow(self.budget_at(), 130., EMBER, 0.35 * k);
-                    }
+                    let m = pos2(mix(from.x, to.x, 0.4), mix(from.y, to.y, 1.1));
+                    self.carry(from, m, to, smooth(u), 1, EMBER, &short(e.a.unwrap()), g.cell * 0.85, late);
                 }
                 "bomb" => {
                     let from = self.feet(unit);
@@ -1535,6 +1586,61 @@ impl Scene<'_, '_, '_> {
         k
     }
     #[allow(clippy::too_many_arguments)]
+    /// The strike that is going on: who throws themselves in, where and when they meet, how hard.
+    fn clash(&self) -> Option<Clash> {
+        let mut out: Option<Clash> = None;
+        for (e, c) in self.w.b.events.iter().zip(&self.w.cues) {
+            if e.kind != "strike" || c.skip || self.t < c.at || self.t > c.land + 0.8 {
+                continue;
+            }
+            let (who, whom) = (e.unit.clone().unwrap(), e.more["target"].as_str().unwrap().to_string());
+            let hard = force(e.a.unwrap_or(1));
+            if let Some(o) = out.as_mut().filter(|o| o.land == c.land) {
+                o.who.push(who);
+                o.weight = o.weight.max(hard);
+            } else {
+                let mid = (self.feet(&who).x + self.feet(&whom).x) * 0.5;
+                out = Some(Clash { who: vec![who], at: pos2(mid, self.g.unit_y), land: c.land, weight: hard });
+            }
+        }
+        out
+    }
+    /// Light, a wave and splinters where two units crash into each other.
+    fn crash(&self) {
+        let Some(hit) = self.clash() else { return };
+        let (age, g, at) = (self.t - hit.land, self.g, hit.at);
+        if age < 0. {
+            // Streaks behind them on the way in.
+            let k = ramp(age, -LUNGE * 0.7, LUNGE * 0.7);
+            for id in hit.who.iter().filter(|_| k > 0.) {
+                let (from, side) = (self.feet(id), self.face(id));
+                for i in -2..=2 {
+                    let y = i as f32 * g.r * 0.36;
+                    let tip = mix(from.x, at.x - side * g.r * 1.7, k * k * k);
+                    self.pen.trail(&[(pos2(from.x - side * g.r * 0.9, at.y + y), 0.), (pos2(tip, at.y + y), 0.7 * k)], 3., self.team(id));
+                }
+            }
+            return;
+        }
+        let big = 1. + 0.07 * hit.weight;
+        let k = (1. - age / 0.34).max(0.);
+        self.pen.glow(at, g.r * 4.6 * big, EMBER, 0.75 * k * k);
+        self.pen.glow(at, g.r * 2.2 * big, Color32::WHITE, (1. - age / 0.2).max(0.));
+        let q = c01(age / 0.42);
+        self.pen.ring(at, g.r * (0.4 + 2.5 * out3(q)) * big, 13. * (1. - q) + 1., Color32::WHITE, 0.9 * (1. - q));
+        self.pen.ring(at, g.r * (0.2 + 1.6 * out3(q)) * big, 7. * (1. - q) + 1., HOT, 0.9 * (1. - q));
+        // Long splinters, straight out from where they met, mostly up and down between the two.
+        let q = c01(age / 0.26);
+        for i in 0..14 {
+            let h = |s: f32| hash(hit.land * 3.1 + i as f32 * 2.3 + s);
+            let up = if i % 2 == 0 { -1. } else { 1. };
+            let dir = Vec2::angled(up * PI * 0.5 + (h(1.) - 0.5) * 1.7);
+            let long = g.r * (1.2 + 2.2 * h(2.)) * big;
+            let (a, b) = (long * out3(q) * 0.55, long * out3(q));
+            self.pen.trail(&[(at + dir * (a + g.r * 0.25), 0.), (at + dir * (b + g.r * 0.25), 1. - q)], 7. * (1. - 0.5 * q), if i % 3 == 0 { EMBER } else { Color32::WHITE });
+        }
+        self.sparks(at, 26 + (hit.weight * 5.) as usize, 380. + 40. * hit.weight, age, 0.62, EMBER, hit.land);
+    }
     fn sparks(&self, at: Pos2, n: usize, speed: f32, age: f32, life: f32, c: Color32, seed: f32) {
         if !(0.0..life).contains(&age) {
             return;
@@ -1605,7 +1711,7 @@ impl Scene<'_, '_, '_> {
     /// A trigger as every card shows it: icon, name, one short line.
     fn trigger_row(&self, id: &str, key: &str) -> Row {
         let line = content::line(true, key, "", "");
-        Row { icon: Some((true, key.into(), self.team(id))), name: Some(content::name(true, key)), bits: vec![(line.concat(), Color32::WHITE)], end: None, rule: false, ink: None }
+        Row { icon: Some((true, key.into(), self.team(id))), name: Some(content::name(true, key)), bits: vec![(line.concat(), Color32::WHITE)], end: number_ink(key), rule: false, ink: None }
     }
     /// An ability the same way, with whom it touches and its number.
     fn ability_row(&self, id: &str, node: usize, end: String) -> Row {
@@ -1681,7 +1787,8 @@ impl Scene<'_, '_, '_> {
                 let key = e.more["trigger"].as_str().unwrap();
                 // The number itself, when the board had to cut it.
                 let end = e.a.filter(|a| *a >= 10_000).map(|a| (exact(a), Color32::WHITE));
-                cols[0].push(Row { end, ..self.trigger_row(id, key) });
+                let row = self.trigger_row(id, key);
+                cols[0].push(Row { end: end.or(row.end.clone()), ..row });
                 spot = self.crown(id) - vec2(0., 1.);
                 whose = id.into();
                 self.trace(*q, id, age, k);
@@ -2058,17 +2165,27 @@ pub fn plate(pen: &Pen, at: Pos2, size: f32, trigger: bool, key: &str, level: Op
     }
     let ink = tint(tint(c, Color32::WHITE, 0.25), Color32::from_rgb(4, 5, 12), fired);
     pen.icon(trigger, key, at - vec2(0., size * 0.06 * level.filter(|l| l.0 > 1).map_or(0., |l| l.1)), size * if theirs { 0.62 } else { 0.7 }, fade(ink, k));
-    if let Some((l, clear)) = level.filter(|l| l.1 > 0.01 && l.0 > 1) {
+    // An ability wears what it adds, a trigger what it does to its number.
+    let times = if trigger && size >= 24. { content::times(key).map(|(s, more)| (if more { s } else { s.trim_start_matches('×').into() }, if more { MORE } else { LESS }, 1.)) } else { None };
+    if let Some((s, c, clear)) = level.filter(|l| l.1 > 0.01 && l.0 > 1).map(|(l, clear)| (format!("+{l}"), c, clear)).or(times) {
         let k = k * clear;
-        let s = format!("+{l}");
-        let h = (size * 0.31).max((size * 0.4).min(15.));
+        // A fraction is two small digits: it gets more room.
+        let h = (size * 0.31).max((size * 0.4).min(15.)) * if trigger && !s.starts_with('×') { 1.5 } else { 1. };
         let w = pen.width(&s, h) + 5.;
-        let p = r.right_bottom() - vec2(w * 0.5 - 4., h * 0.36);
-        pen.plate(Rect::from_center_size(p, vec2(w, h * 0.98)), 4., fade(INK, k), fade(c, 0.55 * k), 1.);
+        let p = r.right_bottom() - vec2(w * 0.5 - 4., h.min(size * 0.42) * 0.36);
+        pen.plate(Rect::from_center_size(p, vec2(w, h.min(size * 0.5) * 0.98)), 4., fade(INK, k), fade(c, 0.55 * k), 1.);
         pen.num(&s, p, Side::Mid, h, tint(c, Color32::WHITE, 0.55), tint(c, Color32::WHITE, 0.55), k, c, 0.);
     }
 }
 
+/// What a trigger does to its number: it takes away, or it adds.
+pub const LESS: Color32 = Color32::from_rgb(255, 122, 110);
+pub const MORE: Color32 = Color32::from_rgb(120, 230, 140);
+/// Where a trigger's number comes from and what becomes of it, for the end of its line.
+pub fn number_ink(trigger: &str) -> Option<(String, Color32)> {
+    let (s, more) = content::number(trigger)?;
+    Some((s, if content::times(trigger).is_none() { ICE } else if more { MORE } else { LESS }))
+}
 /// Every portrait moves at its own moment.
 pub fn phase(id: &str) -> f32 {
     3. * hash(id.len() as f32 + id.as_bytes()[1] as f32)

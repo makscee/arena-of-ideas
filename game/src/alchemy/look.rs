@@ -121,7 +121,7 @@ impl Look<'_, '_, '_> {
         floor(&self.pen, &g, 1., &|x| tb.floor_at(x));
         self.dust();
         self.goals();
-        self.shelf();
+        self.seats();
         if !tb.over() {
             self.buttons();
         }
@@ -190,10 +190,10 @@ impl Look<'_, '_, '_> {
                     Aim::Slot(_) => pos2(tb.slot.x, self.b.g.unit_y + tb.floor_at(tb.slot.x)),
                     Aim::Fuse(into) | Aim::Stack(into) => tb.unit(into)?.at.x,
                     Aim::Sell => self.b.coins(),
-                    Aim::Bench(i) => self.b.bench(*i),
+                    Aim::Bench(i) => tb.seat(*i),
                     _ => match u.home {
                         Home::Row(_) => tb.places().into_iter().find(|p| p.0 == *id)?.1,
-                        Home::Bench(i) => self.b.bench(i),
+                        Home::Bench(i) => tb.seat(i),
                         Home::Offer(i) => self.b.offer(i),
                         Home::Foe(_) => return None,
                     },
@@ -367,7 +367,7 @@ impl Look<'_, '_, '_> {
         let Some((a, b, own)) = self.lead().filter(|_| tb.held_unit().is_some() && matches!(tb.aim, Aim::Home | Aim::Shun(_) | Aim::Full)) else { return };
         // Let go here and it flies back.
         let k = ramp(self.t, tb.grabbed + 0.05, 0.2) * ramp((b - a).length(), 26., 60.);
-        let small = tb.held_unit().and_then(|h| tb.unit(h)).filter(|u| u.benched()).map_or(1., |u| self.b.bench_size(&u.data));
+        let small = tb.held_unit().and_then(|h| tb.unit(h)).filter(|u| u.benched()).map_or(1., |_| WAITS);
         self.pen.ring(b, g.r * 1.1 * small, 2.2, tint(ICE, LEFT, own), 0.4 * k);
     }
     /// Every ability the one in the hand could be stacked on, and the level it would have.
@@ -546,7 +546,7 @@ impl Look<'_, '_, '_> {
         self.pen.glow(at, r * 2.3, c, 0.03 * show + 0.14 * on(me));
         // Its light on the floor, fainter the higher it is.
         let up = (self.b.floor_y() - at.y - r * 1.1).max(0.);
-        let (up, foot) = if u.benched() && !me { (0., self.b.bench(0).y + 45.) } else { (up, g.unit_y + g.r * 1.02 + self.tb.floor_at(at.x)) };
+        let foot = g.unit_y + g.r * 1.02 + self.tb.floor_at(at.x);
         let foot = pos2(at.x, foot);
         self.pen.trail(&[(foot - vec2(g.r * 1.2, 0.), 0.), (foot, 0.1 * lit * (1. - ramp(up, 0., 200.))), (foot + vec2(g.r * 1.2, 0.), 0.)], 5., c);
         let rim = r * 1.1 * stretch.x.min(stretch.y).min(1.);
@@ -598,12 +598,8 @@ impl Look<'_, '_, '_> {
         let z = (r / 48.).clamp(0.62, 1.15);
         let n = u.data.looks.iter().map(|l| content::tier(l)).max().unwrap_or(0);
         let rim = r * 1.1;
-        let step = 9.6 * z / rim;
-        for i in 0..n {
-            let a = std::f32::consts::FRAC_PI_2 - (i as f32 - (n as f32 - 1.) * 0.5) * step;
-            let p = at + Vec2::angled(a) * rim;
-            self.pen.gem(p, 13. * z, fade(INK, k), fade(INK, k), 1.);
-            self.pen.gem(p, 8.6 * z, fade(Color32::WHITE, k), fade(Color32::WHITE, k), 0.5);
+        if n > 0 {
+            numeral(&self.pen, at + vec2(0., rim), n, 14. * z.max(0.8), k);
         }
         if me && matches!(self.tb.aim, Aim::Fuse(_) | Aim::Stack(_)) {
             return;
@@ -630,26 +626,28 @@ impl Look<'_, '_, '_> {
         let (says, c) = if full { (content::ui("full").replace("{}", &content::rules().max_abilities.to_string()), ICE) } else if u.data.raw.battles > 0 { (content::ui("can").into(), LEFT) } else { (content::ui("cannot").into(), ICE) };
         (!u.foe()).then(|| Row { name: Some(says), ink: Some(tint(c, Color32::WHITE, 0.1)), ..Default::default() })
     }
-    /// The bench: a shelf over the offers. Who stands on it is ours but does not fight.
-    fn shelf(&self) {
+    /// The bench: small places behind a full team. Who stands there is ours but does not fight.
+    fn seats(&self) {
         let tb = self.tb;
-        let n = tb.run.bench.len();
-        let k = tb.shop * on(!tb.over());
-        if n == 0 || k < 0.01 {
-            return;
-        }
-        let y = self.b.bench(0).y + 45.;
+        let g = self.b.g;
         let asked = tb.held_unit().and_then(|h| tb.unit(h)).filter(|u| u.ours() || tb.rich());
         let call = asked.map_or(0., |u| u.well.abs().min(1.));
-        let any = tb.units.iter().any(|u| u.benched());
-        for i in 0..n {
-            let c = self.b.bench(i);
+        let mut ends: Option<(f32, f32)> = None;
+        for i in 0..tb.run.bench.len() {
+            let k = tb.shop * on(!tb.over()) * tb.seats[i];
+            if k < 0.01 {
+                continue;
+            }
+            let c = tb.seat(i);
+            ends = Some((ends.map_or(c.x, |e| e.0.max(c.x)), c.x));
             let here = tb.aim == Aim::Bench(i);
             let free = tb.on_bench(i).is_none_or(|u| asked.is_some_and(|a| a.id == u.id));
-            let lit = mix(0.22, if free || asked.is_some_and(|u| u.ours()) { 0.7 } else { 0.22 }, call).max(on(here));
+            let r = g.r * 1.1 * WAITS;
+            let lit = mix(0.35, if free || asked.is_some_and(|u| u.ours()) { 0.8 } else { 0.35 }, call).max(on(here));
             let line: Vec<_> = (0..=10).map(|j| {
                 let q = j as f32 / 5. - 1.;
-                (pos2(c.x + 47. * q, y), k * lit * (1. - 0.6 * q.abs()))
+                let x = c.x + r * 1.05 * q;
+                (pos2(x, self.b.floor_y() + tb.floor_at(x)), k * lit * (1. - 0.6 * q.abs()))
             }).collect();
             self.pen.trail(&line, 3.2, LEFT);
             self.pen.trail(&line.iter().map(|p| (p.0 + vec2(0., 6.), p.1 * 0.3)).collect::<Vec<_>>(), 14., LEFT);
@@ -657,13 +655,16 @@ impl Look<'_, '_, '_> {
                 let turn = self.t * 0.05;
                 for j in 0..10 {
                     let a = turn + j as f32 / 10.;
-                    self.pen.arc(c, 40., 2.4, a, a + 0.055, LEFT, k * mix(0.14, 0.5, call).max(0.95 * on(here)));
+                    self.pen.arc(c, r, 2.4, a, a + 0.055, LEFT, k * mix(0.3, 0.6, call).max(0.95 * on(here)));
                 }
             }
         }
+        // A card needs the place of the word.
+        let Some((a, b)) = ends.filter(|_| tb.looks().is_none()) else { return };
         self.pen.settled(true);
-        let at = pos2((self.b.bench(0).x + self.b.bench(n - 1).x) * 0.5, y + 18.);
-        self.pen.num(content::ui("bench"), at, Side::Mid, 12.5, ICE, ICE, k * mix(if any { 0.45 } else { 0.6 }, 1., call), ICE, 0.);
+        // Under the numbers of whoever stands there.
+        let y = self.b.floor_y() + if tb.units.iter().any(|u| u.benched()) { g.stat * 1.16 + 8. } else { 15. };
+        self.pen.num(content::ui("bench"), pos2((a + b) * 0.5, y), Side::Mid, 13., ICE, ICE, tb.shop * tb.seats[0].max(tb.seats[1]) * mix(0.6, 1., call), ICE, 0.);
     }
     /// Kept for later: its time stands still under a cold rim.
     fn ice(&self, u: &Unit, at: Pos2, rim: f32, lit: f32) {
@@ -1309,7 +1310,7 @@ impl Look<'_, '_, '_> {
             // In the colour of what repeats it.
             bits.push((content::every(&x.icon).into(), bright(ability_rgb(&n.every))));
         }
-        Row { name: Some(content::name(trigger, &x.icon)), ink: Some(ink), bits, ..Default::default() }
+        Row { name: Some(content::name(trigger, &x.icon)), ink: Some(ink), bits, end: if trigger { number_ink(&x.icon) } else { None }, ..Default::default() }
     }
     /// Everything there is to read about a unit, always in the same place under it and always as wide:
     /// one node, the whole of it, or what the ability in the hand would do where it is.
@@ -1332,7 +1333,7 @@ impl Look<'_, '_, '_> {
             if let Some(p) = w.at {
                 // The hand has let go: the reason stays where it did, for as long as it takes to read.
                 let g = self.b.g;
-                let y = if p.y > g.unit_y - g.r * 1.3 { self.foot(None) } else { p.y + 34. };
+                let y = if p.y > g.unit_y - g.r * 1.3 { self.foot() } else { p.y + 34. };
                 let r = Rect::from_min_size(pos2((p.x - size.x * 0.5).clamp(14., W - 14. - size.x), y), size);
                 self.pen.settled(false);
                 return card::paint(&self.pen, r, &cols, &each, &LISTED, 9., 0., ICE, ramp(age, 0., 0.06) * (1. - ramp(age, REASON - 0.25, 0.25)));
@@ -1379,25 +1380,22 @@ impl Look<'_, '_, '_> {
         self.under(u, vec2(each.iter().sum(), tall), &cols, &each, &st, first, k);
     }
     /// Where everything there is to read begins.
-    fn foot(&self, u: Option<&Unit>) -> f32 {
+    fn foot(&self) -> f32 {
         let g = self.b.g;
-        if u.is_some_and(|u| u.benched() && self.tb.held_unit() != Some(&u.id)) {
-            return self.b.bench(0).y + 82.;
-        }
         g.unit_y + g.r * 1.1 + g.stat * if self.tb.over() { 0.1 } else { 1.16 } + 10.
     }
     #[allow(clippy::too_many_arguments)]
     fn under(&self, u: &Unit, size: Vec2, cols: &[Vec<Row>], each: &[f32], st: &Style, first: f32, k: f32) {
         let mut x = (u.at.x.x - size.x * 0.5).clamp(14., W - 14. - size.x);
         // Beside the coins, not over them.
-        let pile = if self.tb.over() || u.benched() { 0. } else { super::yard::pile(self.tb.coins.len()) + 14. };
+        let pile = if self.tb.over() { 0. } else { super::yard::pile(self.tb.coins.len()) + 14. };
         let (left, right) = (W * 0.5 - pile - size.x, W * 0.5 + pile);
         if pile > 0. && u.at.x.x < W * 0.5 && left >= 14. {
             x = x.min(left);
         } else if pile > 0. && u.at.x.x > W * 0.5 && right <= W - 14. - size.x {
             x = x.max(right);
         }
-        let r = Rect::from_min_size(pos2(x, self.foot(Some(u))), size);
+        let r = Rect::from_min_size(pos2(x, self.foot()), size);
         self.pen.settled(true);
         card::paint(&self.pen, r, cols, each, st, self.t - first, 0., ICE, k);
     }
@@ -1406,7 +1404,7 @@ impl Look<'_, '_, '_> {
 /// The tier of a hero, beside its name.
 fn tier(look: &str) -> Vec<(String, Color32)> {
     let n = content::tier(look);
-    if n == 0 { vec![] } else { vec![(content::ui("tier").replace("{}", &n.to_string()), tint(ICE, Color32::WHITE, 0.3))] }
+    if n == 0 { vec![] } else { vec![(content::ui("tier").replace("{}", content::roman(n)), content::tier_ink(n))] }
 }
 fn on(b: bool) -> f32 {
     b as i32 as f32

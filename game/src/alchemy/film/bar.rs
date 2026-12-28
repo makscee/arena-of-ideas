@@ -1,5 +1,6 @@
 //! The whole fight as one line under the board: whose chain runs, who was hit how hard, who fell, where each turn begins.
 //! Drag it to go anywhere. Beside it the steps back and forward.
+//! While a fight is new it holds only what was seen, so neither its length nor its end is given away.
 use super::*;
 
 /// Ends of the line.
@@ -18,6 +19,10 @@ pub enum Press {
 /// Where each button is, from the left edge of the board.
 pub const BUTTONS: [(Press, f32); 5] = [(Press::Back, 30.), (Press::Play, 70.), (Press::Forth, 110.), (Press::Skip, 1178.), (Press::Speed, 1240.)];
 
+/// How much time the line spans while `seen` is all anyone has seen of a fight that lasts `end`.
+pub fn span_of(seen: f32, end: f32) -> f32 {
+    if seen >= end { end } else { (seen * 1.12).max(14.) }
+}
 /// A place on the line for a moment, and the other way round.
 pub fn x_of(t: f32, end: f32) -> f32 {
     mix(LEFT_END, RIGHT_END, c01(t / end.max(0.01)))
@@ -46,13 +51,12 @@ pub struct Line {
     pub blows: Vec<(f32, [i64; 2], [usize; 2])>,
     /// Moments where one thing is done and the next has not begun.
     pub steps: Vec<f32>,
-    top: i64,
 }
 impl Line {
     pub fn new(s: &Show) -> Self {
         let evs = &s.b.events;
         let side = |id: &str| (s.b.unit(id).side != "A") as usize;
-        let mut out = Self { turns: vec![], acts: vec![], blows: vec![], steps: vec![0.], top: 1 };
+        let mut out = Self { turns: vec![], acts: vec![], blows: vec![], steps: vec![0.] };
         for (e, c) in evs.iter().zip(&s.cues) {
             match e.kind.as_str() {
                 "turn" => out.turns.push(c.at),
@@ -61,7 +65,6 @@ impl Line {
                     for h in e.more["hits"].as_array().into_iter().flatten() {
                         sum[side(h["unit"].as_str().unwrap_or("A1"))] += h["total"].as_i64().unwrap_or(0);
                     }
-                    out.top = out.top.max(sum[0]).max(sum[1]);
                     out.blows.push((c.arrive, sum, [0; 2]));
                 }
                 "death" => {
@@ -107,27 +110,56 @@ impl Line {
         self.turns.partition_point(|x| *x <= t + 0.01).max(1)
     }
 
-    /// `now` is where the fight stands, `hand` what the pointer is on.
+    /// The step closest to a moment.
+    pub fn nearest(&self, t: f32) -> f32 {
+        self.steps.iter().copied().min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs())).unwrap_or(0.)
+    }
+    /// What happens at a moment, in a few words: its turn, then a blow close by or the chain that runs.
+    pub fn about(&self, show: &Show, t: f32, reach: f32) -> Vec<(String, Color32)> {
+        let mut bits = vec![(format!("{} {}", content::ui("turn"), self.turn(t)), Color32::WHITE)];
+        let blow = self.blows.iter().filter(|b| (b.0 - t).abs() < reach).min_by(|a, b| (a.0 - t).abs().total_cmp(&(b.0 - t).abs()));
+        if let Some((_, sum, fell)) = blow {
+            for i in [1, 0] {
+                if sum[i] > 0 {
+                    bits.push(("   ".into(), ICE));
+                    bits.push((format!("{} ", content::ui(if i == 0 { "us" } else { "them" })), if i == 0 { LEFT } else { RIGHT }));
+                    bits.push((format!("-{}", short(sum[i])), HOT));
+                    if fell[i] > 0 {
+                        bits.push((format!(", {} {}", fell[i], content::ui("fell")), Color32::WHITE));
+                    }
+                }
+            }
+        } else if let Some(a) = self.acts.iter().find(|a| (a.0..=a.1 + 0.03).contains(&t)) {
+            bits.push(("   ".into(), ICE));
+            bits.push((show.b.unit(&a.3).looks().iter().map(|l| content::called(l)).collect::<Vec<_>>().join(" + "), if a.2 { LEFT } else { RIGHT }));
+            bits.push((format!(": {}", content::name(true, &a.4)), Color32::WHITE));
+        }
+        bits
+    }
+
+    /// `now` is where the fight stands, `seen` how far it was ever watched, `span` how much time the line holds, `hand` what the pointer is on.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&self, pen: &Pen, show: &Show, foot: f32, now: f32, hand: Option<Pos2>, on: Option<Press>, held: bool, playing: bool, twice: bool) {
-        let end = show.end;
-        let x = |t: f32| x_of(t, end);
+    pub fn draw(&self, pen: &Pen, show: &Show, foot: f32, now: f32, seen: f32, span: f32, hand: Option<Pos2>, on: Option<Press>, held: bool, playing: bool, twice: bool) {
+        let whole = seen >= show.end;
+        let x = |t: f32| x_of(t, span);
         let near = on == Some(Press::Line) || held;
         let high = if near { 9. } else { 7. };
         let bar = |a: f32, b: f32, c: Color32, k: f32| pen.plate(Rect::from_x_y_ranges(a..=b.max(a + 1.5), foot - high * 0.5..=foot + high * 0.5), 2., fade(c, k), Color32::TRANSPARENT, 0.);
         bar(LEFT_END, RIGHT_END, ICE, 0.1);
         bar(LEFT_END, x(now), ICE, 0.14);
-        for (a, b, ours, ..) in &self.acts {
-            bar(x(*a), x(*b) - 1., if *ours { LEFT } else { RIGHT }, if *a <= now { 0.85 } else { 0.38 });
+        for (a, b, ours, ..) in self.acts.iter().filter(|a| a.0 <= seen) {
+            bar(x(*a), x(b.min(seen)) - 1., if *ours { LEFT } else { RIGHT }, if *a <= now { 0.85 } else { 0.38 });
         }
         // Above the line what hit them, below it what hit us. A white head: somebody fell.
-        for (t, sum, fell) in &self.blows {
+        let blows = || self.blows.iter().filter(|b| b.0 <= seen);
+        let top = blows().map(|b| b.1[0].max(b.1[1])).max().unwrap_or(1).max(1);
+        for (t, sum, fell) in blows() {
             let k = if *t <= now { 1. } else { 0.5 };
             for (i, dir) in [(1, -1.), (0, 1.)] {
                 if sum[i] == 0 {
                     continue;
                 }
-                let long = 3. + 9. * (sum[i] as f32 / self.top as f32).powf(0.45);
+                let long = 3. + 9. * (sum[i] as f32 / top as f32).powf(0.45);
                 let from = pos2(x(*t), foot + dir * high * 0.5);
                 pen.line(from, from + vec2(0., dir * long), 2.6, HOT, k);
                 if fell[i] > 0 {
@@ -136,11 +168,11 @@ impl Line {
             }
         }
         pen.settled(true);
-        for (i, t) in self.turns.iter().enumerate() {
+        for (i, t) in self.turns.iter().enumerate().filter(|t| *t.1 <= seen) {
             let p = pos2(x(*t), foot);
             pen.line(p - vec2(0., 8.), p + vec2(0., 8.), 1.6, ICE, 0.75);
             // Short turns keep only their mark.
-            let room = self.turns.get(i + 1).map_or(end, |n| *n) - t;
+            let room = self.turns.get(i + 1).copied().filter(|n| *n <= seen).unwrap_or(if whole { show.end } else { span }) - t;
             if x(room) - LEFT_END > 15. {
                 pen.num(&(i + 1).to_string(), p + vec2(4., -10.), Side::Left, 11.5, ICE, ICE, if self.turn(now) == i + 1 { 1. } else { 0.5 }, ICE, 0.);
             }
@@ -170,34 +202,24 @@ impl Line {
         }
         let s = spot(Press::Skip);
         let k = ink(Press::Skip);
-        wedge(s - vec2(6., 0.), 1., k);
-        wedge(s + vec2(5., 0.), 1., k);
-        post(s + vec2(14., 0.), k);
         pen.settled(true);
+        if whole {
+            // Nothing left to skip: it leads to the sum of the fight.
+            pen.num(content::ui("stats"), s, Side::Mid, 16., ICE, ICE, k, ICE, 0.);
+        } else {
+            wedge(s - vec2(6., 0.), 1., k);
+            wedge(s + vec2(5., 0.), 1., k);
+            post(s + vec2(14., 0.), k);
+        }
         pen.num(if twice { "2×" } else { "1×" }, spot(Press::Speed), Side::Mid, 18., ICE, ICE, ink(Press::Speed).max(if twice { 0.85 } else { 0. }), ICE, 0.);
 
         // What is under the pointer.
         let Some(h) = hand.filter(|_| near) else { return };
-        let t = t_of(h.x, end);
-        let mut bits = vec![(format!("{} {}", content::ui("turn"), self.turn(t)), Color32::WHITE)];
-        let reach = 5. * end / (RIGHT_END - LEFT_END);
-        let blow = self.blows.iter().filter(|b| (b.0 - t).abs() < reach).min_by(|a, b| (a.0 - t).abs().total_cmp(&(b.0 - t).abs()));
-        if let Some((_, sum, fell)) = blow {
-            for i in [1, 0] {
-                if sum[i] > 0 {
-                    bits.push(("   ".into(), ICE));
-                    bits.push((format!("{} ", content::ui(if i == 0 { "us" } else { "them" })), if i == 0 { LEFT } else { RIGHT }));
-                    bits.push((format!("-{}", short(sum[i])), HOT));
-                    if fell[i] > 0 {
-                        bits.push((format!(", {} {}", fell[i], content::ui("fell")), Color32::WHITE));
-                    }
-                }
-            }
-        } else if let Some(a) = self.acts.iter().find(|a| (a.0..a.1).contains(&t)) {
-            bits.push(("   ".into(), ICE));
-            bits.push((show.b.unit(&a.3).looks().iter().map(|l| content::called(l)).collect::<Vec<_>>().join(" + "), if a.2 { LEFT } else { RIGHT }));
-            bits.push((format!(": {}", content::name(true, &a.4)), Color32::WHITE));
+        let t = t_of(h.x, span);
+        if t > seen {
+            return;
         }
+        let bits = self.about(show, t, 5. * span / (RIGHT_END - LEFT_END));
         let cols = vec![vec![Row { bits, ..Default::default() }]];
         let (each, tall) = card::measure(pen, &cols, &TIP);
         let r = Rect::from_min_size(pos2((h.x - each[0] * 0.5).clamp(14., W - 14. - each[0]), foot - 22. - tall), vec2(each[0], tall));

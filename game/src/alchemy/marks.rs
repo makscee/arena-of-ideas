@@ -1,4 +1,5 @@
 //! The small signs both the shop and the fight use.
+use super::content;
 use super::film::*;
 use super::kit::*;
 use super::pen::*;
@@ -17,6 +18,37 @@ pub fn house_ring(pen: &Pen, at: Pos2, r: f32, looks: &[String], open: f32, k: f
         let c = bright(look_rgb(l));
         pen.arc(at, rim, 2.6, from + gap, from + 1. / n - gap, c, 1.1 * k);
         pen.arc(at, rim, 7., from + gap, from + 1. / n - gap, c, 0.16 * k);
+    }
+}
+/// A tier as a roman numeral with feet, `h` tall, on its own dark ground.
+pub fn numeral(pen: &Pen, at: Pos2, n: usize, h: f32, k: f32) {
+    let c = content::tier_ink(n);
+    let text = content::roman(n);
+    let (one, five, gap) = (h * 0.42, h * 0.86, h * 0.1);
+    let wide = text.chars().map(|x| if x == 'V' { five } else { one }).sum::<f32>() + gap * (text.len().max(1) - 1) as f32;
+    let r = Rect::from_center_size(at, vec2(wide + h * 0.62, h * 1.42));
+    pen.plate(r, h * 0.42 * pen.cam.zoom, fade(INK, k), fade(c, 0.75 * k), 1.3);
+    let (w, foot) = (h * 0.2, h * 0.11);
+    let mut x = at.x - wide * 0.5;
+    let (top, low) = (at.y - h * 0.5, at.y + h * 0.5);
+    let bar = |a: Pos2, b: Pos2, w: f32| pen.s.paint.line_segment([pen.cam.at(a), pen.cam.at(b)], Stroke::new(w * pen.cam.zoom, fade(c, k)));
+    for ch in text.chars() {
+        if ch == 'V' {
+            let m = x + five * 0.5;
+            bar(pos2(x + five * 0.17, top), pos2(m, low), w);
+            bar(pos2(x + five * 0.83, top), pos2(m, low), w * 0.62);
+            for f in [0.17, 0.83] {
+                bar(pos2(x + five * (f - 0.2), top + foot * 0.5), pos2(x + five * (f + 0.2), top + foot * 0.5), foot);
+            }
+            x += five + gap;
+        } else {
+            let m = x + one * 0.5;
+            bar(pos2(m, top), pos2(m, low), w);
+            for y in [top + foot * 0.5, low - foot * 0.5] {
+                bar(pos2(x, y), pos2(x + one, y), foot);
+            }
+            x += one + gap;
+        }
     }
 }
 /// Thin gold arcs around a constellation that can take what is in the hand. They thicken and close when it does.

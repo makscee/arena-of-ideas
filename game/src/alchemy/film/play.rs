@@ -22,6 +22,13 @@ pub struct Player {
     /// What was looked at last fades out where it was.
     last: Option<(Thing, f32, f32)>,
     seat: Seat,
+    /// How far this fight was ever watched, and how much time the line below holds.
+    pub seen: f32,
+    pub span: f32,
+    /// The moment the numbers at the end are told for, instead of the whole fight.
+    pub pin: Option<(f32, Tally)>,
+    /// The hand moves that moment along the graph.
+    scrub: bool,
     /// Seconds since the ring was pressed.
     click: Option<f32>,
 }
@@ -65,6 +72,13 @@ impl Player {
         self.until = None;
         self.jumped = true;
     }
+    /// The numbers of one moment of the fight.
+    fn pin(&mut self, film: &Film, t: f32) {
+        let t = film.line.nearest(t);
+        if self.pin.as_ref().is_none_or(|p| p.0 != t) {
+            self.pin = Some((t, Tally::at(&film.show, &film.line, t)));
+        }
+    }
     fn back(&mut self, film: &Film) {
         self.go(film.line.before(self.at.min(film.show.end)));
         self.paused = true;
@@ -101,6 +115,12 @@ impl Film {
                 }
                 Some(bar::Press::Play) => p.toggle(end),
                 Some(bar::Press::Speed) => p.twice = !p.twice,
+                Some(bar::Press::Skip) if p.seen >= end => {
+                    if p.at < end {
+                        p.go(end + CURTAIN);
+                    }
+                    (p.paused, p.pin) = (false, None);
+                }
                 Some(bar::Press::Skip) if p.at < end => {
                     p.go(end);
                     (p.paused, p.jumped, p.skipped) = (false, false, true);
@@ -111,16 +131,30 @@ impl Film {
                     if Tally::next().contains(h) {
                         p.home = true;
                     } else if Tally::graph().contains(h) {
-                        p.go(bar::t_of(h.x, end));
-                        p.paused = false;
+                        p.scrub = true;
+                    } else if let Some((t, _)) = p.pin.as_ref().filter(|_| Tally::open().contains(h)) {
+                        // From just before, so that it is seen happening.
+                        p.go(self.line.before(*t));
+                        (p.paused, p.pin) = (false, None);
+                    } else if Tally::whole().contains(h) {
+                        p.pin = None;
                     }
                 }
                 _ => {}
             }
         }
         p.drag &= input.down;
+        p.scrub &= p.at >= end;
+        if let Some(h) = hand.filter(|_| p.scrub) {
+            p.pin(self, bar::t_of(h.x, end));
+        }
+        p.scrub &= input.down;
+        if p.span == 0. {
+            p.span = bar::span_of(0., end);
+        }
         if let Some(h) = hand.filter(|_| p.drag) {
-            let to = bar::t_of(h.x, end);
+            // Never past what was watched.
+            let to = bar::t_of(h.x, p.span).min(p.seen);
             if (to - p.at).abs() > 0.001 {
                 p.go(to);
             }
@@ -133,6 +167,11 @@ impl Film {
                     p.paused = true;
                 }
             }
+        }
+        p.seen = p.seen.max(p.at.min(end));
+        p.span += (bar::span_of(p.seen, end) - p.span) * (1. - (-input.dt * 7.).exp());
+        if p.seen >= end && (p.span - end).abs() < 0.02 {
+            p.span = end;
         }
         if let Some(c) = &mut p.click {
             *c += input.dt;
@@ -148,8 +187,8 @@ impl Film {
             pen.keep = Some(Rect::from_min_size(Pos2::ZERO, pen.s.size).shrink(5.));
             backdrop(&pen, &show.geo_at(end), t + show.base, 1., 1., 1.);
             let k = ramp(t, end + CURTAIN + 0.3, 0.35);
-            self.tally.draw(&mut pen, show, &self.line, k, t + show.base, hand);
-            self.line.draw(&pen, show, foot, end, hand, press, p.drag, false, p.twice);
+            self.tally.draw(&mut pen, show, &self.line, p.pin.as_ref().map(|p| (p.0, &p.1)), k, t + show.base, hand);
+            self.line.draw(&pen, show, foot, p.pin.as_ref().map_or(end, |p| p.0), p.seen, p.span, hand, press, p.drag, false, p.twice);
             return pen.check();
         }
         let look = Look { dim: 0., hot: vec![], hand: None };
@@ -233,7 +272,7 @@ impl Film {
             let all = Rect::from_min_size(Pos2::ZERO, scene.pen.s.size).translate(-pad).expand(20.);
             scene.pen.plate(all, 0., fade(Color32::from_rgb(4, 5, 12), curtain), Color32::TRANSPARENT, 0.);
         }
-        self.line.draw(&scene.pen, show, foot, t.min(end), hand, press, p.drag, !p.paused && !over, p.twice);
+        self.line.draw(&scene.pen, show, foot, t.min(end), p.seen, p.span, hand, press, p.drag, !p.paused && !over, p.twice);
         bad.extend(scene.pen.check());
         bad
     }
