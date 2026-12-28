@@ -117,7 +117,12 @@ impl Look<'_, '_, '_> {
         self.field();
         floor(&self.pen, &g, 1., &|x| tb.floor_at(x));
         self.goals();
-        self.buttons();
+        if !tb.run.over {
+            self.buttons();
+        }
+        let moving = std::mem::replace(&mut self.pen.cam, Cam { shift: Vec2::ZERO, zoom: 1., about: Pos2::ZERO });
+        frame::draw(&self.pen, tb, self.record);
+        self.pen.cam = moving;
         // The one in the hand goes over everyone else.
         let held = tb.held.as_ref().map(|h| h.unit());
         let top = |i: &usize| held == Some(tb.units[*i].id.as_str()) || tb.merge.as_ref().is_some_and(|m| m.into == tb.units[*i].id);
@@ -141,7 +146,6 @@ impl Look<'_, '_, '_> {
         }
         self.card();
         self.pen.cam = Cam { shift: Vec2::ZERO, zoom: 1., about: Pos2::ZERO };
-        frame::draw(&self.pen, tb, self.record);
         let press = if tb.hand.down { 0.84 } else { 1. };
         cursor(&self.pen, tb.hand.at, press);
     }

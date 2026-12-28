@@ -85,7 +85,7 @@ fn main() {
     let v: serde_json::Value = serde_json::from_str(&page::gameSetup()).unwrap_or_default();
     content::load(v["content"].as_str());
     let c = content::rules();
-    let tower = v["tower"].as_str().map(|t| arena_alchemy::Tower::load(c, t)).and_then(|t| t.map_err(|e| error!("tower: {e}")).ok()).unwrap_or_else(|| arena_alchemy::Tower::placeholder(c));
+    let tower = v["tower"].as_str().map(|t| arena_alchemy::Tower::load(c, t)).and_then(|t| t.map_err(|e| error!("tower: {e}")).ok()).unwrap_or_else(|| arena_alchemy::Tower::default());
     let game = game::Game::new(v["seed"].as_u64().unwrap_or(1) as u32, v["data"].as_str().unwrap_or("").into(), tower, v["save"].as_str());
     App::new()
         .insert_resource(ClearColor(Color::BLACK))

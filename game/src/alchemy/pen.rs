@@ -76,7 +76,6 @@ pub struct Pen<'a, 'b> {
     pub solid: std::cell::RefCell<Vec<Rect>>,
     pub flying: std::cell::RefCell<Vec<Flight>>,
     /// What tests ask about cards.
-    pub notes: std::cell::RefCell<Vec<String>>,
     /// Text never leaves this part of the screen, however hard a hit shakes it.
     pub keep: Option<Rect>,
     /// Icons, for the overlap check only.
@@ -123,7 +122,6 @@ impl<'a, 'b> Pen<'a, 'b> {
             of: Default::default(),
             solid: Default::default(),
             flying: Default::default(),
-            notes: Default::default(),
             keep: None,
             icons: Default::default(),
         }

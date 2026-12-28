@@ -1698,7 +1698,6 @@ Card::Doom(_) => [(22., 36.), (20., 32.), (18., 29.), (18., 25.)].map(|(size, st
         let (_, si, n, r, wide) = best.unwrap();
         *seat = Some((si, n));
         let st = styles[si];
-        self.pen.notes.borrow_mut().push(format!("card {:.0},{:.0},{:.0},{:.0} told {:.0} numbers {:.0} style {si} names {}", r.left(), r.top(), r.right(), r.bottom(), hides(r, &told), hides(r, &numbers), cols.iter().flatten().filter_map(|r| r.name.clone()).collect::<Vec<_>>().join("|")));
         let r = r.translate(vec2(0., 10. * (1. - out3(age / 0.2))));
         // A person waits for no list: a long one is there as fast as a short one.
         let beat = 0.07f32.min(0.2 / cols.iter().map(Vec::len).sum::<usize>() as f32);

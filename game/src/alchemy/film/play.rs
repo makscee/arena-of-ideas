@@ -136,7 +136,6 @@ impl Film {
             scene.explain(th, *age, smooth(ramp(*age, 0., 0.12)), &mut p.seat);
         }
 
-        bad.append(&mut scene.pen.notes.take());
         if p.paused {
             // Where a test's mouse finds everything.
             for u in show.lives.keys().filter(|u| scene.stands(u)) {

@@ -50,8 +50,10 @@ pub fn draw(pen: &Pen, tb: &Table, record: u32) {
     let floors = tb.tower.floors.len();
     for i in 0..floors {
         let y = 58. + (floors - 1 - i) as f32 * 14.;
-        let here = i + 1 == tb.face.floor;
-        let done = i + 1 < tb.face.floor;
+        // A team that beat the champion stands above it.
+        let floor = tb.face.floor + tb.run.won as usize;
+        let here = i + 1 == floor;
+        let done = i + 1 < floor;
         let w = if i + 1 == floors { 22. } else { 16. };
         let c = if here { GOLD } else if done { LEFT } else { ICE };
         pen.plate(Rect::from_min_size(pos2(12., y), vec2(w, 9.)), 2.5, fade(c, if here { 0.9 } else if done { 0.35 } else { 0.08 }), fade(c, if here { 1. } else { 0.35 }), 1.);

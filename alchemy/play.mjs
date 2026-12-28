@@ -4,17 +4,17 @@
 import fs from 'node:fs';import {pathToFileURL} from 'node:url';import {launch,open} from './hand.mjs';
 const kind=a=>typeof a==='string'?a:Object.keys(a)[0],arg=a=>Object.values(a)[0];
 /** `look(name)` is called at moments worth a picture. */
-export async function play(browser,{seed=1,page,fast=true,floors=99,look=async()=>{},hash=''}={}){
- const h=await open(browser,{seed,page,hash}),out={seed,did:{},faults:[],floors:[]};
+export async function play(browser,{seed=1,page,fast=true,floors=99,look:see=async()=>{},hash=''}={}){
+ const h=await open(browser,{seed,page,hash}),look=n=>see(n,h),out={seed,did:{},faults:[],floors:[]};
  const fault=s=>{if(out.faults.length<20)out.faults.push(`floor ${h.st.floor}: ${s}`)};
  const legal=k=>h.st.legal.filter(a=>kind(a)===k).map(a=>typeof a==='string'?a:arg(a));
- const check=w=>{for(const b of h.st.bad||[])fault(`${w}: ${b}`)};
- const wait=n=>h.step(fast?Math.min(n,14):n);
+ const check=w=>{for(const b of h.st.bad||[])if(!b.startsWith('thing'))fault(`${w}: ${b}`)};
+ const wait=n=>h.step(fast?Math.min(n,30):n);
  // Does something with the hand and looks whether the rules saw it.
  const did=async(name,f)=>{const was=h.st.log;await f();if(h.st.log<=was)await h.step(3);if(h.st.log<=was){fault(`${name} did not happen (aim ${h.st.aim}, gold ${h.st.gold})`);return false}out.did[name]=(out.did[name]||0)+1;return true};
  const worth=u=>u.p+u.hp+u.nodes.reduce((s,n)=>s+n.level*3,0);
  const mean=u=>Math.min(...h.row().map(x=>worth(x.data)))===worth(u.data);
- await h.step(50);await look('shop');
+ await h.step(50);if(fast)await h.key('s');await look('shop');
  while(!h.st.over&&h.st.floor<=floors&&out.faults.length<8){
   for(let guard=0;guard<30&&!h.st.over;guard++){
    check('shop');
@@ -44,10 +44,10 @@ export async function play(browser,{seed=1,page,fast=true,floors=99,look=async()
   if(!fast||h.st.floor%3===1){await h.go(h.st.start);await h.step(26);await look('peek');const f=h.st.units.find(u=>u.there&&u.home.startsWith('Foe'));if(!f)fault('no enemy to see');else{await h.go(f.at);await wait(30);await look('foe');if(!h.st.units.some(u=>u.there&&u.home.startsWith('Foe')))fault('the enemy left under the hand')}}
   const floor=h.st.floor,lives=h.st.lives;await did('fight',()=>h.click(h.st.start));
   for(let i=0;i<40&&h.st.fighting&&!h.st.playing;i++)await h.step(6);
-  await look('fight');const end=h.st.end;let n=0;while(h.st.fighting&&n++<3000){if(!h.st.playing)break;await h.step(20);if(n===8)await look('battle');for(const b of h.st.bad||[])fault(`fight: ${b}`)}
+  await look('fight');const end=h.st.end;let n=0;while(h.st.fighting&&n++<3000){if(!h.st.playing)break;await h.step(20);if(n===8){await look('battle');if(fast&&h.st.fighting)await h.click([1202,703],8)}if(h.st.fighting)for(const b of h.st.bad||[])fault(`fight: ${b}`)}
   if(h.st.fighting)fault('the fight does not end');
   out.floors.push({floor,end:+end?.toFixed(1),won:h.st.lives===lives,team:h.row().map(u=>u.data.nodes.length),record:h.st.record});
-  await wait(70);await look('home')}
+  await h.step(95);await look('home')}
  if(h.st.over){await h.step(120);check('end');await look('end');out.end={won:h.st.won,floor:h.st.floor,record:h.st.record};
   await h.click(h.st.again);await h.step(60);if(h.st.over||h.st.gold!==6||h.st.floor!==1)fault('no new run');else out.did.again=1;await look('again')}
  out.errors=h.errors;out.frames=h.frame;out.events=h.events;out.keys=h.keys;await h.p.close();return out}

@@ -8,7 +8,7 @@ use super::page;
 use super::pen::*;
 use super::rules as view;
 use super::table::*;
-use arena_alchemy::{Action, Run, Tower, Winner};
+use arena_alchemy::{Action, Opponent, Run, Tower, Winner};
 use bevy_egui::egui::*;
 use serde::{Deserialize, Serialize};
 
@@ -31,13 +31,16 @@ struct Save {
     /// The data it was played with. Another build starts afresh.
     data: String,
     run: Run,
-    tower: Tower,
+    /// The floors that runs in this browser have put on top.
+    top: Vec<Vec<Opponent>>,
     record: u32,
 }
 pub struct Game {
     pub table: Table,
     fight: Option<Fight>,
     data: String,
+    /// Floors that came with the page.
+    base: usize,
     seed: u32,
     /// The biggest hit of this run.
     record: u32,
@@ -54,20 +57,22 @@ pub struct Game {
 impl Game {
     /// `data` names the content and the tower, `save` is what the browser kept.
     pub fn new(seed: u32, data: String, tower: Tower, save: Option<&str>) -> Self {
-        let kept = save.and_then(|s| serde_json::from_str::<Save>(s).ok()).filter(|s| s.data == data && !s.run.over && s.run.validate(rules()).is_ok());
-        let (mut run, tower, record) = match kept {
-            Some(s) => (s.run, s.tower, s.record),
-            None => (Run::new(rules(), &tower, seed), save.and_then(|s| serde_json::from_str::<Save>(s).ok()).filter(|s| s.data == data).map_or(tower, |s| s.tower), 0),
-        };
-        if run.floor == 1 && run.wins + run.losses == 0 && run.team.is_empty() {
-            run = Run::new(rules(), &tower, seed);
+        let mut tower = tower;
+        let base = tower.floors.len();
+        let kept = save.and_then(|s| serde_json::from_str::<Save>(s).ok()).filter(|s| s.data == data);
+        for o in kept.iter().flat_map(|s| s.top.iter().flatten()) {
+            let _ = tower.add_winner(rules(), o.clone());
         }
+        let (mut run, record) = match kept {
+            Some(s) if !s.run.over && s.run.validate(rules()).is_ok() => (s.run, s.record),
+            _ => (Run::new(rules(), &tower, seed), 0),
+        };
         // Left in the middle of a fusion: both units are still there.
         if run.fusion.is_some() {
             let _ = run.act(rules(), &tower, Action::Cancel);
         }
         let hand = Hand { at: pos2(640., 300.), down: false };
-        Self { table: Table::new(run, tower), fight: None, data, seed, record, twice: false, now: None, debt: 0., hand, kept: 0, said: vec![], bad: vec![] }
+        Self { table: Table::new(run, tower), fight: None, data, base, seed, record, twice: false, now: None, debt: 0., hand, kept: 0, said: vec![], bad: vec![] }
     }
     /// `events` are x, y, down since the last frame.
     pub fn frame(&mut self, s: &mut Stage, now: f64, events: &[f32], keys: &str) {
@@ -126,7 +131,7 @@ impl Game {
         }
     }
     fn store(&self) {
-        let s = Save { data: self.data.clone(), run: self.table.run.clone(), tower: self.table.tower.clone(), record: self.record };
+        let s = Save { data: self.data.clone(), run: self.table.run.clone(), top: self.table.tower.floors[self.base..].to_vec(), record: self.record };
         if let Ok(s) = serde_json::to_string(&s) {
             page::gameSave(&s);
         }

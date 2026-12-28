@@ -86,14 +86,10 @@ pub fn short(v: i64) -> String {
         return v.to_string();
     }
     let sign = if v < 0 { "-" } else { "" };
-    for (unit, name) in [(1_000_000_000_000_000u64, "Q"), (1_000_000_000_000, "T"), (1_000_000_000, "B"), (1_000_000, "M"), (1_000, "K")] {
+    for (unit, name) in [(1_000_000_000_000_000u64, "Q"), (1_000_000_000_000, "T"), (1_000_000_000, "B"), (1_000_000, "M"), (1_000, "k")] {
         if n >= unit {
-            let (whole, part) = (n / unit, (n % unit) as u128 * 100 / unit as u128);
-            return match whole {
-                100.. => format!("{sign}{whole}{name}"),
-                10.. => format!("{sign}{whole}.{}{name}", part / 10),
-                _ => format!("{sign}{whole}.{part:02}{name}"),
-            };
+            let (whole, part) = (n / unit, n % unit * 10 / unit);
+            return if whole >= 100 { format!("{sign}{whole}{name}") } else { format!("{sign}{whole}.{part}{name}") };
         }
     }
     unreachable!()
