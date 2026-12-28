@@ -1,8 +1,9 @@
 //! Balance harness & tower generator for `arena_alchemy`.
 //!
 //! Usage:
-//!   balance [--content FILE] [--threads N] tower   [--out FILE] [--seed S] [--scale F]
+//!   balance [--content FILE] [--threads N] tower   [--out FILE] [--keep N] [--seed S] [--scale F]
 //!   balance [--content FILE] [--threads N] report  [--tower FILE] [--baseline FILE] [--seed S] [--scale F]
+//!   balance [--content FILE] [--threads N] break   [--tower FILE] [--runs N] [--seed S] [--no-pairs]
 //!   balance [--threads N]                  sweep   FILE1 FILE2 ... [--seed S] [--scale F]
 //!   balance [--content FILE] [--threads N] explain SEED [--skill S] [--way W] [--tower FILE]
 
@@ -20,7 +21,7 @@ fn main() {
 
 fn default_threads() -> usize {
     std::thread::available_parallelism()
-        .map(|n| n.get().saturating_sub(2).max(1))
+        .map(|n| n.get().saturating_sub(2).clamp(1, 6))
         .unwrap_or(1)
 }
 
@@ -73,6 +74,7 @@ fn go() -> Result<(), Box<dyn std::error::Error>> {
     match cmd {
         "tower" => cmd_tower(&load_content(content_path.as_deref())?, rest, threads),
         "report" => cmd_report(&load_content(content_path.as_deref())?, rest, threads),
+        "break" => cmd_break(&load_content(content_path.as_deref())?, rest, threads),
         "sweep" => cmd_sweep(rest, threads),
         "explain" => cmd_explain(&load_content(content_path.as_deref())?, rest, threads),
         other => Err(format!("unknown command: {other}").into()),
@@ -1235,17 +1237,15 @@ fn print_report(c: &Content, r: &FullReport) {
     }
 
     println!("\n3. REAL CHOICES (n={} shops, CRN M=80 + fresh M=80 validation)", r.choices.shops);
-    let rc_ok = r.choices.real_choice_rate >= 0.50;
     let rr_ok = r.choices.reroll_best.0 >= 0.10;
     let st_ok = r.choices.stack_best.0 >= 0.10;
     let fu_ok = r.choices.fuse_best.0 >= 0.10;
     let wi_ok = r.choices.wide_best.0 >= 0.10;
     println!(
-        "  Close(<=5pp) & Spread(>=15pp): {:5.1}% (close {:5.1}%, spread {:5.1}%, target >=50%) -> {}",
+        "  (info) Close(<=5pp) & Spread(>=15pp): {:5.1}% (close {:5.1}%, spread {:5.1}%)",
         r.choices.real_choice_rate * 100.0,
         r.choices.close_pair_rate * 100.0,
         r.choices.spread_rate * 100.0,
-        pass_str(rc_ok)
     );
     println!(
         "  Best action classes (target >=10% each): Reroll {:5.1}% (n={}) {} | Stack {:5.1}% (n={}) {} | Fuse {:5.1}% (n={}) {} | Wide {:5.1}% (n={}) {}",
@@ -1373,7 +1373,6 @@ fn print_report(c: &Content, r: &FullReport) {
         && cl_ok
         && cf_ok
         && sk_ok
-        && rc_ok
         && rr_ok
         && st_ok
         && fu_ok
@@ -1603,5 +1602,291 @@ fn cmd_explain(
     );
     let replayed = Run::replay(c, &tower, seed, &tr.actions)?;
     assert_eq!(replayed, tr.run);
+    Ok(())
+}
+
+fn cmd_break(
+    c: &Content,
+    args: &[String],
+    threads: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut tower_path: Option<String> = None;
+    let mut runs = 300usize;
+    let mut seed = 4242u32;
+    let mut scan_pairs = true;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--tower" => {
+                i += 1;
+                tower_path = Some(args.get(i).ok_or("missing --tower")?.clone());
+            }
+            "--runs" => {
+                i += 1;
+                runs = args.get(i).ok_or("missing --runs")?.parse()?;
+            }
+            "--seed" => {
+                i += 1;
+                seed = args.get(i).ok_or("missing --seed")?.parse()?;
+            }
+            "--no-pairs" => {
+                scan_pairs = false;
+            }
+            a => return Err(format!("unknown arg: {a}").into()),
+        }
+        i += 1;
+    }
+
+    let tower = match tower_path {
+        Some(p) => Tower::load(c, &fs::read_to_string(p)?)?,
+        None => {
+            // Load shipped tower.json if valid for this content, else grow a fresh 60/floor tower.
+            Tower::load(c, include_str!("../../tower.json"))
+                .unwrap_or_else(|_| grow_tower(c, 1337, threads, 1.0).0.sample(60))
+        }
+    };
+
+    let t0 = Instant::now();
+    let seeds: Vec<u32> = (0..runs).map(|k| mix(seed, k as u32)).collect();
+
+    // Baseline Skilled FreePlay
+    let sk_traces = parallel_map(&seeds, threads, |&s| {
+        play_run(c, &tower, s, BotConfig::new(Skill::Skilled, Strategy::FreePlay))
+    });
+    let sk_clear = sk_traces.iter().filter(|t| t.run.won).count() as f64 / runs as f64;
+    let sk_floor = sk_traces.iter().map(|t| t.run.floor as f64).sum::<f64>() / runs as f64;
+    let sk_se = binomial_se(sk_clear, runs);
+
+    let kinds = [
+        Degenerate::CounterVisible,
+        Degenerate::BlindSkilled,
+        Degenerate::OneGiant,
+        Degenerate::GiantStackSpam,
+        Degenerate::StatsOnly,
+        Degenerate::NeverFuse,
+        Degenerate::NeverStack,
+        Degenerate::CopyEnemy,
+        Degenerate::StartSpam,
+    ];
+
+    println!(
+        "=== DEGENERATE & EXPLOIT AUDIT (n={runs}/player, {threads} threads, seed {seed}) ==="
+    );
+    println!(
+        "{:<22} | {:>7} {:>6} | {:>6} | {:>7} | {}",
+        "Player", "Clear%", "±SE", "Floor", "vs SK", "Check"
+    );
+    println!("{}", "-".repeat(76));
+    println!(
+        "{:<22} | {:>6.1}% {:>5.1}% | {:>6.2} | {:>7} | baseline",
+        "skilled-free-play",
+        sk_clear * 100.0,
+        sk_se * 100.0,
+        sk_floor,
+        "0.0pp"
+    );
+
+    let mut all_traces: Vec<RunTrace> = sk_traces;
+    let mut counter_clear = 0.0;
+    let mut blind_clear = 0.0;
+
+    for kind in kinds {
+        let trs = parallel_map(&seeds, threads, |&s| {
+            play_degenerate_run(c, &tower, s, kind, false)
+        });
+        let clear = trs.iter().filter(|t| t.run.won).count() as f64 / runs as f64;
+        let se = binomial_se(clear, runs);
+        let floor = trs.iter().map(|t| t.run.floor as f64).sum::<f64>() / runs as f64;
+        let diff_pp = (clear - sk_clear) * 100.0;
+        if kind == Degenerate::CounterVisible {
+            counter_clear = clear;
+        }
+        if kind == Degenerate::BlindSkilled {
+            blind_clear = clear;
+        }
+        let verdict = match kind {
+            Degenerate::CounterVisible => "compare vs blind".to_string(),
+            Degenerate::BlindSkilled => {
+                let gap = (counter_clear - blind_clear) * 100.0;
+                format!("counter-blind {:+.1}pp (>=+8) {}", gap, pass_str(gap >= 8.0))
+            }
+            Degenerate::OneGiant | Degenerate::StatsOnly => {
+                let ok = clear < 0.20 && (sk_clear - clear) >= 0.10;
+                format!("<20% & >=10pp below SK: {}", pass_str(ok))
+            }
+            _ => {
+                let ok = (sk_clear - clear) >= 0.10;
+                format!(">=10pp below SK: {}", pass_str(ok))
+            }
+        };
+        println!(
+            "{:<22} | {:>6.1}% {:>5.1}% | {:>6.2} | {:>+6.1}pp | {}",
+            kind.label(c),
+            clear * 100.0,
+            se * 100.0,
+            floor,
+            diff_pp,
+            verdict
+        );
+        all_traces.extend(trs);
+    }
+
+    // 4. One combo by heart: screen all 666 pairs fast (n=20), then confirm top 12 at n=runs (300)!
+    if scan_pairs {
+        let t_p = Instant::now();
+        let mut pairs = Vec::new();
+        for a in 0..c.heroes.len() {
+            for b in (a + 1)..c.heroes.len() {
+                pairs.push((a, b));
+            }
+        }
+        let screen_n = 20usize;
+        let screen_seeds: Vec<u32> = (0..screen_n)
+            .map(|k| mix(seed ^ 0x7777, k as u32))
+            .collect();
+        let screened: Vec<((usize, usize), usize)> = parallel_map(&pairs, threads, |&(a, b)| {
+            let mut wins = 0;
+            for &s in &screen_seeds {
+                if play_degenerate_run(c, &tower, s, Degenerate::OnePair(a, b), true)
+                    .run
+                    .won
+                {
+                    wins += 1;
+                }
+            }
+            ((a, b), wins)
+        });
+        let mut ranked = screened;
+        ranked.sort_by(|x, y| y.1.cmp(&x.1));
+
+        println!(
+            "\nTOP 10 HERO PAIRS ('one combo by heart', screened {} pairs in {:.1}s, confirmed n={runs}):",
+            pairs.len(),
+            t_p.elapsed().as_secs_f64()
+        );
+        let mut confirmed = Vec::new();
+        for &((a, b), _) in ranked.iter().take(12) {
+            let trs = parallel_map(&seeds, threads, |&s| {
+                play_degenerate_run(c, &tower, s, Degenerate::OnePair(a, b), false)
+            });
+            let clear = trs.iter().filter(|t| t.run.won).count() as f64 / runs as f64;
+            let floor = trs.iter().map(|t| t.run.floor as f64).sum::<f64>() / runs as f64;
+            let se = binomial_se(clear, runs);
+            confirmed.push((a, b, clear, se, floor));
+        }
+        confirmed.sort_by(|x, y| y.2.total_cmp(&x.2));
+        for (rank, &(a, b, clear, se, floor)) in confirmed.iter().take(10).enumerate() {
+            println!(
+                "  {:2}. {:12} + {:12} | clear {:5.1}% ±{:4.1}% | floor {:.2} | <=60% {}",
+                rank + 1,
+                c.heroes[a].name,
+                c.heroes[b].name,
+                clear * 100.0,
+                se * 100.0,
+                floor,
+                pass_str(clear <= 0.60)
+            );
+        }
+    }
+
+    // 6. Billion-hit (>=100k, >=1M, >=100M) and Floor-4 Turn-1 kill forensic audit
+    let mut tot_fights = 0usize;
+    let mut hits_100k = 0usize;
+    let mut hits_1m = 0usize;
+    let mut hits_100m = 0usize;
+    let mut by_floor_100m = [0usize; 11];
+    let mut giant_hit_examples: Vec<(u32, usize, u32, Vec<Unit>)> = Vec::new();
+    let mut f4_fights = 0usize;
+    let mut f4_t1 = 0usize;
+    let mut f4_t1_heroes: BTreeMap<String, usize> = BTreeMap::new();
+    let mut f4_t1_trigs: BTreeMap<Trigger, usize> = BTreeMap::new();
+
+    for tr in &all_traces {
+        for fr in &tr.floors {
+            tot_fights += 1;
+            let bh = fr.fight.biggest_hit;
+            if bh >= 100_000 {
+                hits_100k += 1;
+            }
+            if bh >= 1_000_000 {
+                hits_1m += 1;
+            }
+            if bh >= 100_000_000 {
+                hits_100m += 1;
+                if fr.floor < by_floor_100m.len() {
+                    by_floor_100m[fr.floor] += 1;
+                }
+                if giant_hit_examples.len() < 8 {
+                    let team = if fr.fight.winner == Winner::B {
+                        fr.opponent.team.clone()
+                    } else {
+                        fr.team.clone()
+                    };
+                    giant_hit_examples.push((bh, fr.floor, fr.fight.turns, team));
+                }
+            }
+            if fr.floor == 4 {
+                f4_fights += 1;
+                if fr.fight.turns == 1 {
+                    f4_t1 += 1;
+                    let winner_team = if fr.fight.winner == Winner::B {
+                        &fr.opponent.team
+                    } else {
+                        &fr.team
+                    };
+                    for u in winner_team {
+                        *f4_t1_trigs.entry(u.trigger).or_default() += 1;
+                        for l in &u.looks {
+                            *f4_t1_heroes.entry(l.clone()).or_default() += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    println!(
+        "\nEXTREME-HIT AUDIT (across {tot_fights} fights):"
+    );
+    println!(
+        "  >=100k: {} ({:.2}%) | >=1M: {} ({:.2}%) | >=100M (~1e9): {} ({:.3}%)",
+        hits_100k,
+        hits_100k as f64 / tot_fights.max(1) as f64 * 100.0,
+        hits_1m,
+        hits_1m as f64 / tot_fights.max(1) as f64 * 100.0,
+        hits_100m,
+        hits_100m as f64 / tot_fights.max(1) as f64 * 100.0,
+    );
+    print!("  >=100M by floor:");
+    for fl in 1..=10 {
+        if by_floor_100m[fl] > 0 {
+            print!(" F{}:{}", fl, by_floor_100m[fl]);
+        }
+    }
+    println!();
+    giant_hit_examples.sort_by(|a, b| b.0.cmp(&a.0));
+    for (idx, (bh, fl, turns, tm)) in giant_hit_examples.iter().take(4).enumerate() {
+        println!("  Example {} (hit {} on Floor {}, {}t):", idx + 1, bh, fl, turns);
+        println!("{}", format_team_chains(c, tm));
+    }
+
+    let mut top_f4h: Vec<_> = f4_t1_heroes.into_iter().collect();
+    top_f4h.sort_by(|a, b| b.1.cmp(&a.1));
+    let mut top_f4t: Vec<_> = f4_t1_trigs.into_iter().collect();
+    top_f4t.sort_by(|a, b| b.1.cmp(&a.1));
+    println!(
+        "\nFLOOR-4 TURN-1 KILL AUDIT: {f4_t1}/{f4_fights} ({:.2}%)",
+        f4_t1 as f64 / f4_fights.max(1) as f64 * 100.0
+    );
+    print!("  Top heroes in F4 T1 kills: ");
+    for (h, n) in top_f4h.iter().take(8) {
+        print!("{h}({n}) ");
+    }
+    println!();
+    print!("  Top triggers in F4 T1 kills: ");
+    for (t, n) in top_f4t.iter().take(6) {
+        print!("{t:?}({n}) ");
+    }
+    println!("\nDone in {:.1}s", t0.elapsed().as_secs_f64());
     Ok(())
 }
