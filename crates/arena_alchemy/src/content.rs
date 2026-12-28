@@ -14,6 +14,18 @@ names!(Ability: Shot,Ricochet,Split,Shield,Reanimate,Treant,Expose,Heal,Vitality
 names!(Trigger: Start,Strike,Dealt,Taken,Asummon,Esummon,Adeath,Edeath,Ashield,Ahp,Apower,Eshield);
 names!(Colour: Blue,Pink,Orange,Yellow,Teal,Purple,Green,Brown);
 names!(Affinity: Us,Foe,Any);
+/// Counterfactuals for the balance harness. Normal preserves shared, unit-cost play.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Reaction {
+    #[default]
+    Normal,
+    Half,
+    Rising,
+    First,
+    Strikes,
+    Split,
+}
 names!(SummonAt: Front,Back);
 names!(Source: Power,Hp,Damage,Shield);
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -117,6 +129,8 @@ pub struct Content {
     pub max_side: usize,
     pub max_abilities: usize,
     pub unit_triggers_per_turn: u32,
+    #[serde(default)]
+    pub reaction: Reaction,
     pub summon_at: SummonAt,
     pub budget: u32,
     pub fatigue_turn: u32,
@@ -157,6 +171,9 @@ impl Content {
             || self.unit_triggers_per_turn > CAP
         {
             return Err("invalid max_abilities or unit_triggers_per_turn".into());
+        }
+        if self.reaction == Reaction::Split && self.budget % 2 != 0 {
+            return Err("split budget requires an even total".into());
         }
         if self.team_size == 0 || self.team_size > self.max_side || self.max_side > 7 {
             return Err("require 1 <= team_size <= max_side <= 7".into());

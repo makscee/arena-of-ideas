@@ -16,6 +16,7 @@
   "fatigue_turn": 7,
   "fatigue_percent": 5,
   "max_abilities": 3,
+  "reaction": "normal",
   "unit_triggers_per_turn": 0,
   "summon_at": "front",
   "words": {"self":"self","hurt":"most hurt ally","ally":"ally","that-ally":"that ally","front":"front","enemy":"enemy","that-enemy":"that enemy","other":"other","same":"same","treant":"Treant","skeleton":"Skeleton"},
