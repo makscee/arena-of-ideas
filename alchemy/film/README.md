@@ -1,6 +1,6 @@
 # Three runs to film
 
-Bots found these. "About" is what the search assumed: since the fights play at an even pace, a whole run takes about three times as long. They shop without seeing the next enemy, the search keeps runs with comebacks and fights that can be read. In each final fight the first hero is part of the unit that wins it.
+Bots found these. "About" is what the search assumed: the fights now play at an even pace, so a whole run takes longer. They shop without seeing the next enemy, the search keeps runs with comebacks and fights that can be read. In each final fight the first hero is part of the unit that wins it.
 
 | Film | Seed | About | Decisions that turn a loss into a win | Biggest hit |
 |---|---:|---:|---:|---:|
