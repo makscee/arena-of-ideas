@@ -29,10 +29,12 @@ const {mixer,decode,render,wav}=await import('data:text/javascript;base64,SOUND_
 let mute=false,ctx=null,mix=null,mood=null;try{mute=localStorage.getItem(KEY+'-mute')==='1'}catch{}
 globalThis.gameSound=s=>{const e=JSON.parse(s);if(e.mood)mood=e.mood;if(hold){game.sounds.push([clock,e]);return}
  if(!mix||ctx.state!=='running')return;const t=ctx.currentTime+.004;if(e.mood)mix.mood(t,...e.mood);for(const p of e.play||[])mix.play(t,p)};
-if(!hold){let files=null;const ready=()=>files||=decode(noise);setTimeout(ready,900);const wake=async()=>{if(ctx){if(ctx.state==='suspended'&&!document.hidden)ctx.resume();return}
-  try{ctx=new AudioContext({latencyHint:'interactive'});ctx.resume();const m=mixer(ctx,await ready(),{mute});m.start(ctx.currentTime+.05);if(mood)m.mood(ctx.currentTime+.05,...mood);mix=m}catch{}};
+// Opening the device holds up a picture or five, so that happens early and asleep. The first click or key only wakes it.
+if(!hold){let woken=false,made=null;const make=()=>made||=(async()=>{try{const c=new AudioContext({latencyHint:'interactive'});ctx=c;c.onstatechange=()=>{if(c.state==='running'&&mix&&mood)mix.mood(c.currentTime+.02,...mood)};
+  const m=mixer(c,await decode(noise),{mute});m.start(c.currentTime+.05);if(mood)m.mood(c.currentTime+.05,...mood);mix=m}catch{}})();setTimeout(make,900);
+ const wake=()=>{woken=true;make();if(ctx?.state==='suspended'&&!document.hidden)ctx.resume()};
  for(const e of['pointerdown','pointerup','keydown'])addEventListener(e,wake);
- document.addEventListener('visibilitychange',()=>{if(ctx)document.hidden?ctx.suspend():ctx.resume()});
+ document.addEventListener('visibilitychange',()=>{if(ctx&&woken)document.hidden?ctx.suspend():ctx.resume()});
  const sign=document.getElementById('mute');let gone;
  addEventListener('keydown',e=>{if(e.code!=='KeyM'||e.repeat||e.metaKey||e.ctrlKey||e.altKey)return;mute=!mute;if(mix)mix.out.gain.setTargetAtTime(mute?0:1,ctx.currentTime,.03);
   try{localStorage.setItem(KEY+'-mute',mute?'1':'0')}catch{}sign.classList.toggle('off',mute);sign.style.opacity=1;clearTimeout(gone);gone=setTimeout(()=>sign.style.opacity=0,900)})}
