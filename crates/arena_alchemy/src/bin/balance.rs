@@ -207,7 +207,7 @@ struct ShowStats {
     t1_kill_by_floor: [f64; 4],
     budget_spent_f5p: f64,
     fighter_double_turns_solo: Option<u32>,
-    fighter_double_turns_8_16: Option<u32>,
+    fighter_double_turns_from_8: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -664,7 +664,7 @@ fn run_full_report(
     for idx in 0..4 {
         t1_kill_by_floor[idx] = pre5_fl_t1[idx] as f64 / pre5_fl_n[idx].max(1) as f64;
     }
-    let (fighter_double_turns_solo, fighter_double_turns_8_16) = measure_fighter_doubling(c);
+    let (fighter_double_turns_solo, fighter_double_turns_from_8) = measure_fighter_doubling(c);
     let show = ShowStats {
         fights,
         duration,
@@ -684,7 +684,7 @@ fn run_full_report(
         t1_kill_by_floor,
         budget_spent_f5p: f5p_spent_turns as f64 / f5p_turns.max(1) as f64,
         fighter_double_turns_solo,
-        fighter_double_turns_8_16,
+        fighter_double_turns_from_8,
     };
 
     // 5. Real choices: sample 400 shops across floors 1..=9 from Skilled runs (CRN + fresh validation)
@@ -1522,9 +1522,9 @@ fn print_report(c: &Content, r: &FullReport) {
         pass_str(h10_ok)
     );
     println!(
-        "  Fighter double turns: solo {:?} | 8/16 {:?} (target >=4) | Pre-F5 T1 kills: {:4.2}% [F1:{:.1}% F2:{:.1}% F3:{:.1}% F4:{:.1}%] (<5%) {} | F5+ budget spent: {:5.1}% (10-40%) {}",
+        "  Turns to double Fighter power: base {:?} | from 8 {:?} (target >=4) | Pre-F5 T1 kills: {:4.2}% [F1:{:.1}% F2:{:.1}% F3:{:.1}% F4:{:.1}%] (<5%) {} | F5+ budget spent: {:5.1}% (10-40%) {}",
         r.show.fighter_double_turns_solo,
-        r.show.fighter_double_turns_8_16,
+        r.show.fighter_double_turns_from_8,
         r.show.t1_kill_pre5 * 100.0,
         r.show.t1_kill_by_floor[0] * 100.0,
         r.show.t1_kill_by_floor[1] * 100.0,
@@ -1667,7 +1667,7 @@ fn cmd_sweep(args: &[String], threads: usize) -> Result<(), Box<dyn std::error::
             .unwrap_or(f);
         let dbl = match (
             r.show.fighter_double_turns_solo,
-            r.show.fighter_double_turns_8_16,
+            r.show.fighter_double_turns_from_8,
         ) {
             (Some(a), Some(b)) => format!("{a}/{b}"),
             (Some(a), None) => format!("{a}/-"),

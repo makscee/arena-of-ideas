@@ -82,11 +82,7 @@ fn colour_stack_waiting_and_caps() {
     let stacked = stack(&a, &b).unwrap();
     assert_eq!(
         (stacked.p, stacked.hp, stacked.nodes[0].level),
-        (
-            a.p,
-            a.hp,
-            a.nodes[0].level + b.nodes[0].level
-        )
+        (a.p, a.hp, a.nodes[0].level + b.nodes[0].level)
     );
     assert_eq!(stacked.looks, a.looks);
     let mut big = b.clone();
@@ -293,13 +289,20 @@ fn a_banked_life_comes_back_with_a_win() {
 fn shipped_openings_are_single_unmodified_starters() {
     let c = Content::default();
     let t = Tower::default();
+    let mut missing: std::collections::BTreeSet<_> = c
+        .heroes
+        .iter()
+        .filter(|hero| hero.tier == 1)
+        .map(|hero| &hero.name)
+        .collect();
     for foe in &t.floors[0] {
         assert_eq!(foe.team.len(), 1);
         let unit = &foe.team[0];
         let h = c.hero(&unit.looks[0]).unwrap();
-        assert_eq!(h.tier, 1);
+        assert!(missing.remove(&h.name), "unexpected or duplicate starter");
         let mut expected = make(&c, unit.id, h);
         expected.battles = 1;
         assert_eq!(*unit, expected);
     }
+    assert!(missing.is_empty(), "missing starters: {missing:?}");
 }
