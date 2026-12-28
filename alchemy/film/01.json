@@ -1,6 +1,6 @@
 {
-  "seed": 1257579,
-  "strategy": "plague",
+  "seed": 1244043,
+  "strategy": "sacrifice",
   "floors": [
     {
       "floor": 1,
@@ -8,17 +8,17 @@
       "enemy": {
         "team": [
           {
-            "id": 3,
+            "id": 2,
             "looks": [
-              "Digger"
+              "Passer"
             ],
-            "p": 2,
-            "hp": 9,
+            "p": 1,
+            "hp": 5,
             "trigger": "taken",
             "nodes": [
               {
-                "key": 3,
-                "ability": "expose",
+                "key": 2,
+                "ability": "shot",
                 "level": 1,
                 "parent": -1,
                 "dir": "R"
@@ -28,7 +28,7 @@
           }
         ],
         "origin": {
-          "strategy": "skilled:fortress",
+          "strategy": "careful:gunline",
           "wins": 0,
           "losses": 0
         }
@@ -45,7 +45,7 @@
       ],
       "result": "A",
       "lives": 4,
-      "turns": 4,
+      "turns": 2,
       "biggest_hit": 4
     },
     {
@@ -54,20 +54,39 @@
       "enemy": {
         "team": [
           {
-            "id": 7,
+            "id": 10,
             "looks": [
-              "Virus"
+              "Injector"
             ],
             "p": 2,
-            "hp": 4,
+            "hp": 3,
+            "trigger": "strike",
+            "nodes": [
+              {
+                "key": 10,
+                "ability": "plague",
+                "level": 1,
+                "parent": -1,
+                "dir": "R"
+              }
+            ],
+            "battles": 1
+          },
+          {
+            "id": 9,
+            "looks": [
+              "Physician"
+            ],
+            "p": 2,
+            "hp": 3,
             "trigger": "taken",
             "nodes": [
               {
-                "key": 7,
-                "ability": "plague",
-                "level": 3,
+                "key": 9,
+                "ability": "heal",
+                "level": 2,
                 "parent": -1,
-                "dir": "R"
+                "dir": "U"
               }
             ],
             "battles": 1
@@ -75,64 +94,40 @@
           {
             "id": 4,
             "looks": [
-              "Virus"
+              "Planter"
             ],
             "p": 2,
-            "hp": 4,
-            "trigger": "taken",
+            "hp": 3,
+            "trigger": "strike",
             "nodes": [
               {
                 "key": 4,
-                "ability": "plague",
-                "level": 3,
-                "parent": -1,
-                "dir": "R"
-              }
-            ],
-            "battles": 2
-          },
-          {
-            "id": 8,
-            "looks": [
-              "Keeper"
-            ],
-            "p": 2,
-            "hp": 6,
-            "trigger": "start",
-            "nodes": [
-              {
-                "key": 8,
-                "ability": "shield",
-                "level": 5,
+                "ability": "treant",
+                "level": 2,
                 "parent": -1,
                 "dir": "U"
               }
             ],
-            "battles": 1
+            "battles": 2
           }
         ],
         "origin": {
-          "strategy": "skilled:fortress",
-          "wins": 0,
-          "losses": 1
+          "strategy": "skilled:lifeblood",
+          "wins": 1,
+          "losses": 0
         }
       },
       "actions": [
         {
           "Buy": {
             "offer": 0,
+            "place": 1
+          }
+        },
+        {
+          "Buy": {
+            "offer": 1,
             "place": 0
-          }
-        },
-        {
-          "BuyAndStack": {
-            "offer": 2,
-            "into": 0
-          }
-        },
-        {
-          "Freeze": {
-            "offer": 1
           }
         },
         "StartFight"
@@ -140,34 +135,72 @@
       "result": "A",
       "lives": 4,
       "turns": 6,
-      "biggest_hit": 9
+      "biggest_hit": 5
     },
     {
       "floor": 3,
-      "gold": 7,
+      "gold": 6,
       "enemy": {
         "team": [
           {
-            "id": 2,
+            "id": 11,
             "looks": [
-              "Sensor",
-              "Injector"
+              "Digger"
             ],
-            "p": 3,
-            "hp": 13,
-            "trigger": "strike",
+            "p": 2,
+            "hp": 6,
+            "trigger": "taken",
             "nodes": [
               {
-                "key": 2,
+                "key": 11,
                 "ability": "expose",
                 "level": 1,
                 "parent": -1,
                 "dir": "R"
+              }
+            ],
+            "battles": 1
+          },
+          {
+            "id": 3,
+            "looks": [
+              "Passer"
+            ],
+            "p": 1,
+            "hp": 5,
+            "trigger": "taken",
+            "nodes": [
+              {
+                "key": 3,
+                "ability": "shot",
+                "level": 1,
+                "parent": -1,
+                "dir": "R"
+              }
+            ],
+            "battles": 3
+          },
+          {
+            "id": 5,
+            "looks": [
+              "Keeper",
+              "Virus"
+            ],
+            "p": 2,
+            "hp": 13,
+            "trigger": "taken",
+            "nodes": [
+              {
+                "key": 5,
+                "ability": "shield",
+                "level": 4,
+                "parent": -1,
+                "dir": "U"
               },
               {
                 "key": 7,
                 "ability": "plague",
-                "level": 4,
+                "level": 3,
                 "parent": 0,
                 "dir": "R"
               }
@@ -175,56 +208,18 @@
             "battles": 1
           },
           {
-            "id": 5,
+            "id": 9,
             "looks": [
               "Physician"
             ],
-            "p": 3,
-            "hp": 5,
+            "p": 2,
+            "hp": 3,
             "trigger": "taken",
-            "nodes": [
-              {
-                "key": 5,
-                "ability": "heal",
-                "level": 3,
-                "parent": -1,
-                "dir": "U"
-              }
-            ],
-            "battles": 2
-          },
-          {
-            "id": 9,
-            "looks": [
-              "Detective"
-            ],
-            "p": 3,
-            "hp": 7,
-            "trigger": "dealt",
             "nodes": [
               {
                 "key": 9,
-                "ability": "expose",
+                "ability": "heal",
                 "level": 2,
-                "parent": -1,
-                "dir": "R"
-              }
-            ],
-            "battles": 1
-          },
-          {
-            "id": 8,
-            "looks": [
-              "Fighter"
-            ],
-            "p": 3,
-            "hp": 7,
-            "trigger": "taken",
-            "nodes": [
-              {
-                "key": 8,
-                "ability": "strength",
-                "level": 4,
                 "parent": -1,
                 "dir": "U"
               }
@@ -234,29 +229,53 @@
         ],
         "origin": {
           "strategy": "skilled:gunline",
-          "wins": 2,
-          "losses": 0
+          "wins": 0,
+          "losses": 2
         }
       },
       "actions": [
         {
-          "Buy": {
+          "Fuse": {
+            "from": 1,
+            "into": 0
+          }
+        },
+        "Seal",
+        {
+          "MoveAbility": {
+            "unit": 0,
+            "key": 8,
+            "to": {
+              "Arrow": {
+                "from": 6,
+                "dir": "L"
+              }
+            }
+          }
+        },
+        {
+          "BuyAndStack": {
             "offer": 1,
-            "place": 1
+            "into": 0
           }
         },
         {
           "Buy": {
             "offer": 0,
-            "place": 1
+            "place": 2
+          }
+        },
+        {
+          "Freeze": {
+            "offer": 3
           }
         },
         "StartFight"
       ],
       "result": "A",
       "lives": 4,
-      "turns": 7,
-      "biggest_hit": 13
+      "turns": 4,
+      "biggest_hit": 22
     },
     {
       "floor": 4,
@@ -264,52 +283,33 @@
       "enemy": {
         "team": [
           {
-            "id": 16,
+            "id": 1,
             "looks": [
-              "Fodder"
-            ],
-            "p": 2,
-            "hp": 7,
-            "trigger": "adeath",
-            "nodes": [
-              {
-                "key": 16,
-                "ability": "strength",
-                "level": 8,
-                "parent": -1,
-                "dir": "U"
-              }
-            ],
-            "battles": 1
-          },
-          {
-            "id": 7,
-            "looks": [
-              "Injector",
+              "Fighter",
               "Sensor",
-              "Cursed"
+              "Planter"
             ],
-            "p": 4,
-            "hp": 17,
+            "p": 5,
+            "hp": 18,
             "trigger": "strike",
             "nodes": [
               {
-                "key": 4,
-                "ability": "expose",
+                "key": 1,
+                "ability": "strength",
                 "level": 1,
                 "parent": -1,
-                "dir": "R"
+                "dir": "U"
               },
               {
-                "key": 7,
-                "ability": "plague",
-                "level": 4,
+                "key": 6,
+                "ability": "expose",
+                "level": 1,
                 "parent": 0,
                 "dir": "R"
               },
               {
-                "key": 10,
-                "ability": "bomb",
+                "key": 4,
+                "ability": "treant",
                 "level": 2,
                 "parent": 1,
                 "dir": "U"
@@ -318,202 +318,45 @@
             "battles": 1
           },
           {
-            "id": 2,
-            "looks": [
-              "Virus"
-            ],
-            "p": 2,
-            "hp": 4,
-            "trigger": "taken",
-            "nodes": [
-              {
-                "key": 2,
-                "ability": "plague",
-                "level": 3,
-                "parent": -1,
-                "dir": "R"
-              }
-            ],
-            "battles": 4
-          },
-          {
             "id": 8,
             "looks": [
-              "Prepper"
+              "Caster"
             ],
-            "p": 1,
-            "hp": 6,
-            "trigger": "edeath",
+            "p": 2,
+            "hp": 5,
+            "trigger": "dealt",
             "nodes": [
               {
                 "key": 8,
-                "ability": "vitality",
-                "level": 5,
+                "ability": "shot",
+                "level": 6,
                 "parent": -1,
-                "dir": "U"
+                "dir": "R"
               }
             ],
             "battles": 2
           },
           {
-            "id": 13,
+            "id": 11,
             "looks": [
-              "Prepper"
+              "Spore"
             ],
-            "p": 1,
-            "hp": 6,
-            "trigger": "edeath",
+            "p": 3,
+            "hp": 7,
+            "trigger": "eshield",
             "nodes": [
-              {
-                "key": 13,
-                "ability": "vitality",
-                "level": 5,
-                "parent": -1,
-                "dir": "U"
-              }
-            ],
-            "battles": 1
-          }
-        ],
-        "origin": {
-          "strategy": "careful:plague",
-          "wins": 1,
-          "losses": 2
-        }
-      },
-      "actions": [
-        {
-          "Fuse": {
-            "from": 3,
-            "into": 1
-          }
-        },
-        "Seal",
-        {
-          "MoveAbility": {
-            "unit": 1,
-            "key": 6,
-            "to": {
-              "Arrow": {
-                "from": 11,
-                "dir": "L"
-              }
-            }
-          }
-        },
-        {
-          "BuyAndStack": {
-            "offer": 0,
-            "into": 1
-          }
-        },
-        {
-          "Buy": {
-            "offer": 1,
-            "place": 2
-          }
-        },
-        {
-          "Buy": {
-            "offer": 4,
-            "place": 1
-          }
-        },
-        "StartFight"
-      ],
-      "result": "B",
-      "lives": 3,
-      "turns": 7,
-      "biggest_hit": 18
-    },
-    {
-      "floor": 5,
-      "gold": 7,
-      "enemy": {
-        "team": [
-          {
-            "id": 3,
-            "looks": [
-              "Digger"
-            ],
-            "p": 2,
-            "hp": 9,
-            "trigger": "taken",
-            "nodes": [
-              {
-                "key": 3,
-                "ability": "expose",
-                "level": 1,
-                "parent": -1,
-                "dir": "R"
-              }
-            ],
-            "battles": 5
-          },
-          {
-            "id": 9,
-            "looks": [
-              "Protector",
-              "Injector",
-              "Physician"
-            ],
-            "p": 6,
-            "hp": 15,
-            "trigger": "taken",
-            "nodes": [
-              {
-                "key": 9,
-                "ability": "shield",
-                "level": 12,
-                "parent": -1,
-                "dir": "U"
-              },
-              {
-                "key": 6,
-                "ability": "plague",
-                "level": 4,
-                "parent": 0,
-                "dir": "R"
-              },
-              {
-                "key": 4,
-                "ability": "heal",
-                "level": 3,
-                "parent": 0,
-                "dir": "U"
-              }
-            ],
-            "battles": 2
-          },
-          {
-            "id": 16,
-            "looks": [
-              "Physician",
-              "Fighter"
-            ],
-            "p": 6,
-            "hp": 12,
-            "trigger": "taken",
-            "nodes": [
-              {
-                "key": 16,
-                "ability": "heal",
-                "level": 3,
-                "parent": -1,
-                "dir": "U"
-              },
               {
                 "key": 11,
-                "ability": "strength",
-                "level": 8,
-                "parent": 0,
+                "ability": "treant",
+                "level": 6,
+                "parent": -1,
                 "dir": "U"
               }
             ],
-            "battles": 1
+            "battles": 2
           },
           {
-            "id": 23,
+            "id": 14,
             "looks": [
               "Commander"
             ],
@@ -522,7 +365,7 @@
             "trigger": "apower",
             "nodes": [
               {
-                "key": 23,
+                "key": 14,
                 "ability": "strength",
                 "level": 5,
                 "parent": -1,
@@ -532,18 +375,171 @@
             "battles": 1
           },
           {
-            "id": 29,
+            "id": 13,
+            "looks": [
+              "Sexton"
+            ],
+            "p": 4,
+            "hp": 9,
+            "trigger": "edeath",
+            "nodes": [
+              {
+                "key": 13,
+                "ability": "reanimate",
+                "level": 6,
+                "parent": -1,
+                "dir": "U"
+              }
+            ],
+            "battles": 1
+          }
+        ],
+        "origin": {
+          "strategy": "careful:gunline",
+          "wins": 2,
+          "losses": 1
+        }
+      },
+      "actions": [
+        {
+          "Fuse": {
+            "from": 0,
+            "into": 1
+          }
+        },
+        "SwapTrigger",
+        "Seal",
+        {
+          "Buy": {
+            "offer": 3,
+            "place": 2
+          }
+        },
+        "StartFight"
+      ],
+      "result": "B",
+      "lives": 3,
+      "turns": 4,
+      "biggest_hit": 26
+    },
+    {
+      "floor": 5,
+      "gold": 12,
+      "enemy": {
+        "team": [
+          {
+            "id": 9,
+            "looks": [
+              "Gaffer",
+              "Keeper",
+              "Planter"
+            ],
+            "p": 4,
+            "hp": 16,
+            "trigger": "strike",
+            "nodes": [
+              {
+                "key": 3,
+                "ability": "treant",
+                "level": 2,
+                "parent": -1,
+                "dir": "R"
+              },
+              {
+                "key": 4,
+                "ability": "shield",
+                "level": 22,
+                "parent": 0,
+                "dir": "U"
+              },
+              {
+                "key": 9,
+                "ability": "split",
+                "level": 3,
+                "parent": 1,
+                "dir": "R"
+              }
+            ],
+            "battles": 2
+          },
+          {
+            "id": 6,
+            "looks": [
+              "Gaffer"
+            ],
+            "p": 1,
+            "hp": 3,
+            "trigger": "start",
+            "nodes": [
+              {
+                "key": 6,
+                "ability": "split",
+                "level": 3,
+                "parent": -1,
+                "dir": "R"
+              }
+            ],
+            "battles": 4
+          },
+          {
+            "id": 11,
             "looks": [
               "Physician"
             ],
-            "p": 3,
-            "hp": 5,
+            "p": 2,
+            "hp": 3,
             "trigger": "taken",
             "nodes": [
               {
-                "key": 29,
+                "key": 11,
                 "ability": "heal",
-                "level": 3,
+                "level": 2,
+                "parent": -1,
+                "dir": "U"
+              }
+            ],
+            "battles": 2
+          },
+          {
+            "id": 14,
+            "looks": [
+              "Injector",
+              "Protector"
+            ],
+            "p": 6,
+            "hp": 12,
+            "trigger": "ahp",
+            "nodes": [
+              {
+                "key": 14,
+                "ability": "plague",
+                "level": 1,
+                "parent": -1,
+                "dir": "R"
+              },
+              {
+                "key": 8,
+                "ability": "shield",
+                "level": 8,
+                "parent": -1,
+                "dir": "U"
+              }
+            ],
+            "battles": 1
+          },
+          {
+            "id": 12,
+            "looks": [
+              "Spore"
+            ],
+            "p": 3,
+            "hp": 7,
+            "trigger": "eshield",
+            "nodes": [
+              {
+                "key": 12,
+                "ability": "treant",
+                "level": 6,
                 "parent": -1,
                 "dir": "U"
               }
@@ -553,19 +549,37 @@
         ],
         "origin": {
           "strategy": "skilled:lifeblood",
-          "wins": 4,
-          "losses": 0
+          "wins": 2,
+          "losses": 2
         }
       },
       "actions": [
         {
-          "Sell": {
-            "unit": 1
+          "Buy": {
+            "offer": 2,
+            "place": 0
+          }
+        },
+        {
+          "BuyAndStack": {
+            "offer": 1,
+            "into": 0
           }
         },
         {
           "Buy": {
-            "offer": 1,
+            "offer": 3,
+            "place": 3
+          }
+        },
+        {
+          "Sell": {
+            "unit": 2
+          }
+        },
+        {
+          "Buy": {
+            "offer": 0,
             "place": 4
           }
         },
@@ -573,145 +587,846 @@
       ],
       "result": "A",
       "lives": 4,
-      "turns": 2,
-      "biggest_hit": 108
+      "turns": 5,
+      "biggest_hit": 34
     },
     {
       "floor": 6,
+      "gold": 9,
+      "enemy": {
+        "team": [
+          {
+            "id": 14,
+            "looks": [
+              "Protector"
+            ],
+            "p": 4,
+            "hp": 9,
+            "trigger": "ahp",
+            "nodes": [
+              {
+                "key": 14,
+                "ability": "shield",
+                "level": 24,
+                "parent": -1,
+                "dir": "L"
+              }
+            ],
+            "battles": 3
+          },
+          {
+            "id": 1,
+            "looks": [
+              "Sensor",
+              "Gaffer",
+              "Sexton"
+            ],
+            "p": 6,
+            "hp": 21,
+            "trigger": "edeath",
+            "nodes": [
+              {
+                "key": 1,
+                "ability": "expose",
+                "level": 2,
+                "parent": -1,
+                "dir": "R"
+              },
+              {
+                "key": 4,
+                "ability": "split",
+                "level": 9,
+                "parent": 0,
+                "dir": "R"
+              },
+              {
+                "key": 11,
+                "ability": "reanimate",
+                "level": 6,
+                "parent": 1,
+                "dir": "U"
+              }
+            ],
+            "battles": 3
+          },
+          {
+            "id": 10,
+            "looks": [
+              "Detective"
+            ],
+            "p": 2,
+            "hp": 5,
+            "trigger": "ehurt",
+            "nodes": [
+              {
+                "key": 10,
+                "ability": "expose",
+                "level": 1,
+                "parent": -1,
+                "dir": "R"
+              }
+            ],
+            "battles": 4
+          },
+          {
+            "id": 13,
+            "looks": [
+              "Wizard"
+            ],
+            "p": 2,
+            "hp": 5,
+            "trigger": "ashield",
+            "nodes": [
+              {
+                "key": 13,
+                "ability": "shot",
+                "level": 4,
+                "parent": -1,
+                "dir": "R"
+              }
+            ],
+            "battles": 3
+          },
+          {
+            "id": 33,
+            "looks": [
+              "Spore"
+            ],
+            "p": 3,
+            "hp": 7,
+            "trigger": "eshield",
+            "nodes": [
+              {
+                "key": 33,
+                "ability": "treant",
+                "level": 6,
+                "parent": -1,
+                "dir": "U"
+              }
+            ],
+            "battles": 1
+          }
+        ],
+        "origin": {
+          "strategy": "careful:gunline",
+          "wins": 3,
+          "losses": 2
+        }
+      },
+      "actions": [
+        {
+          "BuyAndStack": {
+            "offer": 4,
+            "into": 0
+          }
+        },
+        {
+          "BuyAndStack": {
+            "offer": 2,
+            "into": 1
+          }
+        },
+        {
+          "Reorder": {
+            "from": 1,
+            "to": 0
+          }
+        },
+        "StartFight"
+      ],
+      "result": "A",
+      "lives": 4,
+      "turns": 5,
+      "biggest_hit": 48
+    },
+    {
+      "floor": 7,
       "gold": 12,
       "enemy": {
         "team": [
           {
-            "id": 7,
+            "id": 14,
             "looks": [
-              "Keeper",
-              "Injector",
-              "Passer"
+              "Protector",
+              "Virus",
+              "Sensor"
             ],
-            "p": 4,
-            "hp": 19,
-            "trigger": "strike",
+            "p": 6,
+            "hp": 21,
+            "trigger": "taken",
             "nodes": [
               {
-                "key": 7,
+                "key": 14,
                 "ability": "shield",
-                "level": 10,
+                "level": 16,
                 "parent": -1,
                 "dir": "U"
               },
               {
-                "key": 3,
-                "ability": "shot",
+                "key": 6,
+                "ability": "plague",
                 "level": 3,
                 "parent": 0,
                 "dir": "R"
               },
               {
-                "key": 6,
-                "ability": "plague",
-                "level": 4,
+                "key": 2,
+                "ability": "expose",
+                "level": 1,
                 "parent": 1,
-                "dir": "R"
+                "dir": "U"
               }
             ],
-            "battles": 3
+            "battles": 4
           },
           {
-            "id": 11,
+            "id": 5,
             "looks": [
               "Gaffer",
-              "Physician"
+              "Guardian",
+              "Digger"
             ],
-            "p": 5,
-            "hp": 9,
-            "trigger": "taken",
+            "p": 6,
+            "hp": 16,
+            "trigger": "ashield",
             "nodes": [
               {
-                "key": 11,
+                "key": 5,
                 "ability": "split",
-                "level": 5,
+                "level": 3,
                 "parent": -1,
                 "dir": "R"
               },
               {
-                "key": 10,
-                "ability": "heal",
-                "level": 3,
+                "key": 21,
+                "ability": "shield",
+                "level": 5,
                 "parent": -1,
                 "dir": "U"
+              },
+              {
+                "key": 19,
+                "ability": "expose",
+                "level": 1,
+                "parent": 0,
+                "dir": "U"
+              }
+            ],
+            "battles": 2
+          },
+          {
+            "id": 13,
+            "looks": [
+              "Caster",
+              "Guardian"
+            ],
+            "p": 5,
+            "hp": 12,
+            "trigger": "dealt",
+            "nodes": [
+              {
+                "key": 13,
+                "ability": "shot",
+                "level": 6,
+                "parent": -1,
+                "dir": "R"
+              },
+              {
+                "key": 50,
+                "ability": "shield",
+                "level": 5,
+                "parent": -1,
+                "dir": "U"
+              }
+            ],
+            "battles": 1
+          },
+          {
+            "id": 35,
+            "looks": [
+              "Sensor"
+            ],
+            "p": 1,
+            "hp": 9,
+            "trigger": "strike",
+            "nodes": [
+              {
+                "key": 35,
+                "ability": "expose",
+                "level": 1,
+                "parent": -1,
+                "dir": "R"
               }
             ],
             "battles": 3
           },
           {
-            "id": 14,
+            "id": 57,
             "looks": [
-              "Digger",
-              "Wizard"
+              "Henchman"
             ],
-            "p": 4,
-            "hp": 14,
-            "trigger": "ashield",
+            "p": 3,
+            "hp": 7,
+            "trigger": "esummon",
             "nodes": [
               {
-                "key": 14,
+                "key": 57,
+                "ability": "bomb",
+                "level": 5,
+                "parent": -1,
+                "dir": "R"
+              }
+            ],
+            "battles": 1
+          }
+        ],
+        "origin": {
+          "strategy": "careful:gunline",
+          "wins": 4,
+          "losses": 2
+        }
+      },
+      "actions": [
+        {
+          "Fuse": {
+            "from": 2,
+            "into": 4
+          }
+        },
+        "Seal",
+        {
+          "BuyAndStack": {
+            "offer": 2,
+            "into": 3
+          }
+        },
+        {
+          "BuyAndStack": {
+            "offer": 1,
+            "into": 1
+          }
+        },
+        {
+          "BuyAndStack": {
+            "offer": 4,
+            "into": 3
+          }
+        },
+        {
+          "Buy": {
+            "offer": 0,
+            "place": 1
+          }
+        },
+        "StartFight"
+      ],
+      "result": "A",
+      "lives": 4,
+      "turns": 6,
+      "biggest_hit": 121
+    },
+    {
+      "floor": 8,
+      "gold": 10,
+      "enemy": {
+        "team": [
+          {
+            "id": 11,
+            "looks": [
+              "Digger",
+              "Keeper",
+              "Virus"
+            ],
+            "p": 4,
+            "hp": 19,
+            "trigger": "taken",
+            "nodes": [
+              {
+                "key": 11,
                 "ability": "expose",
                 "level": 1,
                 "parent": -1,
                 "dir": "R"
               },
               {
-                "key": 12,
-                "ability": "shot",
-                "level": 6,
+                "key": 5,
+                "ability": "shield",
+                "level": 4,
                 "parent": 0,
+                "dir": "U"
+              },
+              {
+                "key": 7,
+                "ability": "plague",
+                "level": 10,
+                "parent": 1,
+                "dir": "U"
+              }
+            ],
+            "battles": 5
+          },
+          {
+            "id": 18,
+            "looks": [
+              "Henchman",
+              "Spore",
+              "Passer"
+            ],
+            "p": 7,
+            "hp": 19,
+            "trigger": "eshield",
+            "nodes": [
+              {
+                "key": 3,
+                "ability": "shot",
+                "level": 8,
+                "parent": -1,
+                "dir": "R"
+              },
+              {
+                "key": 18,
+                "ability": "bomb",
+                "level": 5,
+                "parent": 0,
+                "dir": "U"
+              },
+              {
+                "key": 15,
+                "ability": "treant",
+                "level": 8,
+                "parent": -1,
+                "dir": "U"
+              }
+            ],
+            "battles": 3
+          },
+          {
+            "id": 22,
+            "looks": [
+              "Wizard",
+              "Physician",
+              "Sensor"
+            ],
+            "p": 5,
+            "hp": 17,
+            "trigger": "taken",
+            "nodes": [
+              {
+                "key": 22,
+                "ability": "shot",
+                "level": 4,
+                "parent": -1,
+                "dir": "R"
+              },
+              {
+                "key": 9,
+                "ability": "heal",
+                "level": 2,
+                "parent": -1,
+                "dir": "U"
+              },
+              {
+                "key": 14,
+                "ability": "expose",
+                "level": 2,
+                "parent": 0,
+                "dir": "U"
+              }
+            ],
+            "battles": 1
+          },
+          {
+            "id": 30,
+            "looks": [
+              "Henchman"
+            ],
+            "p": 3,
+            "hp": 7,
+            "trigger": "esummon",
+            "nodes": [
+              {
+                "key": 30,
+                "ability": "bomb",
+                "level": 5,
+                "parent": -1,
+                "dir": "R"
+              }
+            ],
+            "battles": 1
+          }
+        ],
+        "origin": {
+          "strategy": "skilled:gunline",
+          "wins": 5,
+          "losses": 2
+        }
+      },
+      "actions": [
+        {
+          "BuyAndStack": {
+            "offer": 0,
+            "into": 2
+          }
+        },
+        {
+          "BuyAndStack": {
+            "offer": 4,
+            "into": 3
+          }
+        },
+        "StartFight"
+      ],
+      "result": "A",
+      "lives": 4,
+      "turns": 5,
+      "biggest_hit": 165
+    },
+    {
+      "floor": 9,
+      "gold": 13,
+      "enemy": {
+        "team": [
+          {
+            "id": 27,
+            "looks": [
+              "Guardian",
+              "Sensor"
+            ],
+            "p": 4,
+            "hp": 16,
+            "trigger": "strike",
+            "nodes": [
+              {
+                "key": 27,
+                "ability": "shield",
+                "level": 9,
+                "parent": -1,
+                "dir": "U"
+              },
+              {
+                "key": 18,
+                "ability": "expose",
+                "level": 1,
+                "parent": 0,
+                "dir": "R"
+              }
+            ],
+            "battles": 3
+          },
+          {
+            "id": 7,
+            "looks": [
+              "Planter",
+              "Prepper",
+              "Wizard"
+            ],
+            "p": 7,
+            "hp": 16,
+            "trigger": "ashield",
+            "nodes": [
+              {
+                "key": 16,
+                "ability": "vitality",
+                "level": 14,
+                "parent": -1,
+                "dir": "U"
+              },
+              {
+                "key": 7,
+                "ability": "treant",
+                "level": 32,
+                "parent": 0,
+                "dir": "U"
+              },
+              {
+                "key": 23,
+                "ability": "shot",
+                "level": 4,
+                "parent": 1,
+                "dir": "R"
+              }
+            ],
+            "battles": 4
+          },
+          {
+            "id": 10,
+            "looks": [
+              "Keeper",
+              "Virus",
+              "Detective"
+            ],
+            "p": 4,
+            "hp": 18,
+            "trigger": "ehurt",
+            "nodes": [
+              {
+                "key": 10,
+                "ability": "shield",
+                "level": 29,
+                "parent": -1,
+                "dir": "U"
+              },
+              {
+                "key": 14,
+                "ability": "expose",
+                "level": 2,
+                "parent": 0,
+                "dir": "R"
+              },
+              {
+                "key": 4,
+                "ability": "plague",
+                "level": 11,
+                "parent": 1,
+                "dir": "R"
+              }
+            ],
+            "battles": 6
+          },
+          {
+            "id": 35,
+            "looks": [
+              "Gardener"
+            ],
+            "p": 4,
+            "hp": 9,
+            "trigger": "asummon",
+            "nodes": [
+              {
+                "key": 35,
+                "ability": "treant",
+                "level": 10,
+                "parent": -1,
+                "dir": "U"
+              }
+            ],
+            "battles": 3
+          },
+          {
+            "id": 52,
+            "looks": [
+              "Gaffer"
+            ],
+            "p": 1,
+            "hp": 3,
+            "trigger": "start",
+            "nodes": [
+              {
+                "key": 52,
+                "ability": "split",
+                "level": 3,
+                "parent": -1,
+                "dir": "R"
+              }
+            ],
+            "battles": 1
+          }
+        ],
+        "origin": {
+          "strategy": "skilled:fortress",
+          "wins": 5,
+          "losses": 3
+        }
+      },
+      "actions": [
+        {
+          "Fuse": {
+            "from": 4,
+            "into": 3
+          }
+        },
+        "Seal",
+        {
+          "BuyAndStack": {
+            "offer": 4,
+            "into": 3
+          }
+        },
+        {
+          "BuyAndStack": {
+            "offer": 3,
+            "into": 0
+          }
+        },
+        {
+          "BuyAndStack": {
+            "offer": 2,
+            "into": 0
+          }
+        },
+        {
+          "Buy": {
+            "offer": 0,
+            "place": 4
+          }
+        },
+        "StartFight"
+      ],
+      "result": "A",
+      "lives": 4,
+      "turns": 4,
+      "biggest_hit": 33672
+    },
+    {
+      "floor": 10,
+      "gold": 11,
+      "enemy": {
+        "team": [
+          {
+            "id": 5,
+            "looks": [
+              "Digger",
+              "Fighter",
+              "Caster"
+            ],
+            "p": 6,
+            "hp": 17,
+            "trigger": "taken",
+            "nodes": [
+              {
+                "key": 8,
+                "ability": "strength",
+                "level": 26,
+                "parent": -1,
+                "dir": "U"
+              },
+              {
+                "key": 5,
+                "ability": "expose",
+                "level": 1,
+                "parent": 0,
+                "dir": "R"
+              },
+              {
+                "key": 11,
+                "ability": "shot",
+                "level": 3,
+                "parent": 1,
+                "dir": "R"
+              }
+            ],
+            "battles": 7
+          },
+          {
+            "id": 18,
+            "looks": [
+              "Prepper",
+              "Protector",
+              "Sensor"
+            ],
+            "p": 8,
+            "hp": 26,
+            "trigger": "strike",
+            "nodes": [
+              {
+                "key": 13,
+                "ability": "shield",
+                "level": 28,
+                "parent": -1,
+                "dir": "U"
+              },
+              {
+                "key": 7,
+                "ability": "expose",
+                "level": 1,
+                "parent": 0,
+                "dir": "R"
+              },
+              {
+                "key": 18,
+                "ability": "vitality",
+                "level": 7,
+                "parent": 0,
+                "dir": "U"
+              }
+            ],
+            "battles": 6
+          },
+          {
+            "id": 19,
+            "looks": [
+              "Spore",
+              "Passer",
+              "Ritualist"
+            ],
+            "p": 5,
+            "hp": 15,
+            "trigger": "eshield",
+            "nodes": [
+              {
+                "key": 45,
+                "ability": "bone",
+                "level": 1,
+                "parent": -1,
+                "dir": "U"
+              },
+              {
+                "key": 19,
+                "ability": "treant",
+                "level": 12,
+                "parent": 0,
+                "dir": "R"
+              },
+              {
+                "key": 23,
+                "ability": "shot",
+                "level": 1,
+                "parent": -1,
                 "dir": "R"
               }
             ],
             "battles": 2
           },
           {
-            "id": 19,
+            "id": 36,
             "looks": [
-              "Battle_Mage"
+              "Sexton",
+              "Coach"
+            ],
+            "p": 7,
+            "hp": 16,
+            "trigger": "edeath",
+            "nodes": [
+              {
+                "key": 47,
+                "ability": "strength",
+                "level": 5,
+                "parent": -1,
+                "dir": "U"
+              },
+              {
+                "key": 36,
+                "ability": "reanimate",
+                "level": 12,
+                "parent": -1,
+                "dir": "R"
+              }
+            ],
+            "battles": 1
+          },
+          {
+            "id": 51,
+            "looks": [
+              "Caster"
             ],
             "p": 2,
             "hp": 5,
             "trigger": "dealt",
             "nodes": [
               {
-                "key": 19,
-                "ability": "ricochet",
-                "level": 4,
+                "key": 51,
+                "ability": "shot",
+                "level": 3,
                 "parent": -1,
                 "dir": "R"
               }
             ],
-            "battles": 2
-          },
-          {
-            "id": 20,
-            "looks": [
-              "Ritualist"
-            ],
-            "p": 1,
-            "hp": 3,
-            "trigger": "asummon",
-            "nodes": [
-              {
-                "key": 20,
-                "ability": "bone",
-                "level": 2,
-                "parent": -1,
-                "dir": "R"
-              }
-            ],
-            "battles": 2
+            "battles": 1
           }
         ],
         "origin": {
           "strategy": "skilled:gunline",
-          "wins": 4,
+          "wins": 8,
           "losses": 1
         }
       },
@@ -722,176 +1437,13 @@
             "into": 4
           }
         },
-        "SwapTrigger",
         "Seal",
-        "Reroll",
-        {
-          "BuyAndStack": {
-            "offer": 4,
-            "into": 3
-          }
-        },
         {
           "Buy": {
             "offer": 0,
-            "place": 2
+            "place": 4
           }
         },
-        "StartFight"
-      ],
-      "result": "A",
-      "lives": 4,
-      "turns": 4,
-      "biggest_hit": 5291
-    },
-    {
-      "floor": 7,
-      "gold": 13,
-      "enemy": {
-        "team": [
-          {
-            "id": 11,
-            "looks": [
-              "Passer",
-              "Physician",
-              "Injector"
-            ],
-            "p": 5,
-            "hp": 18,
-            "trigger": "taken",
-            "nodes": [
-              {
-                "key": 11,
-                "ability": "shot",
-                "level": 9,
-                "parent": -1,
-                "dir": "R"
-              },
-              {
-                "key": 2,
-                "ability": "heal",
-                "level": 6,
-                "parent": -1,
-                "dir": "U"
-              },
-              {
-                "key": 4,
-                "ability": "plague",
-                "level": 8,
-                "parent": 0,
-                "dir": "R"
-              }
-            ],
-            "battles": 3
-          },
-          {
-            "id": 16,
-            "looks": [
-              "Prepper",
-              "Sensor"
-            ],
-            "p": 3,
-            "hp": 15,
-            "trigger": "strike",
-            "nodes": [
-              {
-                "key": 16,
-                "ability": "vitality",
-                "level": 5,
-                "parent": -1,
-                "dir": "U"
-              },
-              {
-                "key": 30,
-                "ability": "expose",
-                "level": 1,
-                "parent": -1,
-                "dir": "R"
-              }
-            ],
-            "battles": 1
-          },
-          {
-            "id": 19,
-            "looks": [
-              "Protector",
-              "Fodder",
-              "Physician"
-            ],
-            "p": 7,
-            "hp": 18,
-            "trigger": "ahp",
-            "nodes": [
-              {
-                "key": 19,
-                "ability": "shield",
-                "level": 12,
-                "parent": -1,
-                "dir": "L"
-              },
-              {
-                "key": 13,
-                "ability": "strength",
-                "level": 8,
-                "parent": 0,
-                "dir": "U"
-              },
-              {
-                "key": 8,
-                "ability": "heal",
-                "level": 3,
-                "parent": 1,
-                "dir": "U"
-              }
-            ],
-            "battles": 2
-          },
-          {
-            "id": 35,
-            "looks": [
-              "Harbinger"
-            ],
-            "p": 5,
-            "hp": 11,
-            "trigger": "eshield",
-            "nodes": [
-              {
-                "key": 35,
-                "ability": "bomb",
-                "level": 10,
-                "parent": -1,
-                "dir": "R"
-              }
-            ],
-            "battles": 1
-          },
-          {
-            "id": 34,
-            "looks": [
-              "Passer"
-            ],
-            "p": 1,
-            "hp": 9,
-            "trigger": "taken",
-            "nodes": [
-              {
-                "key": 34,
-                "ability": "shot",
-                "level": 1,
-                "parent": -1,
-                "dir": "R"
-              }
-            ],
-            "battles": 2
-          }
-        ],
-        "origin": {
-          "strategy": "skilled:lifeblood",
-          "wins": 4,
-          "losses": 2
-        }
-      },
-      "actions": [
         {
           "Sell": {
             "unit": 1
@@ -899,32 +1451,14 @@
         },
         {
           "Buy": {
-            "offer": 0,
-            "place": 3
-          }
-        },
-        {
-          "BuyAndStack": {
-            "offer": 2,
-            "into": 3
-          }
-        },
-        {
-          "BuyAndStack": {
-            "offer": 1,
-            "into": 3
+            "offer": 3,
+            "place": 2
           }
         },
         {
           "BuyAndStack": {
             "offer": 4,
-            "into": 1
-          }
-        },
-        {
-          "Reorder": {
-            "from": 0,
-            "to": 1
+            "into": 3
           }
         },
         "StartFight"
@@ -932,594 +1466,8 @@
       "result": "A",
       "lives": 4,
       "turns": 4,
-      "biggest_hit": 77
-    },
-    {
-      "floor": 8,
-      "gold": 12,
-      "enemy": {
-        "team": [
-          {
-            "id": 4,
-            "looks": [
-              "Gaffer",
-              "Virus",
-              "Keeper"
-            ],
-            "p": 6,
-            "hp": 14,
-            "trigger": "taken",
-            "nodes": [
-              {
-                "key": 4,
-                "ability": "split",
-                "level": 5,
-                "parent": -1,
-                "dir": "R"
-              },
-              {
-                "key": 1,
-                "ability": "plague",
-                "level": 3,
-                "parent": 0,
-                "dir": "R"
-              },
-              {
-                "key": 8,
-                "ability": "shield",
-                "level": 20,
-                "parent": -1,
-                "dir": "U"
-              }
-            ],
-            "battles": 5
-          },
-          {
-            "id": 7,
-            "looks": [
-              "Virus",
-              "Wizard",
-              "Detective"
-            ],
-            "p": 7,
-            "hp": 16,
-            "trigger": "dealt",
-            "nodes": [
-              {
-                "key": 11,
-                "ability": "shot",
-                "level": 15,
-                "parent": -1,
-                "dir": "R"
-              },
-              {
-                "key": 15,
-                "ability": "expose",
-                "level": 2,
-                "parent": 0,
-                "dir": "R"
-              },
-              {
-                "key": 7,
-                "ability": "plague",
-                "level": 6,
-                "parent": 1,
-                "dir": "R"
-              }
-            ],
-            "battles": 4
-          },
-          {
-            "id": 18,
-            "looks": [
-              "Sexton",
-              "Prepper",
-              "Fruiter"
-            ],
-            "p": 6,
-            "hp": 17,
-            "trigger": "edeath",
-            "nodes": [
-              {
-                "key": 18,
-                "ability": "reanimate",
-                "level": 2,
-                "parent": -1,
-                "dir": "U"
-              },
-              {
-                "key": 14,
-                "ability": "vitality",
-                "level": 5,
-                "parent": -1,
-                "dir": "L"
-              },
-              {
-                "key": 17,
-                "ability": "treant",
-                "level": 8,
-                "parent": -1,
-                "dir": "R"
-              }
-            ],
-            "battles": 2
-          },
-          {
-            "id": 26,
-            "looks": [
-              "Fighter",
-              "Henchman"
-            ],
-            "p": 5,
-            "hp": 12,
-            "trigger": "esummon",
-            "nodes": [
-              {
-                "key": 26,
-                "ability": "strength",
-                "level": 4,
-                "parent": -1,
-                "dir": "U"
-              },
-              {
-                "key": 27,
-                "ability": "bomb",
-                "level": 2,
-                "parent": 0,
-                "dir": "R"
-              }
-            ],
-            "battles": 1
-          },
-          {
-            "id": 34,
-            "looks": [
-              "Gardener"
-            ],
-            "p": 4,
-            "hp": 9,
-            "trigger": "asummon",
-            "nodes": [
-              {
-                "key": 34,
-                "ability": "treant",
-                "level": 20,
-                "parent": -1,
-                "dir": "U"
-              }
-            ],
-            "battles": 1
-          }
-        ],
-        "origin": {
-          "strategy": "skilled:gunline",
-          "wins": 3,
-          "losses": 4
-        }
-      },
-      "actions": [
-        {
-          "Fuse": {
-            "from": 2,
-            "into": 0
-          }
-        },
-        "Seal",
-        "Reroll",
-        {
-          "Buy": {
-            "offer": 3,
-            "place": 3
-          }
-        },
-        {
-          "BuyAndStack": {
-            "offer": 4,
-            "into": 0
-          }
-        },
-        {
-          "Reorder": {
-            "from": 2,
-            "to": 0
-          }
-        },
-        "StartFight"
-      ],
-      "result": "A",
-      "lives": 4,
-      "turns": 2,
-      "biggest_hit": 5291
-    },
-    {
-      "floor": 9,
-      "gold": 13,
-      "enemy": {
-        "team": [
-          {
-            "id": 39,
-            "looks": [
-              "King"
-            ],
-            "p": 4,
-            "hp": 10,
-            "trigger": "dealt",
-            "nodes": [
-              {
-                "key": 39,
-                "ability": "shield",
-                "level": 20,
-                "parent": -1,
-                "dir": "L"
-              }
-            ],
-            "battles": 3
-          },
-          {
-            "id": 17,
-            "looks": [
-              "Injector",
-              "Physician",
-              "Passer"
-            ],
-            "p": 5,
-            "hp": 18,
-            "trigger": "strike",
-            "nodes": [
-              {
-                "key": 17,
-                "ability": "plague",
-                "level": 4,
-                "parent": -1,
-                "dir": "R"
-              },
-              {
-                "key": 6,
-                "ability": "heal",
-                "level": 3,
-                "parent": -1,
-                "dir": "U"
-              },
-              {
-                "key": 7,
-                "ability": "shot",
-                "level": 7,
-                "parent": 0,
-                "dir": "U"
-              }
-            ],
-            "battles": 5
-          },
-          {
-            "id": 22,
-            "looks": [
-              "Nurse",
-              "Fodder",
-              "Virus"
-            ],
-            "p": 6,
-            "hp": 18,
-            "trigger": "adeath",
-            "nodes": [
-              {
-                "key": 22,
-                "ability": "heal",
-                "level": 10,
-                "parent": -1,
-                "dir": "L"
-              },
-              {
-                "key": 10,
-                "ability": "strength",
-                "level": 21,
-                "parent": 0,
-                "dir": "U"
-              },
-              {
-                "key": 1,
-                "ability": "plague",
-                "level": 23,
-                "parent": 1,
-                "dir": "R"
-              }
-            ],
-            "battles": 4
-          },
-          {
-            "id": 24,
-            "looks": [
-              "Pit",
-              "Gaffer"
-            ],
-            "p": 3,
-            "hp": 8,
-            "trigger": "adeath",
-            "nodes": [
-              {
-                "key": 24,
-                "ability": "bone",
-                "level": 1,
-                "parent": -1,
-                "dir": "R"
-              },
-              {
-                "key": 19,
-                "ability": "split",
-                "level": 5,
-                "parent": 0,
-                "dir": "U"
-              }
-            ],
-            "battles": 3
-          },
-          {
-            "id": 51,
-            "looks": [
-              "Famine"
-            ],
-            "p": 4,
-            "hp": 9,
-            "trigger": "esummon",
-            "nodes": [
-              {
-                "key": 51,
-                "ability": "plague",
-                "level": 14,
-                "parent": -1,
-                "dir": "R"
-              }
-            ],
-            "battles": 1
-          }
-        ],
-        "origin": {
-          "strategy": "careful:plague",
-          "wins": 4,
-          "losses": 4
-        }
-      },
-      "actions": [
-        {
-          "BuyAndStack": {
-            "offer": 4,
-            "into": 4
-          }
-        },
-        {
-          "BuyAndStack": {
-            "offer": 3,
-            "into": 0
-          }
-        },
-        {
-          "BuyAndStack": {
-            "offer": 1,
-            "into": 4
-          }
-        },
-        {
-          "BuyAndStack": {
-            "offer": 0,
-            "into": 4
-          }
-        },
-        "StartFight"
-      ],
-      "result": "A",
-      "lives": 4,
-      "turns": 3,
-      "biggest_hit": 17388
-    },
-    {
-      "floor": 10,
-      "gold": 12,
-      "enemy": {
-        "team": [
-          {
-            "id": 41,
-            "looks": [
-              "Virus"
-            ],
-            "p": 2,
-            "hp": 4,
-            "trigger": "taken",
-            "nodes": [
-              {
-                "key": 41,
-                "ability": "plague",
-                "level": 3,
-                "parent": -1,
-                "dir": "R"
-              }
-            ],
-            "battles": 1
-          },
-          {
-            "id": 33,
-            "looks": [
-              "Caster",
-              "Sensor",
-              "Physician"
-            ],
-            "p": 6,
-            "hp": 18,
-            "trigger": "adeath",
-            "nodes": [
-              {
-                "key": 33,
-                "ability": "shot",
-                "level": 2,
-                "parent": -1,
-                "dir": "R"
-              },
-              {
-                "key": 10,
-                "ability": "expose",
-                "level": 1,
-                "parent": 0,
-                "dir": "R"
-              },
-              {
-                "key": 12,
-                "ability": "heal",
-                "level": 3,
-                "parent": -1,
-                "dir": "U"
-              }
-            ],
-            "battles": 2
-          },
-          {
-            "id": 26,
-            "looks": [
-              "Digger",
-              "Physician",
-              "Fighter"
-            ],
-            "p": 8,
-            "hp": 21,
-            "trigger": "taken",
-            "nodes": [
-              {
-                "key": 26,
-                "ability": "expose",
-                "level": 1,
-                "parent": -1,
-                "dir": "R"
-              },
-              {
-                "key": 7,
-                "ability": "strength",
-                "level": 12,
-                "parent": -1,
-                "dir": "U"
-              },
-              {
-                "key": 1,
-                "ability": "heal",
-                "level": 3,
-                "parent": 1,
-                "dir": "U"
-              }
-            ],
-            "battles": 3
-          },
-          {
-            "id": 15,
-            "looks": [
-              "Coach",
-              "Ritualist",
-              "Virus"
-            ],
-            "p": 5,
-            "hp": 14,
-            "trigger": "asummon",
-            "nodes": [
-              {
-                "key": 15,
-                "ability": "strength",
-                "level": 9,
-                "parent": -1,
-                "dir": "L"
-              },
-              {
-                "key": 20,
-                "ability": "bone",
-                "level": 3,
-                "parent": 0,
-                "dir": "L"
-              },
-              {
-                "key": 19,
-                "ability": "plague",
-                "level": 7,
-                "parent": 1,
-                "dir": "U"
-              }
-            ],
-            "battles": 4
-          },
-          {
-            "id": 13,
-            "looks": [
-              "Spore",
-              "Sexton",
-              "Virus"
-            ],
-            "p": 5,
-            "hp": 11,
-            "trigger": "adeath",
-            "nodes": [
-              {
-                "key": 13,
-                "ability": "treant",
-                "level": 16,
-                "parent": -1,
-                "dir": "U"
-              },
-              {
-                "key": 11,
-                "ability": "reanimate",
-                "level": 4,
-                "parent": 0,
-                "dir": "U"
-              },
-              {
-                "key": 6,
-                "ability": "plague",
-                "level": 11,
-                "parent": 1,
-                "dir": "R"
-              }
-            ],
-            "battles": 6
-          }
-        ],
-        "origin": {
-          "strategy": "skilled:sacrifice",
-          "wins": 7,
-          "losses": 2
-        }
-      },
-      "actions": [
-        "Reroll",
-        {
-          "BuyAndStack": {
-            "offer": 4,
-            "into": 0
-          }
-        },
-        {
-          "BuyAndStack": {
-            "offer": 0,
-            "into": 4
-          }
-        },
-        {
-          "BuyAndStack": {
-            "offer": 3,
-            "into": 4
-          }
-        },
-        {
-          "BuyAndStack": {
-            "offer": 1,
-            "into": 4
-          }
-        },
-        {
-          "Reorder": {
-            "from": 1,
-            "to": 0
-          }
-        },
-        "StartFight"
-      ],
-      "result": "A",
-      "lives": 4,
-      "turns": 2,
-      "biggest_hit": 104328
+      "biggest_hit": 888
     }
   ],
-  "total": 1783
+  "total": 1694
 }

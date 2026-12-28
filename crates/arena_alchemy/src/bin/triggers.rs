@@ -30,6 +30,9 @@ struct Study {
     draws: usize,
     full: usize,
     loops: usize,
+    early_wins: usize,
+    early_returns: usize,
+    early_replacements: usize,
 }
 fn pct(n: usize, d: usize) -> f64 {
     100. * n as f64 / d.max(1) as f64
@@ -151,6 +154,17 @@ impl Study {
             }
             let mut linked = vec![vec![]; f.events.len()];
             let mut loop_turn = 0;
+            let early_win = r.floor < 5 && f.winner == Winner::A;
+            let mut returned = false;
+            if early_win {
+                self.early_wins += 1;
+                self.early_replacements += usize::from(r.team.iter().any(|u| {
+                    u.trigger == T::Adeath
+                        && u.nodes
+                            .iter()
+                            .any(|n| matches!(n.ability, Ability::Treant | Ability::Reanimate))
+                }));
+            }
             for e in &f.events {
                 let E::Trigger { unit, trigger, .. } = &e.kind else {
                     continue;
@@ -167,6 +181,13 @@ impl Study {
                     |&i: &usize| matches!(&f.events[i].kind,E::Trigger{unit:u,..} if u==unit);
                 let solo = p.iter().any(same);
                 let pair = p.iter().any(|i| !same(i) && linked[*i].iter().any(same));
+                if early_win
+                    && solo
+                    && unit.starts_with('A')
+                    && f.units.iter().any(|u| &u.id == unit && u.nodes.len() > 1)
+                {
+                    returned = true;
+                }
                 x.solo += usize::from(solo);
                 x.pair += usize::from(pair);
                 if (solo || pair) && loop_turn != e.turn {
@@ -175,6 +196,7 @@ impl Study {
                 }
                 linked[e.i] = p;
             }
+            self.early_returns += usize::from(returned);
             if r.floor >= 3 {
                 self.compare(c, r)
             }
@@ -296,6 +318,10 @@ impl Study {
             matches,
             pct(totals(|x| x.mono), matches),
             pct(totals(|x| x.mixed), matches)
+        );
+        println!(
+            "{} wins before floor 5, {} with a direct fused self-return, {} with Ally Death + Treant or Reanimate",
+            self.early_wins, self.early_returns, self.early_replacements
         );
         let mut heroes: Vec<_> = self.heroes.iter().collect();
         heroes.sort_by_key(|(_, n)| std::cmp::Reverse(**n));

@@ -510,10 +510,12 @@ fn experimental_repeats_charge_the_correct_actor() {
         (Reaction::Split, 5, 5),
         (Reaction::Rising, 6, 0),
     ] {
-        let c = Content {
+        let mut c = Content {
             reaction,
             ..Content::default()
         };
+        // Isolate repeat pricing from the shop's current multiplier.
+        c.triggers.get_mut(&Apower).unwrap().mult = [2, 1];
         let f = fight(&c, &a, &[dummy(500)], 0, Log::Full);
         let triggers: Vec<_> = f
             .events
@@ -701,7 +703,10 @@ fn no_shop_hero_feeds_its_own_trigger() {
     for h in &c.heroes {
         // Also cover silent first triggers (no partner casts in this test).
         assert!(
-            !matches!((h.trigger, h.ability), (Adeath, Treant | Reanimate)),
+            !matches!(
+                (h.trigger, h.ability),
+                (Adeath | Dealt | Ehurt, Treant | Reanimate)
+            ),
             "{}",
             h.name
         );
@@ -710,7 +715,22 @@ fn no_shop_hero_feeds_its_own_trigger() {
                 let mut row = vec![dummy(1); n];
                 row.insert(i, make(&c, 9, h));
                 let id = format!("A{}", i + 1);
-                let f = fight(&c, &row, &[Unit { p: 5, ..dummy(100) }], 0, Log::Full);
+                // No opposing summons and no healing on their side, so
+                // the plain bodies on both sides have no active trigger.
+                let wall = Unit {
+                    p: 5,
+                    trigger: Ahp,
+                    ..dummy(100)
+                };
+                let f = fight(&c, &row, &[wall], 0, Log::Full);
+                assert!(
+                    f.stats
+                        .iter()
+                        .enumerate()
+                        .all(|(j, s)| i == j || s.triggers == 0),
+                    "{}",
+                    h.name
+                );
                 for e in &f.events {
                     let E::Queue { unit, trigger, .. } = &e.kind else {
                         continue;
@@ -769,4 +789,35 @@ fn ropes_check_the_source_neighbour_and_mark_uncertain_front_hits() {
     assert_eq!(edges(&row), [(2, false), (4, true)]);
     row.swap(1, 2);
     assert_eq!(edges(&row), [(3, false), (4, true)]);
+}
+
+#[test]
+fn the_killing_hit_belongs_to_the_finisher_and_its_neighbours() {
+    let c = Content::default();
+    let f = play(
+        &[
+            piece(Edeath, Shield, Up, 1),
+            piece(Edeath, Shield, Up, 1),
+            piece(Edeath, Shield, Up, 1),
+        ],
+        &[dummy(1), dummy(50)],
+    );
+    let [num, den] = c.triggers[&Edeath].mult;
+    let a = num.div_ceil(den);
+    assert_eq!(first_queues(&f, Edeath), [("A1", a, None), ("A2", a, None)]);
+}
+
+#[test]
+fn neighbour_damage_adds_both_sources_before_rounding() {
+    let f = play(
+        &[
+            piece(Start, Shot, Right, 2),
+            piece(Dealt, Shield, Up, 1),
+            piece(Start, Shot, Right, 1),
+            piece(Start, Shot, Right, 10),
+        ],
+        &[dummy(100)],
+    );
+    // Two missiles and the normal strike. Ignore the far missile.
+    assert_eq!(first_queues(&f, Dealt), [("A2", 1, Some("B1"))]);
 }

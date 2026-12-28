@@ -1,21 +1,20 @@
-# Three runs to film
+# Three blind climbs
 
-Bots found these. "About" is what the search assumed: the fights now play at an even pace, so a whole run takes longer. They shop without seeing the next enemy, the search keeps runs with comebacks and fights that can be read. In each final fight the first hero is part of the unit that wins it.
+The bot shopped without seeing the next enemy. In each last fight the opening hero is part of the winning unit. A reversal means that removing just one shop decision loses the same fight.
 
-| Film | Seed | About | Decisions that turn a loss into a win | Biggest hit |
+| Film | Seed | Estimated time | Reversals | Biggest player hit |
 |---|---:|---:|---:|---:|
-| [01 · Plague](01.json) | 1257579 | 2m 37s | 4 | 104,328 on floor 10 |
-| [02 · Fortress](02.json) | 1240111 | 2m 2s | 2 | 68,224 on floor 10 |
-| [03 · Berserk](03.json) | 1260468 | 2m 36s | 4 | 5,442 on floor 10 |
+| [01 · Sacrifice](01.json) | 1244043 | 2m 18s | 3 | 33,672 on floor 9 |
+| [02 · Lifeblood](02.json) | 1239333 | 2m 31s | 3 | 97,980 on floor 8 |
+| [03 · Plague](03.json) | 1247170 | 2m 08s | 5 | 2,765 on floor 8 |
 
-A decision counts when leaving out just that buy or move loses the same fight.
+Times are the search tool’s estimates. Playback uses the screen’s own pace.
 
 ## Reproduce from the repository root
 
 ```sh
-cargo run --locked --release -p arena_alchemy --bin film -- --seeds 1257579 1240111 1260468
+cargo run --locked --release -p arena_alchemy --bin film -- --seeds 1244043 1239333 1247170
 cargo test --locked -p arena_alchemy --bin film shipped_films_replay_through_screen_api
 ```
 
-To search again, replace the seed list and its flag with a seed count and
-worker count. The tool writes all three files only when three strategies qualify.
+For the full search replace the seed flag and list with `13000 5`. Six runs qualified. The tool writes the highest scoring run for each of the top three strategies.

@@ -122,7 +122,8 @@ fn reach_and_insert_before_preserve_identity() {
     assert_eq!(moved.nodes[0].key, 2);
     assert_eq!(moved.nodes[1].parent, 0);
     assert_eq!(moved.view(&c).spots, vec![[1, 0], [2, 0]]);
-    let summon = hero(&c, "Booster", 3);
+    let mut summon = hero(&c, "Booster", 3);
+    summon.trigger = Trigger::Asummon;
     assert!(summon.view(&c).nodes[0].reach.fresh);
     let u = hero(&c, "Keeper", 4);
     let other = hero(&c, "Wizard", 5);
