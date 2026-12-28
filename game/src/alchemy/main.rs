@@ -1,0 +1,232 @@
+//! The constellation game: a shop and a fight on one table, floor after floor, on the rules of `crates/arena_alchemy`.
+//! Plumbing lives here and in `kit.rs`. `game.rs` runs a run, `table.rs` is how the shop feels and `look.rs` how it
+//! looks, `score.rs` times a fight and `film.rs` draws it. Names, lines and numbers are the crate's, see `content.rs`.
+mod card;
+mod content;
+mod film;
+mod frame;
+mod game;
+mod kit;
+mod look;
+mod marks;
+mod pen;
+mod ropes;
+mod rules;
+mod score;
+mod table;
+
+use arena::spirit_render::{Spirit, ensure_fallback_spirit_shader, ensure_tinted_hero_shader};
+use arena::{expression, hero_visual::visual_linear};
+use bevy::{prelude::*, sprite_render::Material2dPlugin};
+use bevy_egui::egui::{CentralPanel, Frame};
+use bevy_egui::{EguiContextSettings, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
+use kit::{Body, Stage};
+use std::collections::HashMap;
+
+/// The page. `alchemy/page.html` has the other side.
+#[cfg(target_arch = "wasm32")]
+pub mod page {
+    #[wasm_bindgen::prelude::wasm_bindgen]
+    unsafe extern "C" {
+        /// What to begin with, as JSON: a seed, the content and the tower as text, what the browser kept.
+        pub fn gameSetup() -> String;
+        /// Seconds. The page may hold the clock and hand out exact frames.
+        pub fn gameTime() -> f64;
+        pub fn gameFrame();
+        /// Pointer events since the last frame: x, y, down.
+        pub fn gameHand() -> Vec<f32>;
+        /// Keys pressed since the last frame, one letter each: `p` go or pause, `r` reroll, `s` speed.
+        pub fn gameKeys() -> String;
+        /// A test has read the state lately. Nobody else pays for it.
+        pub fn gameAsked() -> bool;
+        pub fn gameState(s: &str);
+        pub fn gameSave(s: &str);
+    }
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(non_snake_case)]
+pub mod page {
+    pub fn gameSetup() -> String {
+        String::new()
+    }
+    pub fn gameTime() -> f64 {
+        0.
+    }
+    pub fn gameFrame() {}
+    pub fn gameHand() -> Vec<f32> {
+        vec![]
+    }
+    pub fn gameKeys() -> String {
+        String::new()
+    }
+    pub fn gameAsked() -> bool {
+        false
+    }
+    pub fn gameState(_: &str) {}
+    pub fn gameSave(_: &str) {}
+}
+
+#[derive(Resource)]
+struct Play {
+    game: game::Game,
+    bodies: Vec<Body>,
+    frames: u32,
+}
+/// Portraits, as many of each hero as were ever needed at once.
+#[derive(Resource)]
+struct Cast {
+    quad: Handle<Mesh>,
+    of: HashMap<String, Vec<Entity>>,
+}
+#[derive(Component)]
+struct Portrait;
+
+fn main() {
+    let v: serde_json::Value = serde_json::from_str(&page::gameSetup()).unwrap_or_default();
+    content::load(v["content"].as_str());
+    let c = content::rules();
+    let tower = v["tower"].as_str().map(|t| arena_alchemy::Tower::load(c, t)).and_then(|t| t.map_err(|e| error!("tower: {e}")).ok()).unwrap_or_else(|| arena_alchemy::Tower::placeholder(c));
+    let game = game::Game::new(v["seed"].as_u64().unwrap_or(1) as u32, v["data"].as_str().unwrap_or("").into(), tower, v["save"].as_str());
+    App::new()
+        .insert_resource(ClearColor(Color::BLACK))
+        .insert_resource(Play { game, bodies: vec![], frames: 0 })
+        .add_plugins((
+            DefaultPlugins.set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: "Arena".into(),
+                    canvas: Some("#arena".into()),
+                    fit_canvas_to_parent: true,
+                    ..default()
+                }),
+                ..default()
+            }),
+            Material2dPlugin::<Spirit>::default(),
+            EguiPlugin {
+                bindless_mode_array_size: None,
+                ..default()
+            },
+        ))
+        .add_systems(Startup, setup)
+        .add_systems(Update, fit)
+        .add_systems(EguiPrimaryContextPass, (draw, place).chain())
+        .run();
+}
+fn setup(
+    mut commands: Commands,
+    mut shaders: ResMut<Assets<Shader>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<Spirit>>,
+) {
+    commands.spawn((Camera2d, Msaa::Off));
+    ensure_fallback_spirit_shader(&mut shaders);
+    let quad = meshes.add(Rectangle::new(1.0, 1.0));
+    // Every hero's shader compiles during the first frames, off to one corner.
+    let of = content::heroes().map(|h| (h.clone(), vec![portrait(&mut commands, &quad, h, &mut shaders, &mut materials)])).collect();
+    commands.insert_resource(Cast { quad, of });
+}
+fn portrait(commands: &mut Commands, quad: &Handle<Mesh>, look: &str, shaders: &mut Assets<Shader>, materials: &mut Assets<Spirit>) -> Entity {
+    let tint = kit::look_rgb(look);
+    let [r, g, b] = visual_linear(tint);
+    commands
+        .spawn((
+            Portrait,
+            Mesh2d(quad.clone()),
+            MeshMaterial2d(materials.add(Spirit {
+                hero: ensure_tinted_hero_shader(shaders, look, Some(tint)),
+                tint_and_facing: Vec4::new(r, g, b, 1.),
+                focus: Vec4::new(0.0, 1.0, -1.0, 0.0),
+                strike: Vec4::new(0.0, 0.0, 0.0, 1.0),
+                frame_color: Vec4::ONE,
+                status_a: Vec4::ZERO,
+                status_b: Vec4::ZERO,
+                accent: Vec4::ZERO,
+                knobs: [Vec4::ZERO; expression::SLOTS / 4],
+            })),
+            Transform::default(),
+            Visibility::Visible,
+        ))
+        .id()
+}
+/// The board is 1280 by 720 points and grows or shrinks with the window, and every real pixel is drawn.
+fn zoom(window: &Window) -> f32 {
+    (window.width() / score::W).min(window.height() / 720.).max(0.2)
+}
+fn fit(window: Single<&Window>, mut settings: Query<&mut EguiContextSettings>) {
+    let z = zoom(&window);
+    for mut s in &mut settings {
+        if (s.scale_factor - z).abs() > 1e-5 {
+            s.scale_factor = z;
+        }
+    }
+}
+
+fn draw(mut contexts: EguiContexts, mut play: ResMut<Play>) -> Result {
+    let ctx = contexts.ctx_mut()?;
+    kit::install_fonts(ctx);
+    let play = &mut *play;
+    play.frames += 1;
+    // Until every shader is there, nothing moves: the first offers would fall through a standstill.
+    let ready = play.frames > 12;
+    let t = if ready { page::gameTime() } else { 0. };
+    let mut bodies = vec![];
+    CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+        play.game.frame(&mut Stage::new(ui, &mut bodies), t, &page::gameHand(), &page::gameKeys());
+    });
+    play.bodies = bodies;
+    if ready {
+        page::gameFrame();
+    }
+    Ok(())
+}
+
+fn place(
+    mut commands: Commands,
+    play: Res<Play>,
+    mut cast: ResMut<Cast>,
+    window: Single<&Window>,
+    mut shaders: ResMut<Assets<Shader>>,
+    mut materials: ResMut<Assets<Spirit>>,
+    mut portraits: Query<(&MeshMaterial2d<Spirit>, &mut Transform, &mut GlobalTransform, &mut Visibility), With<Portrait>>,
+) {
+    let size = window.size();
+    let zoom = zoom(&window);
+    let mut used: HashMap<&str, usize> = HashMap::new();
+    for b in &play.bodies {
+        for (i, l) in b.layers.iter().enumerate() {
+            let n = used.entry(l.look.as_str()).or_default();
+            *n += 1;
+            let quad = cast.quad.clone();
+            let all = cast.of.entry(l.look.clone()).or_default();
+            if all.len() < *n {
+                // It joins on the next frame.
+                all.push(portrait(&mut commands, &quad, &l.look, &mut shaders, &mut materials));
+                continue;
+            }
+            let Ok((handle, mut tf, mut world, mut vis)) = portraits.get_mut(all[*n - 1]) else { continue };
+            vis.set_if_neq(Visibility::Visible);
+            tf.translation = ((Vec2::new(b.at.x, b.at.y) * zoom - size * 0.5) * Vec2::new(1., -1.)).extend(b.depth + 0.002 * i as f32);
+            tf.rotation = Quat::from_rotation_z(b.turn + l.turn);
+            tf.scale = Vec3::new(4. * b.radius * b.stretch.x * l.size * zoom, 4. * b.radius * b.stretch.y * l.size * zoom, 1.);
+            // In this very frame: whether Bevy has already passed transforms on is up to chance.
+            *world = GlobalTransform::from(*tf);
+            if let Some(m) = materials.get_mut(&handle.0) {
+                m.tint_and_facing.w = b.face;
+                m.focus = Vec4::new(0., 1. + b.clock, -1., 0.);
+                m.frame_color = Vec4::new(b.ring[0], b.ring[1], b.ring[2], b.frame);
+                m.status_b = Vec4::new(0., 0., b.glow, b.pain);
+                m.accent = Vec4::new(b.accent[0], b.accent[1], b.accent[2], b.buff);
+                m.strike = Vec4::new(b.flash, b.dissolve, 0., b.alpha * l.alpha);
+            }
+        }
+    }
+    for (look, all) in &cast.of {
+        for e in all.iter().skip(used.get(look.as_str()).copied().unwrap_or(0)) {
+            let Ok((_, mut tf, _, mut vis)) = portraits.get_mut(*e) else { continue };
+            if play.frames <= 12 {
+                tf.translation = (size * Vec2::new(-0.49, -0.49)).extend(0.);
+            } else {
+                vis.set_if_neq(Visibility::Hidden);
+            }
+        }
+    }
+}

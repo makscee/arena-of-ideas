@@ -1,0 +1,116 @@
+//! What a player reads and which colour things are. Names, lines and numbers come from the rules crate's content,
+//! `ui.json` adds what only a screen needs.
+use arena_alchemy as al;
+use bevy_egui::egui::Color32;
+use serde::Deserialize;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::OnceLock;
+
+#[derive(Deserialize)]
+struct Ui {
+    /// In a line, and beside a node.
+    whom: BTreeMap<String, [String; 2]>,
+    /// What clings to a unit, in a few words.
+    on: BTreeMap<String, String>,
+    ui: BTreeMap<String, String>,
+    colours: BTreeMap<String, String>,
+    guests: BTreeMap<String, String>,
+}
+struct All {
+    rules: al::Content,
+    ui: Ui,
+    /// Name, line and colour by the key icons use.
+    triggers: HashMap<String, (String, String)>,
+    abilities: HashMap<String, (String, String, [u8; 3])>,
+    looks: HashMap<String, [u8; 3]>,
+}
+static ALL: OnceLock<All> = OnceLock::new();
+
+/// The word the data uses for an enum value.
+pub fn key(v: impl serde::Serialize) -> String {
+    serde_json::to_value(v).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default()
+}
+/// Reads the rules' data the page carries, or what was compiled in.
+pub fn load(json: Option<&str>) {
+    let rules = json.map(al::Content::load).and_then(|c| c.map_err(|e| bevy::log::error!("content: {e}")).ok()).unwrap_or_default();
+    let _ = ALL.set(build(rules));
+}
+fn build(rules: al::Content) -> All {
+    let ui: Ui = serde_json::from_str(include_str!("ui.json")).expect("ui.json");
+    let house = |c: al::Colour| ui.colours.get(&key(c)).map_or([0xf2; 3], |h| rgb(h));
+    let triggers = rules.triggers.iter().map(|(t, d)| (key(t), (d.name.clone(), d.line.clone()))).collect();
+    let abilities = rules.abilities.iter().map(|(a, d)| (key(a), (d.name.clone(), d.line.clone(), house(d.colour)))).collect();
+    let looks = rules.heroes.iter().map(|h| (h.name.clone(), house(rules.abilities[&h.ability].colour))).chain(ui.guests.iter().map(|(n, h)| (n.clone(), rgb(h)))).collect();
+    All { rules, triggers, abilities, looks, ui }
+}
+fn all() -> &'static All {
+    ALL.get_or_init(|| build(al::Content::default()))
+}
+pub fn rules() -> &'static al::Content {
+    &all().rules
+}
+pub fn ui(key: &str) -> &'static str {
+    all().ui.ui.get(key).map_or("", |s| s)
+}
+fn line_of(trigger: bool, key: &str) -> &'static str {
+    let a = all();
+    if trigger { a.triggers.get(key).map(|t| &t.1) } else { a.abilities.get(key).map(|t| &t.1) }.map_or("", |s| s)
+}
+pub fn name(trigger: bool, key: &str) -> String {
+    let a = all();
+    if trigger { a.triggers.get(key).map(|t| &t.0) } else { a.abilities.get(key).map(|t| &t.0) }.or(a.ui.ui.get(key)).cloned().unwrap_or(key.into())
+}
+/// `part:target` first, then the target alone, then the rules' own word.
+fn whom(key: &str) -> Option<&'static [String; 2]> {
+    let w = &all().ui.whom;
+    w.get(key).or_else(|| w.get(key.rsplit(':').next()?))
+}
+/// A short line in three parts. The middle one is whom it touches.
+pub fn line(trigger: bool, key: &str, to: &str) -> [String; 3] {
+    let line = line_of(trigger, key);
+    match line.split_once("{}") {
+        Some((a, b)) => {
+            let mut who = whom(to).map_or(to.to_string(), |w| w[0].clone());
+            if a.is_empty() {
+                who = who.chars().take(1).flat_map(char::to_uppercase).chain(who.chars().skip(1)).collect();
+            }
+            [a.into(), who, b.into()]
+        }
+        None => [line.into(), String::new(), String::new()],
+    }
+}
+/// Whether whom it touches depends on the side it hangs on.
+pub fn aims(key: &str) -> bool {
+    line_of(false, key).contains("{}")
+}
+/// What a shield, plague, bomb or expose does to whoever wears it.
+pub fn on(key: &str) -> &'static str {
+    all().ui.on.get(key).map_or("", |s| s)
+}
+/// One or two words beside a node.
+pub fn side(says: &str) -> &'static str {
+    whom(says).map_or("", |w| &w[1])
+}
+
+fn rgb(hex: &str) -> [u8; 3] {
+    let v = u32::from_str_radix(hex, 16).unwrap_or(0xf2f2f2);
+    [(v >> 16) as u8, (v >> 8) as u8, v as u8]
+}
+/// Triggers are near white.
+pub fn ability_rgb(ability: &str) -> [u8; 3] {
+    all().abilities.get(ability).map_or([0xf2; 3], |a| a.2)
+}
+pub fn look_rgb(look: &str) -> [u8; 3] {
+    all().looks.get(look).copied().unwrap_or([0xea, 0x80, 0xfc])
+}
+pub fn house_rgb(house: &str) -> [u8; 3] {
+    all().ui.colours.get(house).map_or([0xf2; 3], |h| rgb(h))
+}
+/// Every portrait that can ever be on the table.
+pub fn heroes() -> impl Iterator<Item = &'static String> {
+    all().looks.keys()
+}
+/// Family colours, lifted so they glow on black.
+pub fn bright(c: [u8; 3]) -> Color32 {
+    super::pen::tint(super::kit::color(c), Color32::WHITE, 0.16)
+}

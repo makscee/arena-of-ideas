@@ -1,0 +1,53 @@
+<!doctype html><meta charset="utf-8"><title>Arena</title>
+<style>html,body{height:100%;margin:0;overflow:hidden;background:#000}body{display:grid;place-items:center}#stage{width:min(100vw,177.778vh);height:min(56.25vw,100vh);cursor:none;touch-action:none}canvas{display:block;outline:none;cursor:none!important}
+#wait{position:fixed;left:50%;top:50%;width:44px;height:44px;margin:-22px;border-radius:50%;border:2px solid #c4d6ff55;box-sizing:border-box;animation:b 1.2s infinite ease-in-out}@keyframes b{50%{opacity:.25}}
+#speed{position:fixed;left:8px;bottom:8px;margin:0;padding:8px 12px;background:#000c;color:#fff;font:14px/1.4 ui-monospace,monospace;border:1px solid #445;border-radius:6px;pointer-events:none}</style>
+<div id="stage"><canvas id="arena" tabindex="0"></canvas></div><div id="wait"></div>
+<script type="module">
+// `#seed=7` starts a run of its own and stores nothing. `#seed=7&hold` also stops the clock: `game.step(n)` then draws
+// exactly n frames of 1/60 s, so the same pointer script gives the same frames every time.
+const hash=new URLSearchParams(location.hash.slice(1)),fixed=hash.has('seed'),hold=hash.has('hold'),KEY='arena-alchemy';
+const game=globalThis.game={frames:0,born:performance.now(),ready:0,events:[],keys:'',stamp:0,drawn:0,last:[640,300,0]};
+const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const unzip=s=>new Response(new Blob([bytes(s)]).stream().pipeThrough(new DecompressionStream('gzip')));
+const data=await unzip('GZIP_DATA').json();
+// A sandboxed page has no storage: then every visit is a new run.
+let save=null;try{if(!fixed)save=localStorage.getItem(KEY)}catch{}
+if(hash.has('save'))save=hash.get('save');
+globalThis.gameSetup=()=>JSON.stringify({...data,save,seed:+(hash.get('seed')||Math.floor(Math.random()*4e9))});
+globalThis.gameSave=s=>{game.saved=s;try{if(!fixed)localStorage.setItem(KEY,s)}catch{}};
+globalThis.gameFrame=()=>{if(!game.frames++){game.ready=performance.now();document.getElementById('wait').remove()}};
+globalThis.gameKeys=()=>{const k=game.keys;game.keys='';return k};
+addEventListener('keydown',e=>{const k={Space:'p',KeyR:'r',KeyS:'s'}[e.code];if(!k||e.repeat||e.metaKey||e.ctrlKey||e.altKey)return;e.preventDefault();game.keys+=k});
+// `game.state()` is the last frame's state. It is only written down while somebody asks.
+let state=null,asked=-1e9;game.state=()=>{asked=performance.now();return state};globalThis.gameAsked=()=>hold||performance.now()-asked<3000;
+globalThis.gameState=s=>{state=JSON.parse(s)};
+// Every pointer event since the last frame: x, y, down. A fast click is never lost.
+globalThis.gameHand=()=>{const e=game.events;game.events=[];game.drawn=game.stamp;game.stamp=0;return new Float32Array(e.flat())};
+game.hand=(x,y,down)=>game.events.push(game.last=[x,y,down]);
+{const el=document.getElementById('stage');
+ const put=(e,down)=>{game.stamp||=e.timeStamp;const r=el.getBoundingClientRect();game.hand((e.clientX-r.left)*1280/r.width,(e.clientY-r.top)*720/r.height,down)};
+ addEventListener('pointerdown',e=>{if(e.button)return;try{el.setPointerCapture(e.pointerId)}catch{}put(e,1);e.preventDefault()});
+ addEventListener('pointermove',e=>put(e,e.buttons&1));
+ addEventListener('pointerup',e=>{if(!e.button)put(e,0)});
+ // Lost outside the window, or to another one: the hand opens.
+ const drop=()=>game.hand(game.last[0],game.last[1],0);
+ addEventListener('pointercancel',drop);addEventListener('blur',drop);addEventListener('contextmenu',e=>e.preventDefault())}
+let clock=0;globalThis.gameTime=()=>hold?clock:performance.now()/1000;
+const raf=requestAnimationFrame.bind(window);
+if(hold){let next=[];window.requestAnimationFrame=f=>next.push(f);
+ const draw=t=>{const a=next;next=[];for(const f of a)f(t)};
+ // Loading runs by itself. From the first drawn frame on, only when told.
+ const load=()=>{if(game.frames)return;draw(performance.now());raf(load)};raf(load);
+ game.step=(n=1)=>{for(let i=0;i<n;i++){clock+=1/60;draw(clock*1000)}}}
+// F: what this very window does. Off, it costs one comparison a frame.
+else{const box=document.createElement('pre');box.id='speed';box.hidden=true;document.body.append(box);
+ const mid=(a,p=.5)=>{a=[...a].sort((x,y)=>x-y);return a.length?a[Math.floor((a.length-1)*p)].toFixed(1):'-'};let on=false,rows=[],shown=0,last=0;
+ window.requestAnimationFrame=f=>raf(t=>{if(!on)return f(t);const a=performance.now();game.drawn=0;f(t);const z=performance.now();
+  rows.push({z,gap:last?a-last:0,cpu:z-a,late:game.drawn?z-game.drawn:0});last=a;
+  if(z-shown>500){shown=z;rows=rows.filter(r=>z-r.z<4000);const g=rows.map(r=>r.gap).filter(Boolean),c=rows.map(r=>r.cpu),l=rows.map(r=>r.late).filter(Boolean),k=document.getElementById('arena');
+   box.textContent=`${(1000*g.length/g.reduce((s,x)=>s+x,0)).toFixed(0)} fps, slowest frame ${mid(g,1)} ms\nscript ${mid(c)} ms, slowest ${mid(c,1)}\nmouse to drawn ${mid(l)} ms, slowest ${mid(l,1)}\nwindow ${innerWidth}x${innerHeight} at ${devicePixelRatio}, picture ${k.width}x${k.height}\n${(navigator.userAgent.match(/(Firefox|Zen|Edg|Chrome|Version)\/[\d.]+/g)||[]).join(' ')||navigator.userAgent}`}});
+ addEventListener('keydown',e=>{if(e.key.toLowerCase()==='f'&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.repeat){on=!on;box.hidden=!on;rows=[];last=shown=0;if(on)box.textContent='measuring …'}})}
+const mod=await import('data:text/javascript;base64,BINDGEN_JS');
+await mod.default({module_or_path:await unzip('GZIP_WASM').arrayBuffer()});
+</script>

@@ -1,0 +1,96 @@
+//! The small signs both the shop and the fight use.
+use super::film::*;
+use super::kit::*;
+use super::pen::*;
+use bevy_egui::egui::*;
+use std::f32::consts::TAU;
+
+/// The houses in a unit, one arc each. `open` keeps the arcs apart, as in a fusion that is not sealed.
+pub fn house_ring(pen: &Pen, at: Pos2, r: f32, looks: &[String], open: f32, k: f32) {
+    let n = looks.len().max(1) as f32;
+    let rim = r * 1.1 - r * 0.075 - 1.;
+    let gap = if looks.len() < 2 { 0. } else { 0.008 + 0.03 * open };
+    for (i, l) in looks.iter().enumerate() {
+        let from = i as f32 / n - 0.25 / n * (n - 1.).min(1.);
+        let mid = (from + 0.5 / n - 0.25) * TAU;
+        let at = at + Vec2::angled(mid) * 5. * open;
+        let c = bright(look_rgb(l));
+        pen.arc(at, rim, 2.6, from + gap, from + 1. / n - gap, c, 1.1 * k);
+        pen.arc(at, rim, 7., from + gap, from + 1. / n - gap, c, 0.16 * k);
+    }
+}
+/// Thin gold arcs around a constellation that can take what is in the hand. They thicken and close when it does.
+pub fn invite(pen: &Pen, at: Pos2, r: f32, t: f32, caught: f32, k: f32) {
+    if k < 0.01 {
+        return;
+    }
+    let turn = t * mix(0.03, 0.3, caught);
+    let len = mix(0.12, 0.2, caught);
+    for i in 0..5 {
+        let a = turn + i as f32 / 5.;
+        pen.arc(at, r, mix(2., 4., caught), a, a + len, GOLD, k * mix(0.42, 1.1, caught));
+        pen.arc(at, r, 11., a, a + len, GOLD, k * 0.22 * caught);
+    }
+    pen.glow(at, r * 1.35, GOLD, k * 0.09 * caught);
+}
+/// Start: a blade pointing at the enemy.
+pub fn go_icon(pen: &Pen, at: Pos2, z: f32, c: Color32, k: f32) {
+    let q = |x: f32, y: f32| pen.cam.at(at + vec2(x, y) * z);
+    let mut m = epaint::Mesh::default();
+    let ink = fade(c, k);
+    for p in [q(-8., -13.), q(14., 0.), q(-8., 13.), q(-2.5, 0.)] {
+        m.colored_vertex(p, ink);
+    }
+    m.add_triangle(0, 1, 3);
+    m.add_triangle(3, 1, 2);
+    pen.s.paint.add(Shape::mesh(m));
+}
+/// The seal of an open fusion: two gold jaws that close on a check. `near` closes them.
+pub fn seal(pen: &Pen, at: Pos2, r: f32, t: f32, near: f32, nudge: f32, k: f32) {
+    if k < 0.01 {
+        return;
+    }
+    let beat = 0.5 + 0.5 * (t * 4.2).sin();
+    let r = r * (1. + 0.04 * beat * (1. - near) + 0.25 * nudge);
+    pen.glow(at, r * 2.6, GOLD, (0.22 + 0.12 * beat + 0.35 * near + 0.8 * nudge) * k);
+    pen.plate(Rect::from_center_size(at, Vec2::splat(r * 1.5)), r * 0.75 * pen.cam.zoom, fade(tint(INK, GOLD, 0.16 + 0.6 * near), k), fade(GOLD, 0.6 * k), 1.6);
+    let gap = mix(5. + 2.5 * beat, 0., near);
+    for s in [0., 0.5] {
+        let out = Vec2::angled((s + 0.12 - 0.25 + 0.25) * TAU) * gap;
+        pen.arc(at + out, r, 5., s + 0.14, s + 0.6, GOLD, 1.2 * k);
+        pen.arc(at + out, r, 15., s + 0.14, s + 0.6, GOLD, 0.2 * k);
+    }
+    let q = |x: f32, y: f32| at + vec2(x, y) * r;
+    let c = tint(GOLD, tint(INK, Color32::BLACK, 0.5), smooth(near));
+    let w = (r * 0.17).max(2.);
+    let pts: Vec<Pos2> = [q(-0.3, 0.02), q(-0.08, 0.24), q(0.34, -0.24)].iter().map(|p| pen.cam.at(*p)).collect();
+    pen.s.paint.add(Shape::line(pts, Stroke::new(w, fade(c, k))));
+}
+/// One coin.
+pub fn coin(pen: &Pen, at: Pos2, r: f32, lit: f32, k: f32) {
+    let q = pen.cam.at(at);
+    pen.s.paint.circle(q, r, fade(tint(INK, GOLD, 0.25 + 0.6 * lit), k), Stroke::new(1.6, fade(GOLD, k * (0.45 + 0.55 * lit))));
+    if lit > 0.9 {
+        pen.glow(at, r * 2.4, GOLD, 0.35 * k);
+    }
+}
+/// One life.
+pub fn heart(pen: &Pen, at: Pos2, r: f32, full: bool, k: f32) {
+    let pts: Vec<Pos2> = (0..28).map(|i| {
+        let a = i as f32 / 28. * TAU;
+        let (x, y) = (16. * a.sin().powi(3), 13. * a.cos() - 5. * (2. * a).cos() - 2. * (3. * a).cos() - (4. * a).cos());
+        pen.cam.at(at + vec2(x, -y) * r / 16.)
+    }).collect();
+    let mut m = epaint::Mesh::default();
+    if full {
+        m.colored_vertex(pen.cam.at(at), fade(LIFE, k));
+        for p in &pts {
+            m.colored_vertex(*p, fade(LIFE, k));
+        }
+        for i in 0..pts.len() as u32 {
+            m.add_triangle(0, 1 + i, 1 + (i + 1) % pts.len() as u32);
+        }
+        pen.s.paint.add(Shape::mesh(m));
+    }
+    pen.s.paint.add(Shape::closed_line(pts, Stroke::new(1.3, fade(LIFE, k * if full { 1. } else { 0.3 }))));
+}

@@ -1,0 +1,173 @@
+//! The rules crate as the screens see it: units and links with the keys that icons and words go by.
+use super::content::{key, rules};
+use super::kit::Battle;
+use arena_alchemy as al;
+pub use al::Place as To;
+
+/// A unit ready to draw. `raw` is the one the rules know.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShopUnit {
+    pub id: String,
+    /// Every hero in it, the host first.
+    pub looks: Vec<String>,
+    /// Its colours. Units that share one cannot fuse.
+    pub colors: Vec<String>,
+    pub p: i64,
+    pub hp: i64,
+    pub trigger: String,
+    pub nodes: Vec<ShopNode>,
+    pub spots: Vec<[i32; 2]>,
+    /// Every direction of the trigger and of each ability.
+    pub arrows: Vec<Arrow>,
+    pub raw: al::Unit,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShopNode {
+    /// Stays the same through fusing and moving.
+    pub key: String,
+    pub ability: String,
+    pub level: i64,
+    pub parent: i32,
+    pub dir: String,
+    /// Whom it touches: self, ally, front and so on.
+    pub who: String,
+    pub foe: bool,
+    /// The same, with the part that decides it in front: `taken:that-enemy`.
+    pub whom: String,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Arrow {
+    /// Key of an ability, or "t".
+    pub from: String,
+    pub dir: String,
+    pub at: [i32; 2],
+    pub foe: bool,
+    /// What the side is called on its own node.
+    pub says: String,
+    pub free: bool,
+}
+/// This ability wakes that unit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Link {
+    pub from: String,
+    pub node: String,
+    pub to: String,
+    pub trigger: String,
+    /// Only if someone dies or gets hurt.
+    pub maybe: bool,
+}
+/// What two units would do if one is dropped on the other.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Meet {
+    Fuse,
+    /// The ability that grows, as a node key.
+    Stack(u32),
+    /// They share a colour.
+    Colour,
+    /// One of them has not fought yet: the host, the visitor.
+    Green(bool, bool),
+    /// Too many abilities together.
+    Full,
+}
+
+fn spot(s: &al::Spot) -> [i32; 2] {
+    [s[0] as i32, s[1] as i32]
+}
+/// The part whose side decides whom this one touches, with the target's own word.
+fn decides(u: &al::Unit, mut parent: i8, mut dir: al::Side) -> String {
+    loop {
+        let (part, sides) = if parent < 0 { (key(u.trigger), &rules().triggers[&u.trigger].sides) } else {
+            let a = u.nodes[parent as usize].ability;
+            (key(a), &rules().abilities[&a].sides)
+        };
+        let to = sides[&dir];
+        if to != al::Target::Same {
+            return format!("{part}:{}", to.word());
+        }
+        (parent, dir) = (u.nodes[parent as usize].parent, u.nodes[parent as usize].dir);
+    }
+}
+pub fn view(u: &al::Unit) -> ShopUnit {
+    let v = u.view(rules());
+    let index = |k: Option<u32>| k.map_or(-1, |k| u.nodes.iter().position(|n| n.key == k).unwrap() as i8);
+    ShopUnit {
+        id: u.id.to_string(),
+        looks: v.looks,
+        colors: v.colors.iter().map(key).collect(),
+        p: v.p as i64,
+        hp: v.hp as i64,
+        trigger: key(v.trigger),
+        nodes: v.nodes.iter().map(|n| ShopNode {
+            key: n.node.key.to_string(),
+            ability: key(n.node.ability),
+            level: n.node.level as i64,
+            parent: n.node.parent as i32,
+            dir: key(n.node.dir),
+            who: n.reach.who.word().into(),
+            foe: n.reach.side == al::Affinity::Foe,
+            whom: decides(u, n.node.parent, n.node.dir),
+        }).collect(),
+        spots: v.spots.iter().map(spot).collect(),
+        arrows: v.arrows.iter().map(|a| Arrow {
+            from: a.from.map_or("t".into(), |k| k.to_string()),
+            dir: key(a.dir),
+            at: spot(&a.at),
+            foe: a.reach.side == al::Affinity::Foe,
+            says: if a.reach.same { "same".into() } else { decides(u, index(a.from), a.dir) },
+            free: a.free,
+        }).collect(),
+        raw: u.clone(),
+    }
+}
+pub fn meet(host: &ShopUnit, guest: &ShopUnit) -> Meet {
+    let (c, a, b) = (rules(), &host.raw, &guest.raw);
+    if al::stack(c, a, b).is_ok() {
+        return Meet::Stack(a.nodes.iter().find(|n| n.ability == b.nodes[0].ability).unwrap().key);
+    }
+    if al::can_fuse(c, a, b) {
+        return Meet::Fuse;
+    }
+    if host.colors.iter().any(|x| guest.colors.contains(x)) {
+        Meet::Colour
+    } else if a.nodes.len() + b.nodes.len() > c.max_abilities {
+        Meet::Full
+    } else {
+        Meet::Green(a.battles == 0, b.battles == 0)
+    }
+}
+/// The fusion under the host's trigger and under the visitor's.
+pub fn fuse(host: &ShopUnit, guest: &ShopUnit) -> Option<[ShopUnit; 2]> {
+    let one = |t| al::fuse(rules(), &host.raw, &guest.raw, t).ok().map(|u| view(&u));
+    Some([one(host.raw.trigger)?, one(guest.raw.trigger)?])
+}
+pub fn stack(host: &ShopUnit, guest: &ShopUnit) -> Option<ShopUnit> {
+    al::stack(rules(), &host.raw, &guest.raw).ok().map(|u| view(&u))
+}
+pub fn without(u: &ShopUnit, node: u32) -> Option<ShopUnit> {
+    u.raw.without(rules(), node).ok().map(|u| view(&u))
+}
+pub fn shift(u: &ShopUnit, node: u32, to: To) -> Option<ShopUnit> {
+    u.raw.move_ability(rules(), node, to).ok().map(|u| view(&u))
+}
+pub fn links(team: &[al::Unit]) -> Vec<Link> {
+    al::links(rules(), team).into_iter().map(|l| Link { from: l.from.to_string(), node: l.node.to_string(), to: l.to.to_string(), trigger: key(l.trigger), maybe: l.maybe }).collect()
+}
+/// The fight's log as the score reads it.
+pub fn battle(f: &al::Fight, teams: [&[al::Unit]; 2]) -> Battle {
+    let mut b: Battle = serde_json::from_value(serde_json::to_value(f).expect("fight")).expect("fight log");
+    for e in &mut b.events {
+        // Fatigue lands like any other slam.
+        if e.kind == "fatigue" {
+            e.kind = "slam".into();
+            e.more.insert("kind".into(), "fatigue".into());
+        }
+    }
+    let raw = teams.iter().flat_map(|t| t.iter());
+    for (u, r) in b.units.iter_mut().zip(raw) {
+        for (n, v) in u.nodes.iter_mut().zip(view(r).nodes) {
+            n.whom = v.whom;
+            n.side = if v.foe { "foe" } else { "us" }.into();
+        }
+    }
+    b
+}
