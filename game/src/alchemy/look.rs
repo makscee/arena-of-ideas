@@ -393,7 +393,8 @@ impl Look<'_, '_, '_> {
         // Reroll: two arrows chasing each other.
         let at = self.b.roll();
         let pop = (1. - ramp(t - tb.rolled, 0., 0.45)).powi(2);
-        let k = tb.shop * held * (0.45 + 0.55 * tb.near_roll.max(pop));
+        // The enemy may stand here.
+        let k = tb.shop * held * (1. - ramp(tb.peek, 0., 0.45)) * (0.45 + 0.55 * tb.near_roll.max(pop));
         let r = 17. * (1. + 0.12 * tb.near_roll + 0.2 * pop);
         let spin = tb.roll.x + 0.06 * tb.near_roll;
         let c = tint(ICE, Color32::WHITE, pop);
@@ -1203,7 +1204,15 @@ impl Look<'_, '_, '_> {
     #[allow(clippy::too_many_arguments)]
     fn under(&self, u: &Unit, size: Vec2, cols: &[Vec<Row>], each: &[f32], st: &Style, first: f32, k: f32) {
         let g = self.b.g;
-        let x = (u.at.x.x - size.x * 0.5).clamp(14., W - 14. - size.x);
+        let mut x = (u.at.x.x - size.x * 0.5).clamp(14., W - 14. - size.x);
+        // Beside the coins, not over them.
+        let pile = if self.tb.over() { 0. } else { self.tb.coins.len().min(7) as f32 * 8.5 + 12. };
+        let (left, right) = (W * 0.5 - pile - size.x, W * 0.5 + pile);
+        if pile > 0. && u.at.x.x < W * 0.5 && left >= 14. {
+            x = x.min(left);
+        } else if pile > 0. && u.at.x.x > W * 0.5 && right <= W - 14. - size.x {
+            x = x.max(right);
+        }
         let r = Rect::from_min_size(pos2(x, g.unit_y + g.r * 1.1 + g.stat * if self.tb.over() { 0.1 } else { 1.16 } + 10.), size);
         self.pen.settled(true);
         card::paint(&self.pen, r, cols, each, st, self.t - first, 0., ICE, k);

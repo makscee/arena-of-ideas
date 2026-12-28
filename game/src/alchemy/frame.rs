@@ -304,7 +304,15 @@ pub fn pride(pen: &Pen, tb: &Table) {
     let top = u.data.spots.iter().map(|s| tb.b.cell(&u.data, *s).y).fold(tb.b.cell(&u.data, [0, 0]).y, f32::min) - tb.b.g.rest * 0.5;
     let size = 46.;
     let w = pen.width(&s, size) * 0.5 + 10.;
-    let at = pos2((u.at.x.x + mid.x).clamp(w, W - w), (u.at.x.y + top - 34.).max(34.));
+    let mut at = pos2((u.at.x.x + mid.x).clamp(w, W - w), (u.at.x.y + top - 34.).max(34.));
+    // Above whatever rope passes there.
+    let near: Vec<f32> = tb.ropes.iter().filter(|r| r.k > 0.1).filter_map(|r| {
+        let (a, b) = (tb.unit(&r.link.from)?, tb.unit(&r.link.to)?);
+        Some(r.curve(a.tile(&r.link.node)?, b.root(), tb.b.g.rest))
+    }).flatten().filter(|p| (p.x - at.x).abs() < w + 8.).map(|p| p.y).collect();
+    while at.y > 40. && near.iter().any(|y| (y - at.y).abs() < 36.) {
+        at.y -= 6.;
+    }
     let u1 = 1. - ramp(age, 0., 0.6);
     pen.ring(u.at.x, tb.b.g.r * 1.24, 3., HOT, 0.8 * q);
     pen.ring(at, 30. + 120. * out3(1. - u1), 6. * u1, HOT, u1);
