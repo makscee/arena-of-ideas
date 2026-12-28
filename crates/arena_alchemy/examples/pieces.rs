@@ -551,6 +551,10 @@ mod dual;
 mod horizon;
 #[path = "pieces/recruit.rs"]
 mod recruit;
+#[path = "pieces/rows.rs"]
+mod rows;
+#[path = "pieces/persist.rs"]
+mod persist;
 
 fn main() {
     let a: Vec<_> = env::args().skip(1).collect();
@@ -559,6 +563,12 @@ fn main() {
         "pieces CONTENT TRAIN_TOWER TEST_TOWER OUTPUT RUNS SEED [thin|full|follow|adaptive|all|continue|all-follow|menu|menu-follow|rank|rank-follow|seal|seal-rank|seal-follow|recruit|dual|clash|resume|save] [FIGHT_INDEX]"
     );
     let mode = a.get(6).map(String::as_str).unwrap_or("thin");
+    if matches!(mode, "rows" | "rows-full") {
+        return rows::study(&a, mode == "rows-full");
+    }
+    if mode == "persist" {
+        return persist::study(&a);
+    }
     assert!(matches!(
         mode,
         "thin"

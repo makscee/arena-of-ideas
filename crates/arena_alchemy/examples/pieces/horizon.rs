@@ -74,6 +74,17 @@ fn retest(
     m
 }
 
+pub(super) fn line_up(c: &Content, t: &Tower, r: &mut Run, order: &[usize]) {
+    let desired = order.iter().map(|&j| r.team[j].id).collect::<Vec<_>>();
+    for (to, k) in desired.iter().enumerate() {
+        let from = r.team.iter().position(|u| u.id == *k).unwrap();
+        if from != to {
+            r.act_with_log(c, t, Action::Reorder { from, to }, Log::Result)
+                .unwrap();
+        }
+    }
+}
+
 pub(super) fn trial(
     c: &Content,
     train: &Tower,
@@ -91,14 +102,7 @@ pub(super) fn trial(
     let order = plan.layout[best].clone();
     let arms = pair.map(|mut r| {
         let tr = r.team[1].trigger;
-        let desired = order.iter().map(|&j| r.team[j].id).collect::<Vec<_>>();
-        for (to, k) in desired.iter().enumerate() {
-            let from = r.team.iter().position(|u| u.id == *k).unwrap();
-            if from != to {
-                r.act_with_log(c, t, Action::Reorder { from, to }, Log::Result)
-                    .unwrap();
-            }
-        }
+        line_up(c, t, &mut r, &order);
         let idx = r.team.iter().position(|u| u.id == id).unwrap();
         assert_eq!(r.team[idx].trigger, tr);
         let mut floors = vec![];

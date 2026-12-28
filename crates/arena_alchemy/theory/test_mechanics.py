@@ -24,9 +24,11 @@ import mix
 import observations
 import panels
 import paths
+import persist
 import pieces
 import pressure
 import recruit
+import rows
 import seals
 import shelves
 import support
@@ -41,6 +43,32 @@ def encode(c):
 
 
 class Inputs(unittest.TestCase):
+    def test_shop_pivot_needs_two_disjoint_pairs_and_two_confirmations(self):
+        trial = {
+            (0, 1): [12, 12, 12],
+            (0, 2): [8, 8, 8],
+            (0, 3): [8, 8, 8],
+            (1, 2): [8, 8, 8],
+            (1, 3): [8, 8, 8],
+            (2, 3): [12, 12, 12],
+        }
+        self.assertEqual(rows.opportunity(trial)[:3], (True, True, True))
+        trial[2, 3] = [12, 12, 9]
+        self.assertEqual(rows.opportunity(trial)[:3], (True, False, False))
+        trial[2, 3] = [12, 12, 17]
+        self.assertEqual(rows.opportunity(trial)[:3], (False, True, False))
+        self.assertFalse(any(rows.opportunity({(1, 1): [10, 10, 10]})[:3]))
+
+    def test_later_preferences_use_both_outcomes_and_all_original_shops(self):
+        score = persist.margin([[16, 11], [10, 14]])
+        self.assertEqual(score, (5 / 32, 4 / 32))
+        summary = persist.counts([score, (3 / 32, 21 / 32), (-0.25, -0.5)], 8)
+        self.assertEqual((summary["kept"], summary["bothPct"], summary["reverse"]), (3, 12.5, 1))
+        records = [{"retained": True}, {"retained": True}]
+        trial = {"arms": [{"floors": records}, {"floors": records[:1]}]}
+        self.assertTrue(persist.retained(trial, 0))
+        self.assertFalse(persist.retained(trial, 1))
+
     def test_offer_policies_do_not_change_economy_or_heroes(self):
         opts = market.cases()
         self.assertEqual(len(opts), 40)
