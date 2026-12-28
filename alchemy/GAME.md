@@ -13,6 +13,8 @@ You are an alchemist. You see a part, imagine the chain it could join, and build
 
 **Under test only** — “if one unit gains shield, and 2 adjacent listen to it's shield, they can take the shields at the same time, each getting full value”. The amount left behind, trigger frequency, resource rules and generated Houses are experiments. The [study](../crates/arena_alchemy/theory/README.md) runs separately. The live content and rules below stay as they are.
 
+**Research brief, 2026-12-28 (Maks, via T3)** — “test weird ideas for houses abilities and triggers as well, find what rules and limitations allow for bigger variety and deeper strategy possibilities”. Consult Neon. These are instructions for offline experiments. None of their outcomes is a new rule or an approved card.
+
 ## A unit (M)
 One **trigger**, then **abilities** hanging off it and off each other. Power and HP. A colour per ability, so per hero.
 - An ability sits on a **side** of its parent. The side decides whom it touches.

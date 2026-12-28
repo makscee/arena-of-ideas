@@ -1,0 +1,125 @@
+//! Search only the small integer base stats of the first tier. Freeze all actions.
+//! The search never sees a generated tower, a player's shop, or a later floor.
+use arena_alchemy::*;
+use serde_json::json;
+use std::{collections::BTreeMap, env, fs};
+
+#[derive(Clone, Copy, Default)]
+struct Outcome {
+    win: u32,
+    draw: u32,
+    instant: u32,
+}
+struct Table {
+    stats: Vec<(u32, u32)>,
+    names: Vec<String>,
+    outcomes: Vec<Vec<Outcome>>,
+}
+impl Table {
+    fn new(c: &Content, max_hp: u32) -> Self {
+        let starters: Vec<_> = c.heroes.iter().filter(|h| h.tier == 1).collect();
+        let stats: Vec<_> = (1..=4)
+            .flat_map(|p| (4..=max_hp).map(move |hp| (p, hp)))
+            .collect();
+        let mut units = vec![];
+        for h in &starters {
+            for &(p, hp) in &stats {
+                let mut u = make(c, 1, h);
+                (u.p, u.hp) = (p, hp);
+                units.push([u]);
+            }
+        }
+        let outcomes = units
+            .iter()
+            .map(|a| {
+                units
+                    .iter()
+                    .map(|b| {
+                        let mut r = Outcome::default();
+                        for seed in [428, 429] {
+                            let f = fight(c, a, b, seed, Log::Result);
+                            r.win += u32::from(f.winner == Winner::A);
+                            r.draw += u32::from(f.winner == Winner::Draw);
+                            r.instant += u32::from(f.turns == 1);
+                        }
+                        r
+                    })
+                    .collect()
+            })
+            .collect();
+        Self {
+            stats,
+            names: starters.iter().map(|h| h.name.clone()).collect(),
+            outcomes,
+        }
+    }
+    fn eval(&self, choices: &[usize], fair: i32, show: bool) -> i32 {
+        let len = self.stats.len();
+        let mut penalty = 0;
+        let mut total = (0, 0);
+        let mut data = BTreeMap::new();
+        for (i, &v) in choices.iter().enumerate() {
+            let (mut w, mut d, mut k) = (0, 0, 0);
+            for (j, &z) in choices.iter().enumerate() {
+                let r = self.outcomes[i * len + v][j * len + z];
+                w += r.win;
+                d += r.draw;
+                k += r.instant;
+            }
+            let (p, hp) = self.stats[v];
+            total.0 += d;
+            total.1 += k;
+            // [0,2n] outright victories. The real climb charges a life for a draw.
+            let delta = (w as i32 - choices.len() as i32 + 1).abs();
+            penalty += d as i32 * 28
+                + k as i32 * 15
+                + fair * (delta.saturating_sub(3).max(0).pow(2) + delta) / 2
+                + 6 * (p as i32 - 2).abs()
+                + 2 * (hp as i32 - 6).abs();
+            if show {
+                data.insert(&self.names[i], (p, hp, w, d, k));
+            }
+        }
+        if show {
+            println!(
+                "{}",
+                json!({"stats":data,"draws":total.0,"instant":total.1,"pairs":2*choices.len().pow(2),"loss":penalty,"fair":fair})
+            );
+        }
+        penalty
+    }
+}
+fn main() {
+    let a: Vec<_> = env::args().skip(1).collect();
+    let c = Content::load(&fs::read_to_string(&a[0]).unwrap()).unwrap();
+    let t = Table::new(&c, a[1].parse().unwrap());
+    let base = vec![t.stats.iter().position(|&x| x == (2, 5)).unwrap(); t.names.len()];
+    t.eval(&base, 0, true);
+    for fair in [1, 4, 12, 30] {
+        let mut rng = Rng(2371);
+        let mut best = base.clone();
+        let mut best_score = i32::MAX;
+        for _ in 0..15 {
+            let mut cur = best.clone();
+            let mut score = t.eval(&cur, fair, false);
+            for j in 0..18_000 {
+                let i = rng.index(cur.len());
+                let old = std::mem::replace(&mut cur[i], rng.index(t.stats.len()));
+                let next = t.eval(&cur, fair, false);
+                let heat = (18000 - j) as f64 / 180.;
+                if next < score
+                    || ((score - next) as f64 / heat).exp() > rng.draw() as f64 / (u32::MAX as f64)
+                {
+                    score = next;
+                    if next < best_score {
+                        best_score = next;
+                        best.clone_from(&cur);
+                    }
+                } else {
+                    cur[i] = old;
+                }
+            }
+        }
+        t.eval(&best, fair, true);
+    }
+}
