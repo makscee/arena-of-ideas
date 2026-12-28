@@ -29,6 +29,8 @@ const MAX: f32 = 1.32;
 pub struct Hand {
     pub at: Pos2,
     pub down: bool,
+    /// Nobody let go: the pointer was taken away. What it held goes back.
+    pub lost: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -386,6 +388,8 @@ pub struct Table {
     /// 1 in the shop, 0 once the fight has the floor.
     pub shop: f32,
     pub log: Vec<(String, f32)>,
+    /// How much has happened, ever. The log only remembers the last of it.
+    pub deeds: u64,
     /// The slot a dragged unit would take.
     pub slot: Dial,
     pub slot_k: f32,
@@ -547,6 +551,7 @@ impl Table {
             glide: None,
             shop: 1.,
             log: vec![],
+            deeds: 0,
             slot: Dial::at(0.),
             slot_k: 0.,
             scale: Dial::at(MAX),
@@ -720,6 +725,7 @@ impl Table {
         }
     }
     fn note(&mut self, s: &str) {
+        self.deeds += 1;
         self.log.push((s.into(), self.t));
         if self.log.len() > 400 {
             self.log.remove(0);
@@ -1273,9 +1279,13 @@ impl Table {
         self.thump(at.x, 420.);
         self.sync();
     }
-    fn release(&mut self) {
+    /// The hand opens. `lost`: not on purpose, so everything is as it was before it closed.
+    fn release(&mut self, lost: bool) {
+        if lost {
+            self.aim = Aim::Home;
+        }
         self.refused = self.why().map(|r| Refusal { at: Some(self.hand.at), since: self.t, ..r });
-        let poor = !self.rich() && self.held_unit().and_then(|h| self.unit(h)).is_some_and(|u| !u.row()) && (self.hand.at.x < W * 0.5 + 10. || self.sky) && (self.hand.at - self.grip).length() > 40.;
+        let poor = !lost && !self.rich() && self.held_unit().and_then(|h| self.unit(h)).is_some_and(|u| !u.row()) && (self.hand.at.x < W * 0.5 + 10. || self.sky) && (self.hand.at - self.grip).length() > 40.;
         if self.refused.is_some() || poor {
             self.say("no", 0.7, 0., self.hand.at.x);
         }
@@ -1292,7 +1302,7 @@ impl Table {
             }
         }
         let aim = std::mem::replace(&mut self.aim, Aim::Home);
-        let still = (self.hand.at - self.grip).length() < 9.;
+        let still = !lost && (self.hand.at - self.grip).length() < 9.;
         self.aimed = self.t;
         let lift = self.lift.take();
         let joined = self.joined.take();
@@ -1482,7 +1492,7 @@ impl Table {
             "whom": self.lift.as_ref().map(|l| l.places.iter().map(|p| p.whom.clone()).collect::<Vec<_>>()), "fight": self.fight.is_some(), "held": self.held.as_ref().map(|h| format!("{h:?}")), "aim": format!("{:?}", self.aim),
             "roll": p(self.b.roll()), "start": p(self.b.start()), "coins": p(self.b.coins()), "seal": self.seal_at().map(p), "merge": self.merge.as_ref().map(|m| &m.into), "open": self.open().is_some(),
             "scale": self.scale.x, "peek": self.peek, "links": self.links.len(), "ropes": self.ropes.iter().filter(|r| r.real).map(|r| r.k).collect::<Vec<_>>(),
-            "log": self.log.len(), "last": self.log.last(), "legal": self.run.legal_actions(data()),
+            "log": self.deeds, "last": self.log.last(), "legal": self.run.legal_actions(data()),
             "places": self.lift.as_ref().and_then(|l| self.held.as_ref().and_then(|h| self.unit(h.unit())).map(|u| l.places.iter().map(|x| p(self.place_at(u, x))).collect::<Vec<_>>())),
             "units": self.units.iter().filter(|u| u.gone.is_none()).map(|u| serde_json::json!({
                 "id": u.id, "home": format!("{:?}", u.home), "there": self.there(u), "at": p(u.at.x), "size": u.size.x, "lum": u.lum, "frozen": u.frozen, "data": u.data.raw, "sky": p(u.at.x + self.b.middle(&u.data).0 + self.loft(u)),
@@ -1631,7 +1641,9 @@ impl Table {
                 self.aim();
             }
         } else if !hand.down && was {
-            self.release();
+            // Off the board there is nothing to let go onto.
+            let board = Rect::from_min_size(Pos2::ZERO, vec2(W, 720.));
+            self.release(hand.lost || !board.contains(hand.at));
         }
         self.peeks();
         self.watch();
@@ -2187,4 +2199,82 @@ pub fn orbit(q: f32) -> (f32, f32) {
 }
 pub fn same(a: &Link, b: &Link) -> bool {
     a.from == b.from && a.to == b.to && a.node == b.node
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn moved(t: &mut Table, to: Pos2, down: bool) {
+        let from = t.hand.at;
+        for i in 1..=20 {
+            t.step(Hand { at: mixp(from, to, i as f32 / 20.), down, lost: false });
+        }
+    }
+    /// One of ours stands on the table, and there is gold for more.
+    fn table() -> Table {
+        let tower = Tower::default();
+        let mut run = Run::new(data(), &tower, 7);
+        run.act(data(), &tower, Action::Buy { offer: 0, place: 0 }).unwrap();
+        let mut t = Table::new(run, tower);
+        for _ in 0..120 {
+            t.step(Hand { at: pos2(640., 300.), ..Default::default() });
+        }
+        t
+    }
+    fn grab(t: &mut Table, ours: bool, to: Pos2) {
+        let at = t.units.iter().find(|u| if ours { u.row() } else { matches!(u.home, Home::Offer(_)) }).unwrap().at.x;
+        moved(t, at, false);
+        moved(t, at, true);
+        moved(t, to, true);
+        assert!(t.held.is_some());
+    }
+    fn stands(t: &Table) -> (u32, usize, usize) {
+        (t.run.gold, t.run.team.len(), t.run.offers.iter().filter(|o| o.as_ref().is_some_and(|o| !o.frozen)).count())
+    }
+    #[test]
+    fn a_hand_that_is_taken_away_changes_nothing() {
+        for ours in [true, false] {
+            let mut t = table();
+            let was = stands(&t);
+            let to = if ours { t.b.coins() } else { pos2(200., t.b.g.unit_y) };
+            grab(&mut t, ours, to);
+            assert!(if ours { t.aim == Aim::Sell } else { matches!(t.aim, Aim::Slot(_)) }, "{:?}", t.aim);
+            t.step(Hand { at: to, down: false, lost: true });
+            assert_eq!(stands(&t), was);
+            assert!(t.held.is_none() && t.why().is_none());
+            // The same with a hand that opens on purpose.
+            grab(&mut t, ours, to);
+            t.step(Hand { at: to, down: false, lost: false });
+            assert_ne!(stands(&t), was);
+        }
+        // Nor does it count as the click that keeps an offer.
+        let mut t = table();
+        let was = stands(&t);
+        let at = t.units.iter().find(|u| matches!(u.home, Home::Offer(_))).unwrap().at.x;
+        grab(&mut t, false, at);
+        t.step(Hand { at, down: false, lost: true });
+        assert_eq!(stands(&t), was);
+    }
+    #[test]
+    fn nothing_lands_off_the_board() {
+        let y = table().b.g.unit_y;
+        for to in [pos2(-40., y), pos2(200., 760.), pos2(200., -30.)] {
+            let mut t = table();
+            let was = stands(&t);
+            grab(&mut t, false, to);
+            t.step(Hand { at: to, down: false, lost: false });
+            assert_eq!(stands(&t), was, "{to:?}");
+        }
+    }
+    #[test]
+    fn every_action_is_counted_however_long_the_run() {
+        let mut t = table();
+        for _ in 0..1000 {
+            let was = t.deeds;
+            t.note("deed");
+            assert_eq!(t.deeds, was + 1);
+        }
+        assert!(t.log.len() <= 400);
+    }
 }

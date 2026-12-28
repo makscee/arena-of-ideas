@@ -160,6 +160,11 @@ fn slab(pen: &Pen, r: Rect, floor: usize, tb: &Table, here: f32, k: f32) {
     pen.plate(r, (r.height() * 0.26).min(6.), fade(tint(c, GOLD, here), mix(fill, 0.92, here) * k), fade(tint(c, GOLD, here), mix(edge, 1., here) * k), mix(1., 1.6, ramp(r.height(), 9., 12.)));
 }
 /// Small at the left edge. After a win it comes to the middle and the light climbs a floor. When the run is lost it stays large.
+/// Its place at the edge of the screen. A tower that has grown stands closer, not deeper: below it is the team.
+fn edge(i: usize, n: usize) -> Rect {
+    let s = (300. / n as f32).min(14.);
+    Rect::from_min_size(pos2(12., 58. + (n - 1 - i) as f32 * s), vec2(if i + 1 == n { 22. } else { 16. }, s * 9. / 14.))
+}
 fn tower(pen: &Pen, tb: &Table) {
     let n = tb.tower.floors.len();
     let t = tb.t;
@@ -178,7 +183,7 @@ fn tower(pen: &Pen, tb: &Table) {
     let u = hop.map_or(1., |h| ramp(t, h - 0.1, 0.2));
     let place = |i: usize| {
         let up = (n - 1 - i) as f32;
-        let edge = Rect::from_min_size(pos2(12., 58. + up * 14.), vec2(if i + 1 == n { 22. } else { 16. }, 9.));
+        let edge = edge(i, n);
         let s = (240. / n as f32).min(24.);
         let mid = Rect::from_center_size(pos2(W * 0.5, 175. + up * s), vec2(if i + 1 == n { 124. } else { 104. }, s * 0.72));
         let s = (430. / n as f32).min(43.);
@@ -326,4 +331,23 @@ pub fn pride(pen: &Pen, tb: &Table) {
     pen.ring(at, 30. + 120. * out3(1. - u1), 6. * u1, HOT, u1);
     pen.settled(q >= 1.);
     pen.num(&s, at, Side::Mid, size * back(q), Color32::WHITE, HOT, q, HOT, 0.8 + u1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::game::MAX_CHAMPIONS;
+    use super::*;
+
+    #[test]
+    fn a_grown_tower_stays_above_the_team() {
+        for n in 1..=content::rules().floors as usize + MAX_CHAMPIONS {
+            for i in 0..n {
+                let r = edge(i, n);
+                assert!(r.top() >= 50. && r.bottom() < 370., "{i} of {n}: {r:?}");
+                assert!(i == 0 || r.bottom() < edge(i - 1, n).top());
+            }
+        }
+        // As it comes with the game nothing changes.
+        assert_eq!(edge(0, 10), Rect::from_min_size(pos2(12., 58. + 9. * 14.), vec2(16., 9.)));
+    }
 }

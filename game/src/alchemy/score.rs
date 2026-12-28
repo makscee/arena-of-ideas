@@ -166,6 +166,8 @@ pub struct Last {
 pub struct Slam {
     /// 2 when a number of ours passes 100 for the first time in this run, 3 for 1,000 and so on.
     pub mark: u32,
+    /// Whom that number of ours hits.
+    pub crown: Option<String>,
     pub hold: f32,
     pub impact: f32,
     pub hits: Vec<Hit>,
@@ -337,7 +339,7 @@ pub fn order(v: i64) -> u32 {
 }
 /// The biggest number that landed on the other side, and which of ours had the largest share in it.
 pub fn proudest(b: &Battle) -> (i64, Option<String>) {
-    let hits = b.events.iter().filter(|e| e.kind == "slam").filter_map(|e| e.more["hits"].as_array()).flatten();
+    let hits = b.events.iter().filter(|e| e.kind == "slam" && e.more["kind"] != "fatigue").filter_map(|e| e.more["hits"].as_array()).flatten();
     let Some(h) = hits.filter(|h| h["unit"].as_str().is_some_and(|u| b.unit(u).side == "B")).max_by_key(|h| n(h, "total")) else { return (0, None) };
     let mut by: BTreeMap<&str, i64> = BTreeMap::new();
     for p in h["parts"].as_array().into_iter().flatten() {
@@ -355,13 +357,10 @@ fn n(v: &serde_json::Value, k: &str) -> i64 {
 pub fn source(b: &Battle, ev: usize) -> String {
     let e = &b.events[ev];
     let me = e.unit.as_deref().unwrap();
-    let side = &b.unit(me).side;
     let why = &b.events[e.cause.unwrap()];
     match why.kind.as_str() {
-        "slam" if e.more["trigger"] == "dealt" => why.more["hits"].as_array().unwrap().iter()
-            .filter(|h| b.unit(h["unit"].as_str().unwrap()).side != *side)
-            .max_by_key(|h| h["parts"].as_array().unwrap().iter().filter(|p| p["src"] == me).count())
-            .map_or(me.into(), |h| h["unit"].as_str().unwrap().into()),
+        // Never its own hit: the foe that another of its side hurt, as the rules name it.
+        "slam" if e.more["trigger"] == "dealt" => e.more["that"].as_str().unwrap_or(me).into(),
         "node" => why.more["targets"][0]["unit"].as_str().unwrap_or(me).into(),
         "death" | "strike" | "summon" => why.unit.clone().unwrap(),
         _ => me.into(),
@@ -617,8 +616,11 @@ impl Show {
                             huge: false,
                         }).collect();
                     let top = hits.iter().map(|h| h.total).max().unwrap_or(1);
-                    let ours = hits.iter().filter(|h| self.b.unit(&h.unit).side == "B").map(|h| h.total).max().unwrap_or(0);
+                    // Only what we deal counts, and nobody deals fatigue.
+                    let ours = hits.iter().filter(|h| self.b.unit(&h.unit).side == "B" && e.more["kind"] != "fatigue").max_by_key(|h| h.total);
+                    let (ours, target) = ours.map_or((0, None), |h| (h.total, Some(h.unit.clone())));
                     let mark = if order(ours) > grade.max(1) { order(ours) } else { 0 };
+                    let crown = target.filter(|_| mark > 0);
                     grade = grade.max(order(ours));
                     let news = i == peak || i == last_slam || mark > 0;
                     // Nothing but the two in front hitting each other: one beat.
@@ -656,7 +658,7 @@ impl Show {
                         }
                         hits[order[w]].at = at;
                     }
-                    self.slams.push(Slam { mark, hold: c.at, impact: c.arrive, hits, top, tired });
+                    self.slams.push(Slam { mark, crown, hold: c.at, impact: c.arrive, hits, top, tired });
                     let still = stay(top);
                     t = c.arrive + still + 0.1 * p;
                     mourn = c.arrive + if top > 2000 { 0.75 } else { still * 0.7 };
@@ -1262,6 +1264,43 @@ mod tests {
                 }
             }
         }
+    }
+    /// A fight from the tower that came with the game.
+    fn case(floor: usize, a: usize, b: usize) -> Show {
+        let t = Tower::default();
+        let [a, b] = [a, b].map(|i| &t.floors[floor - 1][i].team);
+        Show::new(rules::battle(&fight(content::rules(), a, b, 7, Log::Full), [a, b]), 0)
+    }
+    #[test]
+    fn the_crown_is_only_for_what_we_deal() {
+        let mut crowns = 0;
+        for s in pool().iter().map(|x| Show::new(x.1.b.clone(), 0)).chain([case(10, 0, 1)]) {
+            for l in &s.slams {
+                assert_eq!(l.crown.is_some(), l.mark > 0);
+                let Some(u) = &l.crown else { continue };
+                let of = |u: &str| s.b.unit(u).side.clone();
+                assert_eq!(of(u), "B");
+                let hit = l.hits.iter().find(|h| h.unit == *u).unwrap();
+                assert!(l.hits.iter().filter(|h| of(&h.unit) == "B").all(|h| h.total <= hit.total));
+                crowns += 1;
+            }
+        }
+        assert!(crowns > 20, "only {crowns}");
+    }
+    #[test]
+    fn damage_dealt_points_at_what_another_ally_hurt() {
+        let mut seen = 0;
+        for s in pool().into_iter().map(|x| x.1).chain([case(5, 42, 43)]) {
+            for (i, e) in s.b.events.iter().enumerate().filter(|(_, e)| e.kind == "queue" && e.more["trigger"] == "dealt") {
+                let me = e.unit.as_deref().unwrap();
+                let foe = source(&s.b, i);
+                let hits = s.b.events[e.cause.unwrap()].more["hits"].as_array().unwrap();
+                let hit = hits.iter().find(|h| h["unit"] == foe.as_str()).unwrap();
+                assert!(hit["parts"].as_array().unwrap().iter().filter_map(|p| p["src"].as_str()).any(|p| p != me && s.b.unit(p).side == s.b.unit(me).side), "event {i} of {me}");
+                seen += 1;
+            }
+        }
+        assert!(seen > 100, "only {seen}");
     }
     #[test]
     fn pace() {

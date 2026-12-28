@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 
 /// From calling the fight until everyone stands and the battle takes over.
 const ARRIVE: f32 = 1.15;
+/// How many winners of this browser stay on top of the tower. The oldest of them make room.
+pub(super) const MAX_CHAMPIONS: usize = 40;
 /// The winners get a breath at the end.
 const TAIL: f32 = 0.25;
 
@@ -52,8 +54,8 @@ pub struct Game {
     debt: f32,
     hand: Hand,
     ear: Ear,
-    /// How many actions the run had when it was last stored.
-    kept: usize,
+    /// How much had happened when the run was last stored. Nothing yet, or something the table does not count.
+    kept: Option<u64>,
     /// What the last frame said, for tests: every text, then what is off screen or on top of something.
     said: Vec<String>,
     bad: Vec<String>,
@@ -75,10 +77,10 @@ impl Game {
         if run.fusion.is_some() {
             let _ = run.act(rules(), &tower, Action::Cancel);
         }
-        let hand = Hand { at: pos2(640., 300.), down: false };
+        let hand = Hand { at: pos2(640., 300.), ..Default::default() };
         let mut table = Table::new(run, tower);
         (table.best, table.path) = (best, path);
-        Self { table, fight: None, data, base, seed, twice: false, now: None, debt: 0., hand, ear: Ear::default(), kept: 0, said: vec![], bad: vec![] }
+        Self { table, fight: None, data, base, seed, twice: false, now: None, debt: 0., hand, ear: Ear::default(), kept: Some(0), said: vec![], bad: vec![] }
     }
     /// `events` are x, y, down since the last frame.
     pub fn frame(&mut self, s: &mut Stage, now: f64, events: &[f32], keys: &str) {
@@ -89,7 +91,7 @@ impl Game {
         let mut fixed = true;
         let mut down = self.hand.down;
         for e in events.chunks_exact(3) {
-            let h = Hand { at: pos2(e[0], e[1]), down: e[2] > 0. };
+            let h = Hand { at: pos2(e[0], e[1]), down: e[2] > 0., lost: e[2] < 0. };
             let turn = h.down != down;
             match hands.last_mut() {
                 Some(l) if !turn && !fixed => *l = h,
@@ -99,7 +101,7 @@ impl Game {
             down = h.down;
         }
         if hands.is_empty() {
-            hands.push(self.hand);
+            hands.push(Hand { lost: false, ..self.hand });
         }
         let click = hands.iter().fold((self.hand.down, false), |a, h| (h.down, a.1 || h.down && !a.0)).1;
         self.hand = *hands.last().unwrap();
@@ -132,8 +134,8 @@ impl Game {
             let cries = std::mem::take(&mut self.table.cries);
             self.ear.hear(cries.iter(), 1. - self.table.shop, 0.);
         }
-        if self.table.log.len() != self.kept {
-            self.kept = self.table.log.len();
+        if self.kept != Some(self.table.deeds) {
+            self.kept = Some(self.table.deeds);
             self.store();
         }
         if page::gameAsked() {
@@ -141,7 +143,13 @@ impl Game {
         }
     }
     fn store(&self) {
-        let s = Save { data: self.data.clone(), run: self.table.run.clone(), top: self.table.tower.floors[self.base..].to_vec(), best: self.table.best.clone(), path: self.table.path.clone() };
+        // While a fight plays the run is already past it. The table still shows the old record and path, the browser keeps the new.
+        let (mut best, mut path) = (self.table.best.clone(), self.table.path.clone());
+        if let Some(f) = &self.fight {
+            best = f.best.clone();
+            path.push(f.won);
+        }
+        let s = Save { data: self.data.clone(), run: self.table.run.clone(), top: self.table.tower.floors[self.base..].to_vec(), best, path };
         if let Ok(s) = serde_json::to_string(&s) {
             page::gameSave(&s);
         }
@@ -152,7 +160,7 @@ impl Game {
         self.table = Table::new(Run::new(rules(), &tower, self.seed), tower);
         self.table.say("new", 1., 0., 640.);
         self.table.hand = hand;
-        self.kept = usize::MAX;
+        self.kept = None;
     }
     /// The run fights now. What the table shows of it waits for the end of the film.
     fn call(&mut self) {
@@ -171,8 +179,12 @@ impl Game {
             if let Err(e) = tb.tower.promote(rules(), &tb.run, "player") {
                 bevy::log::error!("ALCHEMY promote: {e}");
             }
+            // This run is over, so nobody stands on the floors that move down.
+            if tb.tower.floors.len() > self.base + MAX_CHAMPIONS {
+                tb.tower.floors.remove(self.base);
+            }
         }
-        self.kept = usize::MAX;
+        self.kept = None;
         if team.is_empty() {
             // Nobody to send: the floor is lost where they stand.
             return tb.back(won);
@@ -216,7 +228,7 @@ impl Game {
             self.table.best = f.best;
             self.table.leave(&f.film.show, f.film.show.clock(end), f.won);
             self.debt = 0.;
-            self.kept = usize::MAX;
+            self.kept = None;
         }
     }
     fn report(&self) {
@@ -235,7 +247,7 @@ impl Game {
             v["end"] = f.film.show.length().into();
             // Moments to look at: numbers of a new size, and the last blow.
             let show = &f.film.show;
-            v["marks"] = show.slams.iter().filter(|s| s.mark > 0).map(|s| (show.played(s.hold), s.mark, s.top)).collect::<Vec<_>>().into_iter().map(|m| serde_json::json!(m)).collect();
+            v["marks"] = show.slams.iter().filter(|s| s.mark > 0).map(|s| (show.played(s.hold), s.mark, s.crown.clone())).collect::<Vec<_>>().into_iter().map(|m| serde_json::json!(m)).collect();
             v["tired"] = show.slams.iter().filter_map(|s| s.tired).map(|t| show.played(t)).collect::<Vec<_>>().into();
             v["last"] = show.last.as_ref().map(|l| serde_json::json!([show.played(l.from), show.played(l.to), l.unit, l.victim, l.act.is_some()])).into();
             v["paused"] = f.player.paused.into();

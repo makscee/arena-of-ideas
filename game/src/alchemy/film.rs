@@ -1354,7 +1354,7 @@ impl Scene<'_, '_, '_> {
                 let at = self.feet(&h.unit);
                 let f = force(h.total);
                 let blocked = h.lost == 0;
-                let first = s.mark > 0 && h.total == s.top;
+                let first = s.crown.as_ref() == Some(&h.unit);
                 let tired = s.tired.is_some();
                 let c = if first { GOLD } else if blocked { PINK } else if tired { ASH } else { HOT };
                 // It wears them out, it does not strike them.

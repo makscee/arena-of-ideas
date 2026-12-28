@@ -15,9 +15,16 @@ const unzip=s=>new Response(new Blob([bytes(s)]).stream().pipeThrough(new Decomp
 const data=await unzip('GZIP_DATA').json();
 // A sandboxed page has no storage: then every visit is a new run.
 let save=null;try{if(!fixed)save=localStorage.getItem(KEY)}catch{}
+// When the small storage is full the run moves to the browser's big one, and back as soon as there is room again.
+let moved=false,shelf=null;const open=()=>shelf||=new Promise((ok,no)=>{const q=indexedDB.open(KEY,1);q.onupgradeneeded=()=>q.result.createObjectStore('run');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});
+const big=(how,f)=>open().then(d=>new Promise((ok,no)=>{const t=d.transaction('run',how),q=f(t.objectStore('run'));t.oncomplete=()=>ok(q.result);t.onerror=t.onabort=()=>no(t.error)}));
+if(!fixed&&!save)try{save=await Promise.race([big('readonly',s=>s.get(0)),new Promise(r=>setTimeout(r,1500))])||null;moved=!!save}catch{}
 if(hash.has('save'))save=hash.get('save');
 globalThis.gameSetup=()=>JSON.stringify({...data,save,seed:+(hash.get('seed')||Math.floor(Math.random()*4e9))});
-globalThis.gameSave=s=>{game.saved=s;try{if(!fixed)localStorage.setItem(KEY,s)}catch{}};
+globalThis.gameSave=s=>{game.saved=s;if(fixed)return;
+ try{localStorage.setItem(KEY,s);if(moved){moved=false;big('readwrite',b=>b.delete(0)).catch(()=>{})}}
+ // What the small one still holds is older: it goes once the big one has the new one.
+ catch{moved=true;big('readwrite',b=>b.put(s,0)).then(()=>{if(moved)localStorage.removeItem(KEY)}).catch(()=>{})}};
 globalThis.gameFrame=()=>{if(!game.frames++){game.ready=performance.now();document.getElementById('wait').remove()}};
 globalThis.gameKeys=()=>{const k=game.keys;game.keys='';return k};
 addEventListener('keydown',e=>{const k={Space:'p',KeyR:'r',KeyS:'s'}[e.code];if(!k||e.repeat||e.metaKey||e.ctrlKey||e.altKey)return;e.preventDefault();game.keys+=k});
@@ -40,17 +47,19 @@ if(!hold){let woken=false,made=null;const make=()=>made||=(async()=>{try{const c
   try{localStorage.setItem(KEY+'-mute',mute?'1':'0')}catch{}sign.classList.toggle('off',mute);sign.style.opacity=1;clearTimeout(gone);gone=setTimeout(()=>sign.style.opacity=0,900)})}
 // With the clock held every sound is written down with its frame, and `game.record(seconds)` plays them all into one WAV.
 game.sounds=[];game.record=async s=>wav(await render(game.sounds,s,noise));game.sound=()=>({state:ctx?.state,ready:!!mix,mute});
-// Every pointer event since the last frame: x, y, down. A fast click is never lost.
+// Every pointer event since the last frame: x, y, and 1 down, 0 up or -1 lost. A fast click is never lost.
 globalThis.gameHand=()=>{const e=game.events;game.events=[];game.drawn=game.stamp;game.stamp=0;return new Float32Array(e.flat())};
 game.hand=(x,y,down)=>game.events.push(game.last=[x,y,down]);
 {const el=document.getElementById('stage');
  const put=(e,down)=>{game.stamp||=e.timeStamp;const r=el.getBoundingClientRect();game.hand((e.clientX-r.left)*1280/r.width,(e.clientY-r.top)*720/r.height,down)};
- addEventListener('pointerdown',e=>{if(e.button)return;try{el.setPointerCapture(e.pointerId)}catch{}put(e,1);e.preventDefault()});
- addEventListener('pointermove',e=>put(e,e.buttons&1));
- addEventListener('pointerup',e=>{if(!e.button)put(e,0)});
- // Lost outside the window, or to another one: the hand opens.
- const drop=()=>game.hand(game.last[0],game.last[1],0);
- addEventListener('pointercancel',drop);addEventListener('blur',drop);addEventListener('contextmenu',e=>e.preventDefault())}
+ // One pointer holds: whatever a second finger does meanwhile is not the hand.
+ let id=null;const other=e=>id!==null&&e.pointerId!==id;
+ // Taken away, or gone to another window: nothing was let go here, so whatever is held goes back.
+ const lost=()=>{if(id===null)return;id=null;game.hand(game.last[0],game.last[1],-1)};
+ addEventListener('pointerdown',e=>{if(e.button||id!==null)return;id=e.pointerId;try{el.setPointerCapture(id)}catch{}put(e,1);e.preventDefault()});
+ addEventListener('pointermove',e=>{if(other(e))return;if(id!==null&&!(e.buttons&1))return lost();put(e,id===null?0:1)});
+ addEventListener('pointerup',e=>{if(e.button||id===null||other(e))return;id=null;put(e,0)});
+ addEventListener('pointercancel',e=>{if(!other(e))lost()});addEventListener('blur',lost);document.addEventListener('visibilitychange',()=>{if(document.hidden)lost()});addEventListener('contextmenu',e=>e.preventDefault())}
 globalThis.gameTime=()=>hold?clock:performance.now()/1000;
 const raf=requestAnimationFrame.bind(window);
 if(hold){let next=[];window.requestAnimationFrame=f=>next.push(f);
