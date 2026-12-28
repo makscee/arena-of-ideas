@@ -38,7 +38,7 @@ fn pct(n: usize, d: usize) -> f64 {
 // Trace an activation back to the actual firing(s) whose effects queued it.
 // Several units can contribute to one slam. Only count direct ability hits,
 // never a normal strike, fatigue, a delayed status or a coincidental repeat.
-fn parents(f: &Fight, e: &Event, strikes_only: bool) -> Vec<usize> {
+fn parents(f: &Fight, e: &Event, c: &Content) -> Vec<usize> {
     let E::Trigger { unit, trigger, .. } = &e.kind else {
         return vec![];
     };
@@ -53,7 +53,7 @@ fn parents(f: &Fight, e: &Event, strikes_only: bool) -> Vec<usize> {
     match &cause.kind {
         E::Node { .. } => vec![cause.cause.unwrap()],
         E::Slam { hits, .. } => {
-            if strikes_only && *trigger == T::Dealt {
+            if c.reaction == Reaction::Strikes && *trigger == T::Dealt {
                 return vec![];
             }
             let mut out = vec![];
@@ -66,7 +66,14 @@ fn parents(f: &Fight, e: &Event, strikes_only: bool) -> Vec<usize> {
                 else {
                     continue;
                 };
-                if *trigger == T::Dealt && (src == unit || src.as_bytes()[0] != unit.as_bytes()[0])
+                if (*trigger == T::Ehurt && src == unit)
+                    || (*trigger == T::Dealt
+                        && (src == unit
+                            || src.as_bytes()[0] != unit.as_bytes()[0]
+                            || (c.triggers[trigger].r#where == Where::Near
+                                && (!cause.after[src].alive
+                                    || cause.after[src].rank.abs_diff(cause.after[unit].rank)
+                                        != 1))))
                 {
                     continue;
                 }
@@ -75,6 +82,11 @@ fn parents(f: &Fight, e: &Event, strikes_only: bool) -> Vec<usize> {
                         && hits.iter().any(|h| h.unit == t.unit)
                         && match victim {
                             Some(v) => v == &t.unit,
+                            None if *trigger == T::Ehurt => {
+                                t.unit.as_bytes()[0] != unit.as_bytes()[0]
+                                    && (c.triggers[trigger].r#where == Where::Any
+                                        || cause.after[&t.unit].rank == 0)
+                            }
                             None if *trigger == T::Taken => unit == &t.unit,
                             None => t.unit.as_bytes()[0] != unit.as_bytes()[0],
                         }
@@ -150,7 +162,7 @@ impl Study {
                     x.last += 1;
                     self.full += 1
                 }
-                let p = parents(f, e, c.reaction == Reaction::Strikes);
+                let p = parents(f, e, c);
                 let same =
                     |&i: &usize| matches!(&f.events[i].kind,E::Trigger{unit:u,..} if u==unit);
                 let solo = p.iter().any(same);
@@ -422,12 +434,11 @@ mod tests {
                     )
             })
             .collect();
-        // The front unit's strike wakes both. Each missile then wakes only
-        // the other shooter, including when both hit the same target.
-        assert!(parents(&f, dealt[0], false).is_empty());
-        assert!(parents(&f, dealt[1], false).is_empty());
-        assert_eq!(parents(&f, dealt[2], false), [dealt[1].i]);
-        assert_eq!(parents(&f, dealt[3], false), [dealt[0].i]);
-        assert_eq!(parents(&f, dealt[4], false), [dealt[3].i]);
+        // Only the adjacent shooter hears the strike. Then they alternate.
+        assert!(parents(&f, dealt[0], &c).is_empty());
+        assert_eq!(dealt.len(), 8);
+        for pair in dealt.windows(2) {
+            assert_eq!(parents(&f, pair[1], &c), [pair[0].i]);
+        }
     }
 }

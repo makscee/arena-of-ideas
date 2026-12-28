@@ -11,7 +11,8 @@ macro_rules! names {
     }
 }
 names!(Ability: Shot,Ricochet,Split,Shield,Reanimate,Treant,Expose,Heal,Vitality,Bone,Bomb,Plague,Strength);
-names!(Trigger: Start,Strike,Dealt,Taken,Asummon,Esummon,Adeath,Edeath,Ashield,Ahp,Apower,Eshield);
+names!(Trigger: Start,Strike,Dealt,Taken,Asummon,Esummon,Adeath,Edeath,Ashield,Ahp,Apower,Eshield,Ehurt);
+names!(Where: Any,Near,Front,Kill);
 names!(Colour: Blue,Pink,Orange,Yellow,Teal,Purple,Green,Brown);
 names!(Affinity: Us,Foe,Any);
 /// Counterfactuals for the balance harness. Normal preserves shared, unit-cost play.
@@ -79,6 +80,7 @@ pub type Sides = BTreeMap<Side, Target>;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct TriggerDef {
+    pub r#where: Where,
     pub mult: [u32; 2],
     pub name: String,
     pub line: String,
@@ -244,6 +246,23 @@ impl Content {
                 .get(t)
                 .ok_or_else(|| format!("missing trigger {t:?}"))?;
             check(&d.name, &d.line, &d.sides)?;
+            let valid = match d.r#where {
+                Where::Any => true,
+                Where::Near => matches!(
+                    t,
+                    Trigger::Dealt
+                        | Trigger::Adeath
+                        | Trigger::Apower
+                        | Trigger::Ahp
+                        | Trigger::Ashield
+                        | Trigger::Asummon
+                ),
+                Where::Front => matches!(t, Trigger::Edeath | Trigger::Ehurt),
+                Where::Kill => *t == Trigger::Edeath,
+            };
+            if !valid {
+                return Err(format!("invalid position for {t:?}"));
+            }
             if d.mult[1] == 0 || d.mult.iter().any(|&v| v > CAP) {
                 return Err(format!("invalid multiplier for {t:?}"));
             }
