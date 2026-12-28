@@ -111,6 +111,9 @@ pub struct Content {
     pub offers: Vec<usize>,
     pub tiers: Vec<usize>,
     pub team_size: usize,
+    /// Units that can wait beside the team.
+    #[serde(default)]
+    pub bench: usize,
     pub max_side: usize,
     pub max_abilities: usize,
     pub unit_triggers_per_turn: u32,
@@ -157,6 +160,9 @@ impl Content {
         }
         if self.team_size == 0 || self.team_size > self.max_side || self.max_side > 7 {
             return Err("require 1 <= team_size <= max_side <= 7".into());
+        }
+        if self.bench > 7 {
+            return Err("require bench <= 7".into());
         }
         if self.tiers.first() != Some(&1)
             || !self.tiers.is_sorted()

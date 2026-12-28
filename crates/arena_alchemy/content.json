@@ -10,6 +10,7 @@
   "offers": [3,4,4,5],
   "tiers": [1,3,5,7],
   "team_size": 5,
+  "bench": 2,
   "max_side": 7,
   "budget": 10,
   "fatigue_turn": 7,
