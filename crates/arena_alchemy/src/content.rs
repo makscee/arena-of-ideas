@@ -350,6 +350,9 @@ impl Content {
                 continue;
             };
             check(&d.name, &d.line, &d.sides)?;
+            if d.worth[1] == 0 || d.worth.iter().any(|&v| v > CAP) {
+                return Err(format!("invalid worth for {a:?}"));
+            }
         }
         let mut names = BTreeSet::new();
         for h in &self.heroes {

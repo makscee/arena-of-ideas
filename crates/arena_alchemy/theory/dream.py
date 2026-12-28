@@ -18,7 +18,6 @@ PILLAR = {
     'plain': {'plain': False},      # a mark doubles a hit instead of adding to it
     'filter': {},                   # everybody hears everything
     'own': {},                      # a house need not hear what it makes
-    'budget': {},                   # sixty acts a turn instead of ten
     'other': {'alone': True},       # a unit may wake itself
 }
 
@@ -64,8 +63,6 @@ def dream(seed, off, houses=9):
     c['law'] = {'pipe': True, 'add': True, 'still': True, 'plain': True}
     for k in off:
         c['law'].update(PILLAR[k])
-    if 'budget' in off:
-        c['budget'] = 60
     c['triggers'] = {k: c['triggers'][k] for k in ('start', 'strike')}
     c['abilities'], c['heroes'] = {}, []
     # Every thing has a house before one has two.
@@ -74,7 +71,7 @@ def dream(seed, off, houses=9):
     n = 0
     for i, colour in enumerate(r.sample(COLOURS, houses)):
         main = mains[i]
-        hear = main if 'own' not in off else r.choice(THINGS)
+        hear = main
         good = hear in GOOD
         whose = r.choice(['ours', 'ours', 'theirs'] if good else ['theirs'])
         who = r.choice(whos)
@@ -106,17 +103,27 @@ def dream(seed, off, houses=9):
             p, hp, lv = TIER[tier]
             n += 1
             c['heroes'].append({'tier': tier, 'name': f'{colour}{k + 1}', 'p': max(1, p + r.choice([-1, 0, 0, 1])), 'hp': hp + r.choice([-1, 0, 1, 2]), 'trigger': tr, 'side': side, 'ability': ab, 'level': lv})
+    # Permute whole resource listeners AFTER drawing the roster. Drawing a
+    # new event inside the loop changed every later hero in the comparison.
+    if 'own' in off:
+        keys = [f'x{2 * i}' for i in range(houses)]
+        ts = [c['triggers'][key] for key in keys]
+        for key, old, new in zip(keys, ts, ts[1:] + ts[:1]):
+            c['triggers'][key] = {**new, 'colour': old['colour']}
     # Everybody can be met on floor 1.
     assert any(h['tier'] == 1 for h in c['heroes'])
     return c
 R = pathlib.Path(os.environ.get('CARGO_TARGET_DIR', 'target')) / 'release'
-def play(c, f, threads, scale, seed='4127', grow='0.35'):
+def play(c, f, threads, scale, seed='4127', grow='0.35', tower_seed='1337'):
     cj, t = pathlib.Path(f'{f}.json'), pathlib.Path(f'{f}.tower.json').resolve()
     cj.write_text(json.dumps(c))
-    q = subprocess.run([R / 'balance', '--content', cj, '--threads', str(threads), 'tower', '--seed', '1337', '--keep', '16', '--scale', grow, '--out', t], capture_output=True, text=True)
+    q = subprocess.run([R / 'balance', '--content', cj, '--threads', str(threads), 'tower', '--seed', str(tower_seed), '--keep', '16', '--scale', str(grow), '--out', t], capture_output=True, text=True)
     if q.returncode:
         raise RuntimeError(q.stderr[-600:])
-    q = subprocess.run([R / 'gaps', '--content', cj, '--tower', t, '--seed', seed, '--threads', str(threads), '--scale', str(scale), 'variety'], capture_output=True, text=True)
+    return measure(cj, t, f, threads, scale, seed)
+
+def measure(cj, t, f, threads, scale, seed):
+    q = subprocess.run([R / 'gaps', '--content', cj, '--tower', t, '--seed', str(seed), '--threads', str(threads), '--scale', str(scale), 'variety'], capture_output=True, text=True)
     if q.returncode:
         raise RuntimeError(q.stderr[-600:])
     pathlib.Path(f'{f}.txt').write_text(q.stdout)
@@ -134,14 +141,16 @@ def ratios(c, s):
         a, b = sum(sold.values()), max(1, sum(used.values()))
         out.update({(table, k): (used[k] / b) / (sold[k] / a) for k in c[table] if sold[k]})
     return out
-def turn(c, s):
+def turn(c, s, every=None):
+    if every is None:
+        every = EVERY
     for (table, k), x in ratios(c, s).items():
         if k in ('start', 'strike'):
             continue
         f = min(1.6, max(0.6, max(x, .05) ** -0.6))
         hear = c[table][k].get('hear')
         # How often is the stronger dial: every act adds levels, whatever the number was.
-        if EVERY and hear:
+        if every and hear:
             n = max(1, hear.get('every', 1))
             if x > 1.5 and c[table][k]['mult'][0] <= 8 and n < 4:
                 hear['every'] = n + 1

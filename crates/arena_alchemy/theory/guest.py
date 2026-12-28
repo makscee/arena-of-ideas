@@ -32,7 +32,7 @@ def invite(out, home, seed, rounds, threads, scale):
     for k in range(rounds + 1):
         s = dream.play(c, out / f'guest.{seed}.{k}', threads, scale)
         x = share(c, s, mine)
-        log.append({'share': round(x, 2), **dream.row(c, s), 'dials': {m: (c['triggers'].get(m) or c['abilities'].get(m))['mult' if m[0] == 'x' else 'worth'][0] for m in sorted(mine)}})
+        log.append({'share': round(x, 2), 'accepted': 0.6 <= x <= 1.6, **dream.row(c, s), 'dials': {m: (c['triggers'].get(m) or c['abilities'].get(m))['mult' if m[0] == 'x' else 'worth'][0] for m in sorted(mine)}})
         if 0.6 <= x <= 1.6 or k == rounds:
             break
         r = dream.ratios(c, s)
@@ -66,9 +66,5 @@ if __name__ == '__main__':
     home = json.loads(f.read_text())
     with cf.ThreadPoolExecutor(a.jobs) as ex:
         for x in cf.as_completed([ex.submit(invite, out, home, s, a.rounds, a.threads, a.scale) for s in range(a.first, a.first + a.guests)]):
-            try:
-                seed, names, log = x.result()
-            except Exception as e:
-                print('FAILED', e, flush=True)
-                continue
-            print('guest', seed, 'IN ' if 0.6 <= log[-1]['share'] <= 1.6 else 'OUT', [l['share'] for l in log], 'kinds', log[-1]['kinds'], 'p99', log[-1]['p99'], '|', ' ; '.join(names.values()), flush=True)
+            seed, names, log = x.result()
+            print('guest', seed, 'IN ' if log[-1]['accepted'] else 'OUT', [l['share'] for l in log], 'kinds', log[-1]['kinds'], 'p99', log[-1]['p99'], '|', ' ; '.join(names.values()), flush=True)

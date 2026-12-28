@@ -302,6 +302,7 @@ struct Actor<'a> {
     joined: usize,
     used: u32,
     heard: u32,
+    hear: Option<Hear>,
 }
 #[derive(Clone, Copy)]
 struct Task {
@@ -341,6 +342,8 @@ struct Battle<'a, const FULL: bool, const OLD: bool> {
     left: u32,
     side_left: [u32; 2],
     fired: u32,
+    /// Which events anybody here could hear, a bit each.
+    ears: u32,
     out: Fight,
 }
 /// Event construction (including every string and snapshot) disappears in Result.
@@ -375,6 +378,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             left: c.budget,
             side_left: [0; 2],
             fired: 0,
+            ears: 0,
             out: Fight {
                 name: if FULL { "shop".into() } else { String::new() },
                 seed,
@@ -396,6 +400,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 b.enter(s, i, Some(u), u.hp, "")
             }
         }
+        b.ears = b.all.iter().filter_map(|x| x.hear).fold(0, |m, h| m | 1 << h.on as u32);
         event!(b, None, E::Begin);
         while !b.over() {
             if OLD && b.out.turns == 12 {
@@ -432,6 +437,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             joined: if unit.is_none() { self.joins } else { 0 },
             used: 0,
             heard: 0,
+            hear: unit.and_then(|u| self.content.triggers[&u.trigger].hear),
             s: State {
                 alive: true,
                 p: unit.map_or(if OLD { 1 } else { hp.div_ceil(2) }, |u| u.p),
@@ -1583,7 +1589,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
     /// Something happened to `r`. Whoever hears it gets a number, all at the same moment.
     #[allow(clippy::too_many_arguments)]
     fn happens(&mut self, on: On, r: Id, other: Option<Id>, src: Option<Id>, n: u32, cause: usize, rows: &[Row; 2]) {
-        if n == 0 {
+        if n == 0 || self.ears >> on as u32 & 1 == 0 {
             return;
         }
         let s = self.all[r].side;
@@ -1591,7 +1597,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         let mut who: Vec<(Id, Hear)> = vec![];
         for side in [s, 1 - s] {
             for id in self.rows[side].iter() {
-                let Some(h) = self.trigger(id).and_then(|t| self.content.triggers[&t].hear) else { continue };
+                let Some(h) = self.all[id].hear else { continue };
                 if h.on != on
                     || h.whose == if side == s { Whose::Theirs } else { Whose::Ours }
                     || (Some(id) == src && !self.content.law.alone)
@@ -1630,7 +1636,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 // Whoever takes the biggest part decides what is left.
                 let gone = who.iter().zip(&found).filter(|((_, h), _)| h.take == Some(*thing)).map(|((id, h), &v)| {
                     let [a, b] = self.content.triggers[&self.trigger(*id).unwrap()].mult;
-                    let part = v.min((u64::from(v) * u64::from(a)).div_ceil(u64::from(b)) as u32);
+                    let part = (u64::from(v) * u64::from(a)).div_ceil(u64::from(b)).min(u64::from(v)) as u32;
                     if h.whose == Whose::Ours { part - (u64::from(part) * u64::from(self.content.law.leave.min(8)) / 8) as u32 } else { part }
                 }).max().unwrap_or(0);
                 if gone > 0 {

@@ -532,6 +532,28 @@ impl Lab {
             }
         }
         println!("pieces {} {}", late.len(), serde_json::to_string(&pieces).unwrap());
+        // A guest may travel on winning teams even if neither of its triggers acts.
+        // Count unique triggers per win across the last three floors as well as slots.
+        let mut active = BTreeMap::<String, usize>::new();
+        let mut slots = BTreeMap::<String, usize>::new();
+        for t in &won {
+            let mut fired = BTreeSet::new();
+            for f in t.floors.iter().filter(|r| r.floor >= 8).map(|r| &r.fight) {
+                for (s, u) in f.stats.iter().zip(&f.units) {
+                    if s.side == 0 && s.triggers > 0 && let Some(tr) = u.trigger {
+                        fired.insert(tr);
+                    }
+                }
+            }
+            for tr in fired {
+                *active.entry(format!("{tr:?}")).or_default() += 1;
+            }
+            for node in t.run.team.iter().flat_map(|u| &u.nodes) {
+                *slots.entry(format!("{:?}", node.ability)).or_default() += 1;
+            }
+        }
+        println!("wins {}", serde_json::json!({"n":won.len(),"active":active,"slots":slots}));
+        println!("pairs {}", serde_json::to_string(&kinds).unwrap());
         let never: Vec<_> = c.heroes.iter().filter(|h| heroes.get(&h.name).is_none_or(|v| v / n < 0.05)).map(|h| h.name.clone()).collect();
         println!("under 5%: {}", never.join(" "));
         let (mut fights, mut draws, mut turns, mut loops, mut spent) = (0., 0., 0., 0., 0.);

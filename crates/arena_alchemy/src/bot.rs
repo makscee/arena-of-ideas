@@ -387,6 +387,9 @@ pub fn sane_move_actions(c: &Content, u: &Unit, unit_idx: usize) -> Vec<Action> 
 
 /// Play one complete run deterministically via `Run::act`, returning full trace and replayable actions.
 pub fn play_run(c: &Content, tower: &Tower, seed: u32, cfg: BotConfig) -> RunTrace {
+    // Use the existing shallow search for large surveys, including tower growth.
+    // Full search is the default and is used again for independent checks.
+    let quick = std::env::var_os("ALCHEMY_QUICK").is_some();
     let mut run = Run::new(c, tower, seed);
     let mut bot_rng = Rng(mix(seed, 0x51a7_c0de ^ (cfg.skill as u32 + 1)));
     let mut chosen_way = match cfg.strategy {
@@ -439,7 +442,7 @@ pub fn play_run(c: &Content, tower: &Tower, seed: u32, cfg: BotConfig) -> RunTra
                 &mut bot_rng,
                 cfg.explain,
                 SkilledOpts::default(),
-                false,
+                quick,
             ),
         };
 

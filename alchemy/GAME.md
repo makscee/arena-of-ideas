@@ -5,6 +5,14 @@ The whole game in one page: shop, fight, run, content, bots. Maks asked for a co
 ## What it should feel like (M)
 You are an alchemist. You see a part, imagine the chain it could join, and build towards it. In the fight one number runs through your chain and grows. Breaking the game is allowed, and any broken build can be beaten. Simple to do, deep to think about. Few words, icons and numbers.
 
+### Content experiments, 2026-12-28
+
+**M** on authoring content (Maks, via T3) — “players can come up with more and more houses, triggers and abilities, that are unique and weird and interesting.” A House is “Good at one thing”. “Keep what works”. A strategy “can be built piece by piece”. Leave room for “loops that go brr”.
+
+**M** on forks — “fork works same as now, just no split of value”. For adjacent Shield the neighbour is “The one who gets it”. Where something can be taken from an existing unit, “Only what was added”. The word for extra HP is “overheal”.
+
+**Under test only** — “if one unit gains shield, and 2 adjacent listen to it's shield, they can take the shields at the same time, each getting full value”. The amount left behind, trigger frequency, resource rules and generated Houses are experiments. The [study](../crates/arena_alchemy/theory/README.md) runs separately. The live content and rules below stay as they are.
+
 ## A unit (M)
 One **trigger**, then **abilities** hanging off it and off each other. Power and HP. A colour per ability, so per hero.
 - An ability sits on a **side** of its parent. The side decides whom it touches.
