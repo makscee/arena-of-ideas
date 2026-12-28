@@ -260,7 +260,8 @@ fn place(
         for e in all.iter().skip(used.get(look.as_str()).copied().unwrap_or(0)) {
             let Ok((_, mut tf, _, mut vis)) = portraits.get_mut(*e) else { continue };
             if play.frames <= 12 {
-                tf.translation = (size * Vec2::new(-0.49, -0.49)).extend(0.);
+                // In the picture, or its shader would not be made, but too small to be seen.
+                (tf.translation, tf.scale) = ((size * Vec2::new(-0.49, -0.49)).extend(0.), Vec3::ONE);
             } else {
                 vis.set_if_neq(Visibility::Hidden);
             }

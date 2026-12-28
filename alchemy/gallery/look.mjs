@@ -1,6 +1,6 @@
 // Pictures of the gallery at three sizes, and what a hand does to it: node alchemy/gallery/look.mjs [outdir]
 import {createRequire} from 'node:module';import path from 'node:path';import {pathToFileURL} from 'node:url';
-const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT||'playwright'),out=process.argv[2]||'alchemy/out',url=pathToFileURL(path.resolve('alchemy/out/gallery.html')).href;
+const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT||'playwright'),out=process.argv[2]||'alchemy/out',url=process.argv[3]||pathToFileURL(path.resolve('alchemy/out/gallery.html')).href;
 const b=await chromium.launch({args:['--use-gl=angle','--use-angle=metal','--enable-gpu']}),errors=[];
 await Promise.all([[1728,1000,'wide'],[1280,720,'laptop'],[390,844,'phone']].map(async([width,height,name])=>{
  const p=await b.newPage({viewport:{width,height},deviceScaleFactor:1});p.on('pageerror',e=>errors.push(`${name}: ${e.message}`));p.on('console',m=>m.type()==='error'&&!/autofocusing/.test(m.text())&&errors.push(`${name}: ${m.text()}`));

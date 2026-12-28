@@ -32,12 +32,23 @@ In a separate 80-run check per way, 13.8% of Lifeblood runs both cleared and met
 - Over 150 runs per bot, skipping stacks cleared 32.7% against 34.7% for free play, so stacking hardly matters to a bot. One giant, stats alone, skipping fusions and repeating Battle Start each cleared under 1%. This check skipped fixed pairs.
 - In 4,212 fights, the median biggest hit grew from 4 on floor 1 to 360 on floor 10. Before floor 5, 5.09% ended on turn one (goal 5%). From floor 5, 13.3% of turns spent all ten points.
 
+## Gaps in the library
+
+`gaps` (2026-12-28, on this content) asks what the library lacks. The report with the proposal is linked from makscee/games#193.
+
+- **One engine.** Of 493 winning teams, 90% use at least two of Plague, Summon Treant, Bone Cannon and Bomb. Skilled bots clear 31.7% with all houses, 86.7% with only Druids, Warlocks and Death Knights, 19.2% with only the other five (240 climbs each).
+- **Winners against each other.** Teams with Ally Summon win 11.2 points more than those without, Strike 10.0, Battle Start 8.2. Damage Taken loses 12.2, Enemy Shielded 11.1, Enemy Death 10.1. Of the abilities Plague (+8.6) and Summon Treant (+8.3) lead, Magic Missile (−13.4) and Heal (−10.2) are last. That is company as much as strength.
+- **Quiet triggers.** On floors 7–10 Damage Taken never fires in 67% of fights, Enemy Death in 57%, Enemy Shielded in 50%, Ally Empowered in 16%.
+- **Runaway hits.** On floors 7–10 the biggest hit of a fight has a median of 173 and a 99th percentile of 11.6 million.
+- **Small fixes are not enough.** Without the corpse of Plague the strong three clear 72.5% and the other five 30.0%, and 83% of winners still use two of the four. Keeping summoned units away from Bone Cannon moves next to nothing.
+
 ## Reproduce
 
 ```sh
-cargo build --locked --release -p arena_alchemy --bin balance --bin triggers
+cargo build --locked --release -p arena_alchemy --bin balance --bin triggers --bin gaps
 R="${CARGO_TARGET_DIR:-target}/release"
 T=crates/arena_alchemy/tower.json
+"$R/gaps" --tower "$T" # core, houses, parts, meta, damage; name one to run it alone
 "$R/balance" starters
 "$R/balance" --threads 7 tower --seed 1337 --keep 60 --out "$T"
 "$R/triggers" --tower "$T" --runs 700 --seed 168233
