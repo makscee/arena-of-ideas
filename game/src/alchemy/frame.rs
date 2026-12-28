@@ -80,6 +80,10 @@ fn hearts(pen: &Pen, tb: &Table) {
     let long = Table::pause(false);
     let q = lost.map_or(0., |m| smooth(ramp(m, 0., 0.3)) * (1. - smooth(ramp(m, long - 0.36, 0.36))));
     let n = tb.lives();
+    for i in 0..tb.face.spare {
+        // Banked: a win that finds one missing puts it back.
+        heart(pen, pos2(24. + 21. * n as f32 + 14. * i as f32, 22.), 5., true, mix(0.35, 0.7, tb.shop));
+    }
     for i in 0..n {
         let edge = pos2(20. + 21. * i as f32, 22.);
         let mid = pos2(W * 0.5 + (i as f32 - tb.face.lives as f32) * 62., 300.);
@@ -87,7 +91,13 @@ fn hearts(pen: &Pen, tb: &Table) {
         let r = mix(8., 25., q);
         let k = mix(mix(0.45, 1., tb.shop), 1., q);
         let Some(m) = lost.filter(|_| i == tb.face.lives) else {
-            heart(pen, at, r, i < tb.face.lives, k);
+            // One that came back lands from above, larger, and rings.
+            let u = if i + 1 == tb.face.lives { ramp(tb.t, tb.healed + HEAL, 0.7) } else { 1. };
+            heart(pen, at, r * (1. + 0.9 * (1. - u).powi(2)), i < tb.face.lives && u > 0., k.max(1. - u));
+            if u > 0. && u < 1. {
+                pen.ring(at, r + 60. * out3(u), 5. * (1. - u) + 1., LIFE, 1. - u);
+                pen.glow(at, 90., LIFE, 0.7 * (1. - u).powi(2));
+            }
             continue;
         };
         if m < BREAK {
@@ -114,6 +124,8 @@ fn hearts(pen: &Pen, tb: &Table) {
         }
     }
 }
+/// When a life that came back is seen: once the tower has gone back to its edge.
+const HEAL: f32 = 0.9;
 /// The two halves of a heart, falling apart.
 fn broken(pen: &Pen, at: Pos2, r: f32, age: f32) {
     let k = 1. - ramp(age, 0.3, 0.3);
@@ -193,7 +205,12 @@ fn tower(pen: &Pen, tb: &Table) {
     let floor = tb.face.floor;
     for i in 0..n {
         let here = if i + 1 == floor { if over { 1. - big } else { u } } else if i + 2 == floor && hop.is_some() { 1. - u } else { 0. };
-        slab(pen, place(i), i, tb, here, mix(0.9, 1., q.max(big)));
+        let r = place(i);
+        slab(pen, r, i, tb, here, mix(0.9, 1., q.max(big)));
+        // A life waits on this floor.
+        if i + 1 > floor && content::rules().lives_banked(i + 1) > content::rules().lives_banked(i) {
+            heart(pen, r.right_center() + vec2(r.height() * 0.75, 0.), r.height() * 0.42, true, 0.7);
+        }
     }
     if q > 0. && u > 0. && floor > 1 && floor <= n {
         // It jumps, and lands on the next one.

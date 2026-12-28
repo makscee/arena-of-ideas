@@ -194,7 +194,7 @@ impl Game {
         let show = &mut film.show;
         show.base = begins;
         show.phases = team.iter().enumerate().map(|(i, u)| (format!("A{}", i + 1), clock_of(&u.id.to_string()) - tb.unit(&u.id.to_string()).map_or(0., |u| u.lag))).collect();
-        tb.enter(show);
+        tb.enter(show, &foes);
         self.fight = Some(Fight { film, player: Player::new(self.twice), begins, won, best, track });
     }
     fn fight(&mut self, s: &mut Stage, dt: f32, click: bool, keys: &str) {

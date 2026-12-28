@@ -23,8 +23,17 @@ fn go() -> Result<(), Box<dyn std::error::Error>> {
             bench(&c);
             return Ok(());
         }
+        // Who wakes whom among the heroes of the content on stdin, for the gallery's own check.
+        Some("links") => {
+            let c = Content::load(&io::read_to_string(io::stdin())?)?;
+            let team: Vec<_> = c.heroes.iter().enumerate().map(|(i, h)| make(&c, i as u32, h)).collect();
+            for l in links(&c, &team) {
+                println!("{} {} {}", l.from, l.to, l.maybe);
+            }
+            return Ok(());
+        }
         Some("play") => {}
-        _ => return Err("usage: alchemy bench | play [--seed N] [--file FILE]".into()),
+        _ => return Err("usage: alchemy bench | links | play [--seed N] [--file FILE]".into()),
     }
     let mut seed = 1;
     let mut input: Box<dyn BufRead> = Box::new(io::stdin().lock());

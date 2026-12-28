@@ -40,8 +40,8 @@ export async function play(browser,{seed=1,page,fast=true,floors=99,look:see=asy
    if(h.st.gold>=4&&legal('Reroll').length){await did('reroll',()=>h.click(h.st.roll));await wait(50);continue}
    break}
   if(!h.row().length){fault('an empty team');break}
-  // Who is next?
-  if(!fast||h.st.floor%3===1){await h.go(h.st.start);await h.step(26);await look('peek');const f=h.st.units.find(u=>u.there&&u.home.startsWith('Foe'));if(!f)fault('no enemy to see');else{await h.go(f.at);await wait(30);await look('foe');if(!h.st.units.some(u=>u.there&&u.home.startsWith('Foe')))fault('the enemy left under the hand')}}
+  // Who is next stays hidden, wherever the hand rests.
+  if(!fast||h.st.floor%3===1){await h.go(h.st.start);await h.step(26);await look('next');if(h.st.units.some(u=>u.home.startsWith('Foe')))fault('the next enemy shows')}
   const floor=h.st.floor,lives=h.st.lives;await did('fight',()=>h.click(h.st.start));
   for(let i=0;i<40&&h.st.fighting&&!h.st.playing;i++)await h.step(6);
   await look('fight');const end=h.st.end;let n=0;while(h.st.fighting&&n++<3000){if(!h.st.playing)break;await h.step(20);if(n===8){await look('battle');if(fast&&h.st.fighting)await h.click([1202,703],8)}if(h.st.fighting)for(const b of h.st.bad||[])fault(`fight: ${b}`)}
@@ -49,7 +49,7 @@ export async function play(browser,{seed=1,page,fast=true,floors=99,look:see=asy
   out.floors.push({floor,end:+end?.toFixed(1),won:h.st.lives===lives,team:h.row().map(u=>u.data.nodes.length),record:h.st.record});
   await h.step(125);await look('home')}
  if(h.st.over){await h.step(600);check("end");await look('end');out.end={won:h.st.won,floor:h.st.floor,record:h.st.record};
-  await h.click(h.st.again);await h.step(60);if(h.st.over||h.st.gold!==6||h.st.floor!==1)fault('no new run');else out.did.again=1;await look('again')}
+  await h.click(h.st.again);await h.step(60);if(h.st.over||h.st.gold!==4||h.st.floor!==1)fault('no new run');else out.did.again=1;await look('again')}
  out.errors=h.errors;out.frames=h.frame;out.events=h.events;out.keys=h.keys;await h.p.close();return out}
 if(import.meta.url===pathToFileURL(process.argv[1]||'').href){const a=process.argv.slice(2).filter(x=>!x.startsWith('--')),page=process.argv.find(x=>x.startsWith('--page='))?.slice(7),b=await launch(),o=await play(b,{page,seed:+(a[0]||1),fast:process.argv.includes('--fast')});
  const {events,keys,...rest}=o;console.log(JSON.stringify(rest));if(a[1])fs.writeFileSync(a[1],JSON.stringify({seed:o.seed,frames:o.frames,events,keys}));await b.close()}
