@@ -68,10 +68,19 @@ pub struct Pen<'a, 'b> {
     pub s: &'a mut Stage<'b>,
     pub cam: Cam,
     /// Every readable number drawn this frame, for the overlap check.
-    pub seen: std::cell::RefCell<Vec<(Rect, String)>>,
+    pub seen: std::cell::RefCell<Vec<Seen>>,
+    /// Whether what is drawn now has settled, and what it belongs to.
+    pub rest: std::cell::Cell<bool>,
+    pub of: std::cell::Cell<usize>,
     /// Abilities on screen, and numbers in flight that must not cover them.
     pub solid: std::cell::RefCell<Vec<Rect>>,
     pub flying: std::cell::RefCell<Vec<Flight>>,
+    /// What tests ask about cards.
+    pub notes: std::cell::RefCell<Vec<String>>,
+    /// Text never leaves this part of the screen, however hard a hit shakes it.
+    pub keep: Option<Rect>,
+    /// Icons, for the overlap check only.
+    pub icons: std::cell::RefCell<Vec<Seen>>,
 }
 /// A number on its way. It dissolves into its trail wherever something readable is in the way.
 pub struct Flight {
@@ -95,6 +104,31 @@ pub enum Side {
 /// A letter of this font is 0.58 of its size wide. At these sizes that is a whole number of pixels, so egui needs one
 /// picture of each letter and not four, and all of them can be made while the page loads.
 const CLASSES: [f32; 6] = [12. / 0.58, 20. / 0.58, 30. / 0.58, 50. / 0.58, 80. / 0.58, 150. / 0.58];
+/// Something readable on screen.
+pub struct Seen {
+    pub at: Rect,
+    pub what: String,
+    /// Settled in its place, not flying, landing or being woken.
+    pub rest: bool,
+    /// What it belongs to. A badge may sit on its own tile.
+    pub of: usize,
+}
+impl<'a, 'b> Pen<'a, 'b> {
+    pub fn new(cam: Cam, s: &'a mut Stage<'b>) -> Self {
+        Self {
+            s,
+            cam,
+            seen: Default::default(),
+            rest: Default::default(),
+            of: Default::default(),
+            solid: Default::default(),
+            flying: Default::default(),
+            notes: Default::default(),
+            keep: None,
+            icons: Default::default(),
+        }
+    }
+}
 impl Pen<'_, '_> {
     fn v(&self, p: Pos2, c: Color32) -> Vertex {
         Vertex {
@@ -299,7 +333,7 @@ impl Pen<'_, '_> {
                 d.x.max(d.y)
             };
             let k = f.alpha
-                * self.seen.borrow().iter().map(|r| smooth(ramp(gap(&r.0), 0., 12.))).fold(1., f32::min)
+                * self.seen.borrow().iter().map(|r| smooth(ramp(gap(&r.at), 0., 12.))).fold(1., f32::min)
                 * self.solid.borrow().iter().map(|r| smooth(ramp(gap(r), -5., 9.))).fold(1., f32::min);
             if k < 0.02 {
                 continue;
@@ -310,22 +344,29 @@ impl Pen<'_, '_> {
             self.num(&f.text, f.at + vec2(extra * 0.5, 0.), Side::Mid, f.size, Color32::WHITE, tint(f.col, Color32::WHITE, 0.45), k, f.col, 1.1);
         }
     }
-    pub fn check(&self, t: f32) {
-        if option_env!("LAB_CHECK").is_none() {
-            return;
-        }
-        let seen = self.seen.borrow();
-        for (i, (a, s)) in seen.iter().enumerate() {
-            if a.min.x < 2. || a.min.y < 0. || a.max.x > 1278. || a.max.y > 720. {
-                bevy::log::info!("LAB off {t:.2} {s} {a:?}");
+    /// Marks what follows as settled or not, as one thing.
+    pub fn settled(&self, rest: bool) {
+        self.rest.set(rest);
+        self.of.set(self.of.get() + 1);
+    }
+    /// What is off screen, and which settled things touch.
+    pub fn check(&self) -> Vec<String> {
+        let mut bad = vec![];
+        let mut seen = self.seen.take();
+        seen.append(&mut self.icons.take());
+        for (i, a) in seen.iter().enumerate() {
+            let r = a.at;
+            if r.min.x < 0. || r.min.y < 0. || r.max.x > self.s.size.x || r.max.y > self.s.size.y {
+                bad.push(format!("off {} {:.0},{:.0} to {:.0},{:.0}", a.what, r.min.x, r.min.y, r.max.x, r.max.y));
             }
-            for (b, z) in &seen[i + 1..] {
-                let x = a.intersect(*b);
-                if x.width() > 3. && x.height() > 3. {
-                    bevy::log::info!("LAB over {t:.2} {s} | {z}");
+            for b in &seen[i + 1..] {
+                let x = r.intersect(b.at);
+                if a.rest && b.rest && a.of != b.of && x.width() > 2. && x.height() > 2. {
+                    bad.push(format!("over {} | {} by {:.0}x{:.0}", a.what, b.what, x.width(), x.height()));
                 }
             }
         }
+        bad
     }
     /// Makes every letter at every size while the page loads. One new letter later on sends the whole texture
     /// to the graphics card again, which is 40 to 100 ms in the middle of a move.
@@ -348,16 +389,25 @@ impl Pen<'_, '_> {
             Side::Mid => at.x - w * 0.5,
             Side::Right => at.x - w,
         };
-        let bounds = Rect::from_min_max(
+        let mut bounds = Rect::from_min_max(
             pos2(left, at.y - size * 0.37),
             pos2(left + w, at.y + size * 0.37),
         );
+        let (mut left, mut at) = (left, at);
+        if let Some(keep) = self.keep {
+            let (a, b) = (self.cam.at(bounds.min), self.cam.at(bounds.max));
+            let push = |a: f32, b: f32, lo: f32, hi: f32| (lo - a).max(0.) - (b - hi).max(0.);
+            let by = vec2(push(a.x, b.x, keep.min.x, keep.max.x), push(a.y, b.y, keep.min.y, keep.max.y)) / self.cam.zoom;
+            left += by.x;
+            at += by;
+            bounds = bounds.translate(by);
+        }
         if alpha < 0.004 {
             return bounds;
         }
         if alpha > 0.3 {
             let r = Rect::from_min_max(self.cam.at(bounds.min), self.cam.at(bounds.max));
-            self.seen.borrow_mut().push((r, s.into()));
+            self.seen.borrow_mut().push(Seen { at: r, what: s.into(), rest: self.rest.get(), of: self.of.get() });
         }
         let [tw, th] = self.s.ui.ctx().fonts(|f| f.font_image_size());
         let mut base = Mesh::default();

@@ -1,80 +1,10 @@
-//! The small signs both the shop and the fight use, and the names and words of the hover card.
+//! The small signs both the shop and the fight use.
 use super::film::*;
 use super::kit::*;
 use super::pen::*;
-use super::rules::words;
 use bevy_egui::egui::*;
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::TAU;
 
-/// What a trigger's number starts as.
-pub fn source_of(trigger: &str) -> Option<&'static str> {
-    match trigger {
-        "start" => None,
-        "strike" | "apower" => Some("power"),
-        "taken" | "dealt" | "edeath" => Some("damage"),
-        "ashield" | "eshield" => Some("shield"),
-        _ => Some("hp"),
-    }
-}
-pub fn name_of(key: &str, trigger: bool) -> &'static str {
-    text(key, trigger, 0)
-}
-/// One short line. `{}` is whom it touches.
-pub fn line_of(key: &str, trigger: bool) -> &'static str {
-    text(key, trigger, 1)
-}
-fn text(key: &str, trigger: bool, i: usize) -> &'static str {
-    let w = words();
-    if trigger { &w.triggers } else { &w.abilities }.get(key).map_or("", |t| t[i].as_str())
-}
-/// Ours or theirs, the same two colours as the rows of a fight.
-pub fn side_ink(side: &str) -> Color32 {
-    if side == "foe" { RIGHT } else { LEFT }
-}
-
-fn dot(pen: &Pen, at: Pos2, r: f32, c: Color32, k: f32) {
-    let r = r * pen.cam.zoom;
-    pen.s.paint.circle_filled(pen.cam.at(at), r, fade(c, k));
-}
-/// Whom an arrow reaches. Colour says whose side. Shape says which one:
-/// a dot in a ring is this unit, a row of three is any of them, the big one of a row is that place in it,
-/// and a dot in a sight is the one it was about.
-pub fn who_mark(pen: &Pen, at: Pos2, z: f32, who: &str, side: &str, k: f32) {
-    if k < 0.02 {
-        return;
-    }
-    let c = tint(side_ink(side), Color32::WHITE, 0.12);
-    let stroke = |r: f32| pen.s.paint.circle_stroke(pen.cam.at(at), r * z * pen.cam.zoom, Stroke::new((1.7 * z).max(1.2), fade(c, k)));
-    match who {
-        "self" => {
-            stroke(7.);
-            dot(pen, at, 3. * z, c, k);
-        }
-        "ally" | "enemy" => {
-            for i in -1..=1 {
-                dot(pen, at + vec2(i as f32 * 7.4 * z, 0.), 2.9 * z, c, k);
-            }
-        }
-        "front" => {
-            dot(pen, at - vec2(6. * z, 0.), 4.8 * z, c, k);
-            dot(pen, at + vec2(3.6 * z, 0.), 2. * z, c, k * 0.7);
-            dot(pen, at + vec2(9.4 * z, 0.), 2. * z, c, k * 0.7);
-        }
-        "other" => {
-            dot(pen, at - vec2(8. * z, 0.), 2. * z, c, k * 0.7);
-            dot(pen, at, 4.8 * z, c, k);
-            dot(pen, at + vec2(8. * z, 0.), 2. * z, c, k * 0.7);
-        }
-        _ => {
-            dot(pen, at, 3.2 * z, c, k);
-            stroke(6.2);
-            for i in 0..4 {
-                let d = Vec2::angled(i as f32 * PI * 0.5);
-                pen.s.paint.line_segment([pen.cam.at(at + d * 4.8 * z), pen.cam.at(at + d * 9.6 * z)], Stroke::new((1.7 * z).max(1.2), fade(c, k)));
-            }
-        }
-    }
-}
 /// The houses in a unit, one arc each. `open` keeps the arcs apart, as in a fusion that is not sealed.
 pub fn house_ring(pen: &Pen, at: Pos2, r: f32, looks: &[String], open: f32, k: f32) {
     let n = looks.len().max(1) as f32;
@@ -89,25 +19,19 @@ pub fn house_ring(pen: &Pen, at: Pos2, r: f32, looks: &[String], open: f32, k: f
         pen.arc(at, rim, 7., from + gap, from + 1. / n - gap, c, 0.16 * k);
     }
 }
-/// Gold arcs chasing each other around a constellation that can take what is in the hand. They close when it does.
+/// Thin gold arcs around a constellation that can take what is in the hand. They thicken and close when it does.
 pub fn invite(pen: &Pen, at: Pos2, r: f32, t: f32, caught: f32, k: f32) {
     if k < 0.01 {
         return;
     }
-    let n = 5;
-    let turn = t * mix(0.07, 0.3, caught);
-    let len = mix(0.115, 0.2, caught);
-    for i in 0..n {
-        let a = turn + i as f32 / n as f32;
-        pen.arc(at, r, mix(2.6, 4., caught), a, a + len, GOLD, k * mix(0.75, 1.1, caught));
-        pen.arc(at, r, 11., a, a + len, GOLD, k * mix(0.1, 0.22, caught));
-        if caught < 0.9 {
-            let tip = at + Vec2::angled((a + len - 0.25) * TAU) * r;
-            pen.glow(tip, 13., Color32::WHITE, 0.9 * k * (1. - caught));
-            pen.glow(tip, 24., GOLD, 0.7 * k * (1. - caught));
-        }
+    let turn = t * mix(0.03, 0.3, caught);
+    let len = mix(0.12, 0.2, caught);
+    for i in 0..5 {
+        let a = turn + i as f32 / 5.;
+        pen.arc(at, r, mix(2., 4., caught), a, a + len, GOLD, k * mix(0.42, 1.1, caught));
+        pen.arc(at, r, 11., a, a + len, GOLD, k * 0.22 * caught);
     }
-    pen.glow(at, r * 1.35, GOLD, k * mix(0.035, 0.09, caught));
+    pen.glow(at, r * 1.35, GOLD, k * 0.09 * caught);
 }
 /// Start: a blade pointing at the enemy.
 pub fn go_icon(pen: &Pen, at: Pos2, z: f32, c: Color32, k: f32) {

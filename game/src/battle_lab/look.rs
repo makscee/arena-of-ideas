@@ -1,11 +1,12 @@
-//! Draws a snapshot of the table. One rule carries it: a taut thread always runs from the thing in the hand
-//! to where it lands if you let go, and the dots crease along it. A second one answers whom an ability touches:
-//! a line to that very portrait, in the colour of its side, with the same mark everywhere.
+//! Draws a snapshot of the table. One thing is loud at a time: at rest the units themselves, under a pointer one node
+//! and its card, with something in the hand the one place where it lands. Everything else keeps its voice down.
+//! Every word sits in one card under its unit, or beside the very node it is about.
+use super::card::{self, Row, Style};
+use super::content;
 use super::film::*;
 use super::kit::*;
 use super::marks::*;
 use super::pen::*;
-use super::ways::clear;
 use super::rules::ShopUnit;
 use super::score::*;
 use super::table::{Held, Unit, *};
@@ -19,7 +20,8 @@ struct Well(Pos2, f32, f32);
 pub fn clock_of(id: &str) -> f32 {
     3. * hash(id.bytes().fold(0., |a, b| a * 1.7 % 91. + b as f32))
 }
-pub fn draw_table(tb: &Table, s: &mut Stage, level: i64) {
+/// Hands back every text it drew, and what is off screen or on top of something.
+pub fn draw_table(tb: &Table, s: &mut Stage, level: i64) -> (Vec<String>, Vec<String>) {
     let mut cam = Cam { shift: Vec2::ZERO, zoom: 1., about: pos2(W * 0.5, 420.) };
     for w in &tb.waves {
         let age = tb.t - w.t;
@@ -40,11 +42,12 @@ pub fn draw_table(tb: &Table, s: &mut Stage, level: i64) {
         cam.shift *= k;
         cam.zoom = 1. + (cam.zoom - 1.) * k;
     }
-    let pen = Pen { cam, s, seen: Default::default(), solid: Default::default(), flying: Default::default() };
+    let pen = Pen::new(cam, s);
     pen.warm();
-    let mut look = Look { tb, b: tb.b, t: tb.t, pen, level };
+    let mut look = Look { tb, b: tb.b, t: tb.t, pen, level, words: vec![], dots: vec![] };
     look.draw();
-    look.pen.check(tb.t);
+    let said = look.pen.seen.borrow().iter().map(|s| s.what.clone()).collect();
+    (said, look.pen.check())
 }
 
 pub struct Look<'a, 'b, 'c> {
@@ -53,23 +56,38 @@ pub struct Look<'a, 'b, 'c> {
     pub t: f32,
     pub pen: Pen<'b, 'c>,
     level: i64,
+    /// The small words beside nodes on this frame.
+    words: Vec<Word>,
+    /// Where the ability in the hand could go.
+    dots: Vec<Pos2>,
 }
-/// One line of a hover card. Triggers and abilities look the same.
-struct Entry {
-    icon: String,
-    trigger: bool,
-    ink: Color32,
-    line: Vec<(String, Color32)>,
-    level: i64,
+struct Word {
+    s: String,
+    at: Pos2,
+    side: Side,
+    size: f32,
+    c: Color32,
+    k: f32,
 }
-/// How large the sign under a trigger is. By the time the fight takes over it has the size the fight draws it at.
-fn mark_z(size: f32, shop: f32) -> f32 {
-    mix(1., (size / 64.).min(1.), shop)
+impl Word {
+    fn room(&self, pen: &Pen) -> Rect {
+        let w = pen.width(&self.s, self.size);
+        let x = match self.side {
+            Side::Left => self.at.x,
+            Side::Mid => self.at.x - w * 0.5,
+            Side::Right => self.at.x - w,
+        };
+        Rect::from_x_y_ranges(x - 1.0..=x + w + 1., self.at.y - self.size * 0.4..=self.at.y + self.size * 0.4)
+    }
 }
-fn mark_y(size: f32, shop: f32) -> f32 {
-    size * 0.5 + 21. * mark_z(size, shop)
+const NAMED: Style = Style { name: 17., line: 20., icon: 0., step: 48., two: true, even: false, mid: true };
+/// A whole unit: one line for each node, two under each other.
+const LISTED: Style = Style { name: 17., line: 17., icon: 21., step: 27., two: false, even: false, mid: false };
+/// Ours and theirs, the same two colours as the rows of a fight.
+fn side_ink(side: &str) -> Color32 {
+    if side == "foe" { RIGHT } else { LEFT }
 }
-pub fn way(d: &str) -> Vec2 {
+fn way(d: &str) -> Vec2 {
     match d {
         "U" => vec2(0., -1.),
         "R" => vec2(1., 0.),
@@ -77,16 +95,26 @@ pub fn way(d: &str) -> Vec2 {
         _ => vec2(-1., 0.),
     }
 }
-const GREY: Color32 = Color32::from_rgb(168, 176, 200);
 
 impl Look<'_, '_, '_> {
     fn draw(&mut self) {
         let tb = self.tb;
         let g = self.b.g;
-        backdrop(&self.pen, &g, self.t, 1., 1. - tb.shop);
+        self.words = self.sides();
+        if let (Some(l), Some(Held::Tile(id, key, _))) = (&tb.lift, &tb.held) {
+            if let Some(u) = tb.unit(id).filter(|u| u.tile(key).is_some_and(|x| x.loose)) {
+                self.dots = l.places.iter().map(|p| tb.place_at(u, p)).collect();
+            }
+        }
+        self.words.extend(self.places());
+        // At the edge of the table a word leans on its own node rather than off the screen.
+        for i in 0..self.words.len() {
+            let room = self.words[i].room(&self.pen);
+            self.words[i].at.x += (6. - room.left()).max(0.) - (room.right() - W + 6.).max(0.);
+        }
+        backdrop(&self.pen, &g, self.t, 1., 1. - tb.shop, 1. - tb.shop);
         self.field();
         floor(&self.pen, &g, 1., &|x| tb.floor_at(x));
-        self.omens();
         self.goals();
         self.buttons();
         // The one in the hand goes over everyone else.
@@ -103,23 +131,19 @@ impl Look<'_, '_, '_> {
             self.shape(&tb.units[*i]);
         }
         self.ropes(true);
-        self.strand();
         self.whirl(true);
-        self.touching();
-        self.probe();
         self.sealing();
-        let busy = self.direct();
-        self.card(&busy);
-        self.sign();
+        self.aiming();
+        for w in &self.words {
+            self.pen.settled(true);
+            self.pen.num(&w.s, w.at, w.side, w.size, w.c, w.c, w.k, w.c, 0.);
+        }
+        self.card();
         let press = if tb.hand.down { 0.84 } else { 1. };
         self.pen.cam = Cam { shift: Vec2::ZERO, zoom: 1., about: Pos2::ZERO };
         cursor(&self.pen, tb.hand.at, press);
     }
 
-    /// While one unit is spread out over the sky, the stars of the others are only a memory.
-    fn hush(&self, u: &Unit) -> f32 {
-        if self.tb.held_tile(&u.id).is_some() { 1. } else { 1. - 0.88 * self.tb.fan_k }
-    }
     fn heart(&self, u: &Unit) -> Pos2 {
         u.at.x + self.b.middle(&u.data).0 + self.tb.loft(u)
     }
@@ -131,7 +155,9 @@ impl Look<'_, '_, '_> {
             if tb.held_unit() == Some(&u.id) {
                 all.push(Well(u.at.x, 0.76 * u.well, 146. + 84. * m));
             } else {
-                all.push(Well(self.heart(u), 0.62 * u.well, 90. + 60. * m));
+                // An open fusion waits: the field around it lets go again.
+                let calm = if tb.open().is_some_and(|o| o.into == u.id) && tb.held.is_none() { 0.35 } else { 1. };
+                all.push(Well(self.heart(u), 0.62 * u.well * calm, 90. + 60. * m));
             }
         }
         if let Some(Held::Tile(u, k, _)) = &tb.held {
@@ -228,25 +254,7 @@ impl Look<'_, '_, '_> {
         self.pen.s.paint.add(Shape::mesh(m));
     }
 
-    /// Where the enemy will stand: three empty rings, the front one nearest.
-    fn omens(&self) {
-        let k = self.tb.omen * self.tb.shop;
-        if k < 0.01 {
-            return;
-        }
-        let from = self.tb.looks().and_then(|h| self.tb.unit(&h.unit));
-        for i in 0..3 {
-            let (at, r) = from.map_or((self.b.offer(i), self.b.g.r), |u| self.foe_at(u, i));
-            let r = r * 1.1;
-            let k = k * [0.55, 0.4, 0.32][i];
-            for j in 0..16 {
-                let a = j as f32 / 16. + self.t * 0.008;
-                self.pen.arc(at, r, 2.6, a, a + 0.036, RIGHT, k);
-            }
-            self.pen.glow(at, r * 1.6, RIGHT, 0.06 * k);
-        }
-    }
-    /// Where it lands: a waiting ring in the floor, gold around whoever could take it, and the thread.
+    /// Where it lands: a waiting ring in the floor, or gold around whoever can take it.
     fn goals(&self) {
         let tb = self.tb;
         let g = self.b.g;
@@ -273,7 +281,7 @@ impl Look<'_, '_, '_> {
             let line: Vec<_> = (0..=30).map(|i| {
                 let u = i as f32 / 30.;
                 let x = mix(20., W * 0.5 - g.gap * 0.6, u);
-                (pos2(x, y + tb.floor_at(x)), ask * 0.6 * (1. - (2. * u - 1.).powi(4)) * (0.8 + 0.2 * (self.t * 5. - u * 9.).sin()))
+                (pos2(x, y + tb.floor_at(x)), ask * 0.4 * (1. - (2. * u - 1.).powi(4)) * (0.8 + 0.2 * (self.t * 5. - u * 9.).sin()))
             }).collect();
             self.pen.trail(&line, 3.4, LEFT);
             self.pen.trail(&line.iter().map(|p| (p.0 + vec2(0., 7.), p.1 * 0.3)).collect::<Vec<_>>(), 20., LEFT);
@@ -291,35 +299,10 @@ impl Look<'_, '_, '_> {
             invite(&self.pen, u.at.x + mid, r + 1.6 * (self.t * 3. + u.at.x.x).sin(), self.t, smooth(u.caught), u.open.max(u.caught) * up * other);
         }
         self.repel();
-        let Some((a, b, own)) = self.lead() else { return };
-        let len = (b - a).length();
-        let k = ramp(self.t, tb.grabbed + 0.05, 0.2) * ramp(len, 26., 60.);
-        if k <= 0. {
-            return;
-        }
-        let c = tint(ICE, LEFT, own);
-        if matches!(tb.aim, Aim::Home | Aim::Shun(_)) {
-            // Let go here and it flies back.
-            let r = if tb.held_unit().is_some() { g.r * 1.1 } else { g.rest * 0.42 };
-            self.pen.ring(b, r, 2.2, c, 0.4 * k);
-        }
-        // Plucked when the destination changes, then it hums itself still.
-        let age = self.t - tb.aimed;
-        let side = (b - a).normalized().rot90();
-        let sway = (len * 0.09).min(34.) * (-age * 5.).exp() * (age * 34.).cos();
-        let thin = (190. / len.max(60.)).clamp(0.35, 1.2);
-        let line: Vec<_> = (0..=28).map(|i| {
-            let u = i as f32 / 28.;
-            (mixp(a, b, u) + side * sway * (u * PI).sin(), k * 0.62)
-        }).collect();
-        self.pen.trail(&line, 1.6 + 3. * thin, c);
-        self.pen.trail(&line.iter().map(|p| (p.0, p.1 * 0.25)).collect::<Vec<_>>(), 12., c);
-        // The pull runs along it, towards where it lands.
-        for j in 0..3 {
-            let u = (self.t * 1.15 + j as f32 / 3.).fract();
-            let p = mixp(a, b, u) + side * sway * (u * PI).sin();
-            self.pen.glow(p, 13., Color32::WHITE, 0.8 * k * (u * PI).sin());
-        }
+        let Some((a, b, own)) = self.lead().filter(|_| tb.held_unit().is_some() && matches!(tb.aim, Aim::Home | Aim::Shun(_))) else { return };
+        // Let go here and it flies back.
+        let k = ramp(self.t, tb.grabbed + 0.05, 0.2) * ramp((b - a).length(), 26., 60.);
+        self.pen.ring(b, g.r * 1.1, 2.2, tint(ICE, LEFT, own), 0.4 * k);
     }
     /// Two of one colour: the field between them bulges and holds them apart.
     fn repel(&self) {
@@ -327,7 +310,7 @@ impl Look<'_, '_, '_> {
         let Some(me) = tb.held_unit().and_then(|h| tb.unit(h)) else { return };
         for u in tb.units.iter().filter(|u| u.shun > 0.02 && u.id != me.id) {
             let Some(shared) = u.data.colors.iter().find(|c| me.data.colors.contains(c)) else { continue };
-            let c = bright(house_rgb(shared));
+            let c = bright(content::house_rgb(shared));
             let (a, b) = (self.heart(u), me.at.x);
             let d = (b - a).normalized();
             let at = (d.angle() / TAU + 0.25).rem_euclid(1.);
@@ -379,7 +362,7 @@ impl Look<'_, '_, '_> {
         self.pen.glow(at, 46., ICE, 0.16 * k + 0.4 * pop);
         // The battle's own counter, with a blade in it until the fight starts.
         let at = self.b.start();
-        let r = self.b.g.gap.min(100.) * 0.5;
+        let r = (self.b.g.gap.min(100.) * 0.5).max(33.);
         let gone = tb.fight.map_or(0., |f| smooth(ramp(t, f + 0.15, 0.4)));
         let hit = tb.fight.map_or(0., |f| (1. - ramp(t, f, 0.5)).powi(2));
         let on = tb.near_fight * (1. - gone);
@@ -394,6 +377,13 @@ impl Look<'_, '_, '_> {
         self.pen.glow(at, 70., LEFT, 0.22 * on + 0.8 * hit);
         if hit > 0. && tb.fight.is_some() {
             self.pen.ring(at, r + 150. * (1. - hit), 7. * hit + 1., Color32::WHITE, hit);
+        }
+        // What is in the hand would hit them. They are not here yet, but this is the way to them.
+        let foe = tb.place().is_some_and(|p| p.side == "foe" && self.aims());
+        if foe {
+            let q = ramp(t, tb.aimed, 0.12);
+            self.pen.ring(at, r + 5., 3.4, RIGHT, 0.9 * q);
+            self.pen.glow(at, r * 2.2, RIGHT, 0.25 * q);
         }
         if gone > 0. {
             self.pen.num("0/10", at, Side::Mid, r * 1.4 / 2.4, tint(ICE, Color32::WHITE, 0.6), ICE, 0.95 * gone, ICE, 0.5);
@@ -470,6 +460,7 @@ impl Look<'_, '_, '_> {
         let look = look_rgb(&u.data.looks[0]);
         let c = bright(look);
         let team = self.side(u);
+        let tb_shop = self.tb.shop;
         let fell = u.squash.x;
         let stretch = vec2(1. + 0.055 * fell, 1. - 0.065 * fell);
         let r = g.r * u.size.x;
@@ -482,8 +473,10 @@ impl Look<'_, '_, '_> {
         let foot = pos2(at.x, g.unit_y + g.r * 1.02 + self.tb.floor_at(at.x));
         self.pen.trail(&[(foot - vec2(g.r * 1.2, 0.), 0.), (foot, 0.1 * lit * (1. - ramp(up, 0., 200.))), (foot + vec2(g.r * 1.2, 0.), 0.)], 5., c);
         let rim = r * 1.1 * stretch.x.min(stretch.y).min(1.);
+        // Yours wear your colour. Nobody's wear only that of their house.
+        let mine = if u.foe() { 1. } else { u.own.max(on(me)).max(1. - tb_shop) };
         self.pen.arc(at, rim, 2.6, 0., 1., team, 0.26 * lit);
-        self.pen.arc(at, rim, 4.4, 0., 1., team, 1.05 * lit);
+        self.pen.arc(at, rim, 4.4, 0., 1., team, mix(0.0, 1.05, mine) * lit);
         if u.caught > 0.01 || me {
             self.pen.ring(at, rim, 12., team, 0.2 * u.caught.max(0.7 * on(me)));
         }
@@ -552,22 +545,20 @@ impl Look<'_, '_, '_> {
         let whirl = tb.merge.as_ref().filter(|m| m.into == u.id && m.open.is_none()).map(|m| (t - m.t) / WHIRL);
         // In the whirl the stars are light, not plates.
         let star = whirl.map_or(0., |q| smooth(ramp(q, 0.06, 0.16)) * (1. - ramp(q, BURST - 0.02, 0.1)));
-        let k = self.rest(0.7, 0.98) * u.lum * show * self.hush(u);
+        let k = self.rest(0.7, 0.98) * u.lum * show;
         let team = self.side(u);
         let me = tb.held_unit() == Some(&u.id);
         let caught = me && matches!(tb.aim, Aim::Fuse(_));
         let hover = tb.looks().filter(|h| h.unit == u.id);
         let now = tb.shown(u);
         let part = tb.held_tile(&u.id);
+        let speaks = part.is_some() || hover.is_some();
         // Links: an elastic from each ability to what comes before it.
         if !caught {
             for n in &now.nodes {
                 let Some(x) = u.tile(&n.key) else { continue };
                 let from = if n.parent < 0 { "t" } else { now.nodes[n.parent as usize].key.as_str() };
                 let Some(p) = u.tile(from) else { continue };
-                if x.loose && !matches!(tb.aim, Aim::Put(_)) {
-                    continue;
-                }
                 self.elastic(p, x, bright(ability_rgb(&x.icon)), k * (1. - 0.6 * star));
             }
         } else if let (Aim::Fuse(into), Some(j)) = (&tb.aim, &tb.joined) {
@@ -576,11 +567,9 @@ impl Look<'_, '_, '_> {
                 let q = ramp(t, tb.aimed + 0.12, 0.3);
                 for n in &j[0].nodes {
                     let Some(x) = u.tile(&n.key) else { continue };
-                    self.pen.line(u.at.x, x.at.x, 1.8, team, 0.3);
                     let from = if n.parent < 0 { "t" } else { j[0].nodes[n.parent as usize].key.as_str() };
                     let Some(p) = host.tile(from).filter(|_| from == "t" || u.tile(from).is_none()).or(u.tile(from)) else { continue };
-                    self.elastic(p, x, bright(ability_rgb(&x.icon)), 1.5 * q);
-                    self.pen.glow(mixp(p.at.x, x.at.x, 0.5), 34., Color32::WHITE, 0.5 * q * (0.7 + 0.3 * (t * 12.).sin()));
+                    self.elastic(p, x, bright(ability_rgb(&x.icon)), 1.2 * q);
                 }
             }
         }
@@ -593,8 +582,12 @@ impl Look<'_, '_, '_> {
             let rival = x.kind == Kind::Rival;
             let inside = part == Some(x.key.as_str());
             let seen = hover.is_some_and(|h| h.tile == x.key);
-            let fired = (x.heat * 0.9).max(if inside { 0.55 } else { 0. }).max(if seen { 0.3 } else { 0. });
-            let kk = k * if rival && !seen && !inside { 0.75 + 0.15 * (t * 4.2).sin() } else { 1. };
+            let fired = (x.heat * 0.9).max(if inside { 0.55 } else { 0. }).max(if seen { 0.12 } else { 0. });
+            let kk = k * if rival && !seen && !inside { 0.6 } else { 1. };
+            // A word beside a neighbour's node needs this place: it steps back for as long.
+            let room = Rect::from_center_size(x.at.x, Vec2::splat(x.size.x));
+            let kk = kk * self.words.iter().filter(|_| !speaks).filter(|w| w.room(&self.pen).intersects(room)).map(|w| 1. - 0.85 * ramp(w.k, 0., 0.6)).fold(1., f32::min);
+            let kk = kk * if !speaks && self.dots.iter().any(|d| room.contains(*d)) { 0.3 } else { 1. };
             let c = if trigger { team } else { bright(ability_rgb(&x.icon)) };
             if star > 0. {
                 self.pen.glow(x.at.x, x.size.x * 1.5, c, 0.9 * star);
@@ -606,13 +599,16 @@ impl Look<'_, '_, '_> {
             let small = x.size.x < 26.;
             let kk = kk * (1. - star);
             let f = fired.min(1.);
-            plate(&self.pen, x.at.x, x.size.x, trigger, &x.icon, (!trigger && !small).then_some(x.level), team, 0., kk);
+            // In the shop a level is only worth a word once it is not the first.
+            let clear = if small { 0. } else if x.level > 1 { mix(1., 0.75, tb.shop) } else { 1. - tb.shop };
+            self.pen.settled(!x.loose && x.heat < 0.05 && x.at.v.length() < 4.);
+            plate(&self.pen, x.at.x, x.size.x, trigger, &x.icon, (!trigger).then_some((x.level, clear)), team, 0., kk);
             if f > 0.01 {
                 let r = Rect::from_center_size(x.at.x, Vec2::splat(x.size.x));
                 let round = if trigger { x.size.x * 0.5 } else { x.size.x * 0.24 };
                 self.pen.plate(r, round, light(c, 0.3 * f * kk), fade(tint(c, Color32::WHITE, 0.5 * f), f * kk), 2.4);
                 self.pen.glow(x.at.x, x.size.x * 1.5, c, 0.3 * f * kk);
-                let up = if !trigger && !small { x.size.x * 0.06 } else { 0. };
+                let up = if !trigger { x.size.x * 0.06 * clear } else { 0. };
                 self.pen.icon(trigger, &x.icon, x.at.x - vec2(0., up), x.size.x * 0.7, light(Color32::WHITE, 0.6 * f * kk));
             }
             if caught || x.heat > 0.05 {
@@ -622,29 +618,6 @@ impl Look<'_, '_, '_> {
                 let r = Rect::from_center_size(x.at.x, Vec2::splat(x.size.x + 9.));
                 self.pen.plate(r, if trigger { r.width() * 0.5 } else { r.width() * 0.26 }, Color32::TRANSPARENT, fade(Color32::WHITE, 0.85), 1.8);
             }
-            // Whom it touches, always in the same corner.
-            if let Some(n) = now.nodes.iter().find(|n| n.key == x.key).filter(|_| !trigger) {
-                let from = if n.parent < 0 { "t" } else { now.nodes[n.parent as usize].key.as_str() };
-                let asked = hover.is_some_and(|h| h.tile == from);
-                let busy = seen || inside || asked;
-                let z = x.size.x / 64.;
-                let at = x.at.x - Vec2::splat(x.size.x * 0.46);
-                let kk = kk * tb.shop * if small { 0.6 } else { 1. };
-                let half = vec2(13.5, 9.) * z * if busy { 1.25 } else { 1. };
-                self.pen.plate(Rect::from_center_size(at, half * 2.), 5. * z, fade(INK, 0.95 * kk), fade(side_ink(&n.side), kk * if busy { 0.95 } else { 0.35 }), 1.);
-                who_mark(&self.pen, at, 0.92 * z * if busy { 1.25 } else { 1. }, &n.who, &n.side, kk * if busy { 1. } else { 0.7 });
-            }
-        }
-        if star < 0.4 && !caught && !me && tb.shop > 0.02 {
-            self.teeth(u, now, k * (1. - star) * tb.shop * self.hush(u));
-        }
-        // What its number will start as, where the number will be.
-        let root = u.root();
-        let swap = part == Some("r") && tb.aim == Aim::Swap;
-        if star < 0.5 && !caught && !swap {
-            let pop = (1. - ramp(t - u.mark, 0.12, 0.45)).powi(2) * ramp(t - u.mark, 0.0, 0.12);
-            let pulse = if hover.is_some_and(|h| h.tile == "t") { 0.2 + 0.12 * (t * 6.).sin() } else { 0. };
-            source_mark(&self.pen, root.at.x + vec2(0., mark_y(root.size.x, tb.shop)), mark_z(root.size.x, tb.shop) * (1. + pulse + 0.8 * pop), source_of(&root.icon), k * (1. - star));
         }
     }
     /// The trigger that was not chosen: it chars, crumbles and drifts up as sparks.
@@ -669,76 +642,7 @@ impl Look<'_, '_, '_> {
         self.pen.s.paint.add(Shape::mesh(m));
     }
 
-    /// Whom it touches, in the world: a line to that very portrait, or to where the enemy will stand.
-    fn touching(&self) {
-        let tb = self.tb;
-        let t = self.t;
-        if tb.held.is_some() {
-            return;
-        }
-        let Some(h) = &tb.hover else { return };
-        let Some(u) = tb.unit(&h.unit) else { return };
-        let k = 1. - ramp(t, h.until + 0.05, 0.1);
-        if let (Some(x), Some(n)) = (u.tile(&h.tile), u.data.nodes.iter().find(|n| n.key == h.tile)) {
-            self.touch(u, x.at.x, &n.who, &n.side, k);
-        }
-    }
-    fn touch(&self, u: &Unit, from: Pos2, who: &str, side: &str, k: f32) {
-        if k < 0.02 {
-            return;
-        }
-        let t = self.t;
-        let c = side_ink(side);
-        let r = if u.row() || side != "foe" { self.b.g.r } else { self.foe_at(u, 0).1 };
-        let ends: Vec<Pos2> = self.ends(u, who, side, false).into_iter().map(|e| e.0).collect();
-        let any = ends.len() > 1;
-        let lucky = (t * 1.7) as usize % ends.len();
-        for (i, e) in ends.iter().enumerate() {
-            let on = if any { if i == lucky { 0.95 } else { 0.42 } } else { 1. };
-            let mine = (*e - u.at.x).length() < 2.;
-            // Over everyone's heads, down onto the one it means.
-            let out = if from.x >= u.at.x.x { 1. } else { -1. };
-            let half = self.b.size() * 0.56;
-            let (a, m, n, b) = if mine {
-                let b = *e + vec2(out * 0.86, -0.72) * r;
-                let a = from + vec2(out * half, 0.);
-                (a, a + vec2(out * r * 0.75, 0.), b + vec2(out * r * 0.8, -r * 0.7), b)
-            } else {
-                let b = *e - vec2(0., r * 1.16);
-                let a = from - vec2(0., half);
-                let far = (b.x - a.x).abs();
-                let top = (a.y - 40. - far * 0.1).max(46.);
-                (a, pos2(mix(a.x, b.x, 0.12), top), pos2(b.x, top), b)
-            };
-            let pts: Vec<Pos2> = (0..=34).map(|i| super::ropes::cubic(a, m, n, b, i as f32 / 34.)).collect();
-            // Dashes on their way: this is where it goes, not what holds together.
-            let line: Vec<(Pos2, f32)> = pts.iter().enumerate().map(|(i, p)| {
-                let wave = 0.5 + 0.5 * ((i as f32 / 34. * (pts[34] - pts[0]).length().max(120.) / 34. - t * 2.6) * TAU).sin();
-                (*p, k * on * (0.25 + 0.85 * smooth(wave * 1.6 - 0.3)))
-            }).collect();
-            self.pen.trail(&line, 3.6, c);
-            self.pen.trail(&line.iter().map(|p| (p.0, p.1 * 0.2)).collect::<Vec<_>>(), 13., c);
-            let d = (pts[34] - pts[32]).normalized();
-            let mut head = epaint::Mesh::default();
-            for q in [b + d * 3., b - d * 11. + d.rot90() * 7.5, b - d * 11. - d.rot90() * 7.5] {
-                head.colored_vertex(self.pen.cam.at(q), fade(tint(c, Color32::WHITE, 0.3), k * on));
-            }
-            head.add_triangle(0, 1, 2);
-            self.pen.s.paint.add(Shape::mesh(head));
-            // Taken into its sight.
-            let rr = r * 1.24 + 1.5 * (t * 7.).sin();
-            for j in 0..4 {
-                let a = j as f32 / 4. + t * 0.05;
-                self.pen.arc(*e, rr, 3.4, a, a + 0.14, c, k * on);
-            }
-            self.pen.glow(*e, r * 1.7, c, 0.16 * k * on);
-            if side == "foe" {
-                who_mark(&self.pen, *e, r / 72. * 2.1, who, side, k * mix(on, 1., 0.3));
-            }
-        }
-    }
-
-    /// Who wakes whom. Always there while it is true: soft at rest, bright when touched, slack when it breaks.
+    /// Who wakes whom. Always there while it is true: quiet at rest, bright when asked for, slack when it breaks.
     fn ropes(&self, limp: bool) {
         let tb = self.tb;
         let t = self.t;
@@ -750,43 +654,33 @@ impl Look<'_, '_, '_> {
             let pts = r.curve(x, y, self.b.g.rest);
             // It wears the colour of the ability that pulls it.
             let c = tint(bright(ability_rgb(&x.icon)), Color32::WHITE, 0.08);
-            let maybe = if r.link.maybe { 0.6 } else { 1. };
-            let k = r.k * mix(0.9, 1., r.taut) * maybe * if limp { 1. } else { a.lum.clamp(0.75, 1.) };
+            let k = r.k * mix(0.9, 1., r.taut) * if limp { 1. } else { a.lum.clamp(0.75, 1.) };
             let total: f32 = pts.windows(2).map(|w| (w[1] - w[0]).length()).sum();
             let n = pts.len() as f32 - 1.;
-            let line: Vec<(Pos2, f32)> = pts.iter().enumerate().map(|(i, p)| {
-                let u = i as f32 / n;
-                // Not certain: beads instead of a line.
-                let bead = if r.link.maybe { smooth((0.5 + 0.5 * (u * total / 11. * TAU * 0.5).sin()) * 1.5 - 0.25) } else { 1. };
-                (*p, k * bead * mix(0.62, 0.95, u))
-            }).collect();
-            let fine = if r.link.maybe { self.finer(&pts, total, k) } else { line };
             // A dark edge lifts it off whatever it passes.
-            self.pen.s.paint.add(Shape::line(pts.iter().map(|p| self.pen.cam.at(*p)).collect(), Stroke::new(7., Color32::from_black_alpha((120. * k.min(1.)) as u8))));
-            self.pen.trail(&fine, 3.4, c);
-            self.pen.trail(&pts.iter().map(|p| (*p, 0.15 * k)).collect::<Vec<_>>(), 13., c);
-            // Tied to the ability with a knot, hooked into the trigger with a point.
-            self.pen.s.paint.circle_filled(self.pen.cam.at(pts[0]), 3.4, fade(c, 1.3 * k));
+            self.pen.s.paint.add(Shape::line(pts.iter().map(|p| self.pen.cam.at(*p)).collect(), Stroke::new(6., Color32::from_black_alpha((120. * k.min(1.)) as u8))));
+            self.pen.trail(&pts.iter().enumerate().map(|(i, p)| (*p, k * mix(0.75, 1., i as f32 / n))).collect::<Vec<_>>(), 3., c);
+            // It hangs from the ability and hooks into the trigger.
+            self.pen.s.paint.circle_filled(self.pen.cam.at(pts[0]), 3., fade(c, 1.2 * k));
             if r.taut > 0.5 {
                 let e = pts[30];
                 let d = (e - pts[28]).normalized();
-                let z = self.b.g.rest / 72.;
+                let z = (self.b.g.rest / 72.).max(0.7);
                 let mut m = epaint::Mesh::default();
-                for q in [e + d * 4., e - d * 9. * z.max(0.7) + d.rot90() * 6.5 * z.max(0.7), e - d * 9. * z.max(0.7) - d.rot90() * 6.5 * z.max(0.7)] {
-                    m.colored_vertex(self.pen.cam.at(q), fade(tint(c, Color32::WHITE, 0.25), 1.4 * k));
+                for q in [e + d * 3., e - d * 8. * z + d.rot90() * 5.5 * z, e - d * 8. * z - d.rot90() * 5.5 * z] {
+                    m.colored_vertex(self.pen.cam.at(q), fade(c, 1.2 * k));
                 }
                 m.add_triangle(0, 1, 2);
                 self.pen.s.paint.add(Shape::mesh(m));
-                // Light runs from the one that pulls to the one that wakes.
-                let run = (t * (150. / total.max(60.)) + hash(total.floor() * 0.01)).fract();
-                let bright = if r.k > 0.7 { 1. } else { 0.55 };
-                if !self.looped(r) || r.k < 0.7 {
-                    self.spark(&pts, run, c, k * bright * r.taut);
+                // Asked for, a light runs from the one that pulls to the one that wakes.
+                let loud = ramp(r.k, 0.55, 0.2);
+                if loud > 0. && !self.looped(r) {
+                    let run = (t * (150. / total.max(60.)) + hash(total.floor() * 0.01)).fract();
+                    self.spark(&pts, run, c, 0.7 * loud * r.taut);
                 }
                 // Just tied.
                 let new = 1. - ramp(t, r.tied + 0.2, 0.5);
                 if new > 0. && new < 1. {
-                    self.pen.trail(&pts.iter().map(|p| (*p, new * k)).collect::<Vec<_>>(), 5., Color32::WHITE);
                     self.pen.ring(e, 10. + 34. * (1. - new), 4. * new + 1., c, new * k);
                 }
             }
@@ -795,22 +689,8 @@ impl Look<'_, '_, '_> {
             self.circles();
         }
     }
-    fn finer(&self, pts: &[Pos2], total: f32, k: f32) -> Vec<(Pos2, f32)> {
-        let mut out = vec![];
-        let mut run = 0.;
-        for w in pts.windows(2) {
-            let l = (w[1] - w[0]).length();
-            for i in 0..6 {
-                let u = i as f32 / 6.;
-                let s = (run + l * u) / 13.;
-                out.push((mixp(w[0], w[1], u), k * mix(0.62, 0.95, (run / total.max(1.)).min(1.)) * smooth((0.5 + 0.5 * (s * TAU).sin()) * 1.7 - 0.35)));
-            }
-            run += l;
-        }
-        out
-    }
     fn looped(&self, r: &super::ropes::Rope) -> bool {
-        self.tb.ropes.iter().any(|o| o.link.from == r.link.to && o.link.to == r.link.from && o.taut > 0.5 && o.k > 0.4)
+        self.tb.ropes.iter().any(|o| o.link.from == r.link.to && o.link.to == r.link.from && o.taut > 0.5)
     }
     /// A loop: one light goes round and round through both.
     fn circles(&self) {
@@ -819,7 +699,7 @@ impl Look<'_, '_, '_> {
         for (i, a) in tb.ropes.iter().enumerate() {
             let Some(b) = tb.ropes.iter().skip(i + 1).find(|b| b.link.from == a.link.to && b.link.to == a.link.from) else { continue };
             let k = a.k.min(b.k) * a.taut.min(b.taut);
-            if k < 0.7 || a.link.maybe || b.link.maybe {
+            if k < 0.05 || a.link.maybe || b.link.maybe {
                 continue;
             }
             let mut path = vec![];
@@ -838,10 +718,8 @@ impl Look<'_, '_, '_> {
                 self.pen.trail(&path.iter().map(|p| (*p, 0.9 * new * k)).collect::<Vec<_>>(), 5., Color32::WHITE);
                 self.pen.trail(&path.iter().map(|p| (*p, 0.5 * new * k)).collect::<Vec<_>>(), 26., LEFT);
             }
-            let run = t * 0.62 + 1.1 * (1. - new);
-            for j in 0..2 {
-                self.spark(&path, (run + j as f32 * 0.5).fract(), LEFT, (1.3 + 1.2 * new) * (k - 0.6) / 0.4);
-            }
+            let run = t * 0.4 + 1.1 * (1. - new);
+            self.spark(&path, run.fract(), LEFT, 0.9 * k + 1.2 * new);
         }
     }
     fn spark(&self, pts: &[Pos2], u: f32, c: Color32, k: f32) {
@@ -866,69 +744,6 @@ impl Look<'_, '_, '_> {
         self.pen.trail(&line, 2.4, Color32::WHITE);
         self.pen.glow(at(u), 26., c, 0.8 * k);
         self.pen.glow(at(u), 8., Color32::WHITE, 1.2 * k);
-    }
-
-    /// The stat a trigger starts from, tied to its mark while you look at it or when it has just changed.
-    fn strand(&self) {
-        let tb = self.tb;
-        for u in tb.units.iter().filter(|u| u.gone.is_none() && !u.foe()) {
-            let from = match u.data.source.as_deref() {
-                Some("power") => &u.p,
-                Some("hp") => &u.hp,
-                _ => continue,
-            };
-            let look = tb.hover.as_ref().filter(|h| h.unit == u.id && h.tile == "t").map_or(0., |h| ramp(self.t, h.since, 0.2) * (1. - ramp(self.t, h.until + 0.05, 0.2)));
-            let age = self.t - u.mark;
-            let k = look.max(ramp(age, 0.1, 0.15) * (1. - ramp(age, 1.1, 0.4)));
-            if k < 0.01 {
-                continue;
-            }
-            let c = if from.v == u.p.v && u.data.source.as_deref() == Some("power") { GOLD } else { LIFE };
-            let root = u.root();
-            let to = root.at.x + vec2(0., mark_y(root.size.x, tb.shop));
-            let g = self.b.g;
-            let side = (from.at.x.x - u.at.x.x).signum();
-            // Around the portrait, along its rim.
-            let mut pts = vec![from.at.x + vec2(side * 6., -18.)];
-            let start = PI * 0.5 - side * PI * 0.17;
-            let end = if side < 0. { PI * 1.36 } else { -PI * 0.36 };
-            for i in 0..=18 {
-                pts.push(u.at.x + Vec2::angled(mix(start, end, i as f32 / 18.)) * g.r * 1.17);
-            }
-            pts.push(to);
-            let grow = if look > 0.5 { 1. } else { smooth(ramp(age, 0.1, 0.45)) };
-            let n = ((pts.len() as f32 * grow) as usize).max(2);
-            self.pen.trail(&pts[..n].iter().map(|p| (*p, 0.7 * k)).collect::<Vec<_>>(), 3., c);
-            self.spark(&pts[..n], (self.t * 1.3).fract(), c, 0.8 * k);
-        }
-    }
-
-    /// Doubling needs a next hit. The ability feels ahead along its chain: it finds one, or nothing.
-    fn probe(&self) {
-        let tb = self.tb;
-        let t = self.t;
-        for u in tb.units.iter().filter(|u| u.row()) {
-            for x in u.tiles.iter().filter(|x| x.icon == "expose") {
-                let hover = tb.hover.as_ref().filter(|h| h.unit == u.id && h.tile == x.key).map_or(0., |h| ramp(t, h.since + 0.1, 0.25) * (1. - ramp(t, h.until + 0.05, 0.2)));
-                let held = tb.held_tile(&u.id) == Some(x.key.as_str());
-                let ready = held && tb.place().is_some();
-                let k = if ready { ramp(t, tb.aimed + 0.1, 0.25) } else if held || tb.merge.as_ref().is_some_and(|m| m.open.is_none()) { 0. } else { hover };
-                if k < 0.01 {
-                    continue;
-                }
-                let now = tb.shown(u);
-                let me = now.nodes.iter().position(|n| n.key == x.key);
-                let next = me.and_then(|i| now.nodes.iter().find(|n| n.parent == i as i32));
-                if let Some(hit) = next.and_then(|n| u.tile(&n.key)) {
-                    // Locked on.
-                    let r = hit.size.x * 0.62;
-                    let beat = 1. + 0.05 * (t * 8.).sin();
-                    let q = Rect::from_center_size(hit.at.x, Vec2::splat(r * 2. * beat));
-                    self.pen.plate(q, r * 0.5, Color32::TRANSPARENT, fade(EYE, k), 2.6);
-                    self.pen.glow(hit.at.x, hit.size.x * 1.5, EYE, 0.35 * k);
-                }
-            }
-        }
     }
 
     /// Two star systems catch each other: streaks on the way in, a flash on the way out.
@@ -1036,9 +851,8 @@ impl Look<'_, '_, '_> {
         if let Some(r) = u.tile("r").filter(|_| tb.held.is_none()) {
             // Around each other: two arrows between the active trigger and the one that waits.
             let (a, b) = (u.root().at.x, r.at.x);
-            let d = b - a;
             let near = tb.looks().is_some_and(|h| h.tile == "r");
-            let kk = k * if near { 1. } else { 0.55 };
+            let kk = k * if near { 0.9 } else { 0.35 };
             for s in [1., -1.] {
                 let (p, q) = if s > 0. { (a, b) } else { (b, a) };
                 let side = (q - p).normalized().rot90() * 25.;
@@ -1054,10 +868,6 @@ impl Look<'_, '_, '_> {
                 mesh.add_triangle(0, 1, 2);
                 self.pen.s.paint.add(Shape::mesh(mesh));
             }
-            let _ = d;
-            if near {
-                self.pen.ring(b, r.size.x * 0.62, 4., Color32::WHITE, 0.7 * k);
-            }
         }
         let Some(at) = tb.seal_at() else { return };
         let r = self.b.g.rest * 0.4 * mix(0.6, 1., back(k));
@@ -1069,86 +879,185 @@ impl Look<'_, '_, '_> {
         }
     }
 
-    fn entry(&self, u: &Unit, x: &Tile, now: &ShopUnit) -> Entry {
-        let trigger = x.kind != Kind::Ability;
-        let text = line_of(&x.icon, trigger);
-        let mut line = vec![];
-        let node = now.nodes.iter().find(|n| n.key == x.key);
-        if let (Some((a, b)), Some(n)) = (text.split_once("{}"), node) {
-            line.push((a.to_string(), GREY));
-            line.push((n.whom.clone(), tint(side_ink(&n.side), Color32::WHITE, 0.2)));
-            line.push((b.to_string(), GREY));
-        } else {
-            line.push((text.to_string(), GREY));
+    /// Whether the ability in the hand touches someone, and not always the same.
+    fn aims(&self) -> bool {
+        match &self.tb.held {
+            Some(Held::Tile(u, k, _)) => self.tb.unit(u).and_then(|u| u.tile(k)).is_some_and(|x| content::aims(&x.icon)),
+            _ => false,
         }
-        Entry { icon: x.icon.clone(), trigger, ink: if trigger { self.side(u) } else { bright(ability_rgb(&x.icon)) }, line, level: x.level }
     }
-    /// Name, one short line, and in the same corner the level or what the number starts as.
-    fn card(&self, busy: &[Rect]) {
+    /// One or two small words. `out` is the way they face from what they are about, each word on its own line sideways.
+    fn aside(&self, says: &str, at: Pos2, out: Vec2, c: Color32, k: f32) -> Vec<Word> {
+        let words: Vec<&str> = says.split(' ').collect();
+        let long = words.iter().map(|w| w.len()).max().unwrap_or(1) as f32;
+        let size = (self.b.g.rest * 0.92 / (0.6 * long)).clamp(11.5, 14.5);
+        if out.x == 0. {
+            return vec![Word { s: says.into(), at: at + out * size * 0.5, side: Side::Mid, size, c, k }];
+        }
+        let side = if out.x > 0. { Side::Left } else { Side::Right };
+        words.iter().enumerate().map(|(i, w)| {
+            let y = (i as f32 - (words.len() as f32 - 1.) * 0.5) * size * 1.02;
+            Word { s: w.to_string(), at: at + vec2(0., y), side, size, c, k }
+        }).collect()
+    }
+    /// The open sides of the node under the pointer: whom an ability hung there would touch.
+    fn sides(&self) -> Vec<Word> {
         let tb = self.tb;
-        let Some(h) = &tb.hover else { return };
-        let Some(u) = tb.unit(&h.unit) else { return };
-        let k = (0.4 + 0.6 * ramp(self.t, h.since, 0.08)) * (1. - ramp(self.t, h.until + 0.04, 0.1));
-        // The plan already says it.
-        if k < 0.01 || tb.held.is_some() || tb.fight.is_some() || tb.way == 3 && !h.tile.is_empty() {
-            return;
+        let Some(h) = tb.hover.as_ref().filter(|h| !h.tile.is_empty() && h.tile != "r") else { return vec![] };
+        let Some((u, x)) = tb.unit(&h.unit).and_then(|u| Some((u, u.tile(&h.tile)?))) else { return vec![] };
+        let k = self.look_k(h.since, h.until) * 0.85;
+        if k < 0.01 || tb.held.is_some() {
+            return vec![];
         }
-        let whole = h.tile.is_empty();
-        let mut rows: Vec<Entry> = vec![];
-        for x in u.tiles.iter().filter(|x| x.burn.is_none()) {
-            if x.key == h.tile || whole && x.key == "t" {
-                rows.push(self.entry(u, x, &u.data));
+        let from = if h.tile == "t" { "trigger" } else { h.tile.as_str() };
+        u.data.arrows.iter().filter(|a| a.free && a.from == from).flat_map(|a| {
+            let d = way(&a.dir);
+            self.aside(content::side(&a.says), x.at.x + d * (x.size.x * 0.5 + 8.), d, tint(side_ink(&a.side), Color32::WHITE, 0.2), k)
+        }).collect()
+    }
+    /// The same words at every place the ability in the hand could go.
+    fn places(&self) -> Vec<Word> {
+        let tb = self.tb;
+        let (Some(l), Some(Held::Tile(id, key, _))) = (&tb.lift, &tb.held) else { return vec![] };
+        let Some(u) = tb.unit(id).filter(|u| self.aims() && u.tile(key).is_some_and(|x| x.loose)) else { return vec![] };
+        l.places.iter().enumerate().filter(|(i, p)| !p.before && tb.aim != Aim::Put(*i)).flat_map(|(_, p)| {
+            let at = tb.place_at(u, p);
+            let ink = tint(side_ink(&p.side), Color32::WHITE, 0.2);
+            let says = content::side(&p.whom);
+            if self.low(u, at) {
+                return self.aside(says, at + vec2(9., 0.), vec2(1., 0.), ink, 0.6);
             }
-        }
-        if whole {
-            for n in &u.data.nodes {
-                if let Some(x) = u.tile(&n.key) {
-                    rows.push(self.entry(u, x, &u.data));
+            let lines: Vec<&str> = says.split(' ').collect();
+            // Two places in one cell: one speaks sideways, the other upwards.
+            let mate = l.places.iter().find(|o| !o.before && o.cell == p.cell && o.lean != p.lean);
+            if let Some(o) = mate {
+                if p.lean.y != 0. {
+                    let first = if o.lean.x < 0. || p.lean.y < 0. && o.lean.x == 0. { 1. } else { -1. };
+                    let free = |x: f32| p.cell[0] + x as i32 != 0 || p.cell[1] != 0;
+                    let free = |x: f32| free(x) && !l.bare.spots.contains(&[p.cell[0] + x as i32, p.cell[1]]);
+                    // With a node on either hand it stays a dot until the hand is near.
+                    let Some(out) = [first, -first].into_iter().find(|x| free(*x)) else { return vec![] };
+                    return self.aside(says, at + vec2(8. * out, 0.), vec2(out, 0.), ink, 0.6);
+                }
+                let at = at - vec2(p.lean.x * self.b.g.rest, 0.);
+                let (up, n) = (p.lean.x > 0. || o.lean.y != 0., lines.len() as f32);
+                return lines.iter().enumerate().flat_map(|(j, w)| {
+                    let y = if up { -6. - 13. * (n - j as f32) } else { 6. + 13. * j as f32 };
+                    self.aside(w, at + vec2(0., y), vec2(0., 1.), ink, 0.6)
+                }).collect();
+            }
+            lines.iter().enumerate().flat_map(|(j, w)| self.aside(w, at + vec2(0., 6. + 13. * j as f32), vec2(0., 1.), ink, 0.6)).collect()
+        }).collect()
+    }
+    /// Between a node and the portrait, where there is only a little room.
+    fn low(&self, u: &Unit, at: Pos2) -> bool {
+        let g = self.b.g;
+        at.y > u.at.x.y + self.tb.loft(u).y + g.rest_y - g.unit_y + g.rest * 0.45
+    }
+    fn look_k(&self, since: f32, until: f32) -> f32 {
+        (0.4 + 0.6 * ramp(self.t, since, 0.08)) * (1. - ramp(self.t, until + 0.04, 0.1))
+    }
+    /// An ability in the hand: every open place is a small dot, only the nearest speaks up.
+    fn aiming(&self) {
+        let tb = self.tb;
+        let (Some(l), Some(Held::Tile(id, key, _))) = (&tb.lift, &tb.held) else { return };
+        let Some(u) = tb.unit(id) else { return };
+        let Some(x) = u.tile(key).filter(|x| x.loose) else { return };
+        let g = self.b.g;
+        let t = self.t;
+        let c = bright(ability_rgb(&x.icon));
+        let aims = self.aims();
+        for (i, p) in l.places.iter().enumerate() {
+            let at = tb.place_at(u, p);
+            let ink = if aims { tint(side_ink(&p.side), Color32::WHITE, 0.2) } else { ICE };
+            if tb.aim != Aim::Put(i) {
+                self.pen.s.paint.circle_filled(self.pen.cam.at(at), 3.4 * self.pen.cam.zoom, fade(ink, 0.7));
+                continue;
+            }
+            // Here it lands: its own outline, tied to what it will hang on.
+            let q = back(ramp(t, tb.aimed, 0.16));
+            let size = g.rest * if p.before || self.low(u, at) { 0.5 } else { 1.02 } * q;
+            if let Some(on) = u.tile(&p.parent).filter(|_| !p.before) {
+                let d = at - on.at.x;
+                let n = d.normalized();
+                let (a, b) = (on.at.x + n * on.size.x * 0.5, at - n * size * 0.5);
+                if (b - a).dot(n) > 2. {
+                    self.pen.line(a, b, 3.6, c, 0.9);
+                }
+            }
+            self.pen.plate(Rect::from_center_size(at, Vec2::splat(size)), size * 0.26 * self.pen.cam.zoom, fade(c, 0.22), c, 2.4);
+            self.pen.glow(at, g.rest * 1.2, c, 0.3);
+            // An ability that now touches someone else.
+            for n in &p.unit.nodes {
+                let was = u.data.nodes.iter().find(|o| o.key == n.key);
+                if let (true, Some(o)) = (n.key != *key && was.is_some_and(|w| w.whom != n.whom) && content::aims(&n.ability), u.tile(&n.key)) {
+                    self.pen.plate(Rect::from_center_size(o.at.x, Vec2::splat(o.size.x + 9.)), o.size.x * 0.27, Color32::TRANSPARENT, fade(GOLD, 0.95), 2.4);
+                }
+            }
+            // Whom it touches on our side. For theirs the way to the fight lights up.
+            if aims && p.side != "foe" {
+                for o in tb.units.iter().filter(|o| o.row() && (o.id == u.id) == (p.who == "self")) {
+                    self.pen.ring(o.at.x, g.r * 1.26, 3.4, LEFT, if p.who == "self" { 0.95 } else { 0.5 });
                 }
             }
         }
-        if rows.is_empty() {
+    }
+
+    /// Name and one short line of a node, as it is in `now`.
+    fn row(&self, u: &Unit, x: &Tile, now: &ShopUnit) -> Row {
+        let trigger = x.kind != Kind::Ability;
+        let ink = if trigger { self.side(u) } else { bright(ability_rgb(&x.icon)) };
+        let node = now.nodes.iter().find(|n| n.key == x.key);
+        let [a, whom, b] = content::line(trigger, &x.icon, node.map_or("", |n| &n.whom));
+        let side = tint(side_ink(node.map_or("", |n| &n.side)), Color32::WHITE, 0.25);
+        let bits = [(a, Color32::WHITE), (whom, side), (b, Color32::WHITE)].into_iter().filter(|b| !b.0.is_empty()).collect();
+        Row { name: Some(content::name(trigger, &x.icon)), ink: Some(ink), bits, ..Default::default() }
+    }
+    /// Everything there is to read about a unit, always in the same place under it and always as wide:
+    /// one node, the whole of it, or what the ability in the hand would do where it is.
+    fn card(&self) {
+        let tb = self.tb;
+        if tb.fight.is_some() {
             return;
         }
-        let (big, small, step) = if rows.len() > 5 { (20., 17., 46.) } else { (25., 19., 60.) };
-        let left = step * 0.98;
-        let right = 64.;
-        let wide = rows.iter().map(|r| {
-            let line: f32 = r.line.iter().map(|b| self.pen.width(&b.0, small)).sum();
-            (self.pen.width(name_of(&r.icon, r.trigger), big) + right).max(line)
-        }).fold(0., f32::max) + left + 18.;
-        let tall = rows.len() as f32 * step + 14.;
-        let at = u.tile(&h.tile).map_or(u.at.x, |x| x.at.x);
-        // Above everything that is said already, else beside it: the first place where it covers nothing.
-        let mut solid: Vec<Rect> = busy.to_vec();
-        solid.extend(u.tiles.iter().map(|x| Rect::from_center_size(x.at.x, Vec2::splat(x.size.x + 16.))));
-        solid.push(Rect::from_min_size(Pos2::ZERO, vec2(190., 40.)));
-        solid.push(Rect::from_center_size(u.at.x, Vec2::splat(self.b.g.r * 2.4)));
-        let r = clear(vec2(wide, tall), at, &solid);
-        self.pen.shade(r, 26., 0.6 * k);
-        self.pen.plate(r, 10., fade(Color32::from_rgb(11, 13, 24), 0.97 * k), fade(ICE, 0.5 * k), 1.3);
-        for (i, e) in rows.iter().enumerate() {
-                        let y = r.top() + 7. + step * i as f32;
-            if i > 0 {
-                self.pen.line(pos2(r.left() + 14., y), pos2(r.right() - 14., y), 1.4, ICE, 0.22 * k);
+        let (u, tile, first, k) = match (&tb.held, &tb.hover) {
+            (Some(Held::Tile(u, key, _)), _) => (u, key, tb.grabbed - 1., 1.),
+            (None, Some(h)) => (&h.unit, &h.tile, h.first, self.look_k(h.first, h.until)),
+            _ => return,
+        };
+        let Some(u) = tb.unit(u).filter(|_| k > 0.01) else { return };
+        let of = |x: &Tile| match tb.place().filter(|_| tb.held_tile(&u.id) == Some(&x.key)) {
+            Some(p) => self.row(u, x, &p.unit),
+            // Let go between places, it goes back to where it was.
+            None => self.row(u, x, &u.data),
+        };
+        let live: Vec<&Tile> = u.tiles.iter().filter(|x| x.burn.is_none()).collect();
+        let (st, cols, wide) = if tile.is_empty() {
+            let order = std::iter::once("t").chain(u.data.nodes.iter().map(|n| n.key.as_str()));
+            let rows: Vec<Row> = order.filter_map(|key| live.iter().find(|x| x.key == key)).map(|x| {
+                let r = of(x);
+                Row { icon: Some((x.kind != Kind::Ability, x.icon.clone(), r.ink.unwrap())), name: None, ..r }
+            }).collect();
+            (LISTED, rows.chunks(2).map(|c| c.to_vec()).collect::<Vec<_>>(), 0.)
+        } else {
+            let Some(x) = live.iter().find(|x| x.key == *tile) else { return };
+            // As wide as the longest thing it can say about this unit, so nothing jumps from node to node.
+            let mut all: Vec<Row> = live.iter().map(|x| self.row(u, x, &u.data)).collect();
+            if let Some(l) = tb.lift.as_ref().filter(|_| x.loose) {
+                all.extend(l.places.iter().map(|p| self.row(u, x, &p.unit)));
             }
-            self.pen.icon(e.trigger, &e.icon, pos2(r.left() + left * 0.52, y + step * 0.5), step * 0.68, fade(e.ink, k));
-            let x = r.left() + left;
-            self.pen.num(name_of(&e.icon, e.trigger), pos2(x, y + step * 0.31), Side::Left, big, tint(e.ink, Color32::WHITE, 0.12), e.ink, k, e.ink, 0.25);
-            let mut at = x;
-            for (s, c) in &e.line {
-                if !s.is_empty() {
-                    self.pen.num(s, pos2(at, y + step * 0.71), Side::Left, small, *c, *c, k, ICE, 0.);
-                    at += self.pen.width(s, small);
-                }
-            }
-            let slot = pos2(r.right() - 27., y + step * 0.31);
-            if e.trigger {
-                source_mark(&self.pen, slot, big / 22. * 0.95, source_of(&e.icon), k);
-            } else {
-                self.pen.num(&format!("+{}", e.level), slot, Side::Mid, big * 0.95, tint(e.ink, Color32::WHITE, 0.55), tint(e.ink, Color32::WHITE, 0.4), k, e.ink, 0.2);
-            }
+            (NAMED, vec![vec![of(x)]], card::measure(&self.pen, &[all], &NAMED).0[0] + 16.)
+        };
+        let (mut each, tall) = card::measure(&self.pen, &cols, &st);
+        if wide > 0. {
+            each[0] = wide;
         }
+        let g = self.b.g;
+        let size = vec2(each.iter().sum(), tall);
+        let x = (u.at.x.x - size.x * 0.5).clamp(14., W - 14. - size.x);
+        let r = Rect::from_min_size(pos2(x, g.unit_y + g.r * 1.1 + g.stat * 1.16 + 10.), size);
+        self.pen.settled(true);
+        card::paint(&self.pen, r, &cols, &each, &st, self.t - first, 0., ICE, k);
     }
 }
 fn on(b: bool) -> f32 {

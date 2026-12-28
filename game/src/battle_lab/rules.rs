@@ -1,7 +1,5 @@
 //! The live shop rules of `lab/rules/`, called in the page as JSON. Nothing here knows how anything looks.
 use super::kit::Battle;
-use std::collections::BTreeMap;
-use std::sync::OnceLock;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -69,13 +67,6 @@ pub enum To {
     Arrow { from: String, dir: String },
     Before { before: String },
 }
-/// The scripted film: who is on the table when it begins.
-#[derive(Deserialize, Clone, Debug)]
-pub struct Lesson {
-    pub team: Vec<ShopUnit>,
-    pub offers: Vec<ShopUnit>,
-}
-
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 unsafe extern "C" {
@@ -104,20 +95,6 @@ fn call<T: DeserializeOwned>(name: &str, args: impl Serialize) -> Option<T> {
             None
         }
     }
-}
-/// Names, lines and the few words about places. Read once.
-#[derive(Deserialize, Default)]
-pub struct Words {
-    pub triggers: BTreeMap<String, [String; 2]>,
-    pub abilities: BTreeMap<String, [String; 2]>,
-    pub ui: BTreeMap<String, String>,
-}
-pub fn words() -> &'static Words {
-    static W: OnceLock<Words> = OnceLock::new();
-    W.get_or_init(|| call("words", ()).unwrap_or_default())
-}
-pub fn lesson() -> Lesson {
-    call("lesson", ()).expect("lesson")
 }
 pub fn deal(seed: i64) -> Vec<ShopUnit> {
     call("deal", (seed,)).unwrap_or_default()

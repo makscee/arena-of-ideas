@@ -1,35 +1,36 @@
 // Experiment 2: does building a chain feel good? No battle, only the first turn's forecast against an enemy that does nothing.
 // port: direction -> [side, who]. side: me | ally | foe | same (keeps the parent's target)
 const D={U:[0,-1],R:[1,0],D:[0,1],L:[-1,0]},OPP={U:'D',D:'U',L:'R',R:'L'},ARROW={U:'↑',R:'→',D:'↓',L:'←'};
+// These phrases are keys: the rules match on them. What a player reads for each is in content.json, `whom`.
 const FRONT=['foe','the front enemy'],RND=['foe','a random enemy'],ME=['me','this unit'],PAL=['ally','a random ally'],SAME=['same','the same target'];
 const TRIG={
- start:{name:'Battle Start',when:'Once, when the battle begins',num:'Starts at 0',io:{U:ME,R:FRONT,L:PAL}},
- strike:{name:'Strike',when:'When this unit strikes. Only the front unit does',num:'Starts at its power',io:{U:ME,R:['foe','the enemy it struck']}},
- dealt:{name:'Damage Dealt',when:'After damage lands on enemies, unless this unit caused it',num:'Starts at the damage',io:{U:ME,R:['foe','the damaged enemy'],L:PAL}},
- taken:{name:'Damage Taken',when:'After this unit loses HP and survives',num:'Starts at the HP lost',io:{U:ME,R:['foe','the attacker']}},
- asummon:{name:'Ally Summoned',when:'When another unit summons an ally',num:'Starts at its HP',io:{U:ME,L:['ally','the new ally'],R:FRONT}},
- esummon:{name:'Enemy Summoned',when:'When an enemy is summoned',num:'Starts at its HP',io:{U:ME,R:['foe','the new enemy'],L:PAL}},
- adeath:{name:'Ally Death',when:'When another ally dies',num:'Starts at its max HP',io:{U:ME,R:['foe','the killer'],L:PAL}},
- edeath:{name:'Enemy Death',when:'When an enemy dies',num:'Starts at the last hit',io:{U:ME,R:RND,L:PAL}},
- ashield:{name:'Ally gains Shield',when:'When another unit shields your team',num:'Starts at that Shield',io:{U:ME,L:['ally','the shielded ally'],R:FRONT}},
- ahp:{name:'Ally gains HP',when:'When another unit gives your team HP',num:'Starts at that HP',io:{U:ME,L:['ally','the ally who gained it'],R:FRONT}},
- apower:{name:'Ally gains Power',when:'When another unit gives your team power',num:'Starts at that power',io:{U:ME,L:['ally','the ally who gained it'],R:FRONT}},
- eshield:{name:'Enemy gains Shield',when:'When an enemy gains Shield',num:'Starts at that Shield',io:{U:ME,R:['foe','the shielded enemy'],D:RND}},
+ start:{io:{U:ME,R:FRONT,L:PAL}},
+ strike:{io:{U:ME,R:['foe','the enemy it struck']}},
+ dealt:{io:{U:ME,R:['foe','the damaged enemy'],L:PAL}},
+ taken:{io:{U:ME,R:['foe','the attacker']}},
+ asummon:{io:{U:ME,L:['ally','the new ally'],R:FRONT}},
+ esummon:{io:{U:ME,R:['foe','the new enemy'],L:PAL}},
+ adeath:{io:{U:ME,R:['foe','the killer'],L:PAL}},
+ edeath:{io:{U:ME,R:RND,L:PAL}},
+ ashield:{io:{U:ME,L:['ally','the shielded ally'],R:FRONT}},
+ ahp:{io:{U:ME,L:['ally','the ally who gained it'],R:FRONT}},
+ apower:{io:{U:ME,L:['ally','the ally who gained it'],R:FRONT}},
+ eshield:{io:{U:ME,R:['foe','the shielded enemy'],D:RND}},
 };
 const ABIL={
- shot:{name:'Magic Missile',likes:'foe',hit:1,say:(t,n)=>`Hit ${t} for ${n}`,io:{U:SAME,R:RND}},
- ricochet:{name:'Ricochet',likes:'foe',hit:1,say:(t,n,l,c)=>`Hit ${t} ${c} times for 1`,io:{U:SAME,R:RND,D:ME}},
- split:{name:'Split Shot',likes:'foe',hit:1,say:(t,n)=>`Hit ${t} and one more enemy for ${n} each`,io:{U:SAME,R:['foe','the second target'],D:RND}},
- plague:{name:'Plague',likes:'foe',hit:1,say:(t,n)=>`Infect ${t} for ${n} damage every turn`,io:{U:SAME,R:RND,L:ME}},
- bomb:{name:'Bomb',likes:'foe',say:(t,n)=>`Arm ${t}. On death, it deals ${n} to all its allies`,io:{U:SAME,R:RND}},
- expose:{name:'Expose',likes:'foe',say:t=>`The next hit on ${t} deals double`,io:{U:SAME,R:RND}},
- bone:{name:'Bone Cannon',likes:'any',hit:1,say:(t,n)=>`Sacrifice your weakest other ally. Hit an enemy for ${n}, once per HP it had`,io:{R:['foe','the enemy hit'],U:PAL,L:ME}},
- treant:{name:'Summon Treant',likes:'any',say:(t,n)=>`Summon a Treant with ${n} HP`,io:{U:['ally','the Treant'],R:FRONT,L:ME}},
- reanimate:{name:'Reanimate',likes:'any',say:(t,n)=>`Bring back your last fallen ally with ${n} HP`,io:{U:['ally','the revived ally'],R:FRONT,L:ME}},
- shield:{name:'Shield',likes:'us',say:(t,n)=>`Give ${t} ${n} Shield`,io:{U:SAME,R:FRONT,L:PAL}},
- heal:{name:'Heal',likes:'us',say:(t,n)=>`Heal ${t} for ${n}`,io:{U:SAME,L:PAL,D:ME}},
- vitality:{name:'Vitality',likes:'us',say:(t,n)=>`Give ${t} ${n} max HP`,io:{U:SAME,L:PAL}},
- strength:{name:'Strength',likes:'us',say:(t,n)=>`Give ${t} ${n} power`,io:{U:SAME,R:FRONT}},
+ shot:{likes:'foe',hit:1,io:{U:SAME,R:RND}},
+ ricochet:{likes:'foe',hit:1,io:{U:SAME,R:RND,D:ME}},
+ split:{likes:'foe',hit:1,io:{U:SAME,R:['foe','the second target'],D:RND}},
+ plague:{likes:'foe',hit:1,io:{U:SAME,R:RND,L:ME}},
+ bomb:{likes:'foe',io:{U:SAME,R:RND}},
+ expose:{likes:'foe',io:{U:SAME,R:RND}},
+ bone:{likes:'any',hit:1,io:{R:['foe','the enemy hit'],U:PAL,L:ME}},
+ treant:{likes:'any',io:{U:['ally','the Treant'],R:FRONT,L:ME}},
+ reanimate:{likes:'any',io:{U:['ally','the revived ally'],R:FRONT,L:ME}},
+ shield:{likes:'us',io:{U:SAME,R:FRONT,L:PAL}},
+ heal:{likes:'us',io:{U:SAME,L:PAL,D:ME}},
+ vitality:{likes:'us',io:{U:SAME,L:PAL}},
+ strength:{likes:'us',io:{U:SAME,R:FRONT}},
 };
 const BUDGET=10,GUESS=5;
 // unit: {id,p,h,t,spare:[],n:[{a,l,p,d}]}; parents come before children, p=-1 is the trigger

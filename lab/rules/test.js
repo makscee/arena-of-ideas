@@ -10,3 +10,10 @@ for(let s=1;s<3000;s++){const a=S.fuse(S.roll(s),S.roll(s+9000),'x')||S.roll(s),
  const n=B1.nodes[s%B1.nodes.length],fr=S.without(B1,n.key).arrows.filter(x=>x.free),to=fr[s%fr.length],B2=ok(S.move(B1,n.key,{from:to.from,dir:to.dir})),A2=ok(S.swap(B2,a.trigger,A1,[n.key]));const p=x=>{const m=x.nodes.find(y=>y.key===n.key);return(m.parent<0?'trigger':x.nodes[m.parent].key)+m.dir};p(A2)===p(B2)?kept++:lost++;A(same(S.swap(A2,b.trigger,B2),B2))}
 console.log({ops,refused,sizes,swap:{kept,lost}});
 const story=require('./session.js')(S,process.argv[2]==='show');if(process.argv[2]==='show')console.log(say(story.battle));console.log('session ok, winner',story.battle.events.at(-1).winner,'turns',story.battle.events.at(-1).turn);
+
+// Every trigger, ability and target the rules know has its words, a node's hover never says more than twelve, and its line has two to five.
+{const C=require('../content.json'),{TRIG,ABIL}=S.engine,n=t=>t.split(/\s+/).filter(Boolean).length,worst=[0,''];
+ for(const[g,R]of[['triggers',TRIG],['abilities',ABIL]]){for(const k in C[g])A(R[k],'unknown '+k);for(const k in R){const c=C[g][k];A(c&&c.name&&c.line,'no words for '+k);for(const o of Object.values(R[k].io))A(C.whom[o[1]],'no words for '+o[1])}}
+ for(let s=1;s<20000;s++){const u=S.roll(s);for(const key of['trigger',...u.nodes.map(x=>x.key)]){const x=u.nodes.find(x=>x.key===key),c=x?C.abilities[x.ability]:C.triggers[u.trigger],line=c.line.replace('{}',x?C.whom[x.whom][0]:'');A(n(line)>1||x,'line '+line);A(n(line)<6&&n(line)>1,'line '+line);
+  const w=n(c.name)+n(line)+u.arrows.filter(a=>a.from===key&&a.free).reduce((q,a)=>q+n(C.whom[a.says][1]),0);if(w>worst[0]){worst[0]=w;worst[1]=c.name+' '+line}}}
+ console.log('most words on one hover',...worst);A(worst[0]<=12)}

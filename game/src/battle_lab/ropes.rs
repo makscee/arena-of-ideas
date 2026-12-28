@@ -173,15 +173,16 @@ pub fn route(scene: &Scene, links: &[Link]) -> Vec<(Link, [Vec2; 4])> {
                             if p.y < 40. || p.x < 14. {
                                 cost += 6.;
                             }
-                            if p.x > 594. {
-                                cost += 2.;
+                            // Around the outside is a long way for nothing.
+                            if p.x > a.2.x.max(b.2.x) + cell * 0.8 || p.x < a.2.x.min(b.2.x) - cell * 0.8 {
+                                cost += 1.2;
                             }
                         }
                         let long: f32 = pts.windows(2).map(|w| (w[1] - w[0]).length()).sum();
-                        cost += 1.1 * long / cell;
+                        cost += 1.4 * long / cell;
                         if j == 2 {
-                            // The mark for the starting number is there.
-                            cost += 1.5;
+                            // From below it has to come up between trigger and portrait.
+                            cost += 0.8;
                         }
                         tries.push((cost, way, pts, i, j));
                     }
