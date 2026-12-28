@@ -74,6 +74,8 @@ impl Run {
             taken.push(c.hero(&o.unit.looks[0]).unwrap());
         }
         let mut first = true;
+        let early = new_floor && (3..=6).contains(&self.floor);
+        let mut partner: Option<Unit> = None;
         for slot in 0..self.offers.len() {
             if let Some(o) = &mut self.offers[slot]
                 && o.frozen
@@ -84,7 +86,14 @@ impl Run {
             // Repeated offers are allowed in every arm except the two
             // explicit variety controls. At most one resource-biased slot.
             let mut candidates = Vec::new();
-            if matches!(kind, Unique | Colours) || (first && !(kind == Fresh && !new_floor)) {
+            let prefer = match kind {
+                Unique | Colours => true,
+                Pair => early && partner.is_some(),
+                Early => early && first,
+                Fresh => new_floor && first,
+                _ => first,
+            };
+            if prefer {
                 for &h in pool {
                     let keep = match kind {
                         Unique => !taken.iter().any(|o| o.name == h.name),
@@ -92,7 +101,13 @@ impl Run {
                             c.abilities[&o.ability].colour == c.abilities[&h.ability].colour
                         }),
                         Tier => h.tier == c.tier(self.floor),
-                        Listener | Provider | Missing | Either | Fresh => {
+                        Pair => {
+                            let next = make(c, self.next_id, h);
+                            let prior = partner.as_ref().unwrap();
+                            prior.looks != next.looks
+                                && (supplies(c, prior, &next) || supplies(c, &next, prior))
+                        }
+                        Listener | Provider | Missing | Either | Fresh | Early => {
                             let [listen, provide, missing] =
                                 self.resource_fit(c, &make(c, self.next_id, h));
                             match kind {
@@ -116,6 +131,7 @@ impl Run {
             };
             let h = list[self.rng.index(list.len())];
             taken.push(h);
+            partner = (first && kind == Pair && early).then(|| make(c, self.next_id, h));
             self.offers[slot] = Some(Offer {
                 unit: make(c, self.next_id, h),
                 frozen: false,

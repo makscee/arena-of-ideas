@@ -97,6 +97,8 @@ TRIALS = {
     "market": Trial("market", 180, 2, 1101000, 529319, 0.21),
     "single": Trial("single", 160, 3, 1160000, 561481, 0.22),
     "orient": Trial("orient", 180, 1, 971000, 471703, 0.22, True),
+    "distribution": Trial("distribution", 192, 3, 1210000, 598391, 0.25, True),
+    "native": Trial("native", 192, 2, 1310000, 651973, 0.20),
 }
 
 

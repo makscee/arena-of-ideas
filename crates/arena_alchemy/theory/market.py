@@ -48,6 +48,18 @@ def cases():
     return opts
 
 
+def repeat():
+    base = cases()
+    result = {}
+    for lib in ("base", "relay", "two", "mixed"):
+        for rule in ("plain", "either", "fresh", "early", "pair", "larger"):
+            src = base[f"{lib}-" + ("larger" if rule == "larger" else "plain")]
+            result[f"{lib}-{rule}"] = probe(
+                copy.deepcopy(src), track=True, market="plain" if rule == "larger" else rule
+            )
+    return result
+
+
 def stats_for(runs):
     # A new shop appears from f3. Include all pre-battle rows in f3-f6
     # even with a full team. Customers can merge, sell or use the bench.

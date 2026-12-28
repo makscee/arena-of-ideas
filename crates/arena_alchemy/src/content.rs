@@ -198,6 +198,10 @@ pub enum Market {
     Either,
     Missing,
     Fresh,
+    /// Only the first new row on floors three to six.
+    Early,
+    /// On those same floors, fit one offer to a neighbour in the shop.
+    Pair,
 }
 
 /// The UI already allows these moves. Only broaden offline bot search.
@@ -225,6 +229,8 @@ impl Single {
 pub struct Probe {
     pub market: Market,
     pub single: Single,
+    /// Log source and listener keys so a replay can follow the same parts.
+    pub track: bool,
     /// Cover redirects just the first hit in a batch rather than all of them.
     pub cover_once: bool,
     /// Postpone the entire unshielded part, ignoring Defer's normal limit.

@@ -48,14 +48,18 @@ def openings():
 
 
 def suite(name):
+    if name == "native":
+        from native import cases
+
+        return cases()
     if name in ("single", "orient"):
         import single
 
         return single.cases() if name == "single" else single.generated()
-    if name == "market":
-        from market import cases
+    if name in ("market", "distribution"):
+        from market import cases, repeat
 
-        return cases()
+        return cases() if name == "market" else repeat()
     if name in ("authors", "further"):
         from authors import libraries
 

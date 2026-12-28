@@ -647,11 +647,11 @@ fn tested_shop_policies_cannot_read_the_next_enemy_or_spend_additional_draws() {
         };
         visit(&mut reference, &c);
         for k in [
-            Plain, Unique, Colours, Tier, Listener, Provider, Either, Missing, Fresh,
+            Plain, Unique, Colours, Tier, Listener, Provider, Either, Missing, Fresh, Early, Pair,
         ] {
             c.law.probe.market = k;
             let mut r = Run::new(&c, &t, seed);
-            if k == Plain {
+            if matches!(k, Plain | Early | Pair) {
                 assert_eq!(r, first);
             }
             let mut other = r.clone();
@@ -660,7 +660,7 @@ fn tested_shop_policies_cannot_read_the_next_enemy_or_spend_additional_draws() {
             visit(&mut other, &c);
             assert_eq!(r.offers, other.offers);
             assert_eq!(r.rng, reference.rng);
-            if k == Plain {
+            if matches!(k, Plain | Early | Pair) {
                 assert_eq!(r, reference);
             }
             if k == Unique || k == Colours {
@@ -701,6 +701,70 @@ fn a_link_needs_the_right_resource_and_recipient_and_cannot_supply_itself() {
     r.team.clear();
     r.team.push(piece(X0, Y0, Left, 3));
     assert_eq!(r.resource_fit(&c, &extra), [false, true, true]);
+}
+
+#[test]
+fn early_targeting_changes_only_one_new_draw_on_the_third_floor() {
+    let mut c = lab();
+    let first = c.heroes.iter().find(|h| h.tier == 1).unwrap().clone();
+    c.heroes = vec![
+        Hero {
+            name: "source".into(),
+            side: Up,
+            ability: Y0,
+            trigger: Start,
+            ..first.clone()
+        },
+        Hero {
+            name: "receiver".into(),
+            side: Right,
+            ability: Y2,
+            trigger: X0,
+            ..first
+        },
+    ];
+    let t = Tower::placeholder(&c);
+    for seed in 0..16 {
+        let run = |mode: Market, held: bool| {
+            let mut cfg = c.clone();
+            cfg.law.probe.market = mode;
+            let mut r = Run::new(&cfg, &t, seed);
+            r.team = vec![make(&cfg, 90, &cfg.heroes[0])];
+            r.act(&cfg, &t, Action::StartFight).unwrap();
+            if held {
+                r.act(&cfg, &t, Action::Freeze { offer: 0 }).unwrap();
+            }
+            r.act(&cfg, &t, Action::StartFight).unwrap();
+            assert_eq!(r.floor, 3);
+            let cards = r
+                .offers
+                .iter()
+                .flatten()
+                .map(|o| o.unit.looks[0].clone())
+                .collect::<Vec<_>>();
+            r.act(&cfg, &t, Action::Reroll).unwrap();
+            (cards, r)
+        };
+        for held in [false, true] {
+            let i = usize::from(held);
+            let (base, original) = run(Market::Plain, held);
+            let (target, fresh) = run(Market::Early, held);
+            let (pair, related) = run(Market::Pair, held);
+            assert_eq!(target[i], "receiver");
+            assert_ne!(pair[i], pair[i + 1]);
+            for j in 0..base.len() {
+                if j != i {
+                    assert_eq!(base[j], target[j]);
+                }
+                if j != i + 1 {
+                    assert_eq!(base[j], pair[j]);
+                }
+            }
+            // After the ordinary reroll, even the offers and RNG coincide.
+            assert_eq!(original, fresh);
+            assert_eq!(original, related);
+        }
+    }
 }
 
 #[test]

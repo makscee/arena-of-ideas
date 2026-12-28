@@ -70,6 +70,28 @@ struct Availability {
     direct: bool,
     fresh: bool,
     events: Vec<On>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    history: Option<History>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct History {
+    row: Vec<String>,
+    links: Vec<Connection>,
+}
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+struct Connection {
+    source: u32,
+    ability: Ability,
+    keys: Vec<u32>,
+    listener: Trigger,
+    event: On,
+    // At least one end was just bought, the other in the incoming team.
+    new: bool,
+    // That new unit was also on the first visible row of this shop.
+    initial: bool,
+    // Both ends on the first row. No existing teammate was required.
+    together: bool,
 }
 
 fn availability(c: &Content, record: &FloorRecord) -> Availability {
@@ -78,8 +100,14 @@ fn availability(c: &Content, record: &FloorRecord) -> Availability {
     let mut distinct = std::collections::BTreeSet::new();
     let mut initial = BTreeMap::new();
     let mut row = Availability::default();
+    if c.law.probe.track {
+        row.history = Some(History::default());
+    }
     for offer in before.offers.iter().flatten() {
         let u = &offer.unit;
+        if let Some(history) = &mut row.history {
+            history.row.push(u.looks[0].clone());
+        }
         initial.insert(u.id, before.resource_fit(c, u));
         if !distinct.insert(&u.looks[0]) {
             continue;
@@ -121,7 +149,13 @@ fn availability(c: &Content, record: &FloorRecord) -> Availability {
         let Some(k) = e.cause else {
             continue;
         };
-        let EventKind::Node { unit: src, .. } = &record.fight.events[k].kind else {
+        let EventKind::Node {
+            unit: src,
+            node,
+            ability,
+            ..
+        } = &record.fight.events[k].kind
+        else {
             continue;
         };
         let (Some(a), Some(b)) = (member(src), member(unit)) else {
@@ -132,6 +166,26 @@ fn availability(c: &Content, record: &FloorRecord) -> Availability {
         };
         if !Thing::ALL.iter().any(|t| t.event() == h.on) {
             continue;
+        }
+        if a.id != b.id
+            && let Some(history) = &mut row.history
+        {
+            let key = a.nodes[*node].key;
+            assert_eq!(a.nodes[*node].ability, *ability);
+            let link = Connection {
+                source: key,
+                ability: *ability,
+                keys: b.nodes.iter().map(|n| n.key).collect(),
+                listener: b.trigger,
+                event: h.on,
+                new: old(a) && new(b) || old(b) && new(a),
+                initial: old(a) && initial.contains_key(&b.id)
+                    || old(b) && initial.contains_key(&a.id),
+                together: initial.contains_key(&a.id) && initial.contains_key(&b.id),
+            };
+            if !history.links.contains(&link) {
+                history.links.push(link);
+            }
         }
         if old(a) && new(b) || old(b) && new(a) {
             row.direct = true;

@@ -6,11 +6,14 @@ import json
 import unittest
 from collections import Counter
 
+import answers
 import authors
+import base
 import bridge
 import buy
 import candidates
 import clash
+import distribution
 import dual
 import edges
 import entry
@@ -23,6 +26,7 @@ import market
 import markets
 import menu
 import mix
+import native
 import observations
 import panels
 import paths
@@ -47,27 +51,60 @@ def encode(c):
 
 
 class Inputs(unittest.TestCase):
+    def test_existing_actions_costs_and_all_original_slots_are_preserved(self):
+        opts = native.cases()
+        self.assertEqual(len(opts), 32)
+        default = base.BASE
+        for key, c in opts.items():
+            self.assertEqual(c["abilities"], default["abilities"])
+            self.assertEqual(c["budget"], 10)
+            self.assertEqual(c["gold"], default["gold"])
+            if key == "current" or key.endswith("-replace"):
+                self.assertEqual(len(c["heroes"]), len(default["heroes"]))
+            else:
+                self.assertEqual(c["heroes"][:-4], default["heroes"])
+                for j, guest in enumerate(c["heroes"][-4:]):
+                    original = next(h for h in default["heroes"] if h["name"] == native.ROLES[j])
+                    for attribute in ("p", "hp", "level", "tier", "ability"):
+                        self.assertEqual(original[attribute], guest[attribute])
+                    if guest["trigger"].startswith("x"):
+                        tr = c["triggers"][guest["trigger"]]
+                        self.assertEqual(tr["colour"], c["abilities"][guest["ability"]]["colour"])
+                        if tr["hear"]["on"] == "block":
+                            self.assertEqual(tr["colour"], "pink")
+
+    def test_each_three_way_cycle_counts_once_and_needs_both_orientations(self):
+        self.assertEqual(answers.loops({(1, 2), (2, 0), (0, 1), (0, 3)}), [(0, 1, 2)])
+        self.assertEqual(answers.loops({(1, 2), (0, 2), (0, 1)}), [])
+        row = {"per_side": 24, "live": [18, 23], "quiet": [10, 12]}
+        self.assertTrue(answers.passed(row, "strict"))
+        row["quiet"][1] = 13
+        self.assertTrue(answers.passed(row, "both"))
+        self.assertFalse(answers.passed(row, "strict"))
+        row["live"][0] = 17
+        self.assertFalse(answers.passed(row, "both"))
+
     def test_selecting_a_supplier_keeps_the_purchase_fixed(self):
         x, y = [{"fourth": b, "live_pair": b, "fifth": b, "clear": b} for b in (True, False)]
-        row = dict(
-            on_board=None,
-            offered_now=None,
-            rolls=1,
-            added="Bat",
-            free=y,
-            both=y,
-            find=x,
-            matched=dict(sources=[False, False], choice=0, same=[x, y]),
-        )
+        row = {
+            "on_board": None,
+            "offered_now": None,
+            "rolls": 1,
+            "added": "Bat",
+            "free": y,
+            "both": y,
+            "find": x,
+            "matched": {"sources": [False, False], "choice": 0, "same": [x, y]},
+        }
         opposite = dict(
-            row, added="Virus", matched=dict(sources=[False, False], choice=1, same=[y, x])
+            row, added="Virus", matched={"sources": [False, False], "choice": 1, "same": [y, x]}
         )
         miss = dict(
             row,
             rolls=2,
             added=None,
             find=y,
-            matched=dict(sources=[False, False], choice=None, same=[y, y]),
+            matched={"sources": [False, False], "choice": None, "same": [y, y]},
         )
         self.assertEqual(list(map(hunt.validate, (row, opposite, miss))), [0, 1, None])
         result = next(hunt.summarize([row, opposite, miss]))
@@ -92,13 +129,13 @@ class Inputs(unittest.TestCase):
                 lost_link=0,
                 **{"from": "L", "to": "U"},
             )
-            return dict(
-                original=[5, 5],
-                original_train=5,
-                tests_per_panel=10,
-                practice_fights=10,
-                choices={"aligned": x, "free": x, "rank": x},
-            )
+            return {
+                "original": [5, 5],
+                "original_train": 5,
+                "tests_per_panel": 10,
+                "practice_fights": 10,
+                "choices": {"aligned": x, "free": x, "rank": x},
+            }
 
         rows = [board([6, 6], True), board([9, 4], True), board([5, 5], False)]
         out = rotate.summary(rows, "free")
@@ -228,6 +265,31 @@ class Inputs(unittest.TestCase):
         self.assertEqual((v["ever"], v["everAll"]), (50, 100))
         self.assertEqual((v["fired"], v["all"]), (33.33, 66.67))
         self.assertEqual(v["variety"], 2)
+
+    def test_returning_pair_requires_physical_parts_after_fusion(self):
+        source = {"ability": "y2", "source": 8, "listener": "x2", "keys": [11]}
+        joined = dict(source, keys=[16, 11, 20])
+        self.assertTrue(distribution.survives(source, joined))
+        for change in (
+            {"keys": [16, 20]},
+            {"source": 16},
+            {"listener": "x3"},
+            {"ability": "y3"},
+        ):
+            self.assertFalse(distribution.survives(source, dict(joined, **change)))
+
+    def test_repeat_only_changes_row_policy_and_logging(self):
+        base = market.cases()
+        repeat = market.repeat()
+        self.assertEqual(len(repeat), 24)
+        for label, c in repeat.items():
+            library, mode = label.split("-")
+            copy_from = "plain" if mode in ("early", "pair") else mode
+            ref = copy.deepcopy(base[f"{library}-{copy_from}"])
+            ref["law"]["probe"]["track"] = True
+            if copy_from != mode:
+                ref["law"]["probe"]["market"] = mode
+            self.assertEqual(ref, c)
 
     def test_removal_of_the_original_seal_counts_as_zero(self):
         def branch(retained, wins):

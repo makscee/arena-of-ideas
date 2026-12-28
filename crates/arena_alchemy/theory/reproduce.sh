@@ -4,7 +4,7 @@
 set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 unset ALCHEMY_QUICK
-D=${1:?usage: reproduce.sh OUTPUT_DIRECTORY [build|fields|matches|pools|early|menus|seals|follow|proof|all] ...}
+D=${1:?usage: reproduce.sh OUTPUT_DIRECTORY [build|fields|matches|rematches|pools|early|menus|seals|follow|proof|all] ...}
 mkdir -p "$D"
 D=$(cd "$D" && pwd)
 T=crates/arena_alchemy/theory
@@ -39,6 +39,9 @@ fields() {
     done
     table availability market "$D/market"
     table availability-each market "$D/market" --each
+    table returning distribution "$D/distribution"
+    table returning-each distribution "$D/distribution" --each
+    table native-use native "$D/native"
     table singles single "$D/single"
     table singles-each single "$D/single" --each
     table orient-audit authors "$D/orient"
@@ -67,6 +70,10 @@ matches() {
     local depth=(numbers frequency copy self all-hear second four)
     detailed deep1 pdeep1 r1 "${depth[@]}"
     detailed reference reference-panel reference-loop current control side
+    for suite in reference deep1; do
+        table "$suite-answers" answers "$D/$suite" "$D/$suite-answers" --compute
+        table "$suite-cohorts" cohorts "$D/$suite" "$D/$suite-cohorts" --compute
+    done
     table l1 rallies "$D/deep1" --compute
     table options1 options "$D/deep1" --compute
     table options2 options "$D/dials" --compute --only \
@@ -86,6 +93,47 @@ matches() {
     table scale relay "$D/verify" "$D/scale" --compute --first --only near-room wide-both --modes all
     table rotate rotate "$D/single" "$D/rotate" --compute
     table rotate-each rotate "$D/single" "$D/rotate" --each
+}
+
+rematch() {
+    local suite=$1
+    shift
+    detailed "$suite" "$suite-panel" "$suite-loop" "$@"
+    table "$suite-answers" answers "$D/$suite" "$D/$suite-answers" --compute
+}
+rematches() {
+    local current
+    for current in ${SUITES:-verify targeting finalists gfull sfull distribution}; do
+        case "$current" in
+            verify)
+                rematch verify numbers aim stats side full-3 full-4 outside near-room near-both \
+                    near-outside wide-open wide-both local-both
+                table verify-cohorts cohorts "$D/verify" "$D/verify-cohorts" --compute --only \
+                    numbers aim stats side full-3 full-4 near-room near-outside
+                ;;
+            targeting)
+                rematch targeting usual-stats aim-stats usual-guard-open aim-guard-open
+                ;;
+            finalists)
+                rematch finalists push-mark push-mark-pass push-pass3 push-lead push-shift \
+                    launder-strike-12 tax-any-strike-8 tax-any-keep-8 wait-any-strike-8
+                table efinalists edges "$D/finalists" --compute
+                ;;
+            gfull)
+                rematch gfull plain-stock pool-stock pool-cycle both-stock both-cycle both-flat \
+                    outside-stock outside-cycle outside-safe outside-flat random-cycle narrow-cycle
+                table gfull-cohorts cohorts "$D/gfull" "$D/gfull-cohorts" --compute
+                ;;
+            sfull)
+                rematch sfull take observe wait clean push-pass shift share two-routes two-a two-any
+                table esfull edges "$D/sfull" --compute
+                ;;
+            distribution)
+                rematch distribution {base,relay,two,mixed}-{plain,either,early}
+                ;;
+            *) echo "Unknown rematch suite: $current" >&2; exit 2 ;;
+        esac
+    done
 }
 
 pools() {
@@ -226,8 +274,8 @@ proof() {
 
 for group; do
     case "$group" in
-        all) build; fields; matches; pools; early; menus; seals; follow; proof ;;
-        build|fields|matches|pools|early|menus|seals|follow|proof) "$group" ;;
+        all) build; fields; matches; rematches; pools; early; menus; seals; follow; proof ;;
+        build|fields|matches|rematches|pools|early|menus|seals|follow|proof) "$group" ;;
         *) echo "Unknown group: $group" >&2; exit 2 ;;
     esac
 done
