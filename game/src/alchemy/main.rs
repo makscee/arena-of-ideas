@@ -13,6 +13,7 @@ mod pen;
 mod ropes;
 mod rules;
 mod score;
+mod shelf;
 mod sound;
 mod table;
 mod yard;
@@ -45,6 +46,10 @@ pub mod page {
         pub fn gameSave(s: &str);
         /// What starts to sound on this frame, as JSON.
         pub fn gameSound(s: &str);
+        /// The gallery: what it wants to see since the last frame as JSON or nothing, how far it has scrolled, and what it hears back.
+        pub fn gameShelf() -> String;
+        pub fn gameScroll() -> f32;
+        pub fn gameTold(s: &str);
     }
 }
 #[cfg(not(target_arch = "wasm32"))]
@@ -69,6 +74,13 @@ pub mod page {
     pub fn gameState(_: &str) {}
     pub fn gameSave(_: &str) {}
     pub fn gameSound(_: &str) {}
+    pub fn gameShelf() -> String {
+        String::new()
+    }
+    pub fn gameScroll() -> f32 {
+        0.
+    }
+    pub fn gameTold(_: &str) {}
 }
 
 #[derive(Resource)]
@@ -78,6 +90,8 @@ struct Play {
     frames: u32,
     /// Nothing but these portraits, eight to a row: the pictures of the gallery (`alchemy/cast.mjs`).
     cast: Option<Vec<String>>,
+    /// Every hero as the shop shows it, instead of a run.
+    shelf: Option<shelf::Shelf>,
 }
 /// Portraits, as many of each hero as were ever needed at once.
 #[derive(Resource)]
@@ -97,7 +111,7 @@ fn main() {
     let cast = v["cast"].as_array().map(|a| a.iter().filter_map(|n| n.as_str().map(String::from)).collect());
     App::new()
         .insert_resource(ClearColor(Color::BLACK))
-        .insert_resource(Play { game, bodies: vec![], frames: 0, cast })
+        .insert_resource(Play { game, bodies: vec![], frames: 0, cast, shelf: v["show"].as_bool().unwrap_or(false).then(shelf::Shelf::new) })
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {
@@ -156,11 +170,14 @@ fn portrait(commands: &mut Commands, quad: &Handle<Mesh>, look: &str, shaders: &
         .id()
 }
 /// The board is 1280 by 720 points and grows or shrinks with the window, and every real pixel is drawn.
-fn zoom(window: &Window) -> f32 {
+fn zoom(window: &Window, shelf: bool) -> f32 {
+    if shelf {
+        return shelf::zoom(window.width());
+    }
     (window.width() / score::W).min(window.height() / 720.).max(0.2)
 }
-fn fit(window: Single<&Window>, mut settings: Query<&mut EguiContextSettings>) {
-    let z = zoom(&window);
+fn fit(window: Single<&Window>, play: Res<Play>, mut settings: Query<&mut EguiContextSettings>) {
+    let z = zoom(&window, play.shelf.is_some());
     for mut s in &mut settings {
         if (s.scale_factor - z).abs() > 1e-5 {
             s.scale_factor = z;
@@ -168,7 +185,7 @@ fn fit(window: Single<&Window>, mut settings: Query<&mut EguiContextSettings>) {
     }
 }
 
-fn draw(mut contexts: EguiContexts, mut play: ResMut<Play>) -> Result {
+fn draw(mut contexts: EguiContexts, window: Single<&Window>, mut play: ResMut<Play>) -> Result {
     let ctx = contexts.ctx_mut()?;
     kit::install_fonts(ctx);
     let play = &mut *play;
@@ -185,6 +202,10 @@ fn draw(mut contexts: EguiContexts, mut play: ResMut<Play>) -> Result {
                 stage.body(Body::new(&[look.clone()], at, 56., t as f32 + i as f32 * 0.7));
             }
             return;
+        }
+        if let Some(shelf) = &mut play.shelf {
+            let table = &play.game.table;
+            return shelf.frame(&mut Stage::new(ui, &mut bodies), zoom(&window, true), t, &page::gameHand(), &table.run, &table.tower);
         }
         play.game.frame(&mut Stage::new(ui, &mut bodies), t, &page::gameHand(), &page::gameKeys());
     });
@@ -205,7 +226,7 @@ fn place(
     mut portraits: Query<(&MeshMaterial2d<Spirit>, &mut Transform, &mut GlobalTransform, &mut Visibility), With<Portrait>>,
 ) {
     let size = window.size();
-    let zoom = zoom(&window);
+    let zoom = zoom(&window, play.shelf.is_some());
     let mut used: HashMap<&str, usize> = HashMap::new();
     for b in &play.bodies {
         for (i, l) in b.layers.iter().enumerate() {

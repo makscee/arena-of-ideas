@@ -273,7 +273,7 @@ mod tests {
 
     #[test]
     fn a_line_of_coins_is_a_hero() {
-        let b = Board { g: Geo::shop(1.) };
+        let b = Board { g: Geo::shop(1.), shelf: None };
         for n in 0..=SHOWN {
             let all: Vec<Pos2> = (0..n).map(|i| coin_at(&b, i, n)).collect();
             let lines: std::collections::BTreeSet<(i32, i32)> = all.iter().map(|p| (((p.x - b.coins().x) / COLUMN * 2.).round() as i32, p.y as i32)).collect();

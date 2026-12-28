@@ -1,5 +1,6 @@
 {
  "about": "What the gallery says beyond the game's own short lines: one full sentence for each trigger and ability, and what the numbers of the rules mean. {n} is the number that arrives.",
+ "houses": {"blue": "Mages", "pink": "Paladins", "orange": "Druids", "yellow": "Rogues", "teal": "Medics", "purple": "Warlocks", "green": "Death Knights", "brown": "Warriors"},
  "triggers": {
   "start": "Once, before the first strike. The number starts at 0, so only levels count.",
   "strike": "Each time this unit strikes. Starts with its power.",

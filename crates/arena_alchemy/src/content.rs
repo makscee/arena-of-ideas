@@ -85,6 +85,9 @@ pub struct TriggerDef {
     pub name: String,
     pub line: String,
     pub source: Option<Source>,
+    /// The house it belongs to. Only heroes of that house have it.
+    #[serde(default)]
+    pub colour: Option<Colour>,
     pub sides: Sides,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

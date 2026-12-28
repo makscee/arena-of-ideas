@@ -33,18 +33,16 @@ pub struct Row {
     pub end: Option<(String, Color32)>,
     pub rule: bool,
 }
+/// Between a name and the number after it.
+const GAP: f32 = 26.;
 /// Where the short lines start when they stand level beside the names.
 fn first(pen: &Pen, rows: &[Row], st: &Style) -> Option<f32> {
     st.even.then(|| rows.iter().filter_map(|r| r.name.as_ref()).map(|n| pen.width(n, st.name)).fold(0., f32::max) + 16.)
 }
-/// A fraction is two small digits in one letter: it is written larger.
-fn tall(s: &str, st: &Style) -> f32 {
-    st.line * if s.contains(['½', '¼', '¾']) { 1.3 } else { 1. }
-}
 fn wide(pen: &Pen, r: &Row, st: &Style, first: Option<f32>) -> f32 {
     let bits: f32 = r.bits.iter().map(|b| pen.width(&b.0, st.line)).sum();
     let title = r.name.as_ref().map_or(0., |n| pen.width(n, st.name));
-    let end = r.end.as_ref().map_or(0., |e| 26. + pen.width(&e.0, tall(&e.0, st)));
+    let end = r.end.as_ref().map_or(0., |e| GAP + pen.width(&e.0, st.line));
     let icon = if r.icon.is_some() { st.icon + 14. } else { 0. };
     icon + if r.name.is_none() { bits + end } else if st.two { (title + end).max(bits) } else if bits == 0. { title + end } else { first.unwrap_or(title + 12.) + bits + end }
 }
@@ -88,16 +86,19 @@ pub fn paint(pen: &Pen, r: Rect, cols: &[Vec<Row>], each: &[f32], st: &Style, ag
             }
             let center = (left + right) * 0.5;
             let from = x;
-            let (mut line, mut head) = (y, y);
+            let (mut line, mut head, mut after) = (y, y, None);
             if let Some(name) = &row.name {
                 let c = row.ink.or(row.icon.as_ref().map(|i| i.2)).unwrap_or(Color32::WHITE);
                 if st.two {
                     (head, line) = (y - st.line * 0.62, y + st.name * 0.6);
                 }
                 if st.mid && st.two {
-                    x = center - pen.width(name, st.name) * 0.5;
+                    // The number stands right after the name, and both together in the middle.
+                    let more = row.end.as_ref().map_or(0., |e| GAP * 0.6 + pen.width(&e.0, st.name));
+                    x = center - (pen.width(name, st.name) + more) * 0.5;
                 }
                 let end = pen.num(name, pos2(x, head), Side::Left, st.name, c, c, k, ICE, 0.).right();
+                after = Some(end + GAP * 0.6).filter(|_| st.mid && st.two);
                 x = if st.two { from } else { first.map_or(end + 12., |f| x + f) };
             }
             if st.mid && st.two {
@@ -107,7 +108,8 @@ pub fn paint(pen: &Pen, r: Rect, cols: &[Vec<Row>], each: &[f32], st: &Style, ag
                 x = pen.num(s, pos2(x, line), Side::Left, st.line, *c, *c, k, ICE, 0.).right();
             }
             if let Some((s, c)) = &row.end {
-                pen.num(s, pos2(right - 13., head), Side::Right, tall(s, st), *c, *c, k, halo, 0.3);
+                let (x, side, size) = after.map_or((right - 13., Side::Right, st.line), |x| (x, Side::Left, st.name));
+                pen.num(s, pos2(x, head), side, size, *c, *c, k, halo, 0.3);
             }
         }
         left = right;

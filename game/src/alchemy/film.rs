@@ -1711,7 +1711,7 @@ impl Scene<'_, '_, '_> {
     /// A trigger as every card shows it: icon, name, one short line.
     fn trigger_row(&self, id: &str, key: &str) -> Row {
         let line = content::line(true, key, "", "");
-        Row { icon: Some((true, key.into(), self.team(id))), name: Some(content::name(true, key)), bits: vec![(line.concat(), Color32::WHITE)], end: number_ink(key), rule: false, ink: None }
+        Row { icon: Some((true, key.into(), content::trigger_ink(key, self.team(id)))), name: Some(content::name(true, key)), bits: vec![(line.concat(), Color32::WHITE)], end: number_ink(key), rule: false, ink: None }
     }
     /// An ability the same way, with whom it touches and its number.
     fn ability_row(&self, id: &str, node: usize, end: String) -> Row {
@@ -2102,7 +2102,7 @@ pub fn dots(pen: &Pen, g: &Geo, t: f32, dim: f32, waves: &[Ripple], warp: &dyn F
     let y0 = 13.;
     let more = beyond(pen) / step;
     let (sx, sy) = (more.x.ceil() as i32, more.y.ceil() as i32);
-    for iy in -sy..27 {
+    for iy in -sy..27 + 2 * sy {
         for ix in -sx..48 + sx {
             let p = pos2(ix as f32 * step + 5., iy as f32 * step + y0);
             if p.y > g.unit_y + g.r {
@@ -2144,7 +2144,7 @@ pub fn of_theirs(trigger: &str) -> bool {
 /// One step of a unit. `level` is what an ability adds to the number that passes, and how clearly it is written.
 #[allow(clippy::too_many_arguments)]
 pub fn plate(pen: &Pen, at: Pos2, size: f32, trigger: bool, key: &str, level: Option<(i64, f32)>, team: Color32, fired: f32, k: f32) {
-    let c = if trigger { team } else { bright(ability_rgb(key)) };
+    let c = if trigger { content::trigger_ink(key, team) } else { bright(ability_rgb(key)) };
     let r = Rect::from_center_size(at, Vec2::splat(size));
     let real = Rect::from_min_max(pen.cam.at(r.min), pen.cam.at(r.max));
     if k > 0.45 {
@@ -2166,11 +2166,10 @@ pub fn plate(pen: &Pen, at: Pos2, size: f32, trigger: bool, key: &str, level: Op
     let ink = tint(tint(c, Color32::WHITE, 0.25), Color32::from_rgb(4, 5, 12), fired);
     pen.icon(trigger, key, at - vec2(0., size * 0.06 * level.filter(|l| l.0 > 1).map_or(0., |l| l.1)), size * if theirs { 0.62 } else { 0.7 }, fade(ink, k));
     // An ability wears what it adds, a trigger what it does to its number.
-    let times = if trigger && size >= 24. { content::times(key).map(|(s, more)| (if more { s } else { s.trim_start_matches('×').into() }, if more { MORE } else { LESS }, 1.)) } else { None };
+    let times = if trigger && size >= 24. { content::times(key).map(|(s, more)| (s, if more { MORE } else { LESS }, 1.)) } else { None };
     if let Some((s, c, clear)) = level.filter(|l| l.1 > 0.01 && l.0 > 1).map(|(l, clear)| (format!("+{l}"), c, clear)).or(times) {
         let k = k * clear;
-        // A fraction is two small digits: it gets more room.
-        let h = (size * 0.31).max((size * 0.4).min(15.)) * if trigger && !s.starts_with('×') { 1.5 } else { 1. };
+        let h = (size * 0.31).max((size * 0.4).min(15.));
         let w = pen.width(&s, h) + 5.;
         let p = r.right_bottom() - vec2(w * 0.5 - 4., h.min(size * 0.42) * 0.36);
         pen.plate(Rect::from_center_size(p, vec2(w, h.min(size * 0.5) * 0.98)), 4., fade(INK, k), fade(c, 0.55 * k), 1.);

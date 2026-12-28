@@ -20,7 +20,7 @@ Same place, same idea, so it can be learnt: **up** stays (this unit, or the same
 | Trigger | When, and the number | Up | Right | Left |
 |---|---|---|---|---|
 | Battle Start `start` | the fight begins, 0 | self | front foe | random ally |
-| Strike `strike` | it strikes, **half** its power | self | the foe it struck | – |
+| Strike `strike` | it strikes, **all** its power (M: "strike trigger should not have been balanced down") | self | the foe it struck | – |
 | Damage Dealt `dealt` | **a neighbour's** damage lands on them, **a quarter** of it, blocked part included | self | the foe hit | random ally |
 | Enemy Hurt `ehurt` | **their front unit** is hit by anyone but this unit, and lives, **a quarter** of the hits | self | that foe | random ally |
 | Damage Taken `taken` | it is hit and lives, **half** the hit, blocked part included (M liked "a block can start an answer") | self | the attacker | – |
@@ -28,12 +28,16 @@ Same place, same idea, so it can be learnt: **up** stays (this unit, or the same
 | Enemy Summon `esummon` | they summon, **a quarter** of its HP | self | the new foe | random ally |
 | Ally Death `adeath` | **a neighbour** dies, **half** its max HP | self | the killer | random ally |
 | Enemy Death `edeath` | **this unit or a neighbour** kills a foe, **all** of the last hit | self | random foe | random ally |
-| Ally Shielded `ashield` | another unit shields one of ours, **double** the Shield | self | front foe | that ally |
-| Ally Healed `ahp` | another unit gives one of ours HP, **triple** that HP | self | front foe | that ally |
-| Ally Empowered `apower` | another unit gives one of ours power, **triple** that power | self | front foe | that ally |
-| Enemy Shielded `eshield` | a foe gains Shield, **double** the Shield | self | that foe | random ally |
+| Ally Shielded `ashield` | another unit shields one of ours, **all** the Shield. Paladins only | self | front foe | that ally |
+| Ally Healed `ahp` | another unit gives one of ours HP, **all** of it | self | front foe | that ally |
+| Ally Empowered `apower` | another unit gives one of ours power, **all** of it | self | front foe | that ally |
+| Enemy Shielded `eshield` | a foe gains Shield, **all** the Shield. Paladins only | self | that foe | random ally |
 
 **Half** is Maks's idea: "a multiplier on triggers [...] frequent triggers halving the value". The multiplier lives in the data (`mult`). Fractions round up.
+
+**Nothing counts more than once** (**A**, on M's "it is very easy to build an insane chain on it"): Ally Empowered at ×3 made power out of power. All that were above ×1 are at ×1.
+
+**A trigger can belong to a House** (M, 2026-12-28: "shield triggers should not be used by heroes of other than Paladins, the House that has shield should be the one that has that trigger, and the trigger should have that color too"). `colour` in the data: only heroes of that colour have it, and it wears the colour everywhere. So far the two shield triggers. A fused unit can still pick it from its Paladin.
 
 **Triggers that listen to a part of the field** (M, 2026-12-28: "applying only for adjacent units for example [...] damage taken by enemy, but instead only the opposite or the front", "remake many triggers to be more specialized"). In the data this is `where`: `any`, `near` (the units right before and behind this one), `front` (their first unit), `kill` (this unit or a neighbour struck the last blow). A neighbour is counted on the field at that moment, so an ally that dies or joins changes who is next to whom. Which triggers got which, and Enemy Hurt with its name, are **A**. Enemy Hurt wants the front unit alive (**A**): without that two of them kept each other going and won 84% against mixed teams. We also tried "the opposite" unit: it fired 0.2 times a fight, because most hits land in front. The once-a-turn limit of Damage Dealt is gone, the narrower ear replaces it. Bone Cannon's own victim does not wake the unit that gave it up. The screens show the multiplier on the trigger itself (M). See [BALANCE.md](BALANCE.md) for the numbers.
 

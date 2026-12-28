@@ -126,14 +126,17 @@ fn reach_and_insert_before_preserve_identity() {
     summon.trigger = Trigger::Asummon;
     assert!(summon.view(&c).nodes[0].reach.fresh);
     let u = hero(&c, "Keeper", 4);
-    let other = hero(&c, "Wizard", 5);
+    let mut other = hero(&c, "Guardian", 5);
+    other.trigger = Trigger::Ashield;
     let link = &links(&c, &[u, other])[0];
     assert_eq!((link.from, link.node, link.to), (4, 4, 5))
 }
 #[test]
 fn a_heal_is_a_sure_link() {
     let (c, _, _) = shop();
-    let team = [hero(&c, "Nurse", 1), hero(&c, "Protector", 2)];
+    let mut hears = hero(&c, "Fighter", 2);
+    hears.trigger = Trigger::Ahp;
+    let team = [hero(&c, "Nurse", 1), hears];
     let all = links(&c, &team);
     let l = all.iter().find(|l| l.from == 1).unwrap();
     assert_eq!((l.to, l.trigger, l.maybe), (2, Trigger::Ahp, false))

@@ -41,7 +41,7 @@ export function settle(base,t){let out={};
  for(const[n,v]of Object.entries(t.rules||{}))if(n in base)out=change(base,out,'rules',n,null,v);
  return out}
 export const called=n=>n.replaceAll('_',' ');
-const times=([a,b])=>a===b?'full':a===1&&b===2?'half':a===1&&b===4?'a quarter':a===2&&b===1?'double':a===3&&b===1?'triple':`${a}/${b}`;
+const times=([a,b])=>'×'+Math.round(a/b*100)/100;
 export{times};
 export function told(base,t,about,whom){
  const names={p:'power',hp:'HP',level:'level',tier:'tier',trigger:'trigger',side:'direction',ability:'ability'},lines=[];
@@ -56,12 +56,12 @@ export function told(base,t,about,whom){
 export const pack=t=>btoa(JSON.stringify(t)).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
 
 export const SORTS={tier:['Tier',h=>h.tier],name:['Name',h=>0],p:['Power',h=>-h.p],hp:['HP',h=>-h.hp],body:['Power + HP',h=>-(h.p+h.hp)],level:['Level',h=>-h.level],late:['Late teams',(h,x)=>-(x.late[h.name]||0)],links:['Links',(h,x)=>-x.links(h)]};
-export const GROUPS={tier:'Tier',trigger:'Trigger',ability:'Ability',none:'None'};
+export const GROUPS={tier:'Tier',house:'House',trigger:'Trigger',ability:'Ability',none:'None'};
 /** Heroes that pass, in groups. A row of buttons with none pressed lets everything through. */
 export function view(c,f,x){
  const q=f.q.trim().toLowerCase(),hit=(set,v)=>!set.length||set.includes(v);
  const text=h=>[called(h.name),c.triggers[h.trigger].name,c.abilities[h.ability].name,c.abilities[h.ability].colour].join(' ').toLowerCase();
  const list=c.heroes.filter(h=>hit(f.tiers,h.tier)&&hit(f.triggers,h.trigger)&&hit(f.abilities,h.ability)&&(!f.changed||x.changed(h.name))&&(!q||q.split(/\s+/).every(w=>text(h).includes(w))));
  const by=SORTS[f.sort][1];list.sort((a,b)=>by(a,x)-by(b,x)||(f.sort==='name'?0:a.tier-b.tier)||a.name.localeCompare(b.name));
- const key=h=>f.group==='none'?'':h[f.group],order=f.group==='tier'?[1,2,3,4]:f.group==='trigger'?Object.keys(c.triggers):f.group==='ability'?Object.keys(c.abilities):[''];
+ const house=h=>c.abilities[h.ability].colour,key=h=>f.group==='none'?'':f.group==='house'?house(h):h[f.group],order=f.group==='tier'?[1,2,3,4]:f.group==='house'?[...new Set(Object.values(c.abilities).map(a=>a.colour))]:f.group==='trigger'?Object.keys(c.triggers):f.group==='ability'?Object.keys(c.abilities):[''];
  return order.map(k=>({key:k,heroes:list.filter(h=>key(h)===k)})).filter(g=>g.heroes.length)}

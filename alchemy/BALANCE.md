@@ -10,26 +10,26 @@ Win percentages among those reaching each floor. A draw costs a life.
 
 | Bot | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | Clear |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Careful, 3,000 | 48.0 | 46.8 | 53.4 | 53.7 | 54.2 | 53.6 | 53.6 | 51.0 | 48.9 | 51.5 | 24.10% |
-| Skilled, 700 | 51.0 | 52.6 | 61.6 | 64.1 | 64.1 | 60.8 | 62.8 | 59.3 | 57.2 | 56.8 | 37.00% |
+| Careful, 3,000 | 46.1 | 46.4 | 52.9 | 53.5 | 53.7 | 53.1 | 48.9 | 48.9 | 47.6 | 46.2 | 20.17% |
+| Skilled, 700 | 48.1 | 57.3 | 59.7 | 66.9 | 62.1 | 64.4 | 59.1 | 56.3 | 51.8 | 56.2 | 36.29% |
 
 Every careful floor is within 45–60%. None of 700 careless runs cleared.
 
-- All ten starters won 30–60% of their duels, counting mirrors and both initiatives. Only mirrors drew.
-- Across 6,210 skilled fights, turns averaged 4.80 per fight and 3.54% of fights drew. The goal is under 3%.
-- All 37 heroes appeared in the 259 winning teams. Keeper reached 50.2%, Sensor 48.6% and Virus 41.7%. Nine heroes exceeded the longer-term 35% goal.
+- Nine starters won 30–60% of their duels, Gaffer 20%. That counts mirrors and both initiatives.
+- Across 6,227 skilled fights, turns averaged 5.15 per fight and 4.80% of fights drew. The goal is under 3%, so this got worse (3.54% before Strike went to full power).
+- All 37 heroes appeared in the 254 winning teams. Keeper reached 61.0%, Injector 47.6% and Gaffer 45.3%. Seven heroes exceeded the longer-term 35% goal. King (4.7%), Harbinger, Director and Surgeon are under 10%: four of the seven heroes of tier IV.
 - [Trigger results](TRIGGERS.md) cover repeat teams, swaps and early loops.
 
 ## Seven ways
 
-Over 200 skilled runs per way, Sacrifice cleared 46.5%, Berserk and Fortress 46% each, Grove 43.5%, Plague 41%, Lifeblood 33.5% and Gunline 29%.
+Over 200 skilled runs per way, Sacrifice cleared 43.5%, Grove 41.5%, Plague 40.5%, Fortress 37.5%, Berserk 34.5%, Gunline 26.5% and Lifeblood 25%. All are at or above the 25% goal, none is above 45%.
 
-In a separate 80-run check per way, 13.8% of Sacrifice and 17.5% of Lifeblood runs both cleared and met the strategy test. It requires two relevant units, two matching triggers or abilities, at least a quarter of purchases and at least a quarter of final-fight ability activations. The other five passed the 20% threshold.
+In a separate 80-run check per way, 13.8% of Lifeblood runs both cleared and met the strategy test. It requires two relevant units, two matching triggers or abilities, at least a quarter of purchases and at least a quarter of final-fight ability activations. The other six passed the 20% threshold.
 
 ## Other checks
 
-- Across 160 shops, stacking was best in 6.4% of opening decisions where available and 24.5% of follow-ups. Reroll, fuse and go wide all passed 10%. Changing the build swung win chance by at least ten points for 78.3% of 120 fused units.
-- Over 150 runs per bot, skipping stacks cleared 34.7% against 41.3% for free play. One giant, stats alone, skipping fusions and repeating Battle Start each cleared under 1%. This check skipped fixed pairs.
+- Across 160 shops, stacking was best in 13.8% of opening decisions where available and 31.1% of follow-ups. Reroll, fuse and go wide all passed 10%. Changing the build swung win chance by at least ten points for 80.0% of 120 fused units.
+- Over 150 runs per bot, skipping stacks cleared 32.7% against 34.7% for free play, so stacking hardly matters to a bot. One giant, stats alone, skipping fusions and repeating Battle Start each cleared under 1%. This check skipped fixed pairs.
 - In 4,212 fights, the median biggest hit grew from 4 on floor 1 to 360 on floor 10. Before floor 5, 5.09% ended on turn one (goal 5%). From floor 5, 13.3% of turns spent all ten points.
 
 ## Reproduce

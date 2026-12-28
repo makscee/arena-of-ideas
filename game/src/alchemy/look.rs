@@ -46,7 +46,7 @@ pub fn draw_table(tb: &Table, s: &mut Stage) -> (Vec<String>, Vec<String>) {
     }
     let pen = Pen::new(cam, s);
     pen.warm();
-    let mut look = Look { tb, b: tb.b, t: tb.t, pen, words: vec![], dots: vec![] };
+    let mut look = Look { tb, b: tb.b, t: tb.t, pen, words: vec![], dots: vec![], low: f32::INFINITY };
     look.draw();
     let said = look.pen.seen.borrow().iter().map(|s| s.what.clone()).collect();
     (said, look.pen.check())
@@ -61,6 +61,22 @@ pub struct Look<'a, 'b, 'c> {
     words: Vec<Word>,
     /// Where the ability in the hand could go.
     dots: Vec<Pos2>,
+    /// No card goes below this.
+    low: f32,
+}
+/// What the gallery points out.
+pub struct Marks<'a> {
+    pub chosen: &'a str,
+    pub linked: &'a [String],
+    pub changed: &'a [String],
+}
+/// One row of the shelf, `y` lower than a table stands: the units as the shop shows them, and what the hand rests on.
+pub fn draw_row(tb: &Table, s: &mut Stage, y: f32, bottom: f32, marks: &Marks) -> (Vec<String>, Vec<String>) {
+    let pen = Pen::new(Cam { shift: vec2(0., y), zoom: 1., about: Pos2::ZERO }, s);
+    let mut look = Look { tb, b: tb.b, t: tb.t, pen, words: vec![], dots: vec![], low: bottom - y };
+    look.stand(marks);
+    let said = look.pen.seen.borrow().iter().map(|s| s.what.clone()).collect();
+    (said, look.pen.check())
 }
 struct Word {
     s: String,
@@ -100,6 +116,53 @@ fn way(d: &str) -> Vec2 {
 }
 
 impl Look<'_, '_, '_> {
+    fn stand(&mut self, marks: &Marks) {
+        let tb = self.tb;
+        let g = self.b.g;
+        let mut taken: Vec<Rect> = tb.units.iter().flat_map(|u| &u.tiles).map(|x| Rect::from_center_size(x.at.x, Vec2::splat(x.size.x))).collect();
+        self.words = self.sides(&mut taken);
+        self.lean();
+        let wide = self.b.shelf.unwrap_or(W);
+        let y = self.b.floor_y();
+        let ground: Vec<_> = (0..=20).map(|i| (pos2(wide * i as f32 / 20., y), 0.05 + 0.22 * (i as f32 / 20. * PI).sin())).collect();
+        self.pen.trail(&ground, 2.2, Color32::from_rgb(92, 112, 190));
+        for (i, u) in tb.units.iter().enumerate() {
+            let name = &u.data.looks[0];
+            let (r, chosen) = (g.r * 1.27, name == marks.chosen);
+            if chosen || marks.linked.contains(name) {
+                let c = if chosen { Color32::WHITE } else { LEFT };
+                for j in 0..4 {
+                    let a = self.t * 0.06 + j as f32 / 4.;
+                    self.pen.arc(u.at.x, r, if chosen { 3.4 } else { 2.4 }, a, a + if chosen { 0.17 } else { 0.07 }, c, if chosen { 0.95 } else { 0.8 });
+                }
+                self.pen.glow(u.at.x, r * 1.5, c, if chosen { 0.16 } else { 0.05 });
+            }
+            self.body(u, i as f32 * 0.02);
+        }
+        for u in &tb.units {
+            self.shape(u);
+            let name = &u.data.looks[0];
+            let changed = marks.changed.contains(name);
+            let c = if changed { GOLD } else if name == marks.chosen { Color32::WHITE } else { ICE };
+            let says = content::called(name);
+            let size = 14.5f32.min((g.r * 2. + g.pad - 8.) / self.pen.width(&says, 1.));
+            self.pen.settled(true);
+            self.pen.num(&says, pos2(u.at.x.x, y + g.stat * 1.16 + 16.), Side::Mid, size, c, c, if changed || name == marks.chosen { 1. } else { 0.72 }, c, 0.);
+        }
+        for w in &self.words {
+            self.pen.settled(true);
+            self.pen.num(&w.s, w.at, w.side, w.size, w.c, w.c, w.k, w.c, 0.);
+        }
+        self.card();
+    }
+    /// At the edge of the table a word leans on its own node rather than off the screen.
+    fn lean(&mut self) {
+        let wide = self.b.shelf.unwrap_or(W);
+        for i in 0..self.words.len() {
+            let room = self.words[i].room(&self.pen);
+            self.words[i].at.x += (6. - room.left()).max(0.) - (room.right() - wide + 6.).max(0.);
+        }
+    }
     fn draw(&mut self) {
         let tb = self.tb;
         let g = self.b.g;
@@ -112,11 +175,7 @@ impl Look<'_, '_, '_> {
             }
         }
         self.words.extend(self.places());
-        // At the edge of the table a word leans on its own node rather than off the screen.
-        for i in 0..self.words.len() {
-            let room = self.words[i].room(&self.pen);
-            self.words[i].at.x += (6. - room.left()).max(0.) - (room.right() - W + 6.).max(0.);
-        }
+        self.lean();
         backdrop(&self.pen, &g, self.t, 1., 1. - tb.shop, 1. - tb.shop);
         self.field();
         floor(&self.pen, &g, 1., &|x| tb.floor_at(x));
@@ -774,7 +833,7 @@ impl Look<'_, '_, '_> {
             let room = Rect::from_center_size(x.at.x, Vec2::splat(x.size.x));
             let kk = kk * self.words.iter().filter(|w| !speaks || w.over && hover.is_some()).filter(|w| w.room(&self.pen).intersects(room)).map(|w| 1. - 0.85 * ramp(w.k, 0., 0.6)).fold(1., f32::min);
             let kk = kk * if !speaks && self.dots.iter().any(|d| room.contains(*d)) { 0.3 } else { 1. };
-            let c = if trigger { team } else { bright(ability_rgb(&x.icon)) };
+            let c = if trigger { content::trigger_ink(&x.icon, team) } else { bright(ability_rgb(&x.icon)) };
             if star > 0. {
                 self.pen.glow(x.at.x, x.size.x * 1.5, c, 0.9 * star);
                 self.pen.glow(x.at.x, x.size.x * 0.6, Color32::WHITE, 1.3 * star);
@@ -840,7 +899,7 @@ impl Look<'_, '_, '_> {
         if age <= 0. {
             return;
         }
-        glow(u.root(), age, self.side(u));
+        glow(u.root(), age, content::trigger_ink(&u.root().icon, self.side(u)));
         for (i, n) in chain.iter().enumerate() {
             let from = if n.parent < 0 { "t" } else { u.data.nodes[n.parent as usize].key.as_str() };
             let (Some(a), Some(b)) = (u.tile(from), u.tile(&n.key)) else { continue };
@@ -1343,7 +1402,7 @@ impl Look<'_, '_, '_> {
     /// Name and one short line of a node, as it is in `now`.
     fn row(&self, u: &Unit, x: &Tile, now: &ShopUnit) -> Row {
         let trigger = x.kind != Kind::Ability;
-        let ink = if trigger { self.side(u) } else { bright(ability_rgb(&x.icon)) };
+        let ink = if trigger { content::trigger_ink(&x.icon, self.side(u)) } else { bright(ability_rgb(&x.icon)) };
         let node = now.nodes.iter().find(|n| n.key == x.key);
         let [a, whom, b] = content::line(trigger, &x.icon, node.map_or("", |n| &n.whom), node.map_or("", |n| content::how(n.foe, &n.every)));
         let side = tint(side_ink(node.is_some_and(|n| n.foe)), Color32::WHITE, 0.25);
@@ -1428,16 +1487,25 @@ impl Look<'_, '_, '_> {
     }
     #[allow(clippy::too_many_arguments)]
     fn under(&self, u: &Unit, size: Vec2, cols: &[Vec<Row>], each: &[f32], st: &Style, first: f32, k: f32) {
-        let mut x = (u.at.x.x - size.x * 0.5).clamp(14., W - 14. - size.x);
+        let mut x = (u.at.x.x - size.x * 0.5).min(self.b.shelf.unwrap_or(W) - 14. - size.x).max(14.);
         // Beside the coins, not over them.
-        let pile = if self.tb.over() { 0. } else { super::yard::pile(self.tb.coins.len()) + 14. };
+        let pile = if self.tb.over() || self.b.shelf.is_some() { 0. } else { super::yard::pile(self.tb.coins.len()) + 14. };
         let (left, right) = (W * 0.5 - pile - size.x, W * 0.5 + pile);
         if pile > 0. && u.at.x.x < W * 0.5 && left >= 14. {
             x = x.min(left);
         } else if pile > 0. && u.at.x.x > W * 0.5 && right <= W - 14. - size.x {
             x = x.max(right);
         }
-        let r = Rect::from_min_size(pos2(x, self.foot()), size);
+        let mut y = self.foot();
+        if y + size.y + 8. > self.low {
+            // No room under it: over its signs.
+            y = u.tiles.iter().map(|x| x.at.x.y - x.size.x * 0.5).fold(f32::INFINITY, f32::min) - 26. - size.y;
+        }
+        let r = Rect::from_min_size(pos2(x, y), size);
+        if self.b.shelf.is_some() {
+            // Other rows are under it here.
+            self.pen.plate(r, 9., fade(Color32::BLACK, k), Color32::TRANSPARENT, 0.);
+        }
         self.pen.settled(true);
         card::paint(&self.pen, r, cols, each, st, self.t - first, 0., ICE, k);
     }

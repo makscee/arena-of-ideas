@@ -17,8 +17,8 @@ node alchemy/serve.mjs alchemy/out/host 8931   # that site on this machine
 Open the page. It keeps the run, also after closing. Drag to buy, order, fuse and sell. **Space** fights or pauses, **R** rerolls, **M** mutes, **F** shows the speed. `#seed=7` starts a certain run.
 
 ## Look at every hero, try other numbers
-The gallery (`/heroes` on the site) shows all heroes by tier, with filters, sorting and who wakes whom. Every number, trigger, direction and ability can be changed there, and the rules too. **Play with these** opens the game with the changes (`#tune=…`, a run of its own). **Copy for the chat** writes them down for an agent, who puts them into `content.json`. Nothing changes for other players.
-Its portraits are a small film of the game's own: `node alchemy/cast.mjs` makes it again after a hero or a colour changed.
+The gallery (`/heroes` on the site) shows all heroes as the shop shows them, by tier, House, trigger or ability, with filters, sorting and who wakes whom. Every number, trigger, direction and ability can be changed there, and the rules too. **Play with these** opens the game with the changes (`#tune=…`, a run of its own). **Copy for the chat** writes them down for an agent, who puts them into `content.json`. Nothing changes for other players.
+The heroes are drawn by the game itself in a frame (`index.html#show`). Only the large portrait beside the numbers is a small film of the game's own: `node alchemy/cast.mjs` makes it again after a hero or a colour changed.
 
 ## Change the numbers
 - Heroes, costs, levels, lines: `crates/arena_alchemy/content.json`. Words only a screen needs, and colours: `game/src/alchemy/ui.json` (this one is compiled in).

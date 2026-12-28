@@ -215,7 +215,7 @@ fn split_second_target_agrees_on_the_arrow_card_and_rope() {
         let arrow = shop.arrows.iter().find(|a| a.from == "1" && a.dir == "R").unwrap();
         assert_eq!(super::content::side(&arrow.says), label);
         assert_eq!(super::content::line(false, "shield", &shop.nodes[1].whom, "")[1], label);
-        let team = [unit, hero("Guardian", 3), hero("Harbinger", 4)];
+        let team = [unit, hero("Guardian", 3), hero("Protector", 4)];
         let wakes: Vec<_> = al::links(c, &team).into_iter().filter(|l| l.node == 2).map(|l| l.trigger).collect();
         assert_eq!(wakes, [trigger]);
     }

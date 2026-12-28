@@ -37,3 +37,16 @@ fn a_stack_raises_the_level_and_nothing_else() {
     assert_eq!((s.p, s.hp), (a.p, a.hp));
     assert_eq!(s.nodes[0].level, a.nodes[0].level + b.nodes[0].level);
 }
+
+#[test]
+fn a_trigger_with_a_colour_stays_in_its_house() {
+    let c = Content::default();
+    let of = |t| c.triggers[&t].colour;
+    assert!(of(Trigger::Ashield).is_some() && of(Trigger::Ashield) == of(Trigger::Eshield));
+    assert_eq!(of(Trigger::Ashield), Some(c.abilities[&Ability::Shield].colour));
+    for h in &c.heroes {
+        if let Some(colour) = of(h.trigger) {
+            assert_eq!(colour, c.abilities[&h.ability].colour, "{}", h.name);
+        }
+    }
+}
