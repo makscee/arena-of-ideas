@@ -371,7 +371,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     if ways > 0 {
-        for &w in Way::ALL {
+        let selected = match arg("--way", "all").as_str() {
+            "all" => Way::ALL.to_vec(),
+            one => vec![Way::parse(one)?],
+        };
+        for w in selected {
             let cfg = BotConfig::new(Skill::Skilled, Strategy::Committed(w));
             let wins = parallel_map(&seeds[..ways], threads, |&s| {
                 play_run(&c, &tower, s, cfg).run.won
