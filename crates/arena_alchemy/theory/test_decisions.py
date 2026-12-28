@@ -256,3 +256,80 @@ class PartnerChecks(unittest.TestCase):
         self.assertEqual(len(sample), 1)
         self.assertEqual(sample[0][0], ("enemy", "tendency", "summons"))
         self.assertAlmostEqual(sample[0][1]["jointDifference"], 0.3)
+
+
+class MeasurementChecks(unittest.TestCase):
+    def test_equal_floor_weights_with_an_exhaustive_first_floor(self):
+        from shop_results import grade
+
+        def stage(n, w):
+            score = dict.fromkeys(
+                [
+                    "node",
+                    "listener",
+                    "together",
+                    "levels",
+                    "other",
+                    "helped",
+                    "crowded",
+                    "crowded_loss",
+                ],
+                0,
+            )
+            fields = dict.fromkeys(
+                [
+                    "field",
+                    "stacked",
+                    "work",
+                    "active",
+                    "fused",
+                    "alive",
+                    "spent",
+                    "win",
+                    "rolls",
+                    "dropped",
+                ],
+                False,
+            )
+            return {**fields, "score": {**score, "n": n, "wins": w}}
+
+        # Elimination after the second fight. Floor one counts once, the
+        # empty third floor still counts, and the panel sizes can differ.
+        result = grade({"clear": False, "turns": [stage(20, 20), stage(40, 20)]})
+        self.assertEqual((result["first"], result["later"], result["three"]), (1, 0.25, 0.5))
+
+    def test_restoring_a_piece_and_adding_copies_have_opposite_subtractions(self):
+        from pool_effects import comparison, detail
+
+        d = {
+            i: {
+                n: {"fixed": v}
+                for n, v in [("current", 38), ("shuffle0", 42), ("smaller", 37), ("copies0", 36)]
+            }
+            for i in range(4)
+        }
+        for name, kind, expect in [("smaller", "removal", 3), ("copies0", "odds", -4)]:
+            a, b = detail(d, name, kind)
+            self.assertEqual(comparison(d, a, b, "fixed")["delta"], expect)
+
+    def test_unreached_boards_do_not_silently_leave_the_denominator(self):
+        from shop_shelf import summarize
+
+        r = {
+            "habits": [[[0, 0], [4, 2]]] * 3,
+            "plays": 4,
+            "fixed": 2,
+            "offers": {},
+            "purchases": {},
+            "late": [],
+            "wins": 1,
+            "clear": False,
+            "joined": False,
+            "used_budget": 0,
+            "late_fights": 1,
+        }
+        missed = {**r, "habits": [[[0, 0], [0, 0]]] * 3, "plays": 0, "fixed": 0}
+        s = summarize([r, missed], "pink")
+        self.assertEqual((s["fixed"], s["conditional"], s["reach"]), (0.25, 0.5, 0.5))
+        self.assertEqual(s["summonHigh"], 0.25)
+        self.assertNotIn("summonLow", s)

@@ -60,7 +60,8 @@ playable roster, deployed tower, shop, UI or browser saves.
 The main decision measure is the chance of winning a fight averaged over
 the current and following two floors. The actual playthrough follows one
 hidden path to floor ten. On each of the three floors replay the resulting
-formation against 20 different fresh enemies in both initiatives. Later
+formation against 20 different enemies in both initiatives, or all ten
+starters on floor one. Each floor has the same weight. Later
 floors missed by elimination count as zeros. These replays do not determine
 which formation to choose, cost lives, or affect subsequent play. Report
 the actual three results and full clear separately. One original shop is
@@ -68,7 +69,8 @@ one observation. Multiple fights, random continuations, and alternative
 purchases do not multiply sample size.
 
 Separate seeds generate practice, actual hidden opponents, and independent
-scoring panels. The bot keeps its RNG and strategy from the saved prefix.
+scoring panels. The same kind of team may recur. Floor one deliberately
+covers the entire set of ten single-unit opponents in all three pools. The bot keeps its RNG and strategy from the saved prefix.
 Planning never receives the actual opponent. Paired continuations start
 each floor with common streams for opponents, combat and rerolls. Extra rolls
 cannot change the next fight seed. Initial offers after the fight use the
@@ -167,3 +169,46 @@ For its purchased ability try other triggers as possible listeners.
   with the donor and none without. Rare or indirect dependencies can be
   missed. The inactive trigger, identical twin and boosted inert controls
   run independently of this check. All control flags are offline only.
+
+## The cost of the same shop slot
+
+The first two withdrawal panels disagreed on several counter counts. We
+extended the four-field screen to all ten independent fields, keeping the
+same measures and documenting corrections over unique pools. Restoration
+effects compare with the mean of the four orders of the original pool.
+Compare duplicate batches to that same mean. Correct two-sided tests over
+unique withdrawals and eight main outcomes. Report unadjusted intervals
+and also the correction within each outcome. The group based on Plague,
+Bomb, Treant and Bone Cannon loses members by construction if one of
+these is removed. Never call that change by itself new strategic diversity.
+
+An additional check separates shop odds, body value, planning bias and
+changes in the enemy field. On the fixed original practice, hidden and
+scoring towers use 128 fresh starts per field and two shopper policies.
+Reuse the full original condition within each shopper. For each of eight
+colours compare four changes confined to the player's offers.
+
+1. Pass every offer of that colour, including on rerolls. Leave a hole.
+2. Keep the same bodies in those slots. Silence their abilities and
+   triggers. They retain their levels, layout, colour, price, ability
+   equivalence for upgrades and fusion eligibility.
+3. Refill only those slots from other colours, keeping the tier.
+4. Refill from all other eligible heroes, equivalent in distribution to
+   withdrawing the colour.
+
+Every non-frozen slot consumes the original random draw and ID, even
+when empty. The unused fractional part of the same draw picks any
+replacement. Later actions may diverge. Reset the streams at each floor
+and before each battle. Neither shopper knows its next opponent. Evaluate
+on floor nine against every scoring opponent with both initiatives. Also
+report visits to floor nine, results conditional on visiting, and clears
+without any actual friendly summon or revival in fights seven to ten.
+Check reach before attributing a power change to the late game.
+
+Original minus pass estimates what this shopper makes of those options.
+Refill minus pass measures what it makes of alternative offers. Original
+minus shells measures the net benefit of the signatures, including how
+they affect shopping. Original minus refill combines use and opportunity
+cost. These are policy-dependent. The no-preference bot is a sensitivity
+check. It still searches for general board strength, has limited foresight
+and may miss unusual combinations.

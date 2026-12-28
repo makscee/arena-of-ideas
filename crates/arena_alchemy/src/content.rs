@@ -223,6 +223,14 @@ impl Single {
     }
 }
 
+/// Offline counterfactual only. No live content option can select one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shelf {
+    Pass,
+    Refill,
+    SameTier,
+}
+
 /// Isolated probes for the second content experiment. No live JSON opts in.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, default)]
@@ -238,6 +246,10 @@ pub struct Probe {
     /// (starting listener index on team A, allowed source indices as a bit set)
     #[serde(skip)]
     pub limit_sources: Option<(usize, u8)>,
+    #[serde(skip)]
+    pub shelf: Option<(Colour, Shelf)>,
+    #[serde(skip)]
+    pub mute_colour: Option<Colour>,
     pub market: Market,
     pub single: Single,
     /// Log source and listener keys so a replay can follow the same parts.
@@ -295,6 +307,8 @@ impl Probe {
             omit_node: None,
             count_nodes: false,
             limit_sources: None,
+            shelf: None,
+            mute_colour: None,
             ..*self
         } == Self::default()
     }

@@ -1218,7 +1218,12 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 add(from.a, node.level)
             };
             let ability = node.ability;
-            if side == 0 && self.content.law.probe.omit_node == Some(node.key) {
+            if side == 0
+                && (self.content.law.probe.omit_node == Some(node.key)
+                    || self.content.law.probe.mute_colour.is_some_and(|colour| {
+                        self.content.abilities[&node.ability].colour == colour
+                    }))
+            {
                 if i + 1 < u.nodes.len() {
                     self.chain(q, at, i as i8, Number::cap(a, from.c), target, None);
                 }

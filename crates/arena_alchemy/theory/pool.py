@@ -98,6 +98,11 @@ def main():
     p.add_argument("--seed", type=int, default=2_100_100)
     p.add_argument("--quick", action="store_true")
     p.add_argument("--redo", action="store_true")
+    p.add_argument(
+        "--extend",
+        action="store_true",
+        help="append independent fields to an existing sweep with unchanged inputs",
+    )
     p.add_argument("--only", nargs="+")
     a = p.parse_args()
     c = json.loads(a.base.read_text()) if a.base else base.BASE
@@ -113,7 +118,9 @@ def main():
         "seed": a.seed,
         "tower": a.tower_seed,
     }
-    if spec.exists() and json.loads(spec.read_text()) != cfg:
+    old = json.loads(spec.read_text()) if spec.exists() else cfg
+    extending = a.extend and old["blocks"] < a.blocks and {**old, "blocks": a.blocks} == cfg
+    if old != cfg and not extending:
         raise ValueError("use a new folder for different settings")
     spec.write_text(json.dumps(cfg, indent=2) + "\n")
     a.skill, a.full = "skilled", not a.quick

@@ -14,10 +14,10 @@ pub(super) struct Board {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Profile {
-    band: usize,
+    pub(super) band: usize,
     // At least half of independent games actually summoned / shielded /
     // survived a hit on the current front. Classify before the test game.
-    habits: [bool; 3],
+    pub(super) habits: [bool; 3],
 }
 fn habits(f: &Fight) -> [bool; 3] {
     let (mut joins, mut shields, mut front) = (false, false, false);

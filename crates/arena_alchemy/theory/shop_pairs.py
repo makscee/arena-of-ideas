@@ -108,19 +108,18 @@ def outcomes(r):
     # Multiple partners of the same kind or multiple relevant ages contribute
     # only one average per purchase to a given reported comparison.
     cells = defaultdict(Counter)
-    n = r["trials"][0]["n"]
-    position = Counter(n=3 * n, gain=0, shift=0, field=0)
+    position = Counter(n=3, gain=0, shift=0, field=0)
     for t in r["trials"]:
-        assert t["n"] == n
+        n = t["n"]
         for items in (abilities(t), habits(t)):
             for name, metrics in items:
-                cells[name].update(metrics)
+                cells[name].update({k: v / metrics["n"] for k, v in metrics.items()})
         if p := t["position"]:
-            position.update(gain=p["gain"], shift=n * (p["from"] != p["to"]), field=n)
+            position.update(gain=p["gain"] / n, shift=int(p["from"] != p["to"]), field=1)
         if g := t["control"]:
             label = "with" if g["present"] else "without"
             cells[("control", label, g["supplier"])].update(
-                n=n, active=g["fires"], gain=g["gain"], ordinary=t["listener"]
+                n=1, active=g["fires"] / n, gain=g["gain"] / n, ordinary=t["listener"] / n
             )
     cells[("placement", "swap", "other slot")] = position
     for name, total in cells.items():

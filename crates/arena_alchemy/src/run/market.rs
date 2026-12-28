@@ -141,3 +141,46 @@ impl Run {
         }
     }
 }
+
+impl Run {
+    /// Keep every other draw in place. The residual fraction within one
+    /// sampled bucket is uniform up to rounding by a single 32-bit draw.
+    /// No replacement can consume a later offer's shop random number.
+    pub(super) fn roll_filtered(
+        &mut self,
+        c: &Content,
+        pool: &[&Hero],
+        new_floor: bool,
+        colour: Colour,
+        mode: Shelf,
+    ) {
+        for slot in &mut self.offers {
+            if let Some(o) = slot
+                && o.frozen
+            {
+                o.frozen = !new_floor;
+                continue;
+            }
+            let scaled = u64::from(self.rng.draw()) * (pool.len() as u64);
+            let hero = pool[(scaled >> 32) as usize];
+            let next = if c.abilities[&hero.ability].colour != colour {
+                Some(hero)
+            } else if mode == Shelf::Pass {
+                None
+            } else {
+                let allowed = pool.iter().copied().filter(|h| {
+                    (mode != Shelf::SameTier || h.tier == hero.tier)
+                        && c.abilities[&h.ability].colour != colour
+                });
+                let n = allowed.clone().count() as u64;
+                let rank = (u64::from(scaled as u32) * n) >> 32;
+                allowed.into_iter().nth(rank as usize)
+            };
+            *slot = next.map(|h| Offer {
+                unit: make(c, self.next_id, h),
+                frozen: false,
+            });
+            self.next_id += 1;
+        }
+    }
+}

@@ -26,16 +26,17 @@ def grade(arm):
     turns = arm["turns"]
     scores = [x["score"] for x in turns if "score" in x]
     n = scores[0]["n"]
-    assert n and len(scores) == min(len(turns), 3) and all(t["n"] == n for t in scores)
+    assert len(scores) == min(len(turns), 3) and all(t["n"] > 0 for t in scores)
     first = turns[0]
 
     def by(key):
         # A future missed through elimination is worth zero in both arms.
-        return sum(t[key] for t in scores) / (3 * n)
+        # Floor one has only ten opponents. Always weight floors equally.
+        return sum(t[key] / t["n"] for t in scores) / 3
 
     return {
         "first": scores[0]["wins"] / n,
-        "later": (sum(t["wins"] for t in scores[1:]) / (2 * n)),
+        "later": sum(t["wins"] / t["n"] for t in scores[1:]) / 2,
         "three": by("wins"),
         "clear": int(arm["clear"]),
         "field": first["field"],

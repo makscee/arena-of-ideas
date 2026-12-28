@@ -86,6 +86,10 @@ impl Run {
             .filter(|h| h.tier <= c.tier(self.floor))
             .collect();
         self.offers.resize(c.offer_count(self.floor), None);
+        if let Some((colour, mode)) = c.law.probe.shelf {
+            self.roll_filtered(c, &pool, new_floor, colour, mode);
+            return;
+        }
         if !matches!(c.law.probe.market, Market::Off | Market::Plain) {
             self.roll_experiment(c, &pool, new_floor);
             return;

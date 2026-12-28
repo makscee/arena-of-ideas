@@ -8,6 +8,8 @@ use std::{env, fs};
 mod partners;
 #[path = "choice/record.rs"]
 mod record;
+#[path = "choice/shelf.rs"]
+mod shelf;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Snapshot {
@@ -350,7 +352,19 @@ impl Study<'_> {
 
 fn main() {
     let a: Vec<_> = env::args().skip(1).collect();
-    let mut c = Content::load(&fs::read_to_string(&a[1]).unwrap()).unwrap();
+    let mut c = Content::load(&fs::read_to_string(&a[1]).unwrap()).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2)
+    });
+    if a[0] == "validate" {
+        assert_eq!(a.len(), 2, "validate CONTENT");
+        let _ = quiet_slot(&c);
+        for h in &c.heroes {
+            make(&c, 1, h).validate(&c).unwrap();
+        }
+        println!("{} offers checked", c.heroes.len());
+        return;
+    }
     let tower = |path: &str| Tower::load(&c, &fs::read_to_string(path).unwrap()).unwrap();
     let practice = tower(&a[2]);
     let n = |k: usize| a[k].parse::<usize>().unwrap();
@@ -378,6 +392,25 @@ fn main() {
                 }
             }
             w.flush().unwrap();
+        }
+        "shelf" => {
+            assert_eq!(
+                a.len(),
+                10,
+                "shelf CONTENT PRACTICE TEST CHECK OUT SEED N THREADS COLOURS"
+            );
+            let test = tower(&a[3]);
+            let check = tower(&a[4]);
+            let lab = Study {
+                content: &c,
+                practice: &practice,
+                test: &test,
+                check: &check,
+                quiet: quiet_slot(&c),
+            };
+            let colours: Vec<Colour> = serde_json::from_str(&a[9]).unwrap();
+            let mut w = BufWriter::new(fs::File::create(&a[5]).unwrap());
+            shelf::sample(&lab, &colours, n(6) as u32, n(7), n(8), &mut w);
         }
         "branch" | "partners" => {
             assert_eq!(
@@ -411,7 +444,7 @@ fn main() {
                 w.flush().unwrap();
             }
         }
-        _ => panic!("expected shops, branch or partners"),
+        _ => panic!("expected shops, branch, partners or shelf"),
     }
 }
 
