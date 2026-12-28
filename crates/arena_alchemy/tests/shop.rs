@@ -62,7 +62,9 @@ fn cancel_restores_a_frozen_purchase_and_moves_persist() {
     assert_eq!(restored, before);
     r.act(&c, &t, Seal).unwrap();
     assert!(r.fusion.is_none());
-    assert_eq!((r.team[0].p, r.team[0].hp), (3, 10));
+    let exp_p = c.hero("Fighter").unwrap().p + c.hero("Keeper").unwrap().p;
+    let exp_hp = c.hero("Fighter").unwrap().hp + c.hero("Keeper").unwrap().hp;
+    assert_eq!((r.team[0].p, r.team[0].hp), (exp_p, exp_hp));
 }
 #[test]
 fn colour_stack_waiting_and_caps() {
@@ -73,7 +75,14 @@ fn colour_stack_waiting_and_caps() {
     assert!(!can_fuse(&c, &a, &d));
     assert!(stack(&c, &a, &d).is_err());
     let stacked = stack(&c, &a, &b).unwrap();
-    assert_eq!((stacked.p, stacked.hp, stacked.nodes[0].level), (2, 6, 4));
+    assert_eq!(
+        (stacked.p, stacked.hp, stacked.nodes[0].level),
+        (
+            a.p + c.stack_bonus,
+            a.hp + c.stack_bonus,
+            a.nodes[0].level + b.nodes[0].level
+        )
+    );
     assert_eq!(stacked.looks, a.looks);
     let mut big = b.clone();
     big.nodes[0].level = CAP;
@@ -140,9 +149,12 @@ fn gaps_carry_freeze_tier_and_lives() {
     for _ in 0..3 {
         r.act(&c, &t, StartFight).unwrap();
     }
-    assert_eq!((r.floor, r.lives, r.offers.len()), (4, 0, 4));
+    assert_eq!((r.floor, r.lives, r.offers.len()), (4, 0, c.offer_count(4)));
     assert!(r.over && !r.won);
-    assert_eq!([1, 3, 5, 7].map(|i| c.tier(i)), [1, 2, 3, 4]);
+    assert_eq!(
+        c.tiers.iter().map(|&f| c.tier(f)).collect::<Vec<_>>(),
+        vec![1, 2, 3, 4]
+    );
     assert_eq!(c.offer_count(7), 5)
 }
 #[test]
@@ -219,20 +231,21 @@ fn four_abilities_and_shop_stacking() {
     r.act(&c, &t, BuyAndStack { offer: 2, into: 0 }).unwrap();
     assert_eq!(r.team[0].nodes[0].level, 4);
     let mut base = r.team[0].clone();
-    for (i, name) in ["Fighter", "Caster", "Injector"].iter().enumerate() {
+    let extra_names = ["Fighter", "Caster", "Injector", "Sensor"];
+    for (i, name) in extra_names.iter().take(c.max_abilities - 1).enumerate() {
         let mut u = hero(&c, name, i as u32 + 10);
         base.battles = 1;
         u.battles = 1;
         base = fuse(&c, &base, &u, base.trigger).unwrap();
     }
-    let mut extra = hero(&c, "Sensor", 90);
+    let mut extra = hero(&c, extra_names[c.max_abilities - 1], 90);
     extra.battles = 1;
     base.battles = 1;
-    assert_eq!(base.nodes.len(), 4);
+    assert_eq!(base.nodes.len(), c.max_abilities);
     assert!(!can_fuse(&c, &base, &extra));
-    let five = Content {
-        max_abilities: 5,
+    let more = Content {
+        max_abilities: c.max_abilities + 1,
         ..c
     };
-    assert!(can_fuse(&five, &base, &extra));
+    assert!(can_fuse(&more, &base, &extra));
 }
