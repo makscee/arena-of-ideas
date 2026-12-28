@@ -39,7 +39,7 @@ const all={
   // On the last floor, against the last of them, with a team that cannot lose.
   Object.assign(s.run,{floor:50,wins:49,losses:0,spare:Math.floor(50/JSON.parse(fs.readFileSync(new URL('../crates/arena_alchemy/content.json',import.meta.url))).life_every)});s.run.opponent=champion(40);for(const u of s.run.team){u.p=9e6;u.hp=9e6}
   const h=await from(s);await h.step(60);is('a tower of 50 floors opens',h.st.floor===50,`floor ${h.st.floor}`);await h.click(h.st.start);for(let i=0;i<90&&!h.st.playing;i++)await h.step(2);
-  await h.key('p');for(let i=0;i<900&&h.st.fighting;i++){if(i===3||h.st.done)await h.key('p');await h.step(10)}await h.step(600);const end=await saved(h);
+  await h.key('p');for(let i=0;i<900&&h.st.fighting;i++){if(i===3||h.st.done)await h.key('p');if(i===6)await h.click(h.st.skip);await h.step(10)}await h.step(600);const end=await saved(h);
   is('it is won',h.st.won);is('40 champions stay, the oldest leaves, the newest is on top',end.top.length===40&&end.top[0][0].origin.wins===2&&end.top[39][0].origin.wins===50,`${end.top.length}, ${end.top[0][0].origin.wins} to ${end.top.at(-1)[0].origin.wins}`);is('nothing is off the screen or covered',!h.st.bad?.length,JSON.stringify(h.st.bad?.slice(0,3)));
   await h.click(h.st.again);await h.step(60);is('and a new run begins',h.st.floor===1&&!h.st.over);is('no complaints',!h.errors.length,h.errors[0])},
  // A page of its own, with a real clock and the browser's real storage.
