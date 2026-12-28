@@ -6,6 +6,7 @@ publish = false
 default-run = "arena"
 
 [dependencies]
+arena_alchemy = { path = "../crates/arena_alchemy", optional = true }
 arena_core = { path = "../crates/arena_core" }
 bevy = { version = "0.18", default-features = false, features = [
     "default_app", "bevy_winit", "bevy_ui_render", "default_font",
@@ -24,8 +25,14 @@ wasm-bindgen = "0.2"
 
 [features]
 arena-review = []
+alchemy = ["dep:arena_alchemy"]
 
 [[bin]]
 name = "arena-review"
 path = "src/constellation/main.rs"
 required-features = ["arena-review"]
+
+[[bin]]
+name = "alchemy"
+path = "src/alchemy/main.rs"
+required-features = ["alchemy"]

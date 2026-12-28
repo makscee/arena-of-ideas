@@ -1,0 +1,248 @@
+//! A whole run under one hand: shop, fight, result, and again until the tower ends or the lives do.
+use super::content::rules;
+use super::film::*;
+use super::frame;
+use super::kit::*;
+use super::look::*;
+use super::page;
+use super::pen::*;
+use super::rules as view;
+use super::score::proudest;
+use super::sound::{Ear, Track};
+use super::table::*;
+use super::yard::Best;
+use arena_alchemy::{Action, Opponent, Run, Tower, Winner};
+use bevy_egui::egui::*;
+use serde::{Deserialize, Serialize};
+
+/// From calling the fight until everyone stands and the battle takes over.
+const ARRIVE: f32 = 1.15;
+/// The winners get a breath at the end.
+const TAIL: f32 = 0.25;
+
+/// A fight that has been called: it waits for `begins` on the table's clock.
+struct Fight {
+    film: Film,
+    player: Player,
+    begins: f32,
+    won: bool,
+    best: Best,
+    track: Track,
+}
+/// What the browser keeps between visits.
+#[derive(Serialize, Deserialize)]
+struct Save {
+    /// The data it was played with. Another build starts afresh.
+    data: String,
+    run: Run,
+    /// The floors that runs in this browser have put on top.
+    top: Vec<Vec<Opponent>>,
+    best: Best,
+    path: Vec<bool>,
+}
+pub struct Game {
+    pub table: Table,
+    fight: Option<Fight>,
+    data: String,
+    /// Floors that came with the page.
+    base: usize,
+    seed: u32,
+    twice: bool,
+    now: Option<f64>,
+    debt: f32,
+    hand: Hand,
+    ear: Ear,
+    /// How much had happened when the run was last stored. Nothing yet, or something the table does not count.
+    kept: Option<u64>,
+    /// What the last frame said, for tests: every text, then what is off screen or on top of something.
+    said: Vec<String>,
+    bad: Vec<String>,
+}
+pub(super) const MAX_CHAMPIONS: usize = 40;
+mod restore;
+
+impl Game {
+    /// `data` names the content and the tower, `save` is what the browser kept.
+    pub fn new(seed: u32, data: String, tower: Tower, save: Option<&str>) -> Self {
+        let mut tower = tower;
+        let base = tower.floors.len();
+        let (run, best, path) = save.and_then(|s| restore::load(&mut tower, &data, s))
+            .unwrap_or_else(|| (Run::new(rules(), &tower, seed), Best::default(), vec![]));
+        let hand = Hand { at: pos2(640., 300.), ..Default::default() };
+        let mut table = Table::new(run, tower);
+        (table.best, table.path) = (best, path);
+        Self { table, fight: None, data, base, seed, twice: false, now: None, debt: 0., hand, ear: Ear::default(), kept: Some(0), said: vec![], bad: vec![] }
+    }
+    /// `events` are x, y, down since the last frame.
+    pub fn frame(&mut self, s: &mut Stage, now: f64, events: &[f32], keys: &str) {
+        let dt = (now - self.now.unwrap_or(now)).clamp(0., 0.05) as f32;
+        self.now = Some(now);
+        // Only the last of several moves counts, but every press and release does, right where it happened.
+        let mut hands: Vec<Hand> = vec![];
+        let mut fixed = true;
+        let mut down = self.hand.down;
+        for e in events.chunks_exact(3) {
+            let h = Hand { at: pos2(e[0], e[1]), down: e[2] > 0., lost: e[2] < 0. };
+            let turn = h.down != down;
+            match hands.last_mut() {
+                Some(l) if !turn && !fixed => *l = h,
+                _ => hands.push(h),
+            }
+            fixed = turn;
+            down = h.down;
+        }
+        if hands.is_empty() {
+            hands.push(Hand { lost: false, ..self.hand });
+        }
+        let click = hands.iter().fold((self.hand.down, false), |a, h| (h.down, a.1 || h.down && !a.0)).1;
+        self.hand = *hands.last().unwrap();
+        if self.fight.as_ref().is_some_and(|f| self.table.t >= f.begins) {
+            self.fight(s, dt, click, keys);
+        } else {
+            for k in keys.chars() {
+                match k {
+                    'p' => self.table.go(),
+                    'r' => self.table.reroll(),
+                    's' => self.twice = !self.twice,
+                    _ => {}
+                }
+            }
+            let over = self.table.over();
+            let ripe = self.table.finale().is_some_and(|f| self.table.t > f.top);
+            if over && ripe && (click && frame::on_again(&self.table, self.hand.at) || keys.contains('p')) {
+                self.again();
+            }
+            self.debt += dt;
+            let steps = ((self.debt / DT) as usize).max(hands.len());
+            self.debt -= steps as f32 * DT;
+            for i in 0..steps {
+                self.table.step(hands[i * hands.len() / steps]);
+                if self.table.fight.is_some() && self.fight.is_none() {
+                    self.call();
+                }
+            }
+            (self.said, self.bad) = draw_table(&self.table, s);
+            let cries = std::mem::take(&mut self.table.cries);
+            self.ear.hear(cries.iter(), 1. - self.table.shop, 0.);
+        }
+        if self.kept != Some(self.table.deeds) {
+            self.kept = Some(self.table.deeds);
+            self.store();
+        }
+        if page::gameAsked() {
+            self.report();
+        }
+    }
+    fn store(&self) {
+        // While a fight plays the run is already past it. The table still shows the old record and path, the browser keeps the new.
+        let (mut best, mut path) = (self.table.best.clone(), self.table.path.clone());
+        if let Some(f) = &self.fight {
+            best = f.best.clone();
+            path.push(f.won);
+        }
+        let s = Save { data: self.data.clone(), run: self.table.run.clone(), top: self.table.tower.floors[self.base..].to_vec(), best, path };
+        if let Ok(s) = serde_json::to_string(&s) {
+            page::gameSave(&s);
+        }
+    }
+    fn again(&mut self) {
+        self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let (tower, hand) = (self.table.tower.clone(), self.table.hand);
+        self.table = Table::new(Run::new(rules(), &tower, self.seed), tower);
+        self.table.say("new", 1., 0., 640.);
+        self.table.hand = hand;
+        self.kept = None;
+    }
+    /// The run fights now. What the table shows of it waits for the end of the film.
+    fn call(&mut self) {
+        let tb = &mut self.table;
+        let (team, foes) = (tb.run.team.clone(), tb.run.opponent.team.clone());
+        let fought = match tb.run.act(rules(), &tb.tower, Action::StartFight) {
+            Ok(Some(f)) => f,
+            other => {
+                bevy::log::error!("ALCHEMY no fight: {:?}", other.err());
+                tb.fight = None;
+                return;
+            }
+        };
+        let won = fought.winner == Winner::A;
+        if tb.run.won {
+            if let Err(e) = tb.tower.promote(rules(), &tb.run, "player") {
+                bevy::log::error!("ALCHEMY promote: {e}");
+            }
+            // This run is over, so nobody stands on the floors that move down.
+            if tb.tower.floors.len() > self.base + MAX_CHAMPIONS {
+                tb.tower.floors.remove(self.base);
+            }
+        }
+        self.kept = None;
+        if team.is_empty() {
+            // Nobody to send: the floor is lost where they stand.
+            return tb.back(won);
+        }
+        let b = view::battle(&fought, [&team, &foes]);
+        let mut best = tb.best.clone();
+        if let (hit, Some(by)) = proudest(&b) {
+            if hit > best.hit {
+                let by = by[1..].parse::<usize>().ok().filter(|_| by.starts_with('A')).and_then(|i| team.get(i.wrapping_sub(1)));
+                best = Best { hit, unit: by.map_or(String::new(), |u| u.id.to_string()) };
+            }
+        }
+        let mut film = Film::new(b, tb.best.hit);
+        let begins = tb.t + ARRIVE;
+        let track = Track::new(&film.show);
+        let show = &mut film.show;
+        show.base = begins;
+        show.phases = team.iter().enumerate().map(|(i, u)| (format!("A{}", i + 1), clock_of(&u.id.to_string()) - tb.unit(&u.id.to_string()).map_or(0., |u| u.lag))).collect();
+        tb.enter(show);
+        self.fight = Some(Fight { film, player: Player::new(self.twice), begins, won, best, track });
+    }
+    fn fight(&mut self, s: &mut Stage, dt: f32, click: bool, keys: &str) {
+        let f = self.fight.as_mut().unwrap();
+        let end = f.film.show.length();
+        f.player.keys(keys, end);
+        // Once it is over any click goes home.
+        let was = f.player.at;
+        let over = was >= end;
+        let home = over && (click || keys.contains('p')) || f.player.at >= end + TAIL;
+        self.bad = f.film.play(s, &mut f.player, Input { pointer: Some(self.hand.at), click: click && !over, dt });
+        self.twice = f.player.twice;
+        // Whoever skips hears how it ended, not everything in between at once.
+        let from = if f.player.at - was > 0.4 { end - 1.2 } else { was };
+        let now = f.player.at;
+        self.ear.hear(f.track.between(from, now), if f.player.paused { 0.3 } else { 1. }, f.track.strain(now));
+        cursor(&Pen::new(Cam { shift: Vec2::ZERO, zoom: 1., about: Pos2::ZERO }, s), self.hand.at, if self.hand.down { 0.84 } else { 1. });
+        if home {
+            self.table.t = f.begins + f.player.at;
+            self.table.hand = self.hand;
+            let f = self.fight.take().unwrap();
+            self.table.best = f.best;
+            self.table.leave(&f.film.show, f.film.show.clock(end), f.won);
+            self.debt = 0.;
+            self.kept = None;
+        }
+    }
+    fn report(&self) {
+        let mut v = self.table.state();
+        v["record"] = self.table.best.hit.into();
+        v["said"] = self.said.clone().into();
+        v["bad"] = self.bad.clone().into();
+        v["again"] = {
+            let p = frame::again(&self.table);
+            serde_json::json!([p.x, p.y])
+        };
+        v["fighting"] = self.fight.is_some().into();
+        if let Some(f) = &self.fight {
+            v["playing"] = (self.table.t >= f.begins).into();
+            v["tau"] = f.player.at.into();
+            v["end"] = f.film.show.length().into();
+            // Moments to look at: numbers of a new size, and the last blow.
+            let show = &f.film.show;
+            v["marks"] = show.slams.iter().filter(|s| s.mark > 0).map(|s| (show.played(s.hold), s.mark, s.crown.clone(), s.hits.iter().filter(|h| s.crown.as_ref() == Some(&h.unit)).map(|h| h.total).max(), s.top)).collect::<Vec<_>>().into_iter().map(|m| serde_json::json!(m)).collect();
+            v["tired"] = show.slams.iter().filter_map(|s| s.tired).map(|t| show.played(t)).collect::<Vec<_>>().into();
+            v["last"] = show.last.as_ref().map(|l| serde_json::json!([show.played(l.from), show.played(l.to), l.unit, l.victim, l.act.is_some()])).into();
+            v["paused"] = f.player.paused.into();
+        }
+        page::gameState(&v.to_string());
+    }
+}

@@ -200,6 +200,7 @@ dependencies = [
 name = "arena"
 version = "0.1.0"
 dependencies = [
+ "arena_alchemy",
  "arena_core",
  "bevy",
  "bevy_egui",
@@ -217,6 +218,14 @@ dependencies = [
  "arena_card_render",
  "bevy",
  "png",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "arena_alchemy"
+version = "0.1.0"
+dependencies = [
  "serde",
  "serde_json",
 ]

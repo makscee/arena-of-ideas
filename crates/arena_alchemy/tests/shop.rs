@@ -1,0 +1,260 @@
+use arena_alchemy::{Action::*, *};
+
+fn hero(c: &Content, name: &str, id: u32) -> Unit {
+    make(c, id, c.hero(name).unwrap())
+}
+fn shop() -> (Content, Tower, Run) {
+    let c = Content::default();
+    let t = Tower::default();
+    let mut r = Run::new(&c, &t, 1);
+    for (i, name) in ["Fighter", "Keeper", "Guardian"].into_iter().enumerate() {
+        r.offers[i].as_mut().unwrap().unit = hero(&c, name, i as u32 + 1)
+    }
+    (c, t, r)
+}
+#[test]
+fn cancel_restores_a_frozen_purchase_and_moves_persist() {
+    let (mut c, t, mut r) = shop();
+    c.fuse_needs_battle = false;
+    r.act(&c, &t, Buy { offer: 0, place: 0 }).unwrap();
+    r.act(&c, &t, Freeze { offer: 1 }).unwrap();
+    let before = r.clone();
+    r.act(&c, &t, BuyAndFuse { offer: 1, into: 0 }).unwrap();
+    assert_eq!(r.gold, 0);
+    assert!(r.offers[1].is_none());
+    let original = r.clone();
+    for a in [
+        Reroll,
+        Sell { unit: 0 },
+        StartFight,
+        Freeze { offer: 2 },
+        MoveAbility {
+            unit: 0,
+            key: 17,
+            to: Place::Before(1),
+        },
+    ] {
+        assert!(r.act(&c, &t, a).is_err());
+        assert_eq!(r, original)
+    }
+    let right = Place::Arrow {
+        from: None,
+        dir: Side::Right,
+    };
+    r.act(
+        &c,
+        &t,
+        MoveAbility {
+            unit: 0,
+            key: 2,
+            to: right,
+        },
+    )
+    .unwrap();
+    let fighter_trig = c.hero("Fighter").unwrap().trigger;
+    for trigger in [Trigger::Start, fighter_trig] {
+        r.act(&c, &t, SwapTrigger).unwrap();
+        assert_eq!(r.team[0].trigger, trigger);
+        let n = r.team[0].nodes.iter().find(|x| x.key == 2).unwrap();
+        assert_eq!((n.parent, n.dir), (-1, Side::Right))
+    }
+    let mut restored: Run = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+    restored.act(&c, &t, Cancel).unwrap();
+    assert_eq!(restored, before);
+    r.act(&c, &t, Seal).unwrap();
+    assert!(r.fusion.is_none());
+    let exp_p = c.hero("Fighter").unwrap().p + c.hero("Keeper").unwrap().p;
+    let exp_hp = c.hero("Fighter").unwrap().hp + c.hero("Keeper").unwrap().hp;
+    assert_eq!((r.team[0].p, r.team[0].hp), (exp_p, exp_hp));
+}
+#[test]
+fn colour_stack_waiting_and_caps() {
+    let (mut c, t, mut r) = shop();
+    let a = hero(&c, "Keeper", 1);
+    let b = hero(&c, "Guardian", 2);
+    let d = hero(&c, "Sexton", 3);
+    assert!(!can_fuse(&c, &a, &d));
+    assert!(stack(&c, &a, &d).is_err());
+    let stacked = stack(&c, &a, &b).unwrap();
+    assert_eq!(
+        (stacked.p, stacked.hp, stacked.nodes[0].level),
+        (
+            a.p + c.stack_bonus,
+            a.hp + c.stack_bonus,
+            a.nodes[0].level + b.nodes[0].level
+        )
+    );
+    assert_eq!(stacked.looks, a.looks);
+    let mut big = b.clone();
+    big.nodes[0].level = CAP;
+    let a = Unit {
+        p: CAP,
+        hp: CAP,
+        ..a
+    };
+    let capped = stack(&c, &a, &big).unwrap();
+    assert_eq!(
+        (capped.p, capped.hp, capped.nodes[0].level),
+        (CAP, CAP, CAP)
+    );
+    c.fuse_needs_battle = true;
+    r.act(&c, &t, Buy { offer: 1, place: 0 }).unwrap();
+    assert!(r.act(&c, &t, BuyAndFuse { offer: 0, into: 0 }).is_err());
+    r.act(&c, &t, Buy { offer: 0, place: 1 }).unwrap();
+    let combine = Fuse { from: 0, into: 1 };
+    assert!(r.act(&c, &t, combine.clone()).is_err());
+    r.act(&c, &t, StartFight).unwrap();
+    r.act(&c, &t, combine).unwrap();
+    assert_eq!(r.fusion.as_ref().unwrap().unit, 0);
+    assert!(stack(&c, &a, &r.team[0]).is_err());
+    r.act(&c, &t, Cancel).unwrap();
+    assert_eq!(r.team.len(), 2);
+}
+#[test]
+fn reach_and_insert_before_preserve_identity() {
+    let (mut c, _, _) = shop();
+    c.fuse_needs_battle = false;
+    let a = hero(&c, "Caster", 1);
+    let b = hero(&c, "Injector", 2);
+    let f = fuse(&c, &a, &b, a.trigger).unwrap();
+    let v = f.view(&c);
+    assert_eq!(v.nodes[1].reach.says, "same");
+    assert_eq!(v.nodes[1].reach.whom, "that enemy");
+    let moved = f.move_ability(&c, 2, Place::Before(1)).unwrap();
+    assert_eq!(moved.nodes[0].key, 2);
+    assert_eq!(moved.nodes[1].parent, 0);
+    assert_eq!(moved.view(&c).spots, vec![[1, 0], [2, 0]]);
+    let summon = hero(&c, "Booster", 3);
+    assert!(summon.view(&c).nodes[0].reach.fresh);
+    let u = hero(&c, "Keeper", 4);
+    let other = hero(&c, "Wizard", 5);
+    let link = &links(&c, &[u, other])[0];
+    assert_eq!((link.from, link.node, link.to), (4, 4, 5))
+}
+#[test]
+fn a_heal_is_a_sure_link() {
+    let (c, _, _) = shop();
+    let team = [hero(&c, "Nurse", 1), hero(&c, "Protector", 2)];
+    let all = links(&c, &team);
+    let l = all.iter().find(|l| l.from == 1).unwrap();
+    assert_eq!((l.to, l.trigger, l.maybe), (2, Trigger::Ahp, false))
+}
+#[test]
+fn gaps_carry_freeze_tier_and_lives() {
+    let (c, t, mut r) = shop();
+    let old = r.offers.clone();
+    r.act(&c, &t, Buy { offer: 1, place: 0 }).unwrap();
+    assert!(r.offers[1].is_none());
+    assert_eq!(r.offers[0], old[0]);
+    r.act(&c, &t, Freeze { offer: 0 }).unwrap();
+    r.act(&c, &t, Reroll).unwrap();
+    assert!(r.offers[1].is_some());
+    assert_eq!(r.offers[0].as_ref().unwrap().unit.id, 1);
+    r.act(&c, &t, Sell { unit: 0 }).unwrap();
+    assert_eq!(r.gold, 3);
+    r.act(&c, &t, StartFight).unwrap();
+    assert_eq!(r.offers[0], old[0]);
+    assert_eq!((r.floor, r.gold, r.lives), (2, 9, 3));
+    for _ in 0..3 {
+        r.act(&c, &t, StartFight).unwrap();
+    }
+    assert_eq!((r.floor, r.lives, r.offers.len()), (4, 0, c.offer_count(4)));
+    assert!(r.over && !r.won);
+    assert_eq!(
+        c.tiers.iter().map(|&f| c.tier(f)).collect::<Vec<_>>(),
+        vec![1, 2, 3, 4]
+    );
+    assert_eq!(c.offer_count(7), 5)
+}
+#[test]
+fn champion_draw_and_promotion() {
+    let (mut c, _, _) = shop();
+    c.floors = 1;
+    let mut t = Tower::placeholder(&c);
+    let mut u = hero(&c, "Fighter", 5);
+    u.hp = 1;
+    u.p = 1;
+    t.floors[0][0].team = vec![u.clone()];
+    let json = serde_json::to_string(&t).unwrap();
+    assert_eq!(Tower::load(&c, &json).unwrap(), t);
+    let mut r = Run::new(&c, &t, 1);
+    r.team.push(u);
+    let mut win = r.clone();
+    win.team[0].hp = 2;
+    assert_eq!(
+        r.act(&c, &t, StartFight).unwrap().unwrap().winner,
+        Winner::Draw
+    );
+    assert_eq!(r.lives, 3);
+    assert!(r.over && !r.won);
+    assert!(t.promote(&c, &r, "test").is_err());
+    win.act(&c, &t, StartFight).unwrap();
+    assert!(win.won);
+    t.promote(&c, &win, "test").unwrap();
+    assert_eq!(t.floors.len(), 2);
+    assert_eq!(t.champion().team, win.team);
+    assert_eq!(t.champion().origin.wins, 1);
+    let mut next = Run::new(&c, &t, 2);
+    next.act(&c, &t, StartFight).unwrap();
+    assert_eq!(next.opponent, *t.champion());
+    assert!(!next.over)
+}
+#[test]
+fn invalid_data_and_actions_are_rejected() {
+    let (mut c, t, mut r) = shop();
+    let before = r.clone();
+    for a in [
+        Seal,
+        Cancel,
+        SwapTrigger,
+        Buy { offer: 0, place: 1 },
+        Freeze { offer: 3 },
+        Fuse { from: 0, into: 1 },
+        Sell { unit: 0 },
+        BuyAndStack { offer: 0, into: 0 },
+    ] {
+        assert!(r.act(&c, &t, a).is_err());
+        assert_eq!(r, before)
+    }
+    assert!(Tower::load(&c, r#"{"floors":[[]]}"#).is_err());
+    c.heroes[0].side = Side::Left;
+    assert!(
+        Content::load(&serde_json::to_string(&c).unwrap())
+            .unwrap_err()
+            .contains("Fighter")
+    );
+    c.heroes[0].side = Side::Up;
+    c.fatigue_percent = 0;
+    assert!(c.validate().is_err());
+}
+#[test]
+fn four_abilities_and_shop_stacking() {
+    let (c, t, mut r) = shop();
+    assert!(c.fuse_needs_battle);
+    r.act(&c, &t, Buy { offer: 1, place: 0 }).unwrap();
+    assert!(
+        !r.legal_actions(&c)
+            .iter()
+            .any(|a| matches!(a, BuyAndFuse { .. }))
+    );
+    r.act(&c, &t, BuyAndStack { offer: 2, into: 0 }).unwrap();
+    assert_eq!(r.team[0].nodes[0].level, 4);
+    let mut base = r.team[0].clone();
+    let extra_names = ["Fighter", "Caster", "Injector", "Sensor"];
+    for (i, name) in extra_names.iter().take(c.max_abilities - 1).enumerate() {
+        let mut u = hero(&c, name, i as u32 + 10);
+        base.battles = 1;
+        u.battles = 1;
+        base = fuse(&c, &base, &u, base.trigger).unwrap();
+    }
+    let mut extra = hero(&c, extra_names[c.max_abilities - 1], 90);
+    extra.battles = 1;
+    base.battles = 1;
+    assert_eq!(base.nodes.len(), c.max_abilities);
+    assert!(!can_fuse(&c, &base, &extra));
+    let more = Content {
+        max_abilities: c.max_abilities + 1,
+        ..c
+    };
+    assert!(can_fuse(&more, &base, &extra));
+}

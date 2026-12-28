@@ -1,0 +1,29 @@
+{
+ "about": "What the screens add to crates/arena_alchemy/content.json, where every name and line lives: colours, who a word means beside a node, what a line ends with when something above repeats it, the lines that read differently on our own side or when repeated, and the few words of the frame around the game. A key in whom is a target, or the part it hangs on and the target. First how it reads in a line, then beside a node.",
+ "whom": {
+  "self": ["itself", "self"],
+  "ally": ["random ally", "random ally"],
+  "hurt": ["most hurt ally", "hurt ally"],
+  "that-ally": ["that ally", "that ally"],
+  "front": ["front foe", "front foe"],
+  "enemy": ["random foe", "random foe"],
+  "that-enemy": ["that foe", "that foe"],
+  "split:other-ally": ["second ally", "second ally"],
+  "other": ["second foe", "second foe"],
+  "same": ["the same", "same"],
+  "strike:that-enemy": ["struck foe", "struck foe"],
+  "dealt:that-enemy": ["the foe hit", "foe hit"],
+  "taken:that-enemy": ["the attacker", "attacker"],
+  "adeath:that-enemy": ["the killer", "killer"],
+  "asummon:that-ally": ["new ally", "new ally"],
+  "esummon:that-enemy": ["new foe", "new foe"],
+  "treant:that-ally": ["the Treant", "Treant"],
+  "bone:that-enemy": ["the foe hit", "foe hit"]
+ },
+ "every": {"": ", every hit", "bone": ", each repeated", "bomb": ", more every hit", "plague": ", more every hit"},
+ "lines": {"plague:us": "Infect {}, corpse joins them", "plague:every": "Infect {}"},
+ "on": {"shield": "Blocks damage", "plague": "Hurts every turn", "bomb": "Explodes on death", "expose": "Next hit doubled"},
+ "ui": {"power": "Power", "hp": "HP", "strike": "Strike", "fatigue": "Fatigue", "win": "Win", "loss": "Loss", "floor": "Floor", "new": "New run", "green": "Has to fight once first", "full": "{} abilities at most", "team": "Team is full", "colour": "Same colour"},
+ "colours": {"blue": "1e88e5", "pink": "f06292", "orange": "ef6c00", "yellow": "ffd600", "teal": "2ed9c3", "purple": "9b4dc2", "green": "7dad2a", "brown": "d9c09a"},
+ "guests": {"Treant": "ef6c00", "Skeleton": "7dad2a"}
+}

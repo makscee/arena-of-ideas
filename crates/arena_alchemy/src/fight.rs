@@ -1,0 +1,1311 @@
+use crate::*;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, VecDeque};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Log {
+    Full,
+    Result,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Winner {
+    A,
+    B,
+    #[serde(rename = "draw")]
+    Draw,
+    #[cfg(test)]
+    #[serde(rename = "unfinished")]
+    Unfinished,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fight {
+    pub name: String,
+    pub seed: u32,
+    pub budget: u32,
+    pub units: Vec<BattleUnit>,
+    pub events: Vec<Event>,
+    pub winner: Winner,
+    pub turns: u32,
+    pub triggers_per_turn: Vec<u32>,
+    pub spent: bool,
+    pub biggest_hit: u32,
+    pub survivors: [usize; 2],
+    pub stats: Vec<Stats>,
+}
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stats {
+    pub side: usize,
+    pub index: usize,
+    pub triggers: u32,
+    pub damage: u32,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BattleUnit {
+    pub id: String,
+    pub side: String,
+    pub look: String,
+    pub looks: Vec<String>,
+    pub trigger: Option<Trigger>,
+    pub nodes: Vec<Node>,
+    pub spots: Vec<Spot>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct State {
+    pub alive: bool,
+    pub rank: i8,
+    pub p: u32,
+    pub hp: i32,
+    pub max: u32,
+    pub sh: u32,
+    pub expose: u32,
+    pub plague: u32,
+    pub bomb: u32,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Event {
+    pub i: usize,
+    pub turn: u32,
+    pub round: u32,
+    pub budget: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cause: Option<usize>,
+    pub after: BTreeMap<String, State>,
+    pub queue: Vec<String>,
+    #[serde(flatten)]
+    pub kind: EventKind,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum EventKind {
+    Begin,
+    Turn {
+        n: u32,
+    },
+    End {
+        winner: Winner,
+    },
+    Strike {
+        unit: String,
+        target: String,
+        a: u32,
+    },
+    Queue {
+        unit: String,
+        trigger: Trigger,
+        a: u32,
+        c: u32,
+        /// The unit its "that" sides mean: the foe that was hurt, the ally that was touched, the killer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        that: Option<String>,
+    },
+    Trigger {
+        unit: String,
+        trigger: Trigger,
+        a: u32,
+        c: u32,
+    },
+    Node {
+        unit: String,
+        node: usize,
+        parent: i8,
+        ability: Ability,
+        level: u32,
+        from: Number,
+        a: u32,
+        c: u32,
+        targets: Vec<Effect>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sacrifice: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fizzle: bool,
+    },
+    Done {
+        unit: String,
+    },
+    Spent {
+        dropped: Vec<String>,
+    },
+    Slam {
+        kind: String,
+        hits: Vec<Hit>,
+    },
+    Death {
+        unit: String,
+        killer: Option<String>,
+    },
+    Bomb {
+        unit: String,
+        n: u32,
+        targets: Vec<String>,
+    },
+    Summon {
+        unit: String,
+        n: u32,
+    },
+    Fatigue {
+        percent: u32,
+        hits: Vec<Hit>,
+    },
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hit {
+    pub unit: String,
+    pub total: u32,
+    pub soak: u32,
+    pub lost: u32,
+    pub parts: Vec<Part>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part {
+    pub src: Option<String>,
+    pub node: OriginNode,
+    pub a: u32,
+    pub c: u32,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum OriginNode {
+    Index(usize),
+    Kind(DamageKind),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DamageKind {
+    Strike,
+    Bomb,
+    Plague,
+    Fatigue,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Effect {
+    pub unit: String,
+    #[serde(flatten)]
+    pub effect: Change,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Change {
+    Damage {
+        a: u32,
+        c: u32,
+        damage: u32,
+        exposed: bool,
+    },
+    Shield {
+        shield: u32,
+    },
+    Heal {
+        heal: i32,
+    },
+    Vitality {
+        vitality: u32,
+    },
+    Strength {
+        strength: u32,
+    },
+    Plague {
+        plague: u32,
+    },
+    Bomb {
+        bomb: u32,
+    },
+    Expose {
+        expose: u32,
+    },
+    Summon {
+        summon: u32,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        revived: bool,
+    },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Number {
+    pub a: u32,
+    pub c: u32,
+}
+impl Number {
+    fn one(a: u32) -> Self {
+        Self { a, c: 1 }
+    }
+    fn cap(a: u32, c: u32) -> Self {
+        let a = a.min(CAP);
+        Self {
+            a,
+            c: c.clamp(1, CAP / a.max(1)),
+        }
+    }
+    fn total(self) -> u32 {
+        mul(self.a, self.c)
+    }
+}
+
+use EventKind as E;
+use OriginNode::Kind;
+use Trigger as T;
+type Id = usize;
+#[derive(Clone, Copy, Default)]
+struct Row {
+    ids: [Id; 7],
+    len: usize,
+}
+impl Row {
+    fn iter(&self) -> impl DoubleEndedIterator<Item = Id> + '_ {
+        self.ids[..self.len].iter().copied()
+    }
+    fn add(&mut self, id: Id) {
+        let i = self.ids[..self.len].partition_point(|&x| x < id);
+        self.insert(i, id)
+    }
+    fn insert(&mut self, i: usize, id: Id) {
+        self.ids.copy_within(i..self.len, i + 1);
+        self.ids[i] = id;
+        self.len += 1
+    }
+    fn remove(&mut self, id: Id) {
+        let i = self.iter().position(|x| x == id).unwrap();
+        self.ids.copy_within(i + 1..self.len, i);
+        self.len -= 1
+    }
+    fn pick(self, rng: &mut Rng, except: Option<Id>) -> Option<Id> {
+        let skip = except.and_then(|id| self.iter().position(|x| x == id));
+        let len = self.len - usize::from(skip.is_some());
+        if len == 0 {
+            return None;
+        }
+        let i = rng.index(len);
+        Some(self.ids[i + usize::from(skip.is_some_and(|s| s <= i))])
+    }
+}
+struct Actor<'a> {
+    unit: Option<&'a Unit>,
+    side: usize,
+    s: State,
+    revived: bool,
+    joined: usize,
+    used: u32,
+}
+#[derive(Clone, Copy)]
+struct Task {
+    id: Id,
+    a: u32,
+    cause: usize,
+    reference: Option<Id>,
+}
+#[derive(Clone, Copy)]
+struct Pending {
+    src: Option<Id>,
+    target: Id,
+    node: OriginNode,
+    n: Number,
+}
+#[derive(Clone, Copy, Default)]
+struct Impact {
+    target: Id,
+    total: u32,
+    soak: u32,
+    last: usize,
+    death: usize,
+}
+struct Battle<'a, const FULL: bool, const OLD: bool> {
+    content: &'a Content,
+    rng: Rng,
+    order: [usize; 2],
+    all: Vec<Actor<'a>>,
+    rows: [Row; 2],
+    fallen: [Vec<Id>; 2],
+    summons: usize,
+    joins: usize,
+    queue: VecDeque<Task>,
+    pending: Vec<Pending>,
+    scratch: Vec<Pending>,
+    round: u32,
+    left: u32,
+    out: Fight,
+}
+/// Event construction (including every string and snapshot) disappears in Result.
+macro_rules! event {
+    ($b:ident,$cause:expr,$event:expr) => {
+        if FULL { $b.record($cause, $event) } else { 0 }
+    };
+}
+pub fn fight(c: &Content, a: &[Unit], b: &[Unit], seed: u32, log: Log) -> Fight {
+    match log {
+        Log::Full => Battle::<true, false>::play(c, [a, b], seed),
+        Log::Result => Battle::<false, false>::play(c, [a, b], seed),
+    }
+}
+impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
+    fn play(c: &'a Content, teams: [&'a [Unit]; 2], seed: u32) -> Fight {
+        let first = if OLD { 0 } else { (seed & 1) as usize };
+        let mut b = Self {
+            content: c,
+            // The low bit breaks ties. Paired seeds replay the same picks with seats reversed.
+            rng: Rng(if OLD { seed } else { seed & !1 }),
+            order: [first, 1 - first],
+            all: Vec::with_capacity(16),
+            rows: [Row::default(); 2],
+            fallen: Default::default(),
+            summons: 0,
+            joins: 0,
+            queue: VecDeque::with_capacity(12),
+            pending: Vec::with_capacity(16),
+            scratch: Vec::with_capacity(16),
+            round: 0,
+            left: c.budget,
+            out: Fight {
+                name: if FULL { "shop".into() } else { String::new() },
+                seed,
+                budget: c.budget,
+                units: vec![],
+                events: vec![],
+                winner: Winner::Draw,
+                turns: 0,
+                triggers_per_turn: Vec::with_capacity(8),
+                spent: false,
+                biggest_hit: 0,
+                survivors: [0; 2],
+                stats: Vec::with_capacity(16),
+            },
+        };
+        for (s, team) in teams.iter().enumerate() {
+            assert!(team.len() <= c.max_side && team.len() <= 7);
+            for (i, u) in team.iter().enumerate() {
+                b.enter(s, i, Some(u), u.hp, "")
+            }
+        }
+        event!(b, None, E::Begin);
+        while !b.over() {
+            if OLD && b.out.turns == 12 {
+                break;
+            }
+            b.turn();
+            b.out.triggers_per_turn.push(c.budget - b.left);
+            b.out.spent |= b.left == 0;
+        }
+        b.out.survivors = b.rows.map(|r| r.len);
+        let winner = match b.out.survivors {
+            [0, 0] => Winner::Draw,
+            [_, 0] => Winner::A,
+            [0, _] => Winner::B,
+            #[cfg(test)]
+            _ if OLD => Winner::Unfinished,
+            _ => unreachable!(),
+        };
+        b.out.winner = winner;
+        event!(b, None, E::End { winner });
+        b.out
+    }
+    fn enter(&mut self, side: usize, index: usize, unit: Option<&'a Unit>, hp: u32, look: &str) {
+        let id = self.all.len();
+        let front = unit.is_none() && !OLD && self.content.summon_at == SummonAt::Front;
+        self.rows[side].insert(if front { 0 } else { self.rows[side].len }, id);
+        if unit.is_none() {
+            self.joins += 1;
+        }
+        self.all.push(Actor {
+            unit,
+            side,
+            revived: false,
+            joined: if unit.is_none() { self.joins } else { 0 },
+            used: 0,
+            s: State {
+                alive: true,
+                p: unit.map_or(if OLD { 1 } else { hp.div_ceil(2) }, |u| u.p),
+                hp: hp as i32,
+                max: hp,
+                ..State::default()
+            },
+        });
+        self.out.stats.push(Stats {
+            side,
+            index,
+            ..Stats::default()
+        });
+        if FULL {
+            let s = ["A", "B"][side];
+            let name = unit.map_or_else(
+                || format!("{s}t{}", self.summons),
+                |_| format!("{s}{}", index + 1),
+            );
+            let looks = unit.map_or_else(|| vec![look.to_string()], |u| u.looks.clone());
+            self.out.units.push(BattleUnit {
+                id: name,
+                side: s.into(),
+                look: looks[0].clone(),
+                looks,
+                trigger: unit.map(|u| u.trigger),
+                nodes: unit.map(|u| u.nodes.clone()).unwrap_or_default(),
+                spots: unit.map(|u| u.view(self.content).spots).unwrap_or_default(),
+            });
+        }
+    }
+    fn over(&self) -> bool {
+        self.rows.iter().any(|r| r.len == 0)
+    }
+    fn id(&self, i: Id) -> String {
+        self.out.units[i].id.clone()
+    }
+    fn record(&mut self, cause: Option<usize>, kind: E) -> usize {
+        let i = self.out.events.len();
+        let after = self
+            .all
+            .iter()
+            .enumerate()
+            .map(|(k, w)| {
+                let mut s = w.s;
+                s.rank = self.rows[w.side]
+                    .iter()
+                    .position(|x| x == k)
+                    .map_or(-1, |p| p as i8);
+                (self.id(k), s)
+            })
+            .collect();
+        let queue = self.queue.iter().map(|q| self.id(q.id)).collect();
+        self.out.events.push(Event {
+            i,
+            turn: self.out.turns,
+            round: self.round,
+            budget: self.left,
+            cause,
+            after,
+            queue,
+            kind,
+        });
+        i
+    }
+    fn trigger(&self, id: Id) -> Option<T> {
+        self.all[id].unit.map(|u| u.trigger)
+    }
+    fn push(&mut self, id: Id, a: u32, cause: usize, reference: Option<Id>) {
+        let a = if OLD {
+            a
+        } else {
+            let [num, den] = self.content.triggers[&self.trigger(id).unwrap()].mult;
+            (u64::from(a) * u64::from(num))
+                .div_ceil(u64::from(den))
+                .min(u64::from(CAP)) as u32
+        };
+        self.queue.push_back(Task {
+            id,
+            a,
+            cause,
+            reference,
+        });
+        event!(
+            self,
+            Some(cause),
+            E::Queue {
+                unit: self.id(id),
+                trigger: self.trigger(id).unwrap(),
+                a,
+                c: 1,
+                that: reference.filter(|_| !OLD).map(|r| self.id(r))
+            }
+        );
+    }
+    fn wake(&mut self, side: usize, t: T, a: u32, except: Option<Id>, cause: usize, r: Option<Id>) {
+        if a == 0 {
+            return;
+        }
+        let row = self.rows[side];
+        for id in row.iter() {
+            if Some(id) != except && self.trigger(id) == Some(t) {
+                self.push(id, a, cause, r)
+            }
+        }
+    }
+    fn hit(&mut self, src: Option<Id>, node: OriginNode, target: Id, mut n: Number) -> Change {
+        let t = &mut self.all[target].s;
+        let exposed = t.expose > 0;
+        if exposed {
+            t.expose -= 1;
+            n = if OLD {
+                Number { a: n.a * 2, c: n.c }
+            } else {
+                // Clipping the count after doubling can make an exposed hit
+                // smaller. Saturate the whole hit when it no longer fits.
+                if n.total() > CAP / 2 {
+                    Number::one(CAP)
+                } else {
+                    Number { a: n.a * 2, c: n.c }
+                }
+            }
+        }
+        self.pending.push(Pending {
+            src,
+            target,
+            node,
+            n,
+        });
+        Change::Damage {
+            a: n.a,
+            c: n.c,
+            damage: n.total(),
+            exposed,
+        }
+    }
+    // Aggregate overflow repeats in constant time, even at a count of 1e9.
+    fn grow(&mut self, side: usize, power: u32, hp: u32, count: u32) -> Option<(Id, u32, u32)> {
+        let id = self.rows[side]
+            .iter()
+            .filter(|&v| self.all[v].joined > 0)
+            .max_by_key(|&v| self.all[v].joined)?;
+        let s = &mut self.all[id].s;
+        let dp = mul(power, count).min(CAP - s.p);
+        let dh = mul(hp, count).min(CAP - s.max);
+        s.p += dp;
+        s.max += dh;
+        s.hp += dh as i32;
+        Some((id, dp, dh))
+    }
+    fn grew(&mut self, (id, p, h): (Id, u32, u32), src: Option<Id>, cause: usize) {
+        let s = self.all[id].side;
+        self.wake(s, T::Ahp, h, src, cause, Some(id));
+        self.wake(s, T::Apower, p, src, cause, Some(id));
+    }
+    fn summon(&mut self, s: usize, hp: u32, kind: &str) -> Option<Id> {
+        if self.rows[s].len >= self.content.max_side {
+            return None;
+        }
+        self.summons += 1;
+        let id = self.all.len();
+        self.enter(
+            s,
+            self.summons,
+            None,
+            hp,
+            if FULL && !OLD {
+                &self.content.words[kind]
+            } else {
+                kind
+            },
+        );
+        Some(id)
+    }
+    fn summoned(&mut self, id: Id, hp: u32, src: Option<Id>, cause: usize) {
+        let s = self.all[id].side;
+        self.wake(s, T::Asummon, hp, src, cause, Some(id));
+        self.wake(1 - s, T::Esummon, hp, None, cause, Some(id));
+    }
+    fn die(&mut self, id: Id, killer: Option<Id>, cause: usize) -> usize {
+        let w = &mut self.all[id];
+        let s = w.side;
+        w.s.alive = false;
+        w.s.sh = 0;
+        self.rows[s].remove(id);
+        if OLD || !w.revived {
+            self.fallen[s].push(id);
+        }
+        let at = event!(
+            self,
+            Some(cause),
+            E::Death {
+                unit: self.id(id),
+                killer: killer.map(|x| self.id(x))
+            }
+        );
+        let n = std::mem::take(&mut self.all[id].s.bomb);
+        if n > 0 {
+            let row = self.rows[s];
+            for v in row.iter() {
+                self.hit(None, Kind(DamageKind::Bomb), v, Number::one(n));
+            }
+            event!(
+                self,
+                Some(at),
+                E::Bomb {
+                    unit: self.id(id),
+                    n,
+                    targets: row.iter().map(|x| self.id(x)).collect()
+                }
+            );
+        }
+        at
+    }
+    fn mourn(&mut self, id: Id, killer: Option<Id>, last: u32, at: usize) {
+        let s = self.all[id].side;
+        let state = self.all[id].s;
+        self.wake(s, T::Adeath, state.max, Some(id), at, killer);
+        self.wake(1 - s, T::Edeath, last, None, at, None);
+        if !OLD
+            && state.plague > 0
+            && let Some(v) = self.summon(1 - s, state.plague, "skeleton")
+        {
+            let i = event!(
+                self,
+                Some(at),
+                E::Summon {
+                    unit: self.id(v),
+                    n: state.plague
+                }
+            );
+            self.summoned(v, state.plague, None, i);
+        } else if !OLD
+            && state.plague > 0
+            && let Some(g) = self.grow(1 - s, state.plague.div_ceil(2), state.plague, 1)
+        {
+            let i = event!(
+                self,
+                Some(at),
+                E::Summon {
+                    unit: self.id(g.0),
+                    n: state.plague
+                }
+            );
+            self.grew(g, None, i);
+        }
+    }
+    fn turn(&mut self) {
+        self.out.turns += 1;
+        self.round = 0;
+        self.left = self.content.budget;
+        event!(self, None, E::Turn { n: self.out.turns });
+        if self.content.unit_triggers_per_turn != 0 {
+            for actor in &mut self.all {
+                actor.used = 0;
+            }
+        }
+        if self.out.turns == 1 {
+            for k in 0..self.rows[0].len.max(self.rows[1].len) {
+                for s in self.order {
+                    if k < self.rows[s].len {
+                        let w = self.rows[s].ids[k];
+                        if self.trigger(w) == Some(T::Start) {
+                            self.push(w, 0, 0, None)
+                        }
+                    }
+                }
+            }
+        }
+        // Start actors run before the strikes. Their hits still wait for the
+        // first slam, and their reactions retain FIFO priority over Strike.
+        if !OLD && self.out.turns == 1 {
+            let starts = self.queue.len();
+            for _ in 0..starts {
+                if self.left == 0 {
+                    break;
+                }
+                let q = self.queue.pop_front().unwrap();
+                self.act(q)
+            }
+        }
+        let f = self.rows.map(|r| r.ids[0]);
+        let mut cause = [0; 2];
+        for s in self.order {
+            cause[s] = event!(
+                self,
+                None,
+                E::Strike {
+                    unit: self.id(f[s]),
+                    target: self.id(f[1 - s]),
+                    a: self.all[f[s]].s.p
+                }
+            )
+        }
+        for s in self.order {
+            let w = f[s];
+            let a = self.all[w].s.p;
+            self.hit(Some(w), Kind(DamageKind::Strike), f[1 - s], Number::one(a));
+            if self.trigger(w) == Some(T::Strike) {
+                self.push(w, a, cause[s], Some(f[1 - s]))
+            }
+        }
+        self.settle();
+        if self.over() {
+            return;
+        }
+        if OLD {
+            for i in 0..self.all.len() {
+                if self.all[i].s.alive {
+                    self.plague(i)
+                }
+            }
+        } else {
+            for s in self.order {
+                let row = self.rows[s];
+                for i in row.iter() {
+                    self.plague(i)
+                }
+            }
+        }
+        if !self.pending.is_empty() {
+            self.slam("plague", 0);
+            self.settle()
+        }
+        if !OLD && !self.over() && self.out.turns >= self.content.fatigue_turn {
+            let percent = mul(
+                self.out.turns - self.content.fatigue_turn + 1,
+                self.content.fatigue_percent,
+            )
+            .min(100);
+            for s in self.order {
+                for target in self.rows[s].iter() {
+                    let loss =
+                        (self.all[target].s.max as u64 * percent as u64).div_ceil(100) as u32;
+                    self.pending.push(Pending {
+                        src: None,
+                        target,
+                        node: Kind(DamageKind::Fatigue),
+                        n: Number::one(loss),
+                    });
+                }
+            }
+            self.slam("fatigue", percent);
+            self.settle()
+        }
+    }
+    fn plague(&mut self, target: Id) {
+        let a = self.all[target].s.plague;
+        if a != 0 {
+            self.pending.push(Pending {
+                src: None,
+                target,
+                node: Kind(DamageKind::Plague),
+                n: Number::one(a),
+            })
+        }
+    }
+    fn act(&mut self, q: Task) {
+        if !self.all[q.id].s.alive {
+            return;
+        }
+        let limit = self.content.unit_triggers_per_turn;
+        if !OLD && limit > 0 {
+            if self.all[q.id].used >= limit {
+                return;
+            }
+            self.all[q.id].used += 1;
+        }
+        self.left -= 1;
+        let stat = &mut self.out.stats[q.id];
+        stat.triggers = add(stat.triggers, 1);
+        let at = event!(
+            self,
+            Some(q.cause),
+            E::Trigger {
+                unit: self.id(q.id),
+                trigger: self.trigger(q.id).unwrap(),
+                a: q.a,
+                c: 1
+            }
+        );
+        self.chain(q, at, -1, Number::one(q.a), None, None);
+        event!(
+            self,
+            None,
+            E::Done {
+                unit: self.id(q.id)
+            }
+        );
+    }
+    fn settle(&mut self) {
+        while !self.queue.is_empty() || !self.pending.is_empty() {
+            self.round += 1;
+            while self.left > 0
+                && let Some(q) = self.queue.pop_front()
+            {
+                self.act(q);
+            }
+            if !self.queue.is_empty() {
+                let dropped = if FULL {
+                    self.queue.iter().map(|q| self.id(q.id)).collect()
+                } else {
+                    vec![]
+                };
+                self.queue.clear();
+                event!(self, None, E::Spent { dropped });
+            }
+            if !self.pending.is_empty() {
+                self.slam("chain", 0)
+            }
+        }
+    }
+    fn resolve(
+        &mut self,
+        q: Task,
+        p: i8,
+        r: Target,
+        same: Option<Id>,
+        other: Option<Id>,
+    ) -> Option<Id> {
+        let side = self.all[q.id].side;
+        let pals = self.rows[side];
+        let foes = self.rows[1 - side];
+        let live = q.reference.filter(|&x| self.all[x].s.alive);
+        match r {
+            Target::Me => Some(q.id),
+            Target::Hurt => pals
+                .iter()
+                .filter(|&v| v != q.id)
+                .min_by_key(|&v| {
+                    let s = self.all[v].s;
+                    s.hp - s.max as i32
+                })
+                .or(Some(q.id)),
+            Target::Same => same,
+            Target::ThatAlly if p >= 0 && !OLD => same,
+            Target::ThatEnemy if p >= 0 && !OLD => same,
+            Target::Other if !OLD => other,
+            Target::ThatAlly if p < 0 && live.is_some() => live,
+            Target::Ally | Target::ThatAlly => pals.pick(&mut self.rng, Some(q.id)).or(Some(q.id)),
+            Target::ThatEnemy if p < 0 && live.is_some() => live,
+            Target::Front => foes.iter().next(),
+            Target::ThatEnemy if self.trigger(q.id) == Some(T::Strike) && p < 0 => {
+                foes.iter().next()
+            }
+            _ => foes.pick(&mut self.rng, None),
+        }
+    }
+    fn chain(
+        &mut self,
+        q: Task,
+        at: usize,
+        parent: i8,
+        from: Number,
+        same: Option<Id>,
+        other: Option<Id>,
+    ) {
+        use Ability::*;
+        let w = q.id;
+        let side = self.all[w].side;
+        let u = self.all[w].unit.unwrap();
+        for (i, &node) in u.nodes.iter().enumerate() {
+            if node.parent != parent {
+                continue;
+            }
+            let r = u.sides(self.content, parent)[&node.dir];
+            let target = self.resolve(q, parent, r, same, other);
+            let a = if OLD {
+                from.a + node.level
+            } else {
+                add(from.a, node.level)
+            };
+            let ability = node.ability;
+            let mut n = match ability {
+                Ricochet => Number::cap(1, mul(a, from.c)),
+                Split => Number::cap(a.div_ceil(2), from.c),
+                _ => Number::cap(a, from.c),
+            };
+            let mut targets = Vec::new();
+            let mut sacrifice = None;
+            let mut second = None;
+            let mut fresh = Row::default();
+            let mut growth = None;
+            let mut gain = n.total();
+            macro_rules! log_node {
+                ($f:expr) => {
+                    event!(
+                        self,
+                        Some(at),
+                        E::Node {
+                            unit: self.id(w),
+                            node: i,
+                            parent,
+                            ability,
+                            level: node.level,
+                            from,
+                            a: if $f { 0 } else { n.a },
+                            c: if $f { 0 } else { n.c },
+                            targets,
+                            sacrifice: sacrifice.map(|v| self.id(v)),
+                            fizzle: $f
+                        }
+                    )
+                };
+            }
+            macro_rules! fizzle {
+                () => {{
+                    log_node!(true);
+                    continue;
+                }};
+            }
+            macro_rules! effect {
+                ($v:expr,$change:expr) => {{
+                    let effect = $change;
+                    if FULL {
+                        targets.push(Effect {
+                            unit: self.id($v),
+                            effect,
+                        })
+                    }
+                }};
+            }
+            let Some(mut t) = target.filter(|&x| self.all[x].s.alive || ability == Bone) else {
+                fizzle!()
+            };
+            match ability {
+                Shot | Ricochet | Split => {
+                    if ability == Split {
+                        second = self.rows[self.all[t].side].pick(&mut self.rng, Some(t))
+                    }
+                    effect!(t, self.hit(Some(w), OriginNode::Index(i), t, n));
+                    if let Some(v) = second {
+                        effect!(v, self.hit(Some(w), OriginNode::Index(i), v, n))
+                    }
+                }
+                Bone => {
+                    let v = self.rows[side]
+                        .iter()
+                        .filter(|&v| v != w)
+                        .min_by_key(|&v| self.all[v].s.hp);
+                    let foe = self.rows[1 - side].pick(&mut self.rng, None);
+                    let (Some(v), Some(f)) = (v, foe) else {
+                        fizzle!()
+                    };
+                    sacrifice = Some(v);
+                    t = f;
+                    n = Number::cap(n.a, mul(n.c, self.all[v].s.hp as u32));
+                    effect!(t, self.hit(Some(w), OriginNode::Index(i), t, n));
+                }
+                Treant => {
+                    for _ in 0..n.c.min(if OLD { 5 } else { 7 }) {
+                        let Some(v) = self.summon(side, n.a, "treant") else {
+                            break;
+                        };
+                        fresh.add(v);
+                        t = v;
+                        effect!(
+                            v,
+                            Change::Summon {
+                                summon: n.a,
+                                revived: false
+                            }
+                        )
+                    }
+                    if !OLD && n.c > fresh.len as u32 {
+                        growth = self.grow(side, n.a.div_ceil(2), n.a, n.c - fresh.len as u32);
+                    }
+                    if fresh.len == 0 && growth.is_none() {
+                        fizzle!()
+                    }
+                }
+                Reanimate => {
+                    if !OLD && self.rows[side].len == self.content.max_side {
+                        let Some(&v) = self.fallen[side].last() else {
+                            fizzle!()
+                        };
+                        growth = self.grow(side, self.all[v].s.p, n.a, 1);
+                        if growth.is_none() {
+                            fizzle!()
+                        }
+                        self.fallen[side].pop();
+                    } else {
+                        let Some(v) = self.fallen[side].pop() else {
+                            fizzle!()
+                        };
+                        if self.rows[side].len == self.content.max_side {
+                            fizzle!()
+                        }
+                        if OLD {
+                            self.rows[side].add(v)
+                        } else {
+                            self.rows[side].insert(self.rows[side].len, v);
+                            self.joins += 1;
+                            self.all[v].joined = self.joins;
+                            self.all[v].revived = true;
+                        }
+                        let s = &mut self.all[v].s;
+                        s.alive = true;
+                        s.hp = n.a as i32;
+                        if !OLD {
+                            s.max = s.max.max(n.a)
+                        }
+                        s.expose = 0;
+                        s.plague = 0;
+                        s.bomb = 0;
+                        t = v;
+                        fresh.add(t);
+                        effect!(
+                            t,
+                            Change::Summon {
+                                summon: n.a,
+                                revived: true
+                            }
+                        )
+                    }
+                }
+                _ => {
+                    let s = &mut self.all[t].s;
+                    if ability == Strength && !OLD {
+                        gain = n.a.div_ceil(2) * n.c
+                    }
+                    let increase = |x: &mut u32| {
+                        let old = *x;
+                        *x = if OLD { old + gain } else { add(old, gain) };
+                        *x - old
+                    };
+                    let change = match ability {
+                        Plague => Change::Plague {
+                            plague: increase(&mut s.plague),
+                        },
+                        Bomb => Change::Bomb {
+                            bomb: increase(&mut s.bomb),
+                        },
+                        Expose => {
+                            let before = s.expose;
+                            s.expose = add(before, if OLD { 1 } else { node.level });
+                            Change::Expose {
+                                expose: s.expose - before,
+                            }
+                        }
+                        Shield => {
+                            gain = increase(&mut s.sh);
+                            Change::Shield { shield: gain }
+                        }
+                        Heal => {
+                            let g = (s.max as i32 - s.hp).min(gain as i32);
+                            s.hp += g;
+                            gain = g.max(0) as u32;
+                            Change::Heal { heal: g }
+                        }
+                        Vitality => {
+                            gain = increase(&mut s.max);
+                            s.hp += gain as i32;
+                            Change::Vitality { vitality: gain }
+                        }
+                        Strength => {
+                            gain = increase(&mut s.p);
+                            Change::Strength { strength: gain }
+                        }
+                        _ => unreachable!(),
+                    };
+                    effect!(t, change)
+                }
+            }
+            if let Some((v, p, h)) = growth {
+                t = v;
+                effect!(v, Change::Vitality { vitality: h });
+                effect!(v, Change::Strength { strength: p });
+            }
+            let cause = log_node!(false);
+            if let Some(v) = sacrifice {
+                let death = self.die(v, None, cause);
+                self.mourn(v, None, self.all[v].s.hp as u32, death)
+            }
+            for v in fresh.iter() {
+                self.summoned(v, n.a, Some(w), cause)
+            }
+            if let Some(g) = growth {
+                self.grew(g, Some(w), cause)
+            }
+            let s = self.all[t].side;
+            match ability {
+                Shield => {
+                    self.wake(s, T::Ashield, gain, Some(w), cause, Some(t));
+                    self.wake(1 - s, T::Eshield, gain, None, cause, Some(t))
+                }
+                Heal | Vitality => self.wake(s, T::Ahp, gain, Some(w), cause, Some(t)),
+                Strength => self.wake(s, T::Apower, gain, Some(w), cause, Some(t)),
+                _ => (),
+            }
+            if i + 1 < u.nodes.len() {
+                self.chain(q, at, i as i8, n, Some(t), second)
+            }
+        }
+    }
+    fn dealt(&mut self, pending: &[Pending], hits: &[Impact], cause: usize) {
+        for s in self.order {
+            let row = self.rows[s];
+            for w in row.iter() {
+                if self.all[w].s.hp <= 0 || self.trigger(w) != Some(T::Dealt) {
+                    continue;
+                }
+                let mut total = 0;
+                let mut last = None;
+                for p in pending {
+                    if let Some(src) = p.src
+                        && src != w
+                        && self.all[src].side == s
+                        && self.all[p.target].side != s
+                        && hits.iter().any(|h| h.target == p.target)
+                    {
+                        total = add(total, p.n.total());
+                        last = Some(p.target)
+                    }
+                }
+                if total != 0 {
+                    self.push(w, total, cause, last)
+                }
+            }
+        }
+    }
+    fn slam(&mut self, kind: &str, percent: u32) {
+        let mut pending = std::mem::take(&mut self.pending);
+        self.pending = std::mem::take(&mut self.scratch);
+        let mut buf = [Impact::default(); 14];
+        let mut len = 0;
+        for (i, p) in pending.iter().enumerate() {
+            if !self.all[p.target].s.alive {
+                continue;
+            }
+            let j = buf[..len]
+                .iter()
+                .position(|h| h.target == p.target)
+                .unwrap_or_else(|| {
+                    len += 1;
+                    len - 1
+                });
+            let h = &mut buf[j];
+            h.target = p.target;
+            h.last = i;
+            h.total = add(h.total, p.n.total());
+            if percent == 0 {
+                self.out.biggest_hit = self.out.biggest_hit.max(p.n.total());
+            }
+            if let Some(src) = p.src {
+                let stat = &mut self.out.stats[src];
+                stat.damage = add(stat.damage, p.n.total())
+            }
+        }
+        let impacts = &mut buf[..len];
+        if len > 0 {
+            let mut hits = vec![];
+            for h in impacts.iter_mut() {
+                let s = &mut self.all[h.target].s;
+                if percent == 0 && (OLD || kind != "plague") {
+                    h.soak = s.sh.min(h.total);
+                    s.sh -= h.soak
+                }
+                let lost = h.total - h.soak;
+                s.hp -= lost as i32;
+                if FULL {
+                    hits.push(Hit {
+                        unit: self.id(h.target),
+                        total: h.total,
+                        soak: h.soak,
+                        lost,
+                        parts: pending
+                            .iter()
+                            .filter(|p| p.target == h.target)
+                            .map(|p| Part {
+                                src: p.src.map(|id| self.id(id)),
+                                node: p.node,
+                                a: p.n.a,
+                                c: p.n.c,
+                            })
+                            .collect(),
+                    })
+                }
+            }
+            let cause = event!(
+                self,
+                None,
+                if percent == 0 {
+                    E::Slam {
+                        kind: kind.into(),
+                        hits,
+                    }
+                } else {
+                    E::Fatigue { percent, hits }
+                }
+            );
+            if OLD {
+                self.dealt(&pending, impacts, cause)
+            }
+            for h in impacts.iter_mut() {
+                let t = h.target;
+                let last = pending[h.last];
+                if self.all[t].s.hp <= 0 {
+                    h.death = self.die(t, last.src, cause);
+                    if OLD {
+                        self.mourn(t, last.src, last.n.total(), h.death)
+                    }
+                } else if OLD && h.total > h.soak && self.trigger(t) == Some(T::Taken) {
+                    self.push(t, h.total - h.soak, cause, last.src)
+                }
+            }
+            if !OLD {
+                if percent == 0 && kind != "plague" {
+                    for h in impacts.iter() {
+                        if self.all[h.target].s.alive
+                            && h.total > 0
+                            && self.trigger(h.target) == Some(T::Taken)
+                        {
+                            self.push(h.target, h.total, cause, pending[h.last].src)
+                        }
+                    }
+                    self.dealt(&pending, impacts, cause);
+                }
+                for h in impacts.iter() {
+                    if !self.all[h.target].s.alive {
+                        let last = pending[h.last];
+                        self.mourn(h.target, last.src, last.n.total(), h.death)
+                    }
+                }
+            }
+        }
+        pending.clear();
+        self.scratch = pending
+    }
+}
+
+#[cfg(test)]
+mod differential {
+    use super::*;
+    use serde_json::Value;
+    fn parse(s: &Value) -> Unit {
+        let fields = s.as_array().unwrap();
+        Unit {
+            id: 1,
+            looks: vec!["hero".into()],
+            battles: 0,
+            p: fields[1].as_u64().unwrap() as u32,
+            hp: fields[2].as_u64().unwrap() as u32,
+            trigger: serde_json::from_value(fields[3].clone()).unwrap(),
+            nodes: fields[4..]
+                .iter()
+                .enumerate()
+                .map(|(i, f)| {
+                    let (ability, level, parent, dir) = serde_json::from_value(f.clone()).unwrap();
+                    Node {
+                        key: i as u32,
+                        ability,
+                        level,
+                        parent,
+                        dir,
+                    }
+                })
+                .collect(),
+        }
+    }
+    #[test]
+    fn prototype_events() {
+        let mut lines = include_str!("../tests/prototype.jsonl").lines();
+        let mut c = Content::default();
+        let (triggers, abilities): (BTreeMap<Trigger, Sides>, BTreeMap<Ability, Sides>) =
+            serde_json::from_str(lines.next().unwrap()).unwrap();
+        for (t, s) in triggers {
+            c.triggers.get_mut(&t).unwrap().sides = s
+        }
+        for (a, s) in abilities {
+            c.abilities.get_mut(&a).unwrap().sides = s
+        }
+        let mut count = 0;
+        for line in lines {
+            let (seed, teams, len, x, y): (u32, [Vec<Value>; 2], usize, u32, u32) =
+                serde_json::from_str(line).unwrap();
+            let teams = teams.map(|team| team.iter().map(parse).collect::<Vec<_>>());
+            let out = Battle::<true, true>::play(&c, [&teams[0], &teams[1]], seed);
+            let mut events = serde_json::to_value(&out.events).unwrap();
+            events.sort_all_objects();
+            let bytes = serde_json::to_vec(&events).unwrap();
+            let (a, b) = bytes.iter().fold((2166136261u32, 5381u32), |(a, b), &v| {
+                (
+                    (a ^ v as u32).wrapping_mul(16777619),
+                    b.wrapping_mul(33) ^ v as u32,
+                )
+            });
+            if (len, x, y) != (out.events.len(), a, b) {
+                if let Some(path) = std::env::var_os("ALCHEMY_DIFF") {
+                    std::fs::write(path, bytes).unwrap()
+                }
+                panic!(
+                    "prototype mismatch seed {seed}: expected {len} events, got {}",
+                    out.events.len()
+                )
+            }
+            count += 1;
+        }
+        assert_eq!(count, 2048)
+    }
+}
