@@ -1,6 +1,6 @@
 # Arena, the constellation game
 
-One page with the whole game in it: ten floors, a shop and a fight on each. The rules are Rust (`crates/arena_alchemy`), the screens are Rust too (`game/src/alchemy`, its own binary beside the old game). Everything here builds, plays, films and measures it.
+One page with the whole game in it: ten floors, a shop and a fight on each. The rules are Rust (`crates/arena_alchemy`), the screens are Rust too (`game/src/alchemy`). Everything here builds, plays, films and measures it.
 
 ## Build
 Needs Rust with `wasm32-unknown-unknown`, `wasm-bindgen` and Python. Set `CARGO_TARGET_DIR` first if you share a machine.
@@ -8,10 +8,17 @@ Needs Rust with `wasm32-unknown-unknown`, `wasm-bindgen` and Python. Set `CARGO_
 alchemy/build.sh            # alchemy/out/index.html: two minutes the first time, seconds after
 alchemy/build.sh play       # alchemy/out/play.html: optimized, the one to give away, a few minutes
 alchemy/build.sh data play  # only new numbers and words into the last build, a second
+alchemy/build.sh play host  # also alchemy/out/host: the site, small files and the gallery
+node alchemy/serve.mjs alchemy/out/host 8931   # that site on this machine
 ```
+Every build also writes the gallery, `alchemy/out/gallery.html`.
 
 ## Play
 Open the page. It keeps the run, also after closing. Drag to buy, order, fuse and sell. **Space** fights or pauses, **R** rerolls, **M** mutes, **F** shows the speed. `#seed=7` starts a certain run.
+
+## Look at every hero, try other numbers
+The gallery (`/heroes` on the site) shows all heroes by tier, with filters, sorting and who wakes whom. Every number, trigger, direction and ability can be changed there, and the rules too. **Play with these** opens the game with the changes (`#tune=…`, a run of its own). **Copy for the chat** writes them down for an agent, who puts them into `content.json`. Nothing changes for other players.
+Its portraits are a small film of the game's own: `node alchemy/cast.mjs` makes it again after a hero or a colour changed.
 
 ## Change the numbers
 - Heroes, costs, levels, lines: `crates/arena_alchemy/content.json`. Words only a screen needs, and colours: `game/src/alchemy/ui.json` (this one is compiled in).
@@ -40,6 +47,8 @@ node alchemy/record.mjs run.json full.mp4 --page=$P --mb=115 --short=short.mp4 -
 | `node alchemy/browsers.mjs $P zen` or `chrome` | frames a second in a real browser, hidden |
 | `node alchemy/browsers.mjs $P zen late.json` | the same on the fullest table, from `node alchemy/late.mjs $P > late.json` |
 | `node alchemy/loud.mjs 31` | loudness of every shop, fight and the biggest hit; `--ten` for ten triggers in a row |
+| `node alchemy/gallery/check.mjs` | the gallery's "wakes" against the rules, changes, and whether they reach the game |
+| `node alchemy/gallery/look.mjs` | pictures of the gallery at three sizes |
 | `cargo test --locked -p arena_alchemy` | the rules |
 | `cargo test --locked -p arena --features alchemy --bin alchemy` | the hand, the crown, the tower, a stored run, and how long the fights take |
 
