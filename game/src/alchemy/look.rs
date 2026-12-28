@@ -459,8 +459,9 @@ impl Look<'_, '_, '_> {
     fn shown(&self, u: &Unit) -> f32 {
         let born = if u.foe() { ramp(u.at.x.y, -160., 160.) } else { ramp(u.at.x.y, 60., 170.).max(ramp(self.t, u.born + 0.25, 0.1)) };
         let turn = match u.home {
-            Home::Foe(_) if self.tb.fight.is_none() => self.tb.peek,
-            Home::Offer(_) => 1. - self.tb.peek,
+            // One leaves before the other comes: they stand in the same place.
+            Home::Foe(_) if self.tb.fight.is_none() => ramp(self.tb.peek, 0.45, 0.5),
+            Home::Offer(_) => 1. - ramp(self.tb.peek, 0., 0.45),
             _ => 1.,
         } * on(self.t >= u.born);
         born * turn * u.gone.map_or(1., |g| 1. - ramp(self.t, g, 0.17))

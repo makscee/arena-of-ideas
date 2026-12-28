@@ -26,7 +26,7 @@ export async function perform(browser,run,{page,floors=99,look=async()=>{}}={}){
   // Between the neighbours it will have. The front is on the right.
   const me=/"([^"]+)"/.exec(h.st.held)[1],r=h.row().filter(u=>u.id!==me),y=h.st.start[1]-8,mid=h.st.start[0];
   const x=!r.length?mid-150:place===0?Math.min(mid-20,r[0].at[0]+62):place>=r.length?r.at(-1).at[0]-95:(r[place-1].at[0]+r[place].at[0])/2;
-  await until(`Slot(${place})`,[Math.max(24,x),y],(i,at)=>{const now=+(/Slot\((\d+)\)/.exec(h.st.aim)?.[1]??place),d=now<place?-16:now>place?16:(i%2?1:-1)*14*(i+1)/2;return[Math.max(16,Math.min(mid,at[0]+d)),y]})};
+  await until(`Slot(${place})`,[Math.max(66,x),y],(i,at)=>{const now=+(/Slot\((\d+)\)/.exec(h.st.aim)?.[1]??place),d=now<place?-16:now>place?16:(i%2?1:-1)*14*(i+1)/2;return[Math.max(40,Math.min(mid,at[0]+d)),y]})};
  const onto=async(what,id)=>until(`${what}("${id}")`,h.unit(id).sky,(i,at)=>{const s=h.unit(id).sky;return[s[0]+Math.cos(i)*i*2,s[1]+Math.sin(i)*i*2]});
  /** Waits over a unit, and stays over it when the row closes up. */
  const with_=async(what,id,s)=>{const end=h.frame+s*60*calm;while(h.frame<end||h.st.aim!==`${what}("${id}")`){if(h.frame>end+90)fault(`lost ${what} on ${id}, aim ${h.st.aim}`);const p=h.unit(id).sky;await h.run(far(h.at,p)>9?h.path(p,8,1):Array(5).fill([...h.at,1]))}};

@@ -1687,7 +1687,8 @@ impl Table {
                     row.retain(|x| x.0 != id);
                     row.insert((*r).min(row.len()), (id.into(), w));
                 }
-                Aim::Fuse(_) | Aim::Stack(_) | Aim::Sell => row.retain(|x| x.0 != id),
+                // Over another unit the gap stays open: whatever you aim at stands still.
+                Aim::Sell => row.retain(|x| x.0 != id),
                 _ => {}
             }
         }
@@ -1856,6 +1857,10 @@ impl Table {
         let t = self.t;
         let Some(mut m) = self.merge.take() else { return };
         let Some(to) = self.unit(&m.into).map(|u| u.at.x) else { return };
+        if m.open.is_none() {
+            // The row closes the gap under them meanwhile.
+            m.center = to + self.b.middle(&m.ways[0]).0 - vec2(0., LOFT * self.b.g.rest * 0.6);
+        }
         let q = (t - m.t) / FALL;
         if q < 1. {
             let q2 = q.powf(1.9);
@@ -2076,7 +2081,9 @@ impl Table {
             } else {
                 into.as_deref().is_some_and(touches)
             };
-            let goal = if fight {
+            // Nobody is tied to someone who is still falling in from above.
+            let high = b.at.x.y < self.b.g.unit_y - 240. || a.at.x.y < self.b.g.unit_y - 240.;
+            let goal = if fight || high && !(carried.is_some() || into.is_some()) {
                 0.
             } else if !tied && !r.real {
                 // It falls where everyone can see it.

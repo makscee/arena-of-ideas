@@ -1187,11 +1187,13 @@ mod tests {
             let path = format!("{}/../alchemy/film/{name}.json", env!("CARGO_MANIFEST_DIR"));
             let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
             let mut run = Run::new(c, &tower, v["seed"].as_u64().unwrap() as u32);
-            for f in v["floors"].as_array().unwrap() {
+            // On other numbers than it was picked for a run stops making sense somewhere. Until then it is as good as any.
+            'run: for f in v["floors"].as_array().unwrap() {
                 for a in f["actions"].as_array().unwrap() {
                     let a: Action = serde_json::from_value(a.clone()).unwrap();
                     let (floor, team, foes) = (run.floor, run.team.clone(), run.opponent.team.clone());
-                    if let Some(f) = run.act(c, &tower, a).unwrap() {
+                    let Ok(fought) = run.act(c, &tower, a) else { break 'run };
+                    if let Some(f) = fought {
                         out.push((floor, Show::new(rules::battle(&f, [&team, &foes]), 0)));
                     }
                 }
@@ -1242,6 +1244,9 @@ mod tests {
                 let mut v: Vec<&Show> = all.iter().filter(|x| x.0 == floor).map(|x| &x.1).collect();
                 v.sort_by(|a, b| a.length().total_cmp(&b.length()));
                 let kinds = |s: &Show, k: &str| s.b.events.iter().filter(|e| e.kind == k).count();
+                if v.is_empty() {
+                    continue;
+                }
                 let line: Vec<String> = [0, v.len() / 2, v.len() * 9 / 10, v.len() - 1].iter().map(|&i| format!("{:5.1}s ({} {}t {}w)", v[i].length(), &v[i].pace[v[i].pace.find("at ").map_or(0, |_| v[i].pace.rfind("at ").unwrap() + 3)..], kinds(v[i], "turn"), kinds(v[i], "trigger"))).collect();
                 println!("{floor:3} {}", line.join("  "));
             }
