@@ -329,7 +329,8 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         let first = if OLD { 0 } else { (seed & 1) as usize };
         let mut b = Self {
             content: c,
-            rng: Rng(seed),
+            // The low bit breaks ties. Paired seeds replay the same picks with seats reversed.
+            rng: Rng(if OLD { seed } else { seed & !1 }),
             order: [first, 1 - first],
             all: Vec::with_capacity(16),
             rows: [Row::default(); 2],
@@ -771,7 +772,11 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             }
             let r = u.sides(self.content, parent)[&node.dir];
             let target = self.resolve(q, parent, r, same, other);
-            let a = from.a + node.level;
+            let a = if OLD {
+                from.a + node.level
+            } else {
+                add(from.a, node.level)
+            };
             let ability = node.ability;
             let mut n = match ability {
                 Ricochet => Number::cap(1, mul(a, from.c)),

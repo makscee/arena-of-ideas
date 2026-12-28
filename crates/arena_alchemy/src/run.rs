@@ -279,9 +279,6 @@ impl Run {
                 o.frozen = !o.frozen
             }
             StartFight => {
-                if self.team.is_empty() {
-                    return Err("buy a hero first".into());
-                }
                 let result = fight(c, &self.team, &self.opponent.team, self.rng.draw(), log);
                 for u in &mut self.team {
                     u.battles = add(u.battles, 1)
@@ -342,9 +339,8 @@ impl Run {
             }
             return out;
         }
-        if !self.team.is_empty() {
-            out.push(StartFight)
-        }
+        // Even a player who spent everything and sold the last hero can advance.
+        out.push(StartFight);
         if self.gold >= c.reroll {
             out.push(Reroll)
         }
