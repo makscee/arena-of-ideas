@@ -11,7 +11,7 @@ from study import ARMS
 
 
 def data(root, group, name):
-    folder = 'guests' if group == 'check' else group
+    folder = {'check':'guests', 'replay':'survey'}.get(group, group)
     c = json.loads((root / folder / f'{name}.json').read_text())
     text = (root / group / f'{name}.txt').read_text()
     row = dream.row(c, text)
@@ -24,7 +24,8 @@ def data(root, group, name):
     repeat = sum(x * (x - 1) for x in pairs.values()) / (n * (n - 1))
     result = dict(group=group, case=name, **row, repeat_pct=round(100*repeat, 2),
                   wins=wins['n'], fires_x20='', fires_x21='', share='', passed='',
-                  guest_ability_pct='', share_before='', share_tuned='')
+                  guest_ability_pct='', share_before='', share_tuned='',
+                  bodies_x20='', retained_x20='', bodies_x21='', retained_x21='')
     if group in ('check', 'dial', 'marks'):
         share = guest.share(c, text, {'y20', 'y21'})
         slots = wins['slots']
@@ -32,6 +33,15 @@ def data(root, group, name):
         result.update(share=round(share, 4), passed=.6 <= share <= 1.6,
                       guest_ability_pct=round(100*share_won, 1),
                       fires_x20=wins['active'].get('X20', 0), fires_x21=wins['active'].get('X21', 0))
+        # A fusion keeps both portraits and one trigger. Count copies on
+        # the same late teams, not the number of offers, stacks or wins.
+        used = dream.uses(text)
+        for key in ('x20', 'x21'):
+            bodies = sum(used.get('h ' + h['name'], 0) for h in c['heroes'] if h['trigger'] == key)
+            retained = used.get('t ' + key.upper(), 0)
+            assert 0 <= retained <= bodies
+            result['bodies_' + key] = int(bodies)
+            result['retained_' + key] = int(retained)
     return c, result
 
 
@@ -59,6 +69,9 @@ def rows(root):
     for i in range(4):
         for arm in ARMS:
             yield data(root, 'survey', f'{arm}.{i}.2')[1]
+    for i in range(4):
+        for arm in ('numbers', 'all'):
+            yield data(root, 'replay', f'{arm}.{i}.2')[1]
 
 
 if __name__ == '__main__':

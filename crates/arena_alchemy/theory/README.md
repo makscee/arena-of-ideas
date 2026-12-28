@@ -24,6 +24,7 @@ python3 "$t/study.py" "$out/resources" resource --home "$out/guests/home.json"
 python3 "$t/study.py" "$out/dial" dial --guests "$out/guests"
 python3 "$t/study.py" "$out/marks" marks --guests "$out/guests"
 python3 "$t/study.py" "$out/survey" survey
+python3 "$t/study.py" "$out/replay" replay --survey "$out/survey"
 python3 "$t/results.py" "$out" > "$out/results.csv"
 diff -u "$t/results.csv" "$out/results.csv"
 ```
@@ -41,6 +42,8 @@ Each changed input gets a new tower. The survey uses cheaper bot search both to 
 | numbers | Only tune the trigger multiplier and ability strength |
 | broad | As numbers, with position conditions removed |
 
+The replay repeats the amounts-only and automatic-frequency comparison with full search on 160 new shop seeds per library and condition. It uses each condition's unchanged final survey tower. Compare the two arms within each search depth.
+
 ## Guests and follow-ups
 
 Use the second pass of the nine-House base to retain loops. Each guest adds four heroes, two triggers and two abilities to the same frozen library. Up to three adjustments can change only those four ratios. The initial screen uses 160 quick climbs per version. Verification uses 160 new climbs per guest with full bot search against the same final tower. It measures generalization to new shops, with no claim about new opponents. The use checks compare the fraction of ability slots on teams reaching floor 7 against the guest's tier-weighted fraction of heroes (weights 1, .8, .55, .35). This approximates availability. The 0.6–1.6 range is a research heuristic, not a balance guarantee. Decisions use unrounded ratios.
@@ -54,3 +57,13 @@ In two follow-ups we take the original, untuned guests. Guest 5 had the highest 
 - `dead` and `mad` count pieces with use below 0.33× or above 2.5× their tier-weighted share, excluding Battle Start and Strike. `pieces` is the denominator.
 - `wins` counts every winning run. `fires_x20` and `fires_x21` count wins where the guest's first or second trigger fired on the player's side on floors 8–10. These are counts of wins, not activations. They reflect both selection and firing. `guest_ability_pct` uses slots on winners. `share_before`, `share_tuned` and `share` use all late teams in the initial, tuned and verification runs respectively.
 - Generated content draws from seven resource types and three verbs, with fixed test slots. It can miss unusual designs. Four libraries and one tower per condition are exploratory. Small differences may change with another opponent pool.
+- For each guest trigger, `bodies_x20` and `bodies_x21` count copies of its original hero in the final active teams of runs reaching floor 7. A fused unit keeps all its heroes in `looks`, a stack adds no hero. The matching `retained` columns count how many of those copies still supply the unit's trigger. These counts include losses and cannot be divided into the activation counts on wins.
+
+## Reading the 28 December 2026 run
+
+The [63 measurements](results.csv) cover 11,920 evaluation climbs, excluding tuning and tower growth. I would keep the full value on each fork, the shared ten activations, and a short set of position choices for authors. The survey held the first two fixed. It cannot say whether a different budget would play better.
+
+- With positions and numerical tuning only, the four-library mean share of late fights with repeated actions was 36.3%. Allowing the tuner to skip events cut it to 9.3%. With the stronger bot the figures were 39.3% and 12.5%. Repeat pairs rose from 7.0% to 12.2% with that bot. Frequency tuning did reduce the number of unusually rare or popular parts.
+- Removing position conditions with numerical tuning only increased budget exhaustion from 23% to 62%. Two libraries gained variety and two lost it. The original observation that filters doubled variety was specific to one comparison.
+- 11 of 12 guests passed on new shops. Guest 3 supplied 10.1% of winning ability slots. Its opposite Marks trigger was kept on 9 of 34 late copies, and it fired on floors 8–10 in just one of 95 wins. A House's use can hide a trigger with few chances to act.
+- With all home dials held fixed, the full transfer, half transfer and copy tests had draw rates of 6.8%, 6.6% and 5.7%. All missed the target below 3%. The generated libraries and selected examples are research inputs only.

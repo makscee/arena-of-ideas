@@ -34,6 +34,15 @@ def resource(out, home, leave):
     return path.name, dream.row(c, s)
 
 
+def replay(out, folder, seed, arm):
+    # Evaluate the two tuning policies on the existing final towers, with
+    # independent shops and full search. The inputs have not changed.
+    name = f'{arm}.{seed}.2'
+    cj = folder / f'{name}.json'
+    s = dream.measure(cj, folder / f'{name}.tower.json', out / name, 2, .4, 15623)
+    return name, dream.row(json.loads(cj.read_text()), s)
+
+
 def verify(out, folder, i):
     # Frozen input, full search, unseen shop seeds. Reuse its exact training tower.
     n = len(json.loads((folder / f'guest.{i}.log.json').read_text())['log']) - 1
@@ -77,7 +86,8 @@ def marks(out, folder, arm):
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('out', type=Path)
-    p.add_argument('mode', choices=['survey','resource','verify','dial','marks'])
+    p.add_argument('mode', choices=['survey','resource','verify','dial','marks','replay'])
+    p.add_argument('--survey', type=Path, help='survey output for full-search replay')
     p.add_argument('--home', type=Path, help='frozen home.json for resource test')
     p.add_argument('--guests', type=Path, help='guest.py output for verification')
     p.add_argument('--jobs', type=int, default=4)
@@ -85,6 +95,8 @@ if __name__ == '__main__':
     a = p.parse_args()
     if a.mode == 'resource' and not a.home:
         p.error('resource needs --home')
+    if a.mode == 'replay' and not a.survey:
+        p.error('replay needs --survey')
     if a.mode in ('verify','dial','marks') and not a.guests:
         p.error(f'{a.mode} needs --guests')
     a.out.mkdir(parents=True, exist_ok=True)
@@ -93,7 +105,9 @@ if __name__ == '__main__':
         tasks = [(survey, i, arm) for i in range(4) for arm in a.arms]
     else:
         os.environ.pop('ALCHEMY_QUICK', None)
-        if a.mode == 'resource':
+        if a.mode == 'replay':
+            tasks = [(replay, a.survey, i, arm) for i in range(4) for arm in ('numbers','all')]
+        elif a.mode == 'resource':
             tasks = [(resource, a.home, leave) for leave in (0, 4, 8)]
         elif a.mode == 'dial':
             tasks = [(dial, a.guests, arm) for arm in ('unchanged','eighth','alternate','front')]
