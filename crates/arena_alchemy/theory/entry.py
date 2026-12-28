@@ -172,6 +172,26 @@ def comparisons():
     return {**v, **extra}
 
 
+def retests():
+    v = comparisons()
+    extra = {}
+    c = copy.deepcopy(v["push-mark"])
+    extra["push-mark-pass"] = probe(c, **{"pass": True})
+    for k in ("push-mark", "push-shift", "push-mark-pass", "launder-strike-12"):
+        c = copy.deepcopy(v[k] if k in v else extra[k])
+        a = c["abilities"]["y20"]
+        a["acts"] = a["acts"][:1]
+        a["name"] = "Single effect"
+        extra[k + "-plain"] = c
+    c = copy.deepcopy(v["launder-strike-12"])
+    del c["triggers"]["x20"]["hear"]["take"]
+    extra["debt-read"] = c
+    c = copy.deepcopy(v["equal-3_own"])
+    c["abilities"]["y21"]["worth"] = [8, 8]
+    extra["equal-3_own-even"] = c
+    return {**v, **extra}
+
+
 def branches():
     from visitors import cast, listen
 

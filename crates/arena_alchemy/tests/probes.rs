@@ -577,3 +577,46 @@ fn across_follows_the_receiver_even_when_the_caster_is_elsewhere() {
         );
     }
 }
+
+#[test]
+fn the_strike_can_spend_stored_overheal_once_and_share_it() {
+    let mut c = lab();
+    listener(&mut c, X0, On::Strikes, Who::Any, Whose::Ours);
+    c.triggers.get_mut(&X0).unwrap().hear.as_mut().unwrap().take = Some(Thing::Hp);
+    let mut team = [
+        piece(Start, Y1, Up, 6),
+        piece(X0, Y2, Right, 1),
+        piece(X0, Y2, Right, 1),
+    ];
+    let f = play(&c, &team, &[idle()]);
+    assert_eq!(fired(&f, 1, X0), [6, 6]);
+    assert!(fired(&f, 2, X0).is_empty());
+    assert_eq!(fired(&f, 1, Start), [0]);
+    // Cross-event spending has different semantics when the "latest" rule
+    // limits the amount to the new event. The strike's power is only two.
+    c.law.probe.deposit = true;
+    let f = play(&c, &team, &[idle()]);
+    for turn in 1..=3 {
+        assert_eq!(fired(&f, turn, X0), [2, 2]);
+    }
+    assert!(fired(&f, 4, X0).is_empty());
+    team[0] = idle();
+    let f = play(&c, &team, &[idle()]);
+    assert!(fired(&f, 1, X0).is_empty());
+}
+
+#[test]
+fn plague_can_be_spent_on_a_surviving_enemy_before_the_end_tick() {
+    let mut c = lab();
+    listener(&mut c, X0, On::Hurt, Who::Front, Whose::Theirs);
+    c.triggers.get_mut(&X0).unwrap().hear.as_mut().unwrap().take = Some(Thing::Plague);
+    give(&mut c, Y3, Thing::Plague);
+    let a = [piece(Start, Y3, Right, 6), piece(X0, Y2, Right, 1)];
+    let f = play(&c, &a, &[idle()]);
+    assert_eq!(fired(&f, 1, X0), [6]);
+    assert!(fired(&f, 2, X0).is_empty());
+    let mut e = idle();
+    e.hp = 1;
+    let f = play(&c, &a, &[e]);
+    assert!(fired(&f, 1, X0).is_empty());
+}

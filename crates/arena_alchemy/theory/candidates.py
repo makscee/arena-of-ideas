@@ -48,6 +48,22 @@ def openings():
 
 
 def suite(name):
+    if name in ("authors", "further"):
+        from authors import libraries
+
+        return libraries(name == "further")
+    if name == "reference":
+        import base
+
+        return {"current": copy.deepcopy(base.BASE), "control": control(), "side": verify()["side"]}
+    if name == "gain":
+        from gain import gain
+
+        return gain()
+    if name == "shelf":
+        from shelves import shelves
+
+        return shelves()
     if name in ("aiming", "shortlist"):
         from validation import finalists, targeting
 

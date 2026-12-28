@@ -325,26 +325,79 @@ fn trial(c: &Content, train: &Tower, t: &Tower, seed: u32, plan: &Plan) -> Optio
     })
 }
 
+// A different question from the four-arm experiment. Given two actual offers
+// in the SAME shop, can our own team's visible features tell us which to buy?
+// All three options have identical prices. Keep recruitment and the fourth
+// ordinary helper independent of enemy identity and of any training outcomes.
+#[derive(Serialize)]
+struct Menu {
+    seed: u32,
+    allies: Vec<String>,
+    other: String,
+    arms: [Score; 3],
+}
+
+fn menu(c: &Content, train: &Tower, t: &Tower, seed: u32, plan: &Plan) -> Option<Menu> {
+    let mut r = Run::new(c, t, seed);
+    for floor in [1, 2] {
+        assert_eq!(floor, r.floor);
+        for _ in 0..floor {
+            let i = others(c, &r, 1).next()?;
+            let pos = r.team.len();
+            buy(c, t, &mut r, i, pos);
+        }
+        play(c, t, &mut r);
+    }
+    let a = offered(c, &r, "slot2", 2).0?;
+    let (b, ordinary) = offered(c, &r, "slot3", 2);
+    let choices = [ordinary?, a, b?];
+    let i = others(c, &r, 1).next()?;
+    buy(c, t, &mut r, i, 3);
+    let allies = r.team.iter().map(|u| u.looks[0].clone()).collect();
+    let other = r.offers[choices[0]].as_ref()?.unit.looks[0].clone();
+    let arms = choices.map(|i| {
+        let mut team = r.clone();
+        buy(c, t, &mut team, i, 1);
+        score(c, train, t, &team, plan)
+    });
+    Some(Menu {
+        seed,
+        allies,
+        other,
+        arms,
+    })
+}
+
 fn main() {
     let a: Vec<_> = env::args().skip(1).collect();
     assert!(
         a.len() >= 6,
-        "pieces CONTENT TRAIN_TOWER TEST_TOWER OUTPUT RUNS SEED [thin|full|follow|adaptive|all|continue|all-follow] [FIGHT_INDEX]"
+        "pieces CONTENT TRAIN_TOWER TEST_TOWER OUTPUT RUNS SEED [thin|full|follow|adaptive|all|continue|all-follow|menu|menu-follow] [FIGHT_INDEX]"
     );
     let mode = a.get(6).map(String::as_str).unwrap_or("thin");
     assert!(matches!(
         mode,
-        "thin" | "full" | "follow" | "adaptive" | "all" | "continue" | "all-follow"
+        "thin"
+            | "full"
+            | "follow"
+            | "adaptive"
+            | "all"
+            | "continue"
+            | "all-follow"
+            | "menu"
+            | "menu-follow"
     ));
     let plan = Plan {
         full: mode != "thin",
-        follow: matches!(mode, "follow" | "continue" | "all-follow"),
+        follow: matches!(mode, "follow" | "continue" | "all-follow" | "menu-follow"),
         adapt: matches!(mode, "adaptive" | "all" | "continue" | "all-follow"),
-        layout: orders(if matches!(mode, "all" | "all-follow") {
-            5
-        } else {
-            3
-        }),
+        layout: orders(
+            if matches!(mode, "all" | "all-follow" | "menu" | "menu-follow") {
+                5
+            } else {
+                3
+            },
+        ),
         show: a.get(7).map(|s| s.parse::<usize>().unwrap()),
     };
     let c = Content::load(&fs::read_to_string(&a[0]).unwrap()).unwrap();
@@ -356,8 +409,16 @@ fn main() {
     let mut n = a[4].parse::<usize>().unwrap();
     let seed = a[5].parse::<u32>().unwrap();
     for i in seed..seed + 2_000_000 {
-        if let Some(record) = trial(&c, &train, &t, i, &plan) {
-            serde_json::to_writer(&mut out, &record).unwrap();
+        let found = if matches!(mode, "menu" | "menu-follow") {
+            menu(&c, &train, &t, i, &plan).map(|record| {
+                serde_json::to_writer(&mut out, &record).unwrap();
+            })
+        } else {
+            trial(&c, &train, &t, i, &plan).map(|record| {
+                serde_json::to_writer(&mut out, &record).unwrap();
+            })
+        };
+        if found.is_some() {
             writeln!(out).unwrap();
             n -= 1;
             if n == 0 {

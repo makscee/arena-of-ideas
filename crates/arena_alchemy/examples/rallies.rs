@@ -23,6 +23,8 @@ struct Evidence {
     solo_hit: bool,
     chain: Vec<usize>,
     mixed: bool,
+    /// Distinct ordered trigger paths. A repeated path only counts once per battle.
+    paths: Vec<Vec<Trigger>>,
 }
 
 fn sole(f: &Fight, e: &Event) -> Option<usize> {
@@ -79,6 +81,17 @@ fn trace(f: &Fight) -> Evidence {
                     } else if another {
                         result.direct |= !hit;
                         result.via_hit |= hit;
+                        let triggers = path
+                            .iter()
+                            .rev()
+                            .map(|&i| match &f.events[i].kind {
+                                E::Trigger { trigger, .. } => *trigger,
+                                _ => unreachable!(),
+                            })
+                            .collect::<Vec<_>>();
+                        if !result.paths.contains(&triggers) {
+                            result.paths.push(triggers);
+                        }
                         if path.len() > result.chain.len() {
                             path.reverse();
                             result.chain = path;
@@ -275,5 +288,11 @@ mod tests {
         let e = trace(&f);
         assert!(e.via_hit && !e.direct);
         assert_eq!(e.chain.len(), 3);
+        assert!(
+            e.paths
+                .iter()
+                .any(|t| t == &[Trigger::X0, Trigger::X1, Trigger::X0]
+                    || t == &[Trigger::X1, Trigger::X0, Trigger::X1])
+        );
     }
 }

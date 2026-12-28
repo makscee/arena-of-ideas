@@ -6,17 +6,24 @@ import json
 import unittest
 from collections import Counter
 
+import authors
 import bridge
+import buy
 import candidates
 import edges
 import entry
 import field
+import gain
+import markets
+import menu
 import mix
 import observations
 import panels
 import pieces
 import pressure
+import shelves
 import support
+import tempo
 import transfer
 import visible
 import visitors
@@ -27,6 +34,49 @@ def encode(c):
 
 
 class Inputs(unittest.TestCase):
+    def test_authors_keep_the_draw_and_all_ingredients(self):
+        samples = authors.libraries()
+        self.assertEqual(len(samples), 144)
+        for name, c in samples.items():
+            seed, variant = name.split("-")
+            original = samples[seed + "-base"]
+            self.assertEqual(c["abilities"], original["abilities"])
+            for h, b in zip(c["heroes"], original["heroes"], strict=True):
+                for k in ("tier", "p", "hp", "level", "name"):
+                    self.assertEqual(h[k], b[k])
+                self.assertIn(h["side"], c["triggers"][h["trigger"]]["sides"])
+            for j in range(0, len(c["heroes"]), 4):
+                a, b = c["heroes"][j : j + 4], original["heroes"][j : j + 4]
+                for k in ("trigger", "ability"):
+                    self.assertEqual(Counter(h[k] for h in a), Counter(h[k] for h in b))
+                if variant in ("base", "linked"):
+                    continue
+                self.assertIn(a[0]["trigger"], ("start", "strike"))
+                self.assertEqual(next(h for h in a if h["tier"] == 2)["trigger"], f"x{j // 2}")
+
+    def test_every_offer_points_to_a_real_port(self):
+        for options in (shelves.shelves(), menu.kits(), markets.kits(), tempo.kits()):
+            for k, c in options.items():
+                for h in c["heroes"]:
+                    a, t = c["abilities"][h["ability"]], c["triggers"][h["trigger"]]
+                    self.assertIn(h["side"], t["sides"], k)
+                    if t.get("colour"):
+                        self.assertEqual(a["colour"], t["colour"], k)
+                self.assertEqual(c["budget"], 10)
+                self.assertEqual(c["max_abilities"], 3)
+
+    def test_growth_controls_are_exact_and_keep_the_pieces(self):
+        v = gain.gain()
+        self.assertEqual(len(v), 44)
+        tuned = v["outside-cycle"]
+        self.assertEqual(v["outside-stock"], candidates.verify()["near-outside"])
+        self.assertEqual(tuned["heroes"], v["outside-stock"]["heroes"])
+        self.assertEqual(tuned["abilities"], v["outside-stock"]["abilities"])
+        for k, y in ((2, 2), (3, 2), (8, 8), (14, 14)):
+            self.assertLessEqual(
+                tuned["triggers"][f"x{k}"]["mult"][0] * tuned["abilities"][f"y{y}"]["worth"][0], 64
+            )
+
     def test_control_is_the_measured_library(self):
         c = field.control()
         self.assertEqual(
@@ -148,6 +198,33 @@ class Inputs(unittest.TestCase):
 
 
 class Estimates(unittest.TestCase):
+    def test_shop_policy_is_fixed_before_the_test_and_can_see_the_third_offer(self):
+        c = tempo.kits()["cross"]
+
+        def row(u, third, scores):
+            return {
+                "allies": [u] * 4,
+                "other": third,
+                "arms": [{"won": i, "heard": 0, "fights": 10, "later": None} for i in scores],
+            }
+
+        batch = [
+            row("Bat", "Rat", [10, 7, 3]),
+            row("Virus", "Rat", [10, 3, 7]),
+            row("Bat", "Spore", [0, 7, 3]),
+            row("Virus", "Spore", [0, 3, 7]),
+        ] * 16
+        rule = buy.practice(batch, c, True)
+        self.assertEqual(rule[-1], {"Rat"})
+        result = buy.evaluate(batch, c, True, rule)
+        self.assertEqual(result["gain"], 10)
+        self.assertEqual(result["vsBest"], 20)
+        # A reversal in the evaluation must hurt this policy.
+        bad = [copy.deepcopy(item) for item in batch]
+        for r in bad:
+            r["arms"][1:] = reversed(r["arms"][1:])
+        self.assertEqual(buy.evaluate(bad, c, True, rule)["gain"], -10)
+
     def test_switch_needs_a_visible_change_and_two_confirmations(self):
         r = {
             "seed": 1,

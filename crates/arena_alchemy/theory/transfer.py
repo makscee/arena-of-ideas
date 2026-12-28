@@ -123,9 +123,9 @@ def run(k, c, i, a):
 
 def tests(a):
     if a.fit:
-        from entry import comparisons, variants
+        from entry import retests, variants
 
-        rows = comparisons() if a.matched else variants()
+        rows = retests() if a.matched else variants()
     elif a.guest:
         rows = confirmed()
     else:
