@@ -25,8 +25,8 @@ const LOFT: f32 = 1.42;
 /// The largest the table gets.
 const MAX: f32 = 1.2;
 /// How large a unit is that only waits, and how far behind the team it does.
-pub const WAITS: f32 = 0.7;
-const BEHIND: f32 = 26.;
+pub const WAITS: f32 = 0.86;
+const BEHIND: f32 = 12.;
 
 #[derive(Clone, Copy, Default)]
 pub struct Hand {

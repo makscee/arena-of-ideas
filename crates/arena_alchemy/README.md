@@ -46,7 +46,7 @@ and node indices start at zero, floors at one. Use `--file PATH` for a script.
   `Kill` checks whether the final hit came from the listener or its neighbour.
   `Any` adds no position check. Use front-first row order for `links` too.
 - Taken adds the hits on a survivor. Dealt adds neighbours' hits on foes.
-  Enemy Hurt adds everyone else's hits on the front foe, even if it dies.
+  Enemy Hurt adds everyone else's hits on the front foe if it survives.
   All three include blocked damage. Each queues once per qualifying slam
   and scales the sum once, rounding up. The last qualifying hit sets the
   reference. A missing reference

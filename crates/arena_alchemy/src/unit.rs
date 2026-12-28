@@ -512,10 +512,7 @@ pub fn links(c: &Content, team: &[Unit]) -> Vec<Link> {
                         node: x.key,
                         to: b.id,
                         trigger: b.trigger,
-                        maybe: matches!(b.trigger, Edeath | Adeath | Taken)
-                            || (b.trigger == Ehurt
-                                && position == Where::Front
-                                && (who != Target::Front || x.ability == Bone))
+                        maybe: matches!(b.trigger, Edeath | Adeath | Taken | Ehurt)
                             || matches!(x.ability, Bomb | Plague | Reanimate),
                     })
                 }

@@ -22,20 +22,20 @@ Same place, same idea, so it can be learnt: **up** stays (this unit, or the same
 | Battle Start `start` | the fight begins, 0 | self | front foe | random ally |
 | Strike `strike` | it strikes, **half** its power | self | the foe it struck | – |
 | Damage Dealt `dealt` | **a neighbour's** damage lands on them, **a quarter** of it, blocked part included | self | the foe hit | random ally |
-| Enemy Hurt `ehurt` | **their front unit** is hit, by anyone, **a quarter** of the hit | self | that foe | random ally |
+| Enemy Hurt `ehurt` | **their front unit** is hit by anyone but this unit, and lives, **a quarter** of the hits | self | that foe | random ally |
 | Damage Taken `taken` | it is hit and lives, **half** the hit, blocked part included (M liked "a block can start an answer") | self | the attacker | – |
-| Ally Summon `asummon` | another unit summons for us, **half** the HP | self | front foe | the new ally |
-| Enemy Summon `esummon` | they summon, **half** the HP | self | the new foe | random ally |
-| Ally Death `adeath` | **a neighbour** dies, **a quarter** of its max HP | self | the killer | random ally |
-| Enemy Death `edeath` | **this unit or a neighbour** kills a foe, **a quarter** of the last hit | self | random foe | random ally |
+| Ally Summon `asummon` | another unit summons for us, **all** its HP | self | front foe | the new ally |
+| Enemy Summon `esummon` | they summon, **a quarter** of its HP | self | the new foe | random ally |
+| Ally Death `adeath` | **a neighbour** dies, **half** its max HP | self | the killer | random ally |
+| Enemy Death `edeath` | **this unit or a neighbour** kills a foe, **all** of the last hit | self | random foe | random ally |
 | Ally Shielded `ashield` | another unit shields one of ours, **double** the Shield | self | front foe | that ally |
-| Ally Healed `ahp` | another unit gives one of ours HP, **double** that HP | self | front foe | that ally |
-| Ally Empowered `apower` | another unit gives one of ours power, **double** that power | self | front foe | that ally |
+| Ally Healed `ahp` | another unit gives one of ours HP, **triple** that HP | self | front foe | that ally |
+| Ally Empowered `apower` | another unit gives one of ours power, **triple** that power | self | front foe | that ally |
 | Enemy Shielded `eshield` | a foe gains Shield, **double** the Shield | self | that foe | random ally |
 
 **Half** is Maks's idea: "a multiplier on triggers [...] frequent triggers halving the value". The multiplier lives in the data (`mult`). Fractions round up.
 
-**Triggers that listen to a part of the field** (M, 2026-12-28: "applying only for adjacent units for example [...] damage taken by enemy, but instead only the opposite or the front", "remake many triggers to be more specialized"). In the data this is `where`: `any`, `near` (the units right before and behind this one), `front` (their first unit), `kill` (this unit or a neighbour struck the last blow). A neighbour is counted on the field at that moment, so an ally that dies or joins changes who is next to whom. Which triggers got which, and Enemy Hurt with its name, are **A**. The once-a-turn limit of Damage Dealt is gone, the narrower ear replaces it. Bone Cannon's own victim does not wake the unit that gave it up. The screens show the multiplier on the trigger itself (M). See [BALANCE.md](BALANCE.md) for the numbers.
+**Triggers that listen to a part of the field** (M, 2026-12-28: "applying only for adjacent units for example [...] damage taken by enemy, but instead only the opposite or the front", "remake many triggers to be more specialized"). In the data this is `where`: `any`, `near` (the units right before and behind this one), `front` (their first unit), `kill` (this unit or a neighbour struck the last blow). A neighbour is counted on the field at that moment, so an ally that dies or joins changes who is next to whom. Which triggers got which, and Enemy Hurt with its name, are **A**. Enemy Hurt wants the front unit alive (**A**): without that two of them kept each other going and won 84% against mixed teams. We also tried "the opposite" unit: it fired 0.2 times a fight, because most hits land in front. The once-a-turn limit of Damage Dealt is gone, the narrower ear replaces it. Bone Cannon's own victim does not wake the unit that gave it up. The screens show the multiplier on the trigger itself (M). See [BALANCE.md](BALANCE.md) for the numbers.
 
 Maks approved the last four names on 2026-12-28.
 

@@ -69,7 +69,7 @@ const whom=h=>{const t=target(now,h);return(UI.whom[`${h.trigger}:${t}`]||UI.who
 const x={late:LATE,links:h=>wakes(now,h).length+wokenBy(now,h).length,changed:n=>!!tune.heroes?.[n]},hero=n=>now.heroes.find(h=>h.name===n),was=n=>BASE.heroes.find(h=>h.name===n);
 const SOURCE={power:'power',hp:'HP',damage:'damage',shield:'Shield'};
 /** What arrives at the one ability of a hero that stands alone. */
-function sum(h){const d=now.triggers[h.trigger],[a,b]=d.mult,part={full:'the',half:'half the','a quarter':'a quarter of the',double:'double the'}[times([a,b])]||`${a}/${b} of the`;
+function sum(h){const d=now.triggers[h.trigger],[a,b]=d.mult,part={full:'the',half:'half the','a quarter':'a quarter of the',double:'double the',triple:'three times the'}[times([a,b])]||`${a}/${b} of the`;
  if(!d.source)return`${h.level}`;if(h.trigger==='strike')return`${part==='the'?'its':part.replace('the','its')} power (${Math.ceil(h.p*a/b)}) + ${h.level} = ${Math.ceil(h.p*a/b)+h.level}`;return`${part} ${h.trigger==='adeath'?'max HP':SOURCE[d.source]} + ${h.level}`}
 
 const card=h=>`<button class="card${x.changed(h.name)?' dot':''}" data-hero="${h.name}" style="--c:${ink(h.ability)}"><canvas data-look="${h.name}" width="168" height="168"></canvas><div><b>${esc(called(h.name))}</b><div class="nums"><span class="p" title="Power">${h.p}</span><span class="h" title="HP">${h.hp}</span><span class="t">${TIERS[h.tier-1]}</span></div></div>
@@ -95,7 +95,7 @@ function detail(){const a=$('aside');if(!me){a.innerHTML='';return}
  <section><h3>What can hang on ${esc(b.name)}</h3>${sides(h.ability,b.sides)}</section>`;watch()}
 function filters(){const chip=(set,v,body,name,c='')=>`<button class="chip" aria-pressed="${f[set].includes(v)}" data-set="${set}" data-v="${v}" title="${esc(name)}" aria-label="${esc(name)}" style="${c&&`color:${c}`}">${body}</button>`,on=s=>f[s].length?' on':'';
  $('#filters').innerHTML=`<div class="set${on('tiers')}">${TIERS.map((t,i)=>chip('tiers',i+1,t,`Tier ${t}`)).join('')}</div><div class="set${on('triggers')}">${Object.entries(now.triggers).map(([k,d])=>chip('triggers',k,icon(1,k),d.name)).join('')}</div><div class="set${on('abilities')}">${Object.entries(now.abilities).map(([k,d])=>chip('abilities',k,icon(0,k),d.name,ink(k))).join('')}</div>${tune.heroes?`<button class="chip" style="padding:0 10px;color:var(--gold)" aria-pressed="${f.changed}" id="changed">Changed</button>`:''}${f.tiers.length||f.triggers.length||f.abilities.length||f.changed||f.q?'<button class="quiet" data-clear>Clear</button>':''}`}
-const TIMES={'1,4':'a quarter','1,2':'half','1,1':'full','2,1':'double'};
+const TIMES={'1,4':'a quarter','1,2':'half','1,1':'full','2,1':'double','3,1':'triple'};
 function rules(){const n=k=>{const list=Array.isArray(BASE[k]),moved=JSON.stringify(BASE[k])!==JSON.stringify(now[k]);return`<label class="${moved?'moved':''}">${esc(ABOUT.rules[k][0])}<input class="field" data-rule="${k}" value="${esc([now[k]].flat().join(' '))}" inputmode="numeric"><small>${moved?`<span class="was">was ${esc([BASE[k]].flat().join(' '))}</span>`:esc(ABOUT.rules[k][1])||'&nbsp;'}</small></label>`};
  const who=(k,v)=>links(now.heroes.filter(h=>h[k]===v).map(hero=>({hero})),'Nobody');
  $('#rules').innerHTML=`<h2>Numbers</h2><div class="numbers">${Object.keys(ABOUT.rules).map(n).join('')}</div>

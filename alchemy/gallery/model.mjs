@@ -8,7 +8,7 @@ export const foe=t=>['front','enemy','that-enemy','other'].includes(t);
 export function sets(c,ability,who){
  const f=foe(who),sure=[],maybe=[],mine=c.triggers.edeath.where==='kill';
  if(ability==='bone')sure.push('dealt'),maybe.push('ehurt','edeath','adeath');
- if(['shot','split','ricochet'].includes(ability)){if(f)sure.push('dealt'),(who==='front'?sure:maybe).push('ehurt'),maybe.push('edeath');else{maybe.push('adeath');if(who!=='self'||ability==='split')maybe.push('taken')}}
+ if(['shot','split','ricochet'].includes(ability)){if(f)sure.push('dealt'),maybe.push('ehurt','edeath');else{maybe.push('adeath');if(who!=='self'||ability==='split')maybe.push('taken')}}
  if(ability==='plague')maybe.push(...(f?mine?['asummon']:['edeath','asummon']:['adeath']));
  if(ability==='bomb')maybe.push(...(f?mine?['ehurt']:['ehurt','edeath']:['taken','adeath']));
  if(ability==='treant')sure.push('asummon');if(ability==='reanimate')maybe.push('asummon');
@@ -41,7 +41,7 @@ export function settle(base,t){let out={};
  for(const[n,v]of Object.entries(t.rules||{}))if(n in base)out=change(base,out,'rules',n,null,v);
  return out}
 export const called=n=>n.replaceAll('_',' ');
-const times=([a,b])=>a===b?'full':a===1&&b===2?'half':a===1&&b===4?'a quarter':a===2&&b===1?'double':`${a}/${b}`;
+const times=([a,b])=>a===b?'full':a===1&&b===2?'half':a===1&&b===4?'a quarter':a===2&&b===1?'double':a===3&&b===1?'triple':`${a}/${b}`;
 export{times};
 export function told(base,t,about,whom){
  const names={p:'power',hp:'HP',level:'level',tier:'tier',trigger:'trigger',side:'direction',ability:'ability'},lines=[];

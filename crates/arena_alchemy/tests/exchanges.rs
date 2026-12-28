@@ -600,7 +600,10 @@ fn slam_uses_the_old_front_and_neighbours_even_when_both_fronts_die() {
     ];
     let f = play(&a, &[dummy(1), dummy(50)]);
     assert_eq!(first_queues(&f, Edeath), [("A2", 1, None)]);
-    assert_eq!(first_queues(&f, Ehurt), [("A4", 1, Some("B1"))]);
+    // Enemy Hurt wants the front unit alive. Whoever steps up was not hit.
+    assert!(first_queues(&f, Ehurt).is_empty());
+    let f = play(&a[1..], &[dummy(2), dummy(50)]);
+    assert_eq!(first_queues(&f, Ehurt), [("A3", 1, Some("B1"))]);
 
     let f = play(
         &[
@@ -784,7 +787,7 @@ fn ropes_check_the_source_neighbour_and_mark_uncertain_front_hits() {
             .map(|l| (l.to, l.maybe))
             .collect::<Vec<_>>()
     };
-    assert_eq!(edges(&row), [(2, false), (4, false)]);
+    assert_eq!(edges(&row), [(2, false), (4, true)]);
     row[0].trigger = Edeath;
     assert_eq!(edges(&row), [(2, false), (4, true)]);
     row.swap(1, 2);

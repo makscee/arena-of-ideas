@@ -655,9 +655,9 @@ impl Look<'_, '_, '_> {
             self.pen.trail(&line.iter().map(|p| (p.0 + vec2(0., 6.), p.1 * 0.3)).collect::<Vec<_>>(), 14., LEFT);
             if free || here {
                 let turn = self.t * 0.05;
-                for j in 0..10 {
-                    let a = turn + j as f32 / 10.;
-                    self.pen.arc(c, r, 2.4, a, a + 0.055, LEFT, k * mix(0.3, 0.6, call).max(0.95 * on(here)));
+                for j in 0..12 {
+                    let a = turn + j as f32 / 12.;
+                    self.pen.arc(c, r, 3., a, a + 0.05, LEFT, k * mix(0.3, 0.6, call).max(0.95 * on(here)));
                 }
             }
         }

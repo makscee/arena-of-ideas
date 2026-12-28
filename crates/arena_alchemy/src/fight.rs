@@ -1213,7 +1213,10 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                                             || p.node == Kind(DamageKind::Strike))))
                         })
                     } else {
-                        position == Where::Any || before[1 - s].iter().next() == Some(p.target)
+                        // The front unit has to live through it, as Damage Taken does.
+                        position == Where::Any
+                            || (before[1 - s].iter().next() == Some(p.target)
+                                && self.all[p.target].s.alive)
                     };
                     if qualifies && hits.iter().any(|h| h.target == p.target) {
                         total = add(total, p.n.total());

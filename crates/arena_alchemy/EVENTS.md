@@ -32,7 +32,7 @@ a sacrifice use the Bone Cannon node’s ranks. Deaths in one slam share the
 same ranks. A dead listener does not queue.
 
 - `dealt` counts allied neighbours’ hits on foes. `that` is the last foe hit by a neighbour.
-- `ehurt` counts hits by anyone except the listener on the opposing front unit. `that` is that unit, even on a kill.
+- `ehurt` counts hits by anyone except the listener on the opposing front unit, if it survives the slam. `that` is that unit.
 - Both queue at most once per slam. Add blocked and unblocked damage before applying the multiplier. Plague and fatigue wake neither.
 - `adeath` counts a neighbour’s death unless the listener sacrificed it.
 - `edeath` uses the last part of the killing hit. Its source must be the listener or a neighbour. Sacrifice, bomb, plague and fatigue have no killer.
