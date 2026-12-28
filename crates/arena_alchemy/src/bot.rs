@@ -920,6 +920,26 @@ struct MacroCandidate {
     label: String,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct SkilledOpts {
+    allow_fuse: bool,
+    allow_stack: bool,
+    see_enemy: bool,
+    counter_focus: bool,
+    force_pair: Option<(usize, usize)>,
+}
+impl Default for SkilledOpts {
+    fn default() -> Self {
+        Self {
+            allow_fuse: true,
+            allow_stack: true,
+            see_enemy: true,
+            counter_focus: false,
+            force_pair: None,
+        }
+    }
+}
+
 fn generate_macro_candidates(
     c: &Content,
     tower: &Tower,
@@ -933,8 +953,87 @@ fn generate_macro_candidates(
     deep_moves: bool,
     allow_sell_buy: bool,
 ) -> Vec<MacroCandidate> {
+    generate_macro_candidates_opts(
+        c,
+        tower,
+        run,
+        future_opps,
+        eval_seed,
+        m_cur,
+        m_fut,
+        way,
+        strategy,
+        deep_moves,
+        allow_sell_buy,
+        SkilledOpts::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn generate_macro_candidates_opts(
+    c: &Content,
+    tower: &Tower,
+    run: &Run,
+    future_opps: &[&[Unit]],
+    eval_seed: u32,
+    m_cur: usize,
+    m_fut: usize,
+    way: Option<Way>,
+    strategy: Strategy,
+    deep_moves: bool,
+    allow_sell_buy: bool,
+    opts: SkilledOpts,
+) -> Vec<MacroCandidate> {
     let mut cands = Vec::new();
     let mut seen_boards = BTreeSet::new();
+
+    let eval_team_opt = |team: &[Unit]| -> (f64, f64, f64) {
+        if !opts.see_enemy {
+            // Blind: evaluate purely against unknown floor/future ghosts, never peeking at run.opponent.
+            let dummy_cur = future_opps.first().copied().unwrap_or(&[]);
+            eval_board(
+                c,
+                team,
+                dummy_cur,
+                future_opps,
+                eval_seed,
+                m_cur,
+                m_fut,
+                way,
+                strategy,
+                run.floor,
+            )
+        } else if opts.counter_focus {
+            let (base, cw, fw) = eval_board(
+                c,
+                team,
+                &run.opponent.team,
+                future_opps,
+                eval_seed,
+                m_cur,
+                m_fut,
+                way,
+                strategy,
+                run.floor,
+            );
+            // Counter-picker weights visible floor heavily (85% visible, 10% next, 5% structure)
+            let sc = 0.85 * cw + 0.10 * fw + 0.05 * base;
+            (sc, cw, fw)
+        } else {
+            eval_board(
+                c,
+                team,
+                &run.opponent.team,
+                future_opps,
+                eval_seed,
+                m_cur,
+                m_fut,
+                way,
+                strategy,
+                run.floor,
+            )
+        }
+    };
 
     macro_rules! push_scored {
         ($actions:expr, $after:expr, $score:expr, $cur_wr:expr, $fut_wr:expr, $label:expr) => {{
@@ -955,18 +1054,7 @@ fn generate_macro_candidates(
         ($actions:expr, $after:expr, $label:expr) => {{
             let sig = format!("{}:{}", $after.gold, team_signature(&$after.team));
             if seen_boards.insert(sig) {
-                let (score, cur_wr, fut_wr) = eval_board(
-                    c,
-                    &$after.team,
-                    &run.opponent.team,
-                    future_opps,
-                    eval_seed,
-                    m_cur,
-                    m_fut,
-                    way,
-                    strategy,
-                    run.floor,
-                );
+                let (score, cur_wr, fut_wr) = eval_team_opt(&$after.team);
                 cands.push(MacroCandidate {
                     actions: $actions,
                     after: $after,
@@ -998,7 +1086,7 @@ fn generate_macro_candidates(
                 }
             }
             for (into, a) in run.team.iter().enumerate() {
-                if can_fuse(c, a, &o.unit) {
+                if opts.allow_fuse && can_fuse(c, a, &o.unit) {
                     let act = Action::BuyAndFuse { offer, into };
                     if let Some(open) = apply_seq(c, tower, run, std::slice::from_ref(&act)) {
                         let (fin, after, score, cur_wr, fut_wr) = best_fusion_finish(
@@ -1013,6 +1101,11 @@ fn generate_macro_candidates(
                             strategy,
                             deep_moves,
                         );
+                        let (score, cur_wr, fut_wr) = if !opts.see_enemy || opts.counter_focus {
+                            eval_team_opt(&after.team)
+                        } else {
+                            (score, cur_wr, fut_wr)
+                        };
                         let mut seq = vec![act];
                         seq.extend(fin);
                         push_scored!(
@@ -1025,7 +1118,7 @@ fn generate_macro_candidates(
                         );
                     }
                 }
-                if stack(c, a, &o.unit).is_ok() {
+                if opts.allow_stack && stack(c, a, &o.unit).is_ok() {
                     let act = Action::BuyAndStack { offer, into };
                     if let Some(after) = apply_seq(c, tower, run, std::slice::from_ref(&act)) {
                         push_eval!(
@@ -1045,7 +1138,7 @@ fn generate_macro_candidates(
             if from == into {
                 continue;
             }
-            if can_fuse(c, &run.team[into], &run.team[from]) {
+            if opts.allow_fuse && can_fuse(c, &run.team[into], &run.team[from]) {
                 let act = Action::Fuse { from, into };
                 if let Some(open) = apply_seq(c, tower, run, std::slice::from_ref(&act)) {
                     let (fin, after, score, cur_wr, fut_wr) = best_fusion_finish(
@@ -1060,6 +1153,11 @@ fn generate_macro_candidates(
                         strategy,
                         deep_moves,
                     );
+                    let (score, cur_wr, fut_wr) = if !opts.see_enemy || opts.counter_focus {
+                        eval_team_opt(&after.team)
+                    } else {
+                        (score, cur_wr, fut_wr)
+                    };
                     let mut seq = vec![act];
                     seq.extend(fin);
                     push_scored!(
@@ -1076,7 +1174,7 @@ fn generate_macro_candidates(
                     );
                 }
             }
-            if stack(c, &run.team[into], &run.team[from]).is_ok() {
+            if opts.allow_stack && stack(c, &run.team[into], &run.team[from]).is_ok() {
                 let act = Action::Stack { from, into };
                 if let Some(after) = apply_seq(c, tower, run, std::slice::from_ref(&act)) {
                     push_eval!(
@@ -1098,7 +1196,6 @@ fn generate_macro_candidates(
         let need_space = run.team.len() >= c.team_size && run.gold >= c.cost;
         let need_gold = run.gold < c.cost && run.gold + c.sell >= c.cost && run.team.len() >= 2;
         if need_space || need_gold {
-            // Find the 1-2 lowest-node/lowest-stat units to consider selling
             let mut order: Vec<usize> = (0..run.team.len()).collect();
             order.sort_by_key(|&i| {
                 let u = &run.team[i];
@@ -1964,6 +2061,1057 @@ pub fn side_a_hero_activity(fight: &Fight, team: &[Unit]) -> BTreeMap<String, (u
     out
 }
 
+/// Adversarial / degenerate player archetypes for breaking the balance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Degenerate {
+    /// Pure 1-unit giant: fuses and stacks everything into slot 0, sells extra bodies once maxed.
+    OneGiant,
+    /// Giant + warm bodies: stacks & fuses into slot 0 aggressively, keeps spare bodies on board.
+    GiantStackSpam,
+    /// Maximizes raw P+HP only; never reads abilities, triggers, or fights.
+    StatsOnly,
+    /// Skilled player forbidden from ever fusing.
+    NeverFuse,
+    /// Skilled player forbidden from ever stacking.
+    NeverStack,
+    /// Always buys/stacks/fuses a specific hero pair (indices into `c.heroes`) whenever offered.
+    OnePair(usize, usize),
+    /// Copies the visible enemy's heroes/abilities/triggers and order.
+    CopyEnemy,
+    /// Skilled player who heavily counter-builds & counter-orders against the visible enemy.
+    CounterVisible,
+    /// Skilled player who completely ignores the visible enemy (evaluates only vs unknown ghosts).
+    BlindSkilled,
+    /// Boring mono-trigger spam: forces Battle Start units (Keeper/Cursed/Gaffer/Coach).
+    StartSpam,
+}
+impl Degenerate {
+    pub fn label(self, c: &Content) -> String {
+        match self {
+            Self::OneGiant => "one-giant (pure)".into(),
+            Self::GiantStackSpam => "giant+stack-spam".into(),
+            Self::StatsOnly => "stats-only".into(),
+            Self::NeverFuse => "never-fuse".into(),
+            Self::NeverStack => "never-stack".into(),
+            Self::OnePair(a, b) => format!("pair:{}+{}", c.heroes[a].name, c.heroes[b].name),
+            Self::CopyEnemy => "copy-enemy".into(),
+            Self::CounterVisible => "counter-visible".into(),
+            Self::BlindSkilled => "blind-skilled".into(),
+            Self::StartSpam => "start-spam".into(),
+        }
+    }
+}
+
+/// Play a full legal run using a degenerate/adversarial bot (strictly via `Run::act`).
+pub fn play_degenerate_run(
+    c: &Content,
+    tower: &Tower,
+    seed: u32,
+    kind: Degenerate,
+    fast_screen: bool,
+) -> RunTrace {
+    let mut run = Run::new(c, tower, seed);
+    let mut bot_rng = Rng(mix(seed, 0xdead_b071));
+    let mut floors = Vec::with_capacity(c.floors);
+    let mut actions = Vec::new();
+
+    while !run.over {
+        let floor = run.floor;
+        let shop_start = run.clone();
+        let floor_actions = match kind {
+            Degenerate::OneGiant => plan_floor_giant(c, tower, &run, &mut bot_rng, true),
+            Degenerate::GiantStackSpam => plan_floor_giant(c, tower, &run, &mut bot_rng, false),
+            Degenerate::StatsOnly => plan_floor_stats_only(c, tower, &run),
+            Degenerate::NeverFuse => plan_floor_skilled_opts(
+                c,
+                tower,
+                &run,
+                None,
+                Strategy::FreePlay,
+                &mut bot_rng,
+                SkilledOpts {
+                    allow_fuse: false,
+                    ..SkilledOpts::default()
+                },
+                fast_screen,
+            ),
+            Degenerate::NeverStack => plan_floor_skilled_opts(
+                c,
+                tower,
+                &run,
+                None,
+                Strategy::FreePlay,
+                &mut bot_rng,
+                SkilledOpts {
+                    allow_stack: false,
+                    ..SkilledOpts::default()
+                },
+                fast_screen,
+            ),
+            Degenerate::OnePair(a, b) => plan_floor_skilled_opts(
+                c,
+                tower,
+                &run,
+                None,
+                Strategy::FreePlay,
+                &mut bot_rng,
+                SkilledOpts {
+                    force_pair: Some((a, b)),
+                    ..SkilledOpts::default()
+                },
+                fast_screen,
+            ),
+            Degenerate::CopyEnemy => plan_floor_copy_enemy(c, tower, &run),
+            Degenerate::CounterVisible => plan_floor_skilled_opts(
+                c,
+                tower,
+                &run,
+                None,
+                Strategy::FreePlay,
+                &mut bot_rng,
+                SkilledOpts {
+                    counter_focus: true,
+                    ..SkilledOpts::default()
+                },
+                fast_screen,
+            ),
+            Degenerate::BlindSkilled => plan_floor_skilled_opts(
+                c,
+                tower,
+                &run,
+                None,
+                Strategy::FreePlay,
+                &mut bot_rng,
+                SkilledOpts {
+                    see_enemy: false,
+                    ..SkilledOpts::default()
+                },
+                fast_screen,
+            ),
+            Degenerate::StartSpam => plan_floor_start_spam(c, tower, &run, &mut bot_rng),
+        };
+
+        for act in floor_actions {
+            actions.push(act.clone());
+            let res = run
+                .act(c, tower, act)
+                .expect("degenerate bot only emits legal actions");
+            if let Some(f) = res {
+                floors.push(FloorRecord {
+                    floor,
+                    shop_start: shop_start.clone(),
+                    team: run.team.clone(),
+                    opponent: shop_start.opponent.clone(),
+                    fight: f,
+                    bought_heroes: vec![],
+                    passed_heroes: vec![],
+                    stacked_heroes: vec![],
+                    on_way_buys: 0,
+                    total_buys: 0,
+                });
+                break;
+            }
+        }
+    }
+
+    RunTrace {
+        seed,
+        skill: Skill::Skilled,
+        strategy: Strategy::FreePlay,
+        chosen_way: None,
+        run,
+        floors,
+        decisions: vec![],
+        actions,
+    }
+}
+
+fn step_act(c: &Content, tower: &Tower, r: &mut Run, out: &mut Vec<Action>, a: Action) -> bool {
+    if r.act_with_log(c, tower, a.clone(), Log::Result).is_ok() {
+        out.push(a);
+        true
+    } else {
+        false
+    }
+}
+
+/// One giant (pure_one = true) or giant + stack-spam with spare bodies (pure_one = false).
+fn plan_floor_giant(
+    c: &Content,
+    tower: &Tower,
+    start: &Run,
+    rng: &mut Rng,
+    pure_one: bool,
+) -> Vec<Action> {
+    let mut run = start.clone();
+    let mut out = Vec::new();
+    let future_opps = sample_future_opps(tower, run.floor, 3, rng);
+    let eval_seed = mix(rng.draw(), run.floor as u32 ^ 0x9999);
+
+    // 1. Fuse any eligible board unit into slot 0 immediately (pick best trigger + layout).
+    for _ in 0..4 {
+        let mut fused = false;
+        if !run.team.is_empty() && run.team[0].nodes.len() < c.max_abilities {
+            for from in 1..run.team.len() {
+                if can_fuse(c, &run.team[0], &run.team[from]) {
+                    let act = Action::Fuse { from, into: 0 };
+                    if let Some(open) = apply_seq(c, tower, &run, std::slice::from_ref(&act)) {
+                        let (fin, after, _, _, _) = best_fusion_finish(
+                            c,
+                            tower,
+                            &open,
+                            &future_opps,
+                            eval_seed,
+                            6,
+                            4,
+                            None,
+                            Strategy::FreePlay,
+                            true,
+                        );
+                        out.push(act);
+                        out.extend(fin);
+                        run = after;
+                        fused = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if !fused {
+            break;
+        }
+    }
+
+    // 2. Stack any stackable board units onto slot 0.
+    for _ in 0..4 {
+        let mut stacked = false;
+        if !run.team.is_empty() {
+            for from in 1..run.team.len() {
+                if stack(c, &run.team[0], &run.team[from]).is_ok() {
+                    if step_act(c, tower, &mut run, &mut out, Action::Stack { from, into: 0 }) {
+                        stacked = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if !stacked {
+            break;
+        }
+    }
+
+    // 3. In pure-one mode, once slot 0 is at max_abilities, sell any leftover side units for roll/stack gold!
+    if pure_one && !run.team.is_empty() && run.team[0].nodes.len() >= c.max_abilities {
+        while run.team.len() > 1 {
+            let last_u = run.team.len() - 1;
+            if !step_act(c, tower, &mut run, &mut out, Action::Sell { unit: last_u }) {
+                break;
+            }
+        }
+    }
+
+    // 4. Shop loop: prioritize BuyAndStack onto slot 0, then BuyAndFuse/Buy-to-fuse into slot 0, else reroll for stacks!
+    let mut rerolls = 0;
+    for _ in 0..16 {
+        if run.team.is_empty() {
+            let best_o = run
+                .offers
+                .iter()
+                .enumerate()
+                .filter_map(|(i, o)| o.as_ref().map(|x| (i, x)))
+                .max_by_key(|(_, o)| {
+                    let u = &o.unit;
+                    let front_bonus = matches!(u.trigger, Trigger::Strike | Trigger::Taken) as u32 * 3;
+                    u.p + u.hp + front_bonus
+                })
+                .map(|(i, _)| i);
+            if let Some(offer) = best_o
+                && run.gold >= c.cost
+            {
+                step_act(c, tower, &mut run, &mut out, Action::Buy { offer, place: 0 });
+                continue;
+            }
+            break;
+        }
+
+        if run.gold >= c.cost {
+            let stack_o = run
+                .offers
+                .iter()
+                .enumerate()
+                .filter_map(|(i, o)| o.as_ref().map(|x| (i, x)))
+                .filter(|(_, o)| stack(c, &run.team[0], &o.unit).is_ok())
+                .max_by_key(|(_, o)| o.unit.nodes[0].level)
+                .map(|(i, _)| i);
+            if let Some(offer) = stack_o {
+                step_act(c, tower, &mut run, &mut out, Action::BuyAndStack { offer, into: 0 });
+                continue;
+            }
+
+            let fuse_o = run
+                .offers
+                .iter()
+                .enumerate()
+                .filter_map(|(i, o)| o.as_ref().map(|x| (i, x)))
+                .filter(|(_, o)| can_fuse(c, &run.team[0], &o.unit))
+                .max_by_key(|(_, o)| o.unit.p + o.unit.hp)
+                .map(|(i, _)| i);
+            if let Some(offer) = fuse_o {
+                let act = Action::BuyAndFuse { offer, into: 0 };
+                if let Some(open) = apply_seq(c, tower, &run, std::slice::from_ref(&act)) {
+                    let (fin, after, _, _, _) = best_fusion_finish(
+                        c,
+                        tower,
+                        &open,
+                        &future_opps,
+                        eval_seed,
+                        6,
+                        4,
+                        None,
+                        Strategy::FreePlay,
+                        true,
+                    );
+                    out.push(act);
+                    out.extend(fin);
+                    run = after;
+                    continue;
+                }
+            }
+
+            let need_abilities = run.team[0].nodes.len() < c.max_abilities;
+            let waiting_partners = run.team.len().saturating_sub(1);
+            let want_partner = need_abilities
+                && run.team.len() < c.team_size
+                && (!pure_one || waiting_partners < (c.max_abilities - run.team[0].nodes.len()));
+            if want_partner {
+                let used_colors: BTreeSet<Colour> = run
+                    .team
+                    .iter()
+                    .flat_map(|u| u.nodes.iter().map(|n| c.abilities[&n.ability].colour))
+                    .collect();
+                let partner_o = run
+                    .offers
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, o)| o.as_ref().map(|x| (i, x)))
+                    .filter(|(_, o)| !used_colors.contains(&c.abilities[&o.unit.nodes[0].ability].colour))
+                    .max_by_key(|(_, o)| o.unit.p + o.unit.hp)
+                    .map(|(i, _)| i);
+                if let Some(offer) = partner_o {
+                    let place = run.team.len();
+                    step_act(c, tower, &mut run, &mut out, Action::Buy { offer, place });
+                    continue;
+                }
+            }
+
+            if run.gold >= c.cost + c.reroll && rerolls < 5 {
+                if step_act(c, tower, &mut run, &mut out, Action::Reroll) {
+                    rerolls += 1;
+                    continue;
+                }
+            }
+
+            if !pure_one && run.team.len() < c.team_size {
+                let any_o = run
+                    .offers
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, o)| o.as_ref().map(|x| (i, x)))
+                    .max_by_key(|(_, o)| o.unit.p + o.unit.hp)
+                    .map(|(i, _)| i);
+                if let Some(offer) = any_o {
+                    let place = run.team.len();
+                    step_act(c, tower, &mut run, &mut out, Action::Buy { offer, place });
+                    continue;
+                }
+            }
+        }
+        break;
+    }
+
+    if !run.team.is_empty() {
+        for (offer, slot) in run.offers.clone().iter().enumerate() {
+            if let Some(o) = slot
+                && !o.frozen
+                && stack(c, &run.team[0], &o.unit).is_ok()
+            {
+                step_act(c, tower, &mut run, &mut out, Action::Freeze { offer });
+            }
+        }
+    }
+
+    if !run.team.is_empty() && run.team[0].nodes.len() >= 2 {
+        let (mut best_sc, _, _) = eval_board(
+            c,
+            &run.team,
+            &run.opponent.team,
+            &future_opps,
+            eval_seed,
+            6,
+            4,
+            None,
+            Strategy::FreePlay,
+            run.floor,
+        );
+        let mut best_mv = None;
+        for mv in sane_move_actions(c, &run.team[0], 0).into_iter().take(10) {
+            if let Some(next) = apply_seq(c, tower, &run, std::slice::from_ref(&mv)) {
+                let (sc, _, _) = eval_board(
+                    c,
+                    &next.team,
+                    &run.opponent.team,
+                    &future_opps,
+                    eval_seed,
+                    6,
+                    4,
+                    None,
+                    Strategy::FreePlay,
+                    run.floor,
+                );
+                if sc > best_sc + 0.01 {
+                    best_sc = sc;
+                    best_mv = Some(mv);
+                }
+            }
+        }
+        if let Some(mv) = best_mv {
+            out.push(mv);
+        }
+    }
+
+    out.push(Action::StartFight);
+    out
+}
+
+/// Stats-only player: maximizes total team P+HP, ignores abilities/triggers/fights completely.
+fn plan_floor_stats_only(c: &Content, tower: &Tower, start: &Run) -> Vec<Action> {
+    let mut run = start.clone();
+    let mut out = Vec::new();
+    let total_stats = |tm: &[Unit]| -> u32 { tm.iter().map(|u| u.p + u.hp).sum() };
+
+    let mut rerolls = 0;
+    for _ in 0..12 {
+        let cur = total_stats(&run.team);
+        let mut best: Option<(Vec<Action>, Run, u32)> = None;
+
+        if run.gold >= c.cost {
+            for (offer, slot) in run.offers.iter().enumerate() {
+                let Some(o) = slot else { continue };
+                if run.team.len() < c.team_size {
+                    let act = Action::Buy {
+                        offer,
+                        place: run.team.len(),
+                    };
+                    if let Some(after) = apply_seq(c, tower, &run, std::slice::from_ref(&act)) {
+                        let st = total_stats(&after.team);
+                        if st > cur && best.as_ref().is_none_or(|b| st > b.2) {
+                            best = Some((vec![act], after, st));
+                        }
+                    }
+                } else if !run.team.is_empty() {
+                    let weakest = (0..run.team.len())
+                        .min_by_key(|&i| run.team[i].p + run.team[i].hp)
+                        .unwrap();
+                    let seq = vec![
+                        Action::Sell { unit: weakest },
+                        Action::Buy {
+                            offer,
+                            place: run.team.len() - 1,
+                        },
+                    ];
+                    if let Some(after) = apply_seq(c, tower, &run, &seq) {
+                        let st = total_stats(&after.team);
+                        if st > cur && best.as_ref().is_none_or(|b| st > b.2) {
+                            best = Some((seq, after, st));
+                        }
+                    }
+                }
+                for into in 0..run.team.len() {
+                    if stack(c, &run.team[into], &o.unit).is_ok() {
+                        let act = Action::BuyAndStack { offer, into };
+                        if let Some(after) = apply_seq(c, tower, &run, std::slice::from_ref(&act)) {
+                            let st = total_stats(&after.team);
+                            if st > cur && best.as_ref().is_none_or(|b| st > b.2) {
+                                best = Some((vec![act], after, st));
+                            }
+                        }
+                    }
+                    if can_fuse(c, &run.team[into], &o.unit) {
+                        let seq = vec![Action::BuyAndFuse { offer, into }, Action::Seal];
+                        if let Some(after) = apply_seq(c, tower, &run, &seq) {
+                            let st = total_stats(&after.team);
+                            if st > cur && best.as_ref().is_none_or(|b| st > b.2) {
+                                best = Some((seq, after, st));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some((seq, after, _)) = best {
+            out.extend(seq);
+            run = after;
+            continue;
+        }
+        if run.team.len() >= c.team_size && run.gold >= c.cost {
+            let mut merged = false;
+            'board_fuse: for from in 0..run.team.len() {
+                for into in 0..run.team.len() {
+                    if from != into && can_fuse(c, &run.team[into], &run.team[from]) {
+                        let seq = vec![Action::Fuse { from, into }, Action::Seal];
+                        if let Some(after) = apply_seq(c, tower, &run, &seq) {
+                            out.extend(seq);
+                            run = after;
+                            merged = true;
+                            break 'board_fuse;
+                        }
+                    }
+                }
+            }
+            if merged {
+                continue;
+            }
+        }
+        if run.gold >= c.cost + c.reroll && rerolls < 2 {
+            if step_act(c, tower, &mut run, &mut out, Action::Reroll) {
+                rerolls += 1;
+                continue;
+            }
+        }
+        break;
+    }
+
+    if run.team.len() >= 2 {
+        let best_i = (0..run.team.len())
+            .max_by_key(|&i| run.team[i].p + run.team[i].hp)
+            .unwrap();
+        if best_i > 0 {
+            step_act(c, tower, &mut run, &mut out, Action::Reorder { from: best_i, to: 0 });
+        }
+    }
+
+    out.push(Action::StartFight);
+    out
+}
+
+/// Copy-the-enemy player: buys/fuses/stacks units matching the visible opponent's heroes, abilities & triggers.
+fn plan_floor_copy_enemy(c: &Content, tower: &Tower, start: &Run) -> Vec<Action> {
+    let mut run = start.clone();
+    let mut out = Vec::new();
+    let enemy_names: BTreeSet<String> = run
+        .opponent
+        .team
+        .iter()
+        .flat_map(|u| u.looks.iter().cloned())
+        .collect();
+    let enemy_abils: BTreeSet<Ability> = run
+        .opponent
+        .team
+        .iter()
+        .flat_map(|u| u.nodes.iter().map(|n| n.ability))
+        .collect();
+    let enemy_trigs: BTreeSet<Trigger> = run.opponent.team.iter().map(|u| u.trigger).collect();
+
+    let match_score = |u: &Unit| -> u32 {
+        let mut s = 0;
+        if enemy_names.contains(&u.looks[0]) {
+            s += 40;
+        }
+        if enemy_abils.contains(&u.nodes[0].ability) {
+            s += 15;
+        }
+        if enemy_trigs.contains(&u.trigger) {
+            s += 8;
+        }
+        s + u.p + u.hp
+    };
+
+    let mut rerolls = 0;
+    for _ in 0..10 {
+        if run.gold < c.cost {
+            break;
+        }
+        let best_o = run
+            .offers
+            .iter()
+            .enumerate()
+            .filter_map(|(i, o)| o.as_ref().map(|x| (i, x.unit.clone(), match_score(&x.unit))))
+            .max_by_key(|x| x.2);
+        let Some((offer, ou, sc)) = best_o else { break };
+        if sc < 20 && run.gold >= c.cost + c.reroll && rerolls < 2 {
+            if step_act(c, tower, &mut run, &mut out, Action::Reroll) {
+                rerolls += 1;
+                continue;
+            }
+        }
+        if let Some(into) = run.team.iter().position(|u| stack(c, u, &ou).is_ok()) {
+            step_act(c, tower, &mut run, &mut out, Action::BuyAndStack { offer, into });
+            continue;
+        }
+        if run.team.len() < c.team_size {
+            let place = run.team.len();
+            step_act(c, tower, &mut run, &mut out, Action::Buy { offer, place });
+            continue;
+        }
+        if let Some(into) = run.team.iter().position(|u| can_fuse(c, u, &ou)) {
+            if step_act(c, tower, &mut run, &mut out, Action::BuyAndFuse { offer, into }) {
+                step_act(c, tower, &mut run, &mut out, Action::Seal);
+                continue;
+            }
+        }
+        let mut merged = false;
+        for from in 0..run.team.len() {
+            for into in 0..run.team.len() {
+                if from != into && can_fuse(c, &run.team[into], &run.team[from]) {
+                    if step_act(c, tower, &mut run, &mut out, Action::Fuse { from, into }) {
+                        step_act(c, tower, &mut run, &mut out, Action::Seal);
+                        merged = true;
+                        break;
+                    }
+                }
+            }
+            if merged {
+                break;
+            }
+        }
+        if !merged {
+            break;
+        }
+    }
+
+    if let Some(efront) = start.opponent.team.first()
+        && run.team.len() >= 2
+    {
+        if let Some(i) = run
+            .team
+            .iter()
+            .position(|u| u.trigger == efront.trigger || u.looks.iter().any(|l| efront.looks.contains(l)))
+            && i > 0
+        {
+            step_act(c, tower, &mut run, &mut out, Action::Reorder { from: i, to: 0 });
+        }
+    }
+
+    out.push(Action::StartFight);
+    out
+}
+
+/// Boring Battle-Start mono-trigger spammer: grabs every Battle Start hero and stacks/fuses them.
+fn plan_floor_start_spam(c: &Content, tower: &Tower, start: &Run, rng: &mut Rng) -> Vec<Action> {
+    let mut run = start.clone();
+    let mut out = Vec::new();
+    let mut rerolls = 0;
+    for _ in 0..12 {
+        if run.gold < c.cost {
+            break;
+        }
+        let start_o = run
+            .offers
+            .iter()
+            .enumerate()
+            .filter_map(|(i, o)| o.as_ref().map(|x| (i, x)))
+            .find(|(_, o)| o.unit.trigger == Trigger::Start)
+            .map(|(i, o)| (i, o.unit.clone()));
+        if let Some((offer, ou)) = start_o {
+            if let Some(into) = run.team.iter().position(|u| stack(c, u, &ou).is_ok()) {
+                step_act(c, tower, &mut run, &mut out, Action::BuyAndStack { offer, into });
+                continue;
+            }
+            if run.team.len() < c.team_size {
+                let place = run.team.len();
+                step_act(c, tower, &mut run, &mut out, Action::Buy { offer, place });
+                continue;
+            }
+            if let Some(into) = run.team.iter().position(|u| can_fuse(c, u, &ou)) {
+                if step_act(c, tower, &mut run, &mut out, Action::BuyAndFuse { offer, into }) {
+                    step_act(c, tower, &mut run, &mut out, Action::Seal);
+                    continue;
+                }
+            }
+        }
+        if run.gold >= c.cost + c.reroll && rerolls < 3 {
+            if step_act(c, tower, &mut run, &mut out, Action::Reroll) {
+                rerolls += 1;
+                continue;
+            }
+        }
+        if run.team.len() < c.team_size {
+            if let Some(offer) = run
+                .offers
+                .iter()
+                .enumerate()
+                .filter_map(|(i, o)| o.as_ref().map(|x| (i, x.unit.p + x.unit.hp)))
+                .max_by_key(|x| x.1)
+                .map(|x| x.0)
+            {
+                let place = run.team.len();
+                step_act(c, tower, &mut run, &mut out, Action::Buy { offer, place });
+                continue;
+            }
+        }
+        break;
+    }
+    let _ = rng;
+    out.push(Action::StartFight);
+    out
+}
+
+/// Parameterized skilled floor planner supporting NeverFuse, NeverStack, BlindSkilled, CounterVisible, and OnePair.
+#[allow(clippy::too_many_arguments)]
+fn plan_floor_skilled_opts(
+    c: &Content,
+    tower: &Tower,
+    start: &Run,
+    way: Option<Way>,
+    strategy: Strategy,
+    rng: &mut Rng,
+    opts: SkilledOpts,
+    fast_screen: bool,
+) -> Vec<Action> {
+    let mut run = start.clone();
+    let mut out: Vec<Action> = Vec::new();
+    // BlindSkilled samples current-floor unknown ghosts + next-floor ghosts instead of peeking at run.opponent.
+    let future_opps: Vec<&[Unit]> = if !opts.see_enemy {
+        let cur_pool = &tower.floors[(run.floor - 1).min(tower.floors.len() - 1)];
+        let mut v: Vec<&[Unit]> = (0..4)
+            .map(|_| cur_pool[rng.index(cur_pool.len())].team.as_slice())
+            .collect();
+        v.extend(sample_future_opps(tower, run.floor, 4, rng));
+        v
+    } else {
+        sample_future_opps(tower, run.floor, if fast_screen { 2 } else { 5 }, rng)
+    };
+    let eval_seed = mix(rng.draw(), run.floor as u32 ^ 0x4242);
+    let (m_cur, m_fut) = if fast_screen {
+        (4, 2)
+    } else if opts.counter_focus {
+        (14, 4)
+    } else if !opts.see_enemy {
+        (10, 8)
+    } else {
+        (10, 10)
+    };
+
+    let floor = start.floor;
+    let cur_opp = &start.opponent.team;
+    let eval_team = |tm: &[Unit]| -> f64 {
+        if !opts.see_enemy {
+            let dummy_cur = future_opps.first().copied().unwrap_or(&[]);
+            eval_board(
+                c,
+                tm,
+                dummy_cur,
+                &future_opps,
+                eval_seed,
+                m_cur,
+                m_fut,
+                way,
+                strategy,
+                floor,
+            )
+            .0
+        } else if opts.counter_focus {
+            let (base, cw, fw) = eval_board(
+                c,
+                tm,
+                cur_opp,
+                &future_opps,
+                eval_seed,
+                m_cur,
+                m_fut,
+                way,
+                strategy,
+                floor,
+            );
+            0.85 * cw + 0.10 * fw + 0.05 * base
+        } else {
+            eval_board(
+                c,
+                tm,
+                cur_opp,
+                &future_opps,
+                eval_seed,
+                m_cur,
+                m_fut,
+                way,
+                strategy,
+                floor,
+            )
+            .0
+        }
+    };
+
+    // If OnePair(a, b): force buying/stacking/fusing pair members whenever offered!
+    let mut rerolls = 0;
+    if let Some((ia, ib)) = opts.force_pair {
+        let na = &c.heroes[ia].name;
+        let nb = &c.heroes[ib].name;
+        for _ in 0..8 {
+            if run.gold < c.cost {
+                break;
+            }
+            let pair_offer = run
+                .offers
+                .iter()
+                .enumerate()
+                .filter_map(|(i, o)| o.as_ref().map(|x| (i, x)))
+                .find(|(_, o)| o.unit.looks[0] == *na || o.unit.looks[0] == *nb)
+                .map(|(i, o)| (i, o.unit.clone()));
+            if let Some((offer, ou)) = pair_offer {
+                // Pick the highest-scoring legal way to take this pair member (Buy, BuyAndStack, BuyAndFuse, or Sell+Buy)
+                let mut best_take: Option<(Vec<Action>, Run, f64)> = None;
+                if run.team.len() < c.team_size {
+                    for place in [0, run.team.len()] {
+                        let act = Action::Buy { offer, place };
+                        if let Some(after) = apply_seq(c, tower, &run, std::slice::from_ref(&act)) {
+                            let sc = eval_team(&after.team);
+                            if best_take.as_ref().is_none_or(|b| sc > b.2) {
+                                best_take = Some((vec![act], after, sc));
+                            }
+                        }
+                    }
+                }
+                for into in 0..run.team.len() {
+                    if stack(c, &run.team[into], &ou).is_ok() {
+                        let act = Action::BuyAndStack { offer, into };
+                        if let Some(after) = apply_seq(c, tower, &run, std::slice::from_ref(&act)) {
+                            let sc = eval_team(&after.team);
+                            if best_take.as_ref().is_none_or(|b| sc > b.2) {
+                                best_take = Some((vec![act], after, sc));
+                            }
+                        }
+                    }
+                    if can_fuse(c, &run.team[into], &ou) {
+                        let act = Action::BuyAndFuse { offer, into };
+                        if let Some(open) = apply_seq(c, tower, &run, std::slice::from_ref(&act)) {
+                            let (fin, after, sc, _, _) = best_fusion_finish(
+                                c,
+                                tower,
+                                &open,
+                                &future_opps,
+                                eval_seed,
+                                m_cur,
+                                m_fut,
+                                way,
+                                strategy,
+                                !fast_screen,
+                            );
+                            let mut seq = vec![act];
+                            seq.extend(fin);
+                            if best_take.as_ref().is_none_or(|b| sc > b.2) {
+                                best_take = Some((seq, after, sc));
+                            }
+                        }
+                    }
+                }
+                if best_take.is_none() && !run.team.is_empty() {
+                    // Replace a non-pair unit if full
+                    if let Some(sell_i) = run
+                        .team
+                        .iter()
+                        .position(|u| !u.looks.iter().any(|l| l == na || l == nb))
+                    {
+                        let seq = vec![
+                            Action::Sell { unit: sell_i },
+                            Action::Buy {
+                                offer,
+                                place: run.team.len() - 1,
+                            },
+                        ];
+                        if let Some(after) = apply_seq(c, tower, &run, &seq) {
+                            let sc = eval_team(&after.team);
+                            best_take = Some((seq, after, sc));
+                        }
+                    }
+                }
+                if let Some((seq, after, _)) = best_take {
+                    out.extend(seq);
+                    run = after;
+                    continue;
+                }
+            }
+            // If missing either pair hero and its tier is open, reroll up to 2x hunting for it
+            let has_a = run.team.iter().any(|u| u.looks.iter().any(|l| l == na));
+            let has_b = run.team.iter().any(|u| u.looks.iter().any(|l| l == nb));
+            let tier_open = c.heroes[ia].tier <= c.tier(run.floor) && !has_a
+                || c.heroes[ib].tier <= c.tier(run.floor) && !has_b;
+            if tier_open && run.gold >= c.cost + c.reroll && rerolls < 2 {
+                if let Some(next) = apply_seq(c, tower, &run, &[Action::Reroll]) {
+                    out.push(Action::Reroll);
+                    run = next;
+                    rerolls += 1;
+                    continue;
+                }
+            }
+            break;
+        }
+    }
+
+    // Standard Skilled search loop with `opts`
+    let max_steps = if fast_screen { 6 } else { 10 };
+    for _step in 0..max_steps {
+        let base_sc = eval_team(&run.team);
+        let mut cands = generate_macro_candidates_opts(
+            c,
+            tower,
+            &run,
+            &future_opps,
+            eval_seed,
+            m_cur,
+            m_fut,
+            way,
+            strategy,
+            !fast_screen,
+            true,
+            opts,
+        );
+        cands.sort_by(|a, b| b.score.total_cmp(&a.score));
+
+        let mut best_cand: Option<MacroCandidate> = None;
+        let beam_n = if fast_screen { 1 } else { cands.len().min(3) };
+        for cand in cands.into_iter().take(beam_n) {
+            let mut look_sc = cand.score;
+            if !fast_screen && cand.after.gold >= c.cost {
+                let next_cands = generate_macro_candidates_opts(
+                    c,
+                    tower,
+                    &cand.after,
+                    &future_opps,
+                    eval_seed,
+                    6,
+                    6,
+                    way,
+                    strategy,
+                    false,
+                    false,
+                    opts,
+                );
+                if let Some(best2) = next_cands.into_iter().max_by(|a, b| a.score.total_cmp(&b.score)) {
+                    look_sc = look_sc.max(best2.score);
+                }
+            }
+            if best_cand.as_ref().is_none_or(|b| look_sc > b.score) {
+                best_cand = Some(MacroCandidate {
+                    score: look_sc,
+                    ..cand
+                });
+            }
+        }
+
+        let best_buy_sc = best_cand.as_ref().map_or(base_sc, |b| b.score);
+        if run.gold >= c.cost + c.reroll && rerolls < 3 && (best_buy_sc < base_sc + 0.05 || best_cand.is_none()) {
+            let reroll_ev = if fast_screen {
+                base_sc + 0.04
+            } else {
+                estimate_reroll_ev(c, tower, &run, &future_opps, eval_seed, way, strategy, rng)
+            };
+            if reroll_ev > best_buy_sc + 0.008 {
+                if let Some(next) = apply_seq(c, tower, &run, &[Action::Reroll]) {
+                    run = next;
+                    rerolls += 1;
+                    out.push(Action::Reroll);
+                    continue;
+                }
+            }
+        }
+
+        if let Some(b) = best_cand
+            && (b.score > base_sc + 0.005 || (run.team.len() < 2 && run.gold >= c.cost))
+        {
+            out.extend(b.actions);
+            run = b.after;
+            continue;
+        }
+        break;
+    }
+
+    // Freeze stack matches or pair pieces
+    for (offer, slot) in run.offers.clone().iter().enumerate() {
+        let Some(o) = slot else { continue };
+        if o.frozen {
+            continue;
+        }
+        let pair_hit = opts.force_pair.is_some_and(|(a, b)| {
+            o.unit.looks[0] == c.heroes[a].name || o.unit.looks[0] == c.heroes[b].name
+        });
+        let stack_hit = opts.allow_stack && run.team.iter().any(|u| stack(c, u, &o.unit).is_ok());
+        if pair_hit || stack_hit {
+            if let Some(next) = apply_seq(c, tower, &run, &[Action::Freeze { offer }]) {
+                run = next;
+                out.push(Action::Freeze { offer });
+            }
+        }
+    }
+
+    // Node rewiring (when fusing is allowed)
+    if opts.allow_fuse {
+        for _pass in 0..if fast_screen { 1 } else { 2 } {
+            let mut improved = false;
+            for unit_idx in 0..run.team.len() {
+                if run.team[unit_idx].nodes.len() < 2 {
+                    continue;
+                }
+                let mut best_sc = eval_team(&run.team);
+                let mut best_mv = None;
+                for mv in sane_move_actions(c, &run.team[unit_idx], unit_idx)
+                    .into_iter()
+                    .take(if fast_screen { 6 } else { 12 })
+                {
+                    if let Some(next) = apply_seq(c, tower, &run, std::slice::from_ref(&mv)) {
+                        let sc = eval_team(&next.team);
+                        if sc > best_sc + 0.012 {
+                            best_sc = sc;
+                            best_mv = Some((mv, next));
+                        }
+                    }
+                }
+                if let Some((mv, next)) = best_mv {
+                    run = next;
+                    improved = true;
+                    out.push(mv);
+                }
+            }
+            if !improved {
+                break;
+            }
+        }
+    }
+
+    // Row ordering
+    if run.team.len() >= 2 {
+        for _pass in 0..if fast_screen { 1 } else { 2 } {
+            let mut best_sc = eval_team(&run.team);
+            let mut best_ord = None;
+            let mut tries = Vec::new();
+            for i in 1..run.team.len() {
+                tries.push(Action::Reorder { from: i, to: 0 });
+            }
+            for i in 0..run.team.len().saturating_sub(1) {
+                tries.push(Action::Reorder { from: i, to: i + 1 });
+            }
+            for act in tries {
+                if let Some(next) = apply_seq(c, tower, &run, std::slice::from_ref(&act)) {
+                    let sc = eval_team(&next.team);
+                    if sc > best_sc + 0.012 {
+                        best_sc = sc;
+                        best_ord = Some((act, next));
+                    }
+                }
+            }
+            if let Some((act, next)) = best_ord {
+                run = next;
+                out.push(act);
+            } else {
+                break;
+            }
+        }
+    }
+
+    out.push(Action::StartFight);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2001,6 +3149,32 @@ mod tests {
             );
             assert!(tr.run.over);
             assert!(Run::replay(&c, &tower, 77, &tr.actions).is_ok());
+        }
+    }
+
+    #[test]
+    fn degenerate_bots_are_deterministic_and_replay_legally() {
+        let c = Content::default();
+        let tower = Tower::placeholder(&c);
+        for kind in [
+            Degenerate::OneGiant,
+            Degenerate::GiantStackSpam,
+            Degenerate::StatsOnly,
+            Degenerate::NeverFuse,
+            Degenerate::NeverStack,
+            Degenerate::OnePair(0, 1),
+            Degenerate::CopyEnemy,
+            Degenerate::CounterVisible,
+            Degenerate::BlindSkilled,
+            Degenerate::StartSpam,
+        ] {
+            let t1 = play_degenerate_run(&c, &tower, 55, kind, true);
+            let t2 = play_degenerate_run(&c, &tower, 55, kind, true);
+            assert_eq!(t1.actions, t2.actions, "degenerate {kind:?} must be deterministic");
+            assert!(t1.run.over);
+            let replayed =
+                Run::replay(&c, &tower, 55, &t1.actions).expect("every degenerate action must be legal");
+            assert_eq!(replayed, t1.run);
         }
     }
 }
