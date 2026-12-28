@@ -51,5 +51,5 @@ export async function play(browser,{seed=1,page,fast=true,floors=99,look:see=asy
  if(h.st.over){await h.step(120);check('end');await look('end');out.end={won:h.st.won,floor:h.st.floor,record:h.st.record};
   await h.click(h.st.again);await h.step(60);if(h.st.over||h.st.gold!==6||h.st.floor!==1)fault('no new run');else out.did.again=1;await look('again')}
  out.errors=h.errors;out.frames=h.frame;out.events=h.events;out.keys=h.keys;await h.p.close();return out}
-if(import.meta.url===pathToFileURL(process.argv[1]).href){const a=process.argv.slice(2).filter(x=>!x.startsWith('--')),b=await launch(),o=await play(b,{seed:+(a[0]||1),fast:process.argv.includes('--fast')});
+if(import.meta.url===pathToFileURL(process.argv[1]||'').href){const a=process.argv.slice(2).filter(x=>!x.startsWith('--')),page=process.argv.find(x=>x.startsWith('--page='))?.slice(7),b=await launch(),o=await play(b,{page,seed:+(a[0]||1),fast:process.argv.includes('--fast')});
  const {events,keys,...rest}=o;console.log(JSON.stringify(rest));if(a[1])fs.writeFileSync(a[1],JSON.stringify({seed:o.seed,frames:o.frames,events,keys}));await b.close()}
