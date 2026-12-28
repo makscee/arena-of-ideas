@@ -1,7 +1,7 @@
 // Experiment 2: does building a chain feel good? No battle, only the first turn's forecast against an enemy that does nothing.
 // port: direction -> [side, who]. side: me | ally | foe | same (keeps the parent's target)
 const D={U:[0,-1],R:[1,0],D:[0,1],L:[-1,0]},OPP={U:'D',D:'U',L:'R',R:'L'},ARROW={U:'↑',R:'→',D:'↓',L:'←'};
-const FRONT=['foe','the front enemy'],RND=['foe','a random enemy'],ME=['me','this unit'],PAL=['ally','a random ally'],SAME=['same','the same unit'];
+const FRONT=['foe','the front enemy'],RND=['foe','a random enemy'],ME=['me','this unit'],PAL=['ally','a random ally'],SAME=['same','the same target'];
 const TRIG={
  start:{name:'Battle Start',when:'Once, when the battle begins',num:'Starts at 0',io:{U:ME,R:FRONT,L:PAL}},
  strike:{name:'Strike',when:'When this unit strikes. Only the front unit does',num:'Starts at its power',io:{U:ME,R:['foe','the enemy it struck']}},

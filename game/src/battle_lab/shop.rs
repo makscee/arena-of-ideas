@@ -29,66 +29,46 @@ fn stage(tb: &mut Table, foes: &[ShopUnit], seed: i64) -> Option<Show> {
     Some(show)
 }
 
+/// The table played once by a scripted hand, as snapshots.
 pub struct Film {
     frames: Vec<Table>,
-    fight: Show,
-    start: f32,
 }
 impl Film {
     pub fn new() -> Self {
-        let story = rules::story();
-        let mut deck = story.deals;
-        // One more quick look at what is on offer.
-        deck.insert(2, rules::deal(5));
-        let mut table = Table::new(deck, 7000);
+        let l = rules::lesson();
+        let mut table = Table::new(vec![l.offers], 7000);
+        table.seat_team(&l.team);
         let mut script = Script::film();
         let mut frames = vec![table.clone()];
         let per = (1. / DT).round() as usize / RATE;
-        let mut fight = None;
         let mut i = 0usize;
-        while table.fight.is_none_or(|f| table.t < f + ARRIVE) && i < 150 * RATE * per {
+        while (!script.done() || table.t < script.end + 0.9) && i < 150 * RATE * per {
             i += 1;
             let hand = script.at(i as f32 * DT, &table);
+            table.way = script.way;
             table.step(hand);
             // Steps add up, the clock does not drift.
             table.t = i as f32 * DT;
-            if table.fight.is_some() && fight.is_none() {
-                fight = stage(&mut table, &story.foes, story.seed);
-            }
             if i % per == 0 {
                 frames.push(table.clone());
             }
-            if script.done() && table.fight.is_none() && table.t > script.end + 3. {
-                bevy::log::error!("LAB the script never reached the fight");
-                break;
-            }
         }
-        let start = (frames.len() - 1) as f32 / RATE as f32;
-        let mut fight = fight.unwrap_or_else(|| {
-            let team = table.team();
-            Show::new(LIVE, rules::battle(if team.is_empty() { &story.foes } else { &team }, &story.foes, story.seed).expect("battle"))
-        });
-        fight.base = start;
-        Self { frames, fight, start }
+        Self { frames }
     }
     pub fn log(&self) {
         let last = self.frames.last().unwrap();
         let steps: Vec<_> = last.log.iter().map(|(s, t)| format!("{s} {t:.1}")).collect();
-        let slams: Vec<_> = self.fight.slams.iter().map(|s| format!("{}@{:.1}", s.top, self.start + s.impact)).collect();
-        let team: Vec<_> = last.team().iter().map(|u| format!("{} {}/{} {}: {}", u.looks.join("+"), u.p, u.hp, u.trigger, u.nodes.iter().map(|n| format!("{}>{}", n.ability, n.who)).collect::<Vec<_>>().join(" "))).collect();
-        bevy::log::info!("LAB steps {} | team {} | slams {} | fight from {:.2} | film {:.2}", steps.join(", "), team.join(" | "), slams.join(" "), self.start, self.duration());
+        let ways: Vec<_> = (1..=3).map(|w| self.frames.iter().position(|f| f.way == w).unwrap_or(0) as f32 / RATE as f32).map(|t| format!("{t:.2}")).collect();
+        let team: Vec<_> = last.team().iter().map(|u| format!("{} {}/{} {}: {}", u.looks.join("+"), u.p, u.hp, u.trigger, u.nodes.iter().map(|n| format!("{}>{}", n.ability, n.whom)).collect::<Vec<_>>().join(" "))).collect();
+        bevy::log::info!("LAB steps {} | ways from {} | team {} | film {:.2}", steps.join(", "), ways.join(" "), team.join(" | "), self.duration());
     }
     pub fn duration(&self) -> f32 {
-        self.start + self.fight.length() + TAIL
+        (self.frames.len() - 1) as f32 / RATE as f32
     }
     pub fn draw(&self, s: &mut Stage, t: f32) {
-        if t >= self.start {
-            draw_fight(&self.fight, s, t - self.start);
-        } else {
-            let i = ((t * RATE as f32).round() as usize).min(self.frames.len() - 1);
-            draw_table(&self.frames[i], s, 0);
-        }
-        let veil = 1. - smooth(ramp(t, 0., 0.5));
+        let i = ((t * RATE as f32).round() as usize).min(self.frames.len() - 1);
+        draw_table(&self.frames[i], s, 0);
+        let veil = 1. - smooth(ramp(t, 0., 0.4));
         let end = smooth(ramp(t, self.duration() - 0.45, 0.4));
         veiled(s, veil.max(end));
     }
@@ -130,7 +110,6 @@ pub struct Play {
     now: Option<f64>,
     debt: f32,
     hand: Hand,
-    frames: u64,
 }
 impl Play {
     pub fn new(seed: i64, level: i64, team: &[ShopUnit]) -> Self {
@@ -139,13 +118,13 @@ impl Play {
             table.seat_team(team);
         }
         let hand = Hand { at: pos2(640., 300.), down: false };
-        Self { table, show: None, tau: 0., won: false, level, seed, fights: 0, now: None, debt: 0., hand, frames: 0 }
+        Self { table, show: None, tau: 0., won: false, level, seed, fights: 0, now: None, debt: 0., hand }
     }
     /// `events` are x, y, down since the last frame.
-    pub fn frame(&mut self, s: &mut Stage, now: f64, events: &[f32]) {
+    pub fn frame(&mut self, s: &mut Stage, now: f64, events: &[f32], way: u8) {
+        self.table.way = way;
         let dt = (now - self.now.unwrap_or(now)).clamp(0., 0.05) as f32;
         self.now = Some(now);
-        self.frames += 1;
         // Only the last of several moves counts, but every press and release does, right where it happened.
         let mut hands: Vec<Hand> = vec![];
         let mut fixed = true;
@@ -186,7 +165,8 @@ impl Play {
             }
             draw_table(&self.table, s, self.level);
         }
-        if self.frames % 4 == 0 {
+        #[cfg(target_arch = "wasm32")]
+        if labAsked() {
             self.report();
         }
     }
@@ -223,20 +203,20 @@ impl Play {
             self.debt = 0.;
         }
     }
+    #[cfg(target_arch = "wasm32")]
     fn report(&self) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut v = self.table.state();
-            v["level"] = self.level.into();
-            v["fighting"] = self.show.is_some().into();
-            v["tau"] = self.tau.into();
-            v["end"] = self.show.as_ref().map(|s| s.length()).into();
-            labState(&v.to_string());
-        }
+        let mut v = self.table.state();
+        v["level"] = self.level.into();
+        v["fighting"] = self.show.is_some().into();
+        v["tau"] = self.tau.into();
+        v["end"] = self.show.as_ref().map(|s| s.length()).into();
+        labState(&v.to_string());
     }
 }
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 unsafe extern "C" {
+    /// A test has read the state lately. Nobody else pays for it.
+    fn labAsked() -> bool;
     fn labState(s: &str);
 }

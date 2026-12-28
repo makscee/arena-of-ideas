@@ -30,8 +30,6 @@ enum To {
     Arrow(&'static str, &'static str),
     Before(&'static str),
     Seal,
-    Roll,
-    Start,
 }
 enum Cue {
     Go(To, f32, f32),
@@ -39,12 +37,15 @@ enum Cue {
     Sweep(Vec<To>, To, f32),
     Wait(f32),
     Press(bool),
+    /// Another way to read directions.
+    Way(u8),
 }
 pub struct Script {
     todo: VecDeque<Cue>,
     moves: Vec<Move>,
     presses: Vec<(f32, bool)>,
     count: f32,
+    pub way: u8,
     pub end: f32,
 }
 impl Script {
@@ -103,8 +104,6 @@ impl Script {
                 u.zip(l).and_then(|(u, l)| l.places.iter().find(|p| p.parent == *key && p.before).map(|p| tb.place_at(u, p))).map_or_else(lost, |p| p + vec2(6., 5.))
             }
             To::Seal => tb.seal_at().unwrap_or_else(lost) + vec2(3., 5.),
-            To::Roll => b.roll() + vec2(3., 5.),
-            To::Start => b.start() + vec2(4., 6.),
         }
     }
     fn begin(&mut self, b: Pos2, d: f32, bend: f32, via: Vec<Pos2>) {
@@ -134,6 +133,7 @@ impl Script {
                     self.begin(b, d, 0., via);
                 }
                 Some(Cue::Wait(d)) => self.end += d,
+                Some(Cue::Way(w)) => self.way = w,
                 Some(Cue::Press(down)) => self.presses.push((self.end, down)),
                 None => break,
             }
@@ -157,153 +157,67 @@ impl Script {
         Hand { at: p + idle, down }
     }
 
-    /// The film of round 2, step by step.
+    /// The film of round 3: the same questions to the same units, in each of the three ways.
     pub fn film() -> Self {
         use To::*;
-        let mut s = Self { todo: VecDeque::new(), moves: vec![], presses: vec![], count: 0., end: 0. };
-        s.moves.push(Move { from: 0., to: 0.01, a: pos2(1010., 760.), b: pos2(1010., 760.), bend: 0., via: vec![] });
-        let o = Vec2::ZERO;
-
-        // 1 What wakes the Caster, what it does, and where it could go. Then take it.
-        s.wait(1.0);
-        s.go(Tile("s1", "t", vec2(8., 10.)), 0.9, 0.08);
-        s.wait(1.95);
-        s.go(Tile("s1", "s1", vec2(8., 10.)), 0.4, 0.1);
-        s.wait(1.95);
-        s.go(Offer(1), 0.42, 0.1);
-        s.wait(0.12);
-        s.down();
-        s.sweep(&[At(850., 345.), At(660., 400.)], Slot(0), 1.3);
-        s.wait(0.35);
+        let mut s = Self { todo: VecDeque::new(), moves: vec![], presses: vec![], count: 0., way: 1, end: 0. };
+        s.moves.push(Move { from: 0., to: 0.01, a: pos2(700., 760.), b: pos2(700., 760.), bend: 0., via: vec![] });
+        s.wait(1.3);
+        for way in 1..=3 {
+            s.push(Cue::Way(way));
+            s.wait(0.5);
+            // What does this trigger offer? All of it, then one side.
+            s.go(Tile("u1", "t", vec2(2., 3.)), 0.8, 0.08);
+            s.wait(1.9);
+            s.go(Tile("u1", "t", vec2(23., 3.)), 0.25, 0.);
+            s.wait(1.1);
+            // And this ability? It passes its target on.
+            s.go(Tile("u1", "u1", vec2(2., 4.)), 0.4, 0.1);
+            s.wait(1.9);
+            // An offer answers the same question.
+            s.go(Tile("o2", "t", vec2(2., 4.)), 0.6, -0.1);
+            s.wait(1.5);
+            // The shield comes out: every place at once, then one after another.
+            s.go(Tile("u1", "u1c", vec2(4., 6.)), 0.7, 0.1);
+            s.wait(0.25);
+            s.down();
+            s.go(Tile("u1", "u1c", vec2(-46., -40.)), 0.3, 0.);
+            s.wait(1.7);
+            s.go(Arrow("t", "L"), 0.5, 0.12);
+            s.wait(1.2);
+            s.go(Arrow("u1", "R"), 0.6, -0.12);
+            s.wait(1.2);
+            // In front of the other two: both would follow it to someone else.
+            s.go(Before("u1b"), 0.5, 0.15);
+            s.wait(1.9);
+            s.go(Arrow("t", "U"), 0.45, -0.15);
+            s.wait(0.5);
+            s.up();
+            s.wait(0.45);
+            // A fusion, looked at before the drop.
+            s.go(Offer(1), 0.6, -0.1);
+            s.wait(0.1);
+            s.down();
+            s.sweep(&[At(820., 330.)], Sky("u2", vec2(16., -10.)), 0.9);
+            s.wait(2.4);
+            if way < 3 {
+                s.go(At(930., 520.), 0.6, 0.1);
+                s.up();
+                s.wait(0.5);
+                s.go(At(700., 690.), 0.4, 0.);
+            }
+        }
+        // This time it is made. Both triggers side by side, one swap, the seal.
         s.up();
-        // 2 Two quick rerolls, the Guardian in front: two ropes, a loop.
-        s.wait(0.4);
-        s.go(Roll, 0.85, -0.12);
-        s.wait(0.25);
+        s.wait(2.2);
+        s.go(Tile("u2", "r", vec2(5., 6.)), 0.5, 0.1);
+        s.wait(0.7);
         s.click();
-        s.wait(0.72);
-        s.click();
-        s.wait(0.5);
-        s.go(Offer(2), 0.42, 0.1);
-        s.wait(0.15);
-        s.down();
-        s.sweep(&[At(1040., 350.), At(860., 330.), At(700., 440.)], Slot(0), 1.4);
-        s.wait(0.4);
-        s.up();
-        s.wait(0.75);
-        // The Caster slides to the front, the ropes come along.
-        s.go(Unit("s1", vec2(8., 10.)), 0.45, 0.1);
-        s.wait(0.12);
-        s.down();
-        s.go(Unit("s1", vec2(30., -18.)), 0.2, 0.);
-        s.go(Slot(0), 0.75, 0.04);
-        s.wait(0.35);
-        s.up();
-        // 3 The Shield around its trigger: the enemy, itself, an ally.
-        s.wait(0.75);
-        s.go(Tile("s2", "s2", vec2(4., 6.)), 0.55, 0.1);
-        s.wait(0.35);
-        s.down();
-        s.go(Tile("s2", "s2", vec2(26., -34.)), 0.3, 0.);
-        s.go(Arrow("t", "R"), 0.5, 0.15);
-        s.wait(0.85);
-        s.go(Arrow("t", "U"), 0.45, -0.25);
-        s.wait(0.75);
-        s.go(Arrow("t", "L"), 0.45, -0.25);
-        s.wait(1.1);
-        s.up();
-        // 4 The Detective to the back, along the ground, then up into the Caster.
-        s.wait(0.8);
-        s.go(Offer(0), 0.6, -0.1);
-        s.wait(0.12);
-        s.down();
-        s.sweep(&[At(705., 425.), At(600., 478.), Slot(0)], Slot(1), 1.1);
-        s.go(Slot(2), 0.7, -0.02);
-        s.wait(0.25);
-        s.up();
-        s.wait(0.55);
-        s.go(Unit("s3", vec2(4., 8.)), 0.3, 0.);
-        s.wait(0.12);
-        s.down();
-        s.go(Unit("s3", vec2(20., -16.)), 0.22, 0.);
-        s.go(Slot(1), 0.7, 0.03);
-        s.wait(0.35);
-        s.sweep(&[Sky("s1", vec2(-84., 34.))], Sky("s1", vec2(-14., -20.)), 0.95);
-        s.wait(0.5);
-        // Close enough to feel it. Back off once, then give in.
-        s.go(Sky("s1", vec2(10., -196.)), 0.4, 0.);
-        s.wait(0.25);
-        s.go(Sky("s1", vec2(-16., -22.)), 0.4, 0.);
-        s.wait(0.8);
-        s.up();
-        // The wrong trigger, and back.
-        s.wait(2.15);
-        s.go(Tile("s1", "r", vec2(5., 6.)), 0.55, 0.1);
-        s.wait(0.45);
-        s.click();
-        s.wait(1.6);
-        s.go(Tile("s1", "r", vec2(5., 6.)), 0.15, 0.);
+        s.wait(1.9);
+        s.go(Seal, 0.45, 0.12);
+        s.wait(0.3);
         s.click();
         s.wait(1.2);
-        s.go(Seal, 0.5, 0.12);
-        s.wait(0.5);
-        s.click();
-        s.wait(1.0);
-        // 5 Expose in front of the hit, the hit straight up.
-        s.go(Tile("s1", "s3", vec2(6., 8.)), 0.6, 0.12);
-        s.wait(0.9);
-        s.down();
-        s.go(Tile("s1", "s3", vec2(50., -30.)), 0.35, 0.);
-        s.go(Before("s1"), 0.55, 0.15);
-        s.wait(0.7);
-        s.up();
-        s.wait(0.55);
-        s.go(Tile("s1", "s1", vec2(6., 8.)), 0.4, 0.1);
-        s.wait(0.9);
-        s.down();
-        s.go(Tile("s1", "s1", vec2(26., -26.)), 0.3, 0.);
-        s.go(Arrow("s3", "U"), 0.5, 0.15);
-        s.wait(0.95);
-        s.up();
-        // 6 Blue over blue.
-        s.wait(0.55);
-        s.go(Offer(0), 0.7, -0.08);
-        s.wait(0.12);
-        s.down();
-        s.sweep(&[At(760., 330.)], Sky("s1", vec2(60., -30.)), 0.95);
-        s.wait(0.25);
-        s.go(Sky("s1", vec2(20., -46.)), 0.4, 0.2);
-        s.wait(0.25);
-        s.go(Sky("s1", vec2(56., 6.)), 0.4, 0.2);
-        s.wait(0.35);
-        s.up();
-        // 7 The Injector to the front, the Fighter straight into it.
-        s.wait(0.7);
-        s.go(Offer(1), 0.5, 0.1);
-        s.wait(0.12);
-        s.down();
-        s.sweep(&[At(850., 330.), At(680., 400.)], Slot(0), 1.15);
-        s.wait(0.35);
-        s.up();
-        s.wait(0.95);
-        s.go(Offer(2), 0.7, 0.1);
-        s.wait(0.12);
-        s.down();
-        s.sweep(&[At(980., 320.), At(800., 280.)], Sky("s5", vec2(40., -20.)), 1.25);
-        s.wait(0.5);
-        s.up();
-        s.wait(1.8);
-        s.go(Seal, 0.5, 0.12);
-        s.wait(0.3);
-        s.click();
-        s.wait(0.9);
-        // 8
-        s.go(Start, 0.8, 0.1);
-        s.wait(0.25);
-        s.click();
-        s.wait(0.3);
-        s.go(At(760., 780.), 0.9, 0.1);
-        let _ = o;
         s
     }
 }

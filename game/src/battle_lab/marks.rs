@@ -2,6 +2,7 @@
 use super::film::*;
 use super::kit::*;
 use super::pen::*;
+use super::rules::words;
 use bevy_egui::egui::*;
 use std::f32::consts::{PI, TAU};
 
@@ -16,74 +17,15 @@ pub fn source_of(trigger: &str) -> Option<&'static str> {
     }
 }
 pub fn name_of(key: &str, trigger: bool) -> &'static str {
-    match (trigger, key) {
-        (true, "start") => "Battle Start",
-        (true, "strike") => "Strike",
-        (true, "dealt") => "Damage Dealt",
-        (true, "taken") => "Damage Taken",
-        (true, "asummon") => "Ally Summon",
-        (true, "esummon") => "Enemy Summon",
-        (true, "adeath") => "Ally Death",
-        (true, "edeath") => "Enemy Death",
-        (true, "ashield") => "Ally Gains Shield",
-        (true, "ahp") => "Ally Gains HP",
-        (true, "apower") => "Ally Gains Power",
-        (true, _) => "Enemy Gains Shield",
-        (_, "shot") => "Magic Missile",
-        (_, "ricochet") => "Ricochet",
-        (_, "split") => "Split Shot",
-        (_, "plague") => "Plague",
-        (_, "bomb") => "Bomb",
-        (_, "expose") => "Expose",
-        (_, "bone") => "Bone Cannon",
-        (_, "treant") => "Summon Treant",
-        (_, "reanimate") => "Reanimate",
-        (_, "shield") => "Shield",
-        (_, "heal") => "Heal",
-        (_, "vitality") => "Vitality",
-        _ => "Strength",
-    }
+    text(key, trigger, 0)
 }
 /// One short line. `{}` is whom it touches.
 pub fn line_of(key: &str, trigger: bool) -> &'static str {
-    match (trigger, key) {
-        (true, "start") => "Once, as the fight begins",
-        (true, "strike") => "When I attack from the front",
-        (true, "dealt") => "When another ally hurts an enemy",
-        (true, "taken") => "When I lose HP and survive",
-        (true, "asummon") => "When another unit brings one in",
-        (true, "esummon") => "When a new enemy appears",
-        (true, "adeath") => "When one of ours falls",
-        (true, "edeath") => "When one of theirs falls",
-        (true, "ashield") => "When another unit protects us",
-        (true, "ahp") => "When another unit heals us",
-        (true, "apower") => "When another unit makes us stronger",
-        (true, _) => "When one of theirs is protected",
-        (_, "shot") => "Hits {}",
-        (_, "ricochet") => "Hits {} for 1, many times",
-        (_, "split") => "Hits {} and one more, half each",
-        (_, "plague") => "Hurts {} every turn",
-        (_, "bomb") => "When {} dies, its team is hit",
-        (_, "expose") => "The next hit on {} is doubled",
-        (_, "bone") => "Gives up an ally to hit an enemy",
-        (_, "treant") => "Grows a new ally",
-        (_, "reanimate") => "Brings back a fallen ally",
-        (_, "shield") => "Blocks damage to {}",
-        (_, "heal") => "Gives {} back lost HP",
-        (_, "vitality") => "Raises max HP of {}",
-        _ => "More power for {}",
-    }
+    text(key, trigger, 1)
 }
-pub fn who_words(who: &str) -> &'static str {
-    match who {
-        "self" => "this unit",
-        "ally" => "a random ally",
-        "that-ally" => "that ally",
-        "front" => "the front enemy",
-        "enemy" => "a random enemy",
-        "that-enemy" => "that enemy",
-        _ => "the second one",
-    }
+fn text(key: &str, trigger: bool, i: usize) -> &'static str {
+    let w = words();
+    if trigger { &w.triggers } else { &w.abilities }.get(key).map_or("", |t| t[i].as_str())
 }
 /// Ours or theirs, the same two colours as the rows of a fight.
 pub fn side_ink(side: &str) -> Color32 {

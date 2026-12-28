@@ -1,32 +1,45 @@
 <!doctype html><meta charset="utf-8"><title>Battle lab</title>
-<style>html,body{height:100%;margin:0;overflow:hidden;background:#000}body.play{display:grid;place-items:center}body.play #stage{width:min(100vw,177.778vh);height:min(56.25vw,100vh);cursor:none;touch-action:none}#stage{width:100%;height:100%}canvas{display:block;outline:none}</style>
+<style>html,body{height:100%;margin:0;overflow:hidden;background:#000}body.play{display:grid;place-items:center}body.play #stage{width:min(100vw,177.778vh);height:min(56.25vw,100vh);cursor:none;touch-action:none}#stage{width:100%;height:100%}canvas{display:block;outline:none}#speed{position:fixed;left:8px;bottom:8px;margin:0;padding:8px 12px;background:#000c;color:#fff;font:14px/1.4 ui-monospace,monospace;border:1px solid #445;border-radius:6px;pointer-events:none}</style>
 <div id="stage"><canvas id="arena" tabindex="0"></canvas></div>
 <script>
 // The shop rules, bundled from lab/rules. Node modules, so they get a tiny require.
 {const src={RULES_JS},seen={};const require=n=>{n=n.replace(/^\.\/|\.js$/g,'');if(!seen[n]){const m=seen[n]={exports:{}};src[n](m,require)}return seen[n].exports};
-globalThis.rules=require('shop');const story=require('session');
-globalThis.labRules=(name,args)=>name==='story'?JSON.stringify(story(rules)):rules.call(name,args)}
+globalThis.rules=require('shop');const lesson=require('lesson');
+globalThis.labRules=(name,args)=>name==='lesson'?JSON.stringify(lesson(rules)):rules.call(name,args)}
 </script>
 <script type="module">
 // The film plays in a loop. The recorder sets lab.hold to step through exact times.
 // With #play in the address, or in a file called play.html, it is a table for a real mouse.
-const lab=globalThis.lab={hold:null,time:-1,duration:0,frames:0,start:null,state:null,events:[]};
+const lab=globalThis.lab={hold:null,time:-1,duration:0,frames:0,start:null,events:[],stamp:0,drawn:0};
+// Tests read lab.state. The table only writes it down while somebody does.
+let state=null,asked=-1e9;Object.defineProperty(lab,'state',{get(){asked=performance.now();return state}});globalThis.labAsked=()=>performance.now()-asked<3000;
 const hash=new URLSearchParams(location.hash.slice(1)),play=hash.has('play')||/play[^/]*$/.test(location.pathname);
 globalThis.labTime=()=>play?performance.now()/1000:lab.hold??(lab.duration?((performance.now()-(lab.start??=performance.now()))/1000)%lab.duration:0);
 globalThis.labFrame=(t,d)=>{lab.time=t;lab.duration=d;lab.frames++};
 // play, seed, and a team to start with.
 globalThis.labSetup=()=>JSON.stringify({play,fuzz:hash.has('fuzz')?+hash.get('fuzz'):null,seed:+(hash.get('seed')||Math.floor(Math.random()*1e6)),level:+(hash.get('level')||0),team:lab.team||(hash.get('team')?JSON.parse(hash.get('team')):null)});
+// 1, 2 or 3: which way to read directions.
+lab.way=+(hash.get('way')||1);globalThis.labWay=()=>lab.way;
+if(play)addEventListener('keydown',e=>{if(!e.metaKey&&!e.ctrlKey&&!e.altKey&&'123'.includes(e.key))lab.way=+e.key});
 // Every pointer event since the last frame: x, y, down. A fast click is never lost.
-globalThis.labHand=()=>{const e=lab.events;lab.events=[];return new Float32Array(e.flat())};
-globalThis.labState=s=>{lab.state=JSON.parse(s)};
+globalThis.labHand=()=>{const e=lab.events;lab.events=[];lab.drawn=lab.stamp;lab.stamp=0;return new Float32Array(e.flat())};
+globalThis.labState=s=>{state=JSON.parse(s)};
 if(play){document.body.className='play';const el=document.getElementById('stage');let last=[640,300,0];
- const put=(e,down)=>{const r=el.getBoundingClientRect();last=[(e.clientX-r.left)*1280/r.width,(e.clientY-r.top)*720/r.height,down];lab.events.push(last)};
+ const put=(e,down)=>{lab.stamp||=e.timeStamp;const r=el.getBoundingClientRect();last=[(e.clientX-r.left)*1280/r.width,(e.clientY-r.top)*720/r.height,down];lab.events.push(last)};
  addEventListener('pointerdown',e=>{if(e.button)return;try{el.setPointerCapture(e.pointerId)}catch{}put(e,1);e.preventDefault()});
  addEventListener('pointermove',e=>put(e,e.buttons&1));
  addEventListener('pointerup',e=>{if(!e.button)put(e,0)});
  // Lost outside the window, or to another one: the hand opens.
  const drop=()=>lab.events.push(last=[last[0],last[1],0]);
  addEventListener('pointercancel',drop);addEventListener('blur',drop);addEventListener('contextmenu',e=>e.preventDefault())}
+// F: what this very window does. Off, it costs one comparison a frame.
+{const raf=requestAnimationFrame.bind(window),box=document.createElement('pre');box.id='speed';box.hidden=true;document.body.append(box);
+ const mid=(a,p=.5)=>{a=[...a].sort((x,y)=>x-y);return a.length?a[Math.floor((a.length-1)*p)].toFixed(1):'-'};let on=false,rows=[],shown=0,last=0;
+ window.requestAnimationFrame=f=>raf(t=>{if(!on)return f(t);const a=performance.now();lab.drawn=0;f(t);const z=performance.now();
+  rows.push({z,gap:last?a-last:0,cpu:z-a,late:lab.drawn?z-lab.drawn:0});last=a;
+  if(z-shown>500){shown=z;rows=rows.filter(r=>z-r.z<4000);const g=rows.map(r=>r.gap).filter(Boolean),c=rows.map(r=>r.cpu),l=rows.map(r=>r.late).filter(Boolean),k=document.getElementById('arena');
+   box.textContent=`${(1000*g.length/g.reduce((s,x)=>s+x,0)).toFixed(0)} fps, slowest frame ${mid(g,1)} ms\nscript ${mid(c)} ms, slowest ${mid(c,1)}\nmouse to drawn ${mid(l)} ms, slowest ${mid(l,1)}\nwindow ${innerWidth}x${innerHeight} at ${devicePixelRatio}, picture ${k.width}x${k.height}\n${(navigator.userAgent.match(/(Firefox|Zen|Edg|Chrome|Version)\/[\d.]+/g)||[]).join(' ')||navigator.userAgent}`}});
+ addEventListener('keydown',e=>{if(e.key.toLowerCase()==='f'&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.repeat){on=!on;box.hidden=!on;rows=[];last=shown=0;if(on)box.textContent='measuring …'}})}
 const mod=await import('data:text/javascript;base64,BINDGEN_JS');
 const bytes=Uint8Array.from(atob('GZIP_WASM'),c=>c.charCodeAt(0));
 await mod.default({module_or_path:await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()});

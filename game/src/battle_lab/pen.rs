@@ -46,6 +46,12 @@ pub fn bez(a: Pos2, m: Pos2, b: Pos2, u: f32) -> Pos2 {
     (a.to_vec2() * (v * v) + m.to_vec2() * (2. * u * v) + b.to_vec2() * (u * u)).to_pos2()
 }
 
+const ROUND: usize = 144;
+/// The corners of a circle, worked out once.
+fn round<R>(f: impl FnOnce(&[Vec2]) -> R) -> R {
+    thread_local!(static T: Vec<Vec2> = (0..ROUND).map(|i| Vec2::angled(i as f32 / ROUND as f32 * std::f32::consts::TAU)).collect());
+    T.with(|t| f(t))
+}
 #[derive(Clone, Copy)]
 pub struct Cam {
     pub shift: Vec2,
@@ -108,14 +114,19 @@ impl Pen<'_, '_> {
         let mut m = Mesh::default();
         m.vertices.push(self.v(at, light(c, k)));
         let rings = [(0.18, 0.72), (0.38, 0.4), (0.65, 0.13), (1., 0.)];
-        let n = 36u32;
-        for (q, a) in rings {
-            for i in 0..n {
-                let g = i as f32 / n as f32 * std::f32::consts::TAU;
-                m.vertices
-                    .push(self.v(at + Vec2::angled(g) * r * q, light(c, k * a)));
+        // A small light needs few corners.
+        let skip = if r < 18. { 12 } else if r < 60. { 8 } else if r < 150. { 6 } else { 4 };
+        let n = ROUND as u32 / skip;
+        m.vertices.reserve(1 + 4 * n as usize);
+        m.indices.reserve(21 * n as usize);
+        round(|round| {
+            for (q, a) in rings {
+                let c = light(c, k * a);
+                for i in 0..n {
+                    m.vertices.push(self.v(at + round[(i * skip) as usize] * r * q, c));
+                }
             }
-        }
+        });
         for i in 0..n {
             let j = (i + 1) % n;
             m.add_triangle(0, 1 + i, 1 + j);
@@ -242,7 +253,8 @@ impl Pen<'_, '_> {
         if k < 0.004 || to <= from {
             return;
         }
-        let n = (((to - from) * 96.) as usize).max(3);
+        // A corner every few pixels.
+        let n = (((to - from) * (r * 1.1).clamp(24., 96.)) as usize).max(3);
         let pts: Vec<_> = (0..=n)
             .map(|i| {
                 let g = (mix(from, to, i as f32 / n as f32) - 0.25) * std::f32::consts::TAU;
@@ -377,7 +389,7 @@ impl Pen<'_, '_> {
             stamp(d * (size * 0.035).max(1.2), &|_| dark);
         }
         if k > 0.004 {
-            for (r, n, a) in [(0.025, 8, 0.07), (0.05, 10, 0.04), (0.075, 12, 0.026), (0.1, 14, 0.017), (0.125, 16, 0.011), (0.15, 16, 0.007), (0.175, 18, 0.004)] {
+            for (r, n, a) in [(0.035, 8, 0.105), (0.08, 11, 0.05), (0.135, 13, 0.026)] {
                 for i in 0..n {
                     let d = Vec2::angled(i as f32 * std::f32::consts::TAU / n as f32);
                     stamp(d * r * size, &|_| light(halo, a * k * alpha));

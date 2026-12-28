@@ -1,5 +1,7 @@
 //! The live shop rules of `lab/rules/`, called in the page as JSON. Nothing here knows how anything looks.
 use super::kit::Battle;
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -30,6 +32,8 @@ pub struct ShopNode {
     /// Whom it touches: self, ally, that-ally, front, enemy, that-enemy, other.
     pub who: String,
     pub side: String,
+    /// The same in words, exactly as the rules say it.
+    pub whom: String,
 }
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Arrow {
@@ -39,6 +43,12 @@ pub struct Arrow {
     pub at: [i32; 2],
     pub who: String,
     pub side: String,
+    /// What the side is called on its own node.
+    pub says: String,
+    /// Whom that means here. Not the same words when it passes the target on.
+    pub whom: String,
+    /// Someone who only appears in the fight.
+    pub fresh: bool,
     pub child: Option<String>,
     pub free: bool,
 }
@@ -59,12 +69,11 @@ pub enum To {
     Arrow { from: String, dir: String },
     Before { before: String },
 }
-/// The scripted film: what the shop offers in order, and the fight at the end.
+/// The scripted film: who is on the table when it begins.
 #[derive(Deserialize, Clone, Debug)]
-pub struct Story {
-    pub deals: Vec<Vec<ShopUnit>>,
-    pub foes: Vec<ShopUnit>,
-    pub seed: i64,
+pub struct Lesson {
+    pub team: Vec<ShopUnit>,
+    pub offers: Vec<ShopUnit>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -96,8 +105,19 @@ fn call<T: DeserializeOwned>(name: &str, args: impl Serialize) -> Option<T> {
         }
     }
 }
-pub fn story() -> Story {
-    call("story", ()).expect("story")
+/// Names, lines and the few words about places. Read once.
+#[derive(Deserialize, Default)]
+pub struct Words {
+    pub triggers: BTreeMap<String, [String; 2]>,
+    pub abilities: BTreeMap<String, [String; 2]>,
+    pub ui: BTreeMap<String, String>,
+}
+pub fn words() -> &'static Words {
+    static W: OnceLock<Words> = OnceLock::new();
+    W.get_or_init(|| call("words", ()).unwrap_or_default())
+}
+pub fn lesson() -> Lesson {
+    call("lesson", ()).expect("lesson")
 }
 pub fn deal(seed: i64) -> Vec<ShopUnit> {
     call("deal", (seed,)).unwrap_or_default()

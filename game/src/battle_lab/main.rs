@@ -11,6 +11,7 @@ mod rules;
 mod score;
 mod shop;
 mod table;
+mod ways;
 
 use arena::spirit_render::{Spirit, ensure_fallback_spirit_shader, ensure_tinted_hero_shader};
 use arena::{expression, hero_visual::visual_linear};
@@ -31,12 +32,17 @@ unsafe extern "C" {
     fn labSetup() -> String;
     /// Pointer events since the last frame: x, y, down.
     fn labHand() -> Vec<f32>;
+    /// Which way to read directions: 1, 2 or 3.
+    fn labWay() -> u8;
 }
 #[cfg(not(target_arch = "wasm32"))]
 mod page {
     pub fn labFrame(_: f64, _: f64) {}
     pub fn labSetup() -> String {
         "{}".into()
+    }
+    pub fn labWay() -> u8 {
+        1
     }
     pub fn labHand() -> Vec<f32> {
         vec![]
@@ -168,7 +174,8 @@ fn draw(mut contexts: EguiContexts, mut lab: ResMut<Lab>, time: Res<Time>) -> Re
             Mode::Film(f) => f.draw(&mut stage, t as f32),
             Mode::Play(p) => {
                 let hand = labHand();
-                p.frame(&mut stage, t, &hand)
+                // Until every shader is there, nothing moves: the first offers would fall through a standstill.
+                p.frame(&mut stage, if warm { t } else { 0. }, &hand, labWay())
             }
             Mode::Fuzz(n) => {
                 *n += 1;
