@@ -1,7 +1,6 @@
-# Battle data
+# The log of a fight
 
-`game/src/battle_lab/scenes/*.json`, loaded by `kit::battles()`. Print a readable log with
-`node ~/drafts/arena-experiments/03-battle/kit/show.cjs 1` (or 2, 3).
+What `fight(…, Log::Full)` returns, and what the screens draw. Print one with `cargo run -p arena_alchemy --bin alchemy -- play --seed 10`.
 
 Each battle has `units` (trigger, nodes, and `spots`: each node's grid position with the trigger at 0,0) and `events` in order. Every event has:
 - `turn`, `round` (chains, then a slam, is one round), `budget` = triggers left out of 10

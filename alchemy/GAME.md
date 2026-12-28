@@ -68,7 +68,7 @@ Plague's Skeleton is the real game's rule (2024 and `DESIGN.md`), lost in the ex
 - Up to 7 units on a side. A summon with no room makes the newest summoned ally bigger instead by the same power and HP.
 - "Random ally" is another ally, or this unit when it is alone.
 - For simulation only, off in the game: `unit_triggers_per_turn`. Maks wants loops, the shared budget is the one guardrail.
-- Exactly the event log of `lab/EVENTS.md`, plus `fatigue`.
+- Exactly the event log of `crates/arena_alchemy/EVENTS.md`, plus `fatigue`.
 
 ## The run (M: tower, floors, lives; numbers are A until tuned)
 - Climb a tower of 10 floors. One shop, then one fight per floor against a team that a real run left on that floor. Go up after a win or a loss.

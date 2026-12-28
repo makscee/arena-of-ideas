@@ -1,7 +1,7 @@
 // Run from crates/arena_alchemy with node tests/generate.cjs.
 // Store a digest of every canonical event byte instead of hundreds of MB of snapshots.
 const fs=require('node:fs');
-const {E,rng,fight}=require('../../../lab/rules/battle.js');
+const {E,rng,fight}=require('./prototype/battle.js');
 const R=rng(514131);
 function pick(xs){return xs[Math.floor(R()*xs.length)]}
 function team(){

@@ -42,7 +42,7 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 
-# Quick browser builds for battle prototypes.
+# Quick browser builds of the constellation game, see alchemy/build.sh.
 [profile.lab]
 inherits = "dev"
 opt-level = 1

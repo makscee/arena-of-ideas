@@ -25,18 +25,12 @@ wasm-bindgen = "0.2"
 
 [features]
 arena-review = []
-battle-lab = []
 alchemy = []
 
 [[bin]]
 name = "arena-review"
 path = "src/constellation/main.rs"
 required-features = ["arena-review"]
-
-[[bin]]
-name = "battle-lab"
-path = "src/battle_lab/main.rs"
-required-features = ["battle-lab"]
 
 [[bin]]
 name = "alchemy"
