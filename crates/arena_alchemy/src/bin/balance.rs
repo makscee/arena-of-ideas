@@ -155,6 +155,7 @@ struct ShowStats {
     f10_hit_p90: u32,
     f10_hit_max: u32,
     t1_kill_pre5: f64,
+    t1_kill_by_floor: [f64; 4],
     budget_spent_f5p: f64,
 }
 
@@ -222,46 +223,6 @@ fn percentile(sorted: &[u32], p: f64) -> u32 {
     }
     let idx = ((sorted.len() - 1) as f64 * p).round() as usize;
     sorted[idx.min(sorted.len() - 1)]
-}
-
-/// Evaluate a candidate board with Common Random Numbers (CRN) over paired seeds.
-fn eval_crn(
-    c: &Content,
-    team: &[Unit],
-    cur_opp: &[Unit],
-    future_opps: &[&[Unit]],
-    seeds: &[u32],
-) -> f64 {
-    if team.is_empty() {
-        return 0.0;
-    }
-    let mut cur_w = 0.0;
-    let half = (seeds.len() / 2).max(1);
-    for &s in &seeds[..half] {
-        let f = fight(c, team, cur_opp, s, Log::Result);
-        cur_w += match f.winner {
-            Winner::A => 1.0,
-            Winner::Draw => 0.25,
-            Winner::B => 0.0,
-        };
-    }
-    let cur_wr = cur_w / half as f64;
-    if future_opps.is_empty() || seeds.len() <= half {
-        return cur_wr;
-    }
-    let mut fut_w = 0.0;
-    let fut_seeds = &seeds[half..];
-    for (i, &s) in fut_seeds.iter().enumerate() {
-        let opp = future_opps[i % future_opps.len()];
-        let f = fight(c, team, opp, s, Log::Result);
-        fut_w += match f.winner {
-            Winner::A => 1.0,
-            Winner::Draw => 0.25,
-            Winner::B => 0.0,
-        };
-    }
-    let fut_wr = fut_w / fut_seeds.len() as f64;
-    0.60 * cur_wr + 0.40 * fut_wr
 }
 
 fn make_paired_seeds(base: u32, total: usize) -> Vec<u32> {
@@ -351,7 +312,30 @@ fn run_full_report(
                 .iter()
                 .filter(|u| w.is_core_trigger(u.trigger))
                 .count();
-            let is_pure = bp >= 0.45 && (on_abils + on_trigs) >= 2;
+            let on_units = tr
+                .run
+                .team
+                .iter()
+                .filter(|u| w.unit_is_on_way(u))
+                .count();
+            let last_share = tr
+                .floors
+                .last()
+                .map(|last| {
+                    let (on_n, tot_n) = way_node_fire_share(&last.fight, w);
+                    if tot_n > 0 {
+                        on_n as f64 / tot_n as f64
+                    } else {
+                        0.0
+                    }
+                })
+                .unwrap_or(0.0);
+            // Purity guard: genuine archetype must have >=2 on-way units/abilities, >=25% on-way buys,
+            // and >=25% of fired nodes coming from its own abilities/triggers (prevents wearing a 1-unit hat).
+            let is_pure = bp >= 0.25
+                && (on_abils + on_trigs) >= 2
+                && on_units >= 2
+                && last_share >= 0.25;
             if tr.run.won && is_pure {
                 pure_wins += 1;
                 if !picked_example {
@@ -550,6 +534,8 @@ fn run_full_report(
     let mut f10_hits = Vec::new();
     let mut pre5_fights = 0usize;
     let mut pre5_t1 = 0usize;
+    let mut pre5_fl_n = [0usize; 4];
+    let mut pre5_fl_t1 = [0usize; 4];
     let mut f5p_turns = 0usize;
     let mut f5p_spent_turns = 0usize;
 
@@ -573,8 +559,10 @@ fn run_full_report(
             }
             if fr.floor < 5 {
                 pre5_fights += 1;
+                pre5_fl_n[fr.floor - 1] += 1;
                 if f.turns == 1 {
                     pre5_t1 += 1;
+                    pre5_fl_t1[fr.floor - 1] += 1;
                 }
             } else {
                 for &used in &f.triggers_per_turn {
@@ -588,6 +576,10 @@ fn run_full_report(
     }
     f1_hits.sort_unstable();
     f10_hits.sort_unstable();
+    let mut t1_kill_by_floor = [0.0; 4];
+    for idx in 0..4 {
+        t1_kill_by_floor[idx] = pre5_fl_t1[idx] as f64 / pre5_fl_n[idx].max(1) as f64;
+    }
     let show = ShowStats {
         fights,
         mean_turns: turn_sum as f64 / fights.max(1) as f64,
@@ -598,6 +590,7 @@ fn run_full_report(
         f10_hit_p90: percentile(&f10_hits, 0.9),
         f10_hit_max: f10_hits.last().copied().unwrap_or(0),
         t1_kill_pre5: pre5_t1 as f64 / pre5_fights.max(1) as f64,
+        t1_kill_by_floor,
         budget_spent_f5p: f5p_spent_turns as f64 / f5p_turns.max(1) as f64,
     };
 
@@ -687,8 +680,15 @@ struct ShopChoiceOutcome {
 fn analyze_shop_choice(c: &Content, tower: &Tower, shop: &Run, seed: u32) -> ShopChoiceOutcome {
     let mut rng = Rng(seed);
     let max_f = tower.floors.len();
-    let mut fut_opps: Vec<&[Unit]> = Vec::new();
-    for i in 0..5 {
+    // Evaluate against a diverse 10-opponent pool on the current floor (including the visible foe)
+    // plus next-floor ghosts so a single 100%-win or 0%-win foe doesn't squash all WR spreads to 0!
+    let cur_pool = &tower.floors[(shop.floor - 1).min(max_f - 1)];
+    let mut opps: Vec<&[Unit]> = Vec::with_capacity(12);
+    opps.push(shop.opponent.team.as_slice());
+    for _ in 0..7 {
+        opps.push(cur_pool[rng.index(cur_pool.len())].team.as_slice());
+    }
+    for i in 0..4 {
         let f = if i % 2 == 0 && shop.floor + 1 <= max_f {
             shop.floor + 1
         } else if shop.floor + 2 <= max_f {
@@ -697,14 +697,31 @@ fn analyze_shop_choice(c: &Content, tower: &Tower, shop: &Run, seed: u32) -> Sho
             shop.floor
         };
         let pool = &tower.floors[f - 1];
-        fut_opps.push(pool[rng.index(pool.len())].team.as_slice());
+        opps.push(pool[rng.index(pool.len())].team.as_slice());
     }
-    let crn_seeds = make_paired_seeds(mix(seed, 1), 80);
-    let val_seeds = make_paired_seeds(mix(seed, 2), 80);
+    let crn_seeds = make_paired_seeds(mix(seed, 1), 96);
+    let val_seeds = make_paired_seeds(mix(seed, 2), 96);
 
-    // Evaluate distinct single-buy options for the "2 buys within 5pp, best-worst >= 15pp" target,
-    // AND best team for each of the 4 action classes (Wide, Fuse, Stack, Reroll).
-    let mut buy_teams: Vec<(usize, Vec<Unit>)> = Vec::new();
+    let eval_team = |tm: &[Unit], seeds: &[u32]| -> f64 {
+        if tm.is_empty() {
+            return 0.0;
+        }
+        let mut w = 0.0;
+        for (i, &s) in seeds.iter().enumerate() {
+            let opp = opps[i % opps.len()];
+            let f = fight(c, tm, opp, s, Log::Result);
+            w += match f.winner {
+                Winner::A => 1.0,
+                Winner::Draw => 0.25,
+                Winner::B => 0.0,
+            };
+        }
+        w / seeds.len() as f64
+    };
+
+    // On Floor 1 with an empty board (6 gold), buying 1 unit leaves 3 gold unspent and loses 100%
+    // to 2-unit F1 ghosts; compare every distinct 2-buy pair on F1, and every single buy on F2+.
+    let mut buy_teams: Vec<Vec<Unit>> = Vec::new();
     let mut class_best: Vec<(ActionClass, Vec<Unit>, f64)> = Vec::new();
 
     let mut best_for_class = |cls: ActionClass, team: Vec<Unit>, score: f64| {
@@ -718,80 +735,95 @@ fn analyze_shop_choice(c: &Content, tower: &Tower, shop: &Run, seed: u32) -> Sho
         }
     };
 
-    for (offer, slot) in shop.offers.iter().enumerate() {
-        let Some(o) = slot else { continue };
-        let mut best_offer_team: Option<(Vec<Unit>, f64)> = None;
-
-        // GoWide: Buy into front or back
-        if shop.team.len() < c.team_size {
-            for place in [0, shop.team.len()] {
-                let mut r = shop.clone();
-                if r.act_with_log(c, tower, Action::Buy { offer, place }, Log::Result)
-                    .is_ok()
-                {
-                    let wr = eval_crn(c, &r.team, &shop.opponent.team, &fut_opps, &crn_seeds);
-                    best_for_class(ActionClass::Wide, r.team.clone(), wr);
-                    if best_offer_team.as_ref().is_none_or(|b| wr > b.1) {
-                        best_offer_team = Some((r.team, wr));
+    if shop.team.is_empty() && shop.gold >= 2 * c.cost {
+        let avail: Vec<usize> = shop
+            .offers
+            .iter()
+            .enumerate()
+            .filter_map(|(i, o)| o.as_ref().map(|_| i))
+            .collect();
+        for a in 0..avail.len() {
+            for b in (a + 1)..avail.len() {
+                for (first, second) in [(avail[a], avail[b]), (avail[b], avail[a])] {
+                    let mut r = shop.clone();
+                    if r.act_with_log(c, tower, Action::Buy { offer: first, place: 0 }, Log::Result).is_ok()
+                        && r.act_with_log(c, tower, Action::Buy { offer: second, place: 1 }, Log::Result).is_ok()
+                    {
+                        let wr = eval_team(&r.team, &crn_seeds);
+                        best_for_class(ActionClass::Wide, r.team.clone(), wr);
+                        buy_teams.push(r.team);
                     }
                 }
             }
         }
-        // BuyAndFuse (test both triggers!)
-        for into in 0..shop.team.len() {
-            if can_fuse(c, &shop.team[into], &o.unit) {
-                let mut r = shop.clone();
-                if r.act_with_log(c, tower, Action::BuyAndFuse { offer, into }, Log::Result)
-                    .is_ok()
-                {
-                    for swap in [false, true] {
-                        let mut r2 = r.clone();
-                        if swap
-                            && r2
-                                .act_with_log(c, tower, Action::SwapTrigger, Log::Result)
-                                .is_err()
-                        {
-                            continue;
+    } else {
+        for (offer, slot) in shop.offers.iter().enumerate() {
+            let Some(o) = slot else { continue };
+            let mut best_offer_team: Option<(Vec<Unit>, f64)> = None;
+
+            if shop.team.len() < c.team_size {
+                for place in [0, shop.team.len()] {
+                    let mut r = shop.clone();
+                    if r.act_with_log(c, tower, Action::Buy { offer, place }, Log::Result)
+                        .is_ok()
+                    {
+                        let wr = eval_team(&r.team, &crn_seeds);
+                        best_for_class(ActionClass::Wide, r.team.clone(), wr);
+                        if best_offer_team.as_ref().is_none_or(|b| wr > b.1) {
+                            best_offer_team = Some((r.team, wr));
                         }
-                        if r2
-                            .act_with_log(c, tower, Action::Seal, Log::Result)
-                            .is_ok()
-                        {
-                            let wr = eval_crn(
-                                c,
-                                &r2.team,
-                                &shop.opponent.team,
-                                &fut_opps,
-                                &crn_seeds,
-                            );
-                            best_for_class(ActionClass::Fuse, r2.team.clone(), wr);
-                            if best_offer_team.as_ref().is_none_or(|b| wr > b.1) {
-                                best_offer_team = Some((r2.team, wr));
+                    }
+                }
+            }
+            for into in 0..shop.team.len() {
+                if can_fuse(c, &shop.team[into], &o.unit) {
+                    let mut r = shop.clone();
+                    if r.act_with_log(c, tower, Action::BuyAndFuse { offer, into }, Log::Result)
+                        .is_ok()
+                    {
+                        for swap in [false, true] {
+                            let mut r2 = r.clone();
+                            if swap
+                                && r2
+                                    .act_with_log(c, tower, Action::SwapTrigger, Log::Result)
+                                    .is_err()
+                            {
+                                continue;
+                            }
+                            if r2
+                                .act_with_log(c, tower, Action::Seal, Log::Result)
+                                .is_ok()
+                            {
+                                let wr = eval_team(&r2.team, &crn_seeds);
+                                best_for_class(ActionClass::Fuse, r2.team.clone(), wr);
+                                if best_offer_team.as_ref().is_none_or(|b| wr > b.1) {
+                                    best_offer_team = Some((r2.team, wr));
+                                }
                             }
                         }
                     }
                 }
-            }
-            if stack(c, &shop.team[into], &o.unit).is_ok() {
-                let mut r = shop.clone();
-                if r.act_with_log(c, tower, Action::BuyAndStack { offer, into }, Log::Result)
-                    .is_ok()
-                {
-                    let wr = eval_crn(c, &r.team, &shop.opponent.team, &fut_opps, &crn_seeds);
-                    best_for_class(ActionClass::Stack, r.team.clone(), wr);
-                    if best_offer_team.as_ref().is_none_or(|b| wr > b.1) {
-                        best_offer_team = Some((r.team, wr));
+                if stack(c, &shop.team[into], &o.unit).is_ok() {
+                    let mut r = shop.clone();
+                    if r.act_with_log(c, tower, Action::BuyAndStack { offer, into }, Log::Result)
+                        .is_ok()
+                    {
+                        let wr = eval_team(&r.team, &crn_seeds);
+                        best_for_class(ActionClass::Stack, r.team.clone(), wr);
+                        if best_offer_team.as_ref().is_none_or(|b| wr > b.1) {
+                            best_offer_team = Some((r.team, wr));
+                        }
                     }
                 }
             }
-        }
 
-        if let Some((tm, _)) = best_offer_team {
-            buy_teams.push((offer, tm));
+            if let Some((tm, _)) = best_offer_team {
+                buy_teams.push(tm);
+            }
         }
     }
 
-    // Board Fuse / Stack (free actions!)
+    // Board Fuse / Stack (free actions)
     for from in 0..shop.team.len() {
         for into in 0..shop.team.len() {
             if from == into {
@@ -812,13 +844,7 @@ fn analyze_shop_choice(c: &Content, tower: &Tower, shop: &Run, seed: u32) -> Sho
                             continue;
                         }
                         if r2.act_with_log(c, tower, Action::Seal, Log::Result).is_ok() {
-                            let wr = eval_crn(
-                                c,
-                                &r2.team,
-                                &shop.opponent.team,
-                                &fut_opps,
-                                &crn_seeds,
-                            );
+                            let wr = eval_team(&r2.team, &crn_seeds);
                             best_for_class(ActionClass::Fuse, r2.team, wr);
                         }
                     }
@@ -829,14 +855,14 @@ fn analyze_shop_choice(c: &Content, tower: &Tower, shop: &Run, seed: u32) -> Sho
                 if r.act_with_log(c, tower, Action::Stack { from, into }, Log::Result)
                     .is_ok()
                 {
-                    let wr = eval_crn(c, &r.team, &shop.opponent.team, &fut_opps, &crn_seeds);
+                    let wr = eval_team(&r.team, &crn_seeds);
                     best_for_class(ActionClass::Stack, r.team, wr);
                 }
             }
         }
     }
 
-    // Reroll class: actually reroll once and take best single buy after rerolling (if affordable)
+    // Reroll class: reroll once and take best affordable action after rerolling
     let elig_reroll = shop.gold >= c.reroll + c.cost;
     if elig_reroll {
         let mut r = shop.clone();
@@ -845,23 +871,16 @@ fn analyze_shop_choice(c: &Content, tower: &Tower, shop: &Run, seed: u32) -> Sho
             for (offer, slot) in r.offers.iter().enumerate() {
                 let Some(o) = slot else { continue };
                 if r.team.len() < c.team_size {
-                    let mut r2 = r.clone();
-                    if r2
-                        .act_with_log(
-                            c,
-                            tower,
-                            Action::Buy {
-                                offer,
-                                place: r.team.len(),
-                            },
-                            Log::Result,
-                        )
-                        .is_ok()
-                    {
-                        let wr =
-                            eval_crn(c, &r2.team, &shop.opponent.team, &fut_opps, &crn_seeds);
-                        if best_after_roll.as_ref().is_none_or(|b| wr > b.1) {
-                            best_after_roll = Some((r2.team, wr));
+                    for place in [0, r.team.len()] {
+                        let mut r2 = r.clone();
+                        if r2
+                            .act_with_log(c, tower, Action::Buy { offer, place }, Log::Result)
+                            .is_ok()
+                        {
+                            let wr = eval_team(&r2.team, &crn_seeds);
+                            if best_after_roll.as_ref().is_none_or(|b| wr > b.1) {
+                                best_after_roll = Some((r2.team, wr));
+                            }
                         }
                     }
                 }
@@ -872,13 +891,20 @@ fn analyze_shop_choice(c: &Content, tower: &Tower, shop: &Run, seed: u32) -> Sho
                             .act_with_log(c, tower, Action::BuyAndStack { offer, into }, Log::Result)
                             .is_ok()
                         {
-                            let wr = eval_crn(
-                                c,
-                                &r2.team,
-                                &shop.opponent.team,
-                                &fut_opps,
-                                &crn_seeds,
-                            );
+                            let wr = eval_team(&r2.team, &crn_seeds);
+                            if best_after_roll.as_ref().is_none_or(|b| wr > b.1) {
+                                best_after_roll = Some((r2.team, wr));
+                            }
+                        }
+                    }
+                    if can_fuse(c, &r.team[into], &o.unit) {
+                        let mut r2 = r.clone();
+                        if r2
+                            .act_with_log(c, tower, Action::BuyAndFuse { offer, into }, Log::Result)
+                            .is_ok()
+                            && r2.act_with_log(c, tower, Action::Seal, Log::Result).is_ok()
+                        {
+                            let wr = eval_team(&r2.team, &crn_seeds);
                             if best_after_roll.as_ref().is_none_or(|b| wr > b.1) {
                                 best_after_roll = Some((r2.team, wr));
                             }
@@ -895,7 +921,7 @@ fn analyze_shop_choice(c: &Content, tower: &Tower, shop: &Run, seed: u32) -> Sho
     // Fresh validation pass on val_seeds to eliminate winner's curse!
     let mut buy_wrs: Vec<f64> = buy_teams
         .iter()
-        .map(|(_, tm)| eval_crn(c, tm, &shop.opponent.team, &fut_opps, &val_seeds))
+        .map(|tm| eval_team(tm, &val_seeds))
         .collect();
     buy_wrs.sort_by(|a, b| b.total_cmp(a));
     let close_pair = buy_wrs.len() >= 2 && (buy_wrs[0] - buy_wrs[1]) <= 0.05;
@@ -908,7 +934,7 @@ fn analyze_shop_choice(c: &Content, tower: &Tower, shop: &Run, seed: u32) -> Sho
 
     let best_class = class_best
         .iter()
-        .map(|(cls, tm, _)| (*cls, eval_crn(c, tm, &shop.opponent.team, &fut_opps, &val_seeds)))
+        .map(|(cls, tm, _)| (*cls, eval_team(tm, &val_seeds)))
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(cls, _)| cls);
 
@@ -1301,8 +1327,12 @@ fn print_report(c: &Content, r: &FullReport) {
         pass_str(h10_ok)
     );
     println!(
-        "  Pre-F5 T1 kills: {:4.2}% (<5%) {} | F5+ budget spent turns: {:5.1}% (10-40%) {}",
+        "  Pre-F5 T1 kills: {:4.2}% [F1:{:.1}% F2:{:.1}% F3:{:.1}% F4:{:.1}%] (<5%) {} | F5+ budget spent turns: {:5.1}% (10-40%) {}",
         r.show.t1_kill_pre5 * 100.0,
+        r.show.t1_kill_by_floor[0] * 100.0,
+        r.show.t1_kill_by_floor[1] * 100.0,
+        r.show.t1_kill_by_floor[2] * 100.0,
+        r.show.t1_kill_by_floor[3] * 100.0,
         pass_str(t1_ok),
         r.show.budget_spent_f5p * 100.0,
         pass_str(sp_ok)
