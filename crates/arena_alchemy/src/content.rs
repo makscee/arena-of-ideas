@@ -10,9 +10,44 @@ macro_rules! names {
         impl $name { pub const ALL: &'static [Self] = &[$(Self::$v),+]; }
     }
 }
-names!(Ability: Shot,Ricochet,Split,Shield,Reanimate,Treant,Expose,Heal,Vitality,Bone,Bomb,Plague,Strength,Siphon,Rob,Thorns);
-names!(Trigger: Start,Strike,Dealt,Taken,Asummon,Esummon,Adeath,Edeath,Ashield,Ahp,Apower,Eshield,Ehurt,Emark,Eplague,Drink);
+names!(Ability: Shot,Ricochet,Split,Shield,Reanimate,Treant,Expose,Heal,Vitality,Bone,Bomb,Plague,Strength,Siphon,Rob,Thorns,
+    Y0,Y1,Y2,Y3,Y4,Y5,Y6,Y7,Y8,Y9,Y10,Y11,Y12,Y13,Y14,Y15,Y16,Y17,Y18,Y19,Y20,Y21,Y22,Y23);
+names!(Trigger: Start,Strike,Dealt,Taken,Asummon,Esummon,Adeath,Edeath,Ashield,Ahp,Apower,Eshield,Ehurt,Emark,Eplague,Drink,
+    X0,X1,X2,X3,X4,X5,X6,X7,X8,X9,X10,X11,X12,X13,X14,X15,X16,X17,X18,X19,X20,X21,X22,X23);
 names!(Where: Any,Near,Front,Kill);
+// Triggers and abilities made of data, for content nobody wrote code for (X and Y above).
+names!(Thing: Shield,Power,Hp,Marks,Plague,Thorns,Body);
+names!(On: Shield,Power,Hp,Marks,Plague,Thorns,Body,Hurt,Dies,Strikes);
+names!(Who: Me,Near,Front,Opposite,Any);
+names!(Whose: Ours,Theirs,Both);
+names!(Verb: Give,Take,Hit);
+/// What a trigger hears, on whom, and what it takes from them. Without `take` it copies.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Hear {
+    pub on: On,
+    pub who: Who,
+    pub whose: Whose,
+    #[serde(default)]
+    pub take: Option<Thing>,
+    /// Acts every so many times it hears it. 0 and 1 are always.
+    #[serde(default)]
+    pub every: u32,
+}
+/// One verb of an ability. Taking without a thing takes the biggest there is.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Act {
+    pub verb: Verb,
+    #[serde(default)]
+    pub thing: Option<Thing>,
+    /// On the unit that acts, whatever the side points at.
+    #[serde(default)]
+    pub me: bool,
+}
+fn whole() -> [u32; 2] {
+    [1, 1]
+}
 names!(Colour: Blue,Pink,Orange,Yellow,Teal,Purple,Green,Brown,Red,Grey);
 names!(Affinity: Us,Foe,Any);
 /// Counterfactuals for the balance harness. Normal preserves shared, unit-cost play.
@@ -88,6 +123,8 @@ pub struct TriggerDef {
     /// The house it belongs to. Only heroes of that house have it.
     #[serde(default)]
     pub colour: Option<Colour>,
+    #[serde(default)]
+    pub hear: Option<Hear>,
     pub sides: Sides,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -97,6 +134,12 @@ pub struct AbilityDef {
     pub line: String,
     pub colour: Colour,
     pub likes: Affinity,
+    /// What it does, when it is made of data.
+    #[serde(default)]
+    pub acts: Vec<Act>,
+    /// How much one point of the number is worth here.
+    #[serde(default = "whole")]
+    pub worth: [u32; 2],
     pub sides: Sides,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -123,6 +166,12 @@ pub struct Law {
     pub marks: bool,
     /// The dead of a Plague do not rise.
     pub still: bool,
+    /// Marks add to the next hit and are gone, instead of doubling it.
+    pub plain: bool,
+    /// A unit may wake itself.
+    pub alone: bool,
+    /// How many eighths of a thing stay with one of ours when a trigger takes it. The number is the whole of it.
+    pub leave: u32,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

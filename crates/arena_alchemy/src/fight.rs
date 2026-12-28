@@ -301,6 +301,7 @@ struct Actor<'a> {
     revived: bool,
     joined: usize,
     used: u32,
+    heard: u32,
 }
 #[derive(Clone, Copy)]
 struct Task {
@@ -430,6 +431,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             revived: false,
             joined: if unit.is_none() { self.joins } else { 0 },
             used: 0,
+            heard: 0,
             s: State {
                 alive: true,
                 p: unit.map_or(if OLD { 1 } else { hp.div_ceil(2) }, |u| u.p),
@@ -613,8 +615,13 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         }
     }
     fn hit(&mut self, src: Option<Id>, node: OriginNode, target: Id, mut n: Number) -> Change {
+        let plain = self.content.law.plain;
         let t = &mut self.all[target].s;
         let exposed = t.expose > 0;
+        if exposed && plain {
+            n = Number::cap(add(n.a, std::mem::take(&mut t.expose)), n.c);
+        }
+        let exposed = exposed && !plain;
         if exposed {
             t.expose -= 1;
             n = if OLD {
@@ -744,6 +751,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 self.push(w, state.max, at, killer);
             }
         }
+        self.happens(On::Dies, id, killer, None, state.max, at, before);
         for w in survivors[1 - s].iter() {
             if self.trigger(w) != Some(T::Edeath) || last == 0 {
                 continue;
@@ -850,6 +858,11 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             if self.trigger(w) == Some(T::Strike) {
                 self.push(w, a, cause[s], Some(f[1 - s]))
             }
+        }
+        let rows = self.rows;
+        for s in self.order {
+            let a = self.all[f[s]].s.p;
+            self.happens(On::Strikes, f[s], Some(f[1 - s]), None, a, cause[s], &rows);
         }
         self.settle();
         if self.over() {
@@ -1044,6 +1057,13 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 Split => Number::cap(a.div_ceil(2), from.c),
                 _ => Number::cap(a, from.c),
             };
+            if !self.content.abilities[&ability].acts.is_empty() {
+                let (n, t) = self.perform(q, at, i, parent, from, a, target);
+                if i + 1 < u.nodes.len() && (t.is_some() || n.a > 0) {
+                    self.chain(q, at, i as i8, n, t.or(target), None)
+                }
+                continue;
+            }
             let mut targets = Vec::new();
             let mut sacrifice = None;
             let mut second = None;
@@ -1488,6 +1508,11 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                         }
                     }
                     self.damage_reactions(&pending, impacts, cause, &before);
+                    for h in impacts.iter() {
+                        if self.all[h.target].s.alive && h.total > 0 {
+                            self.happens(On::Hurt, h.target, pending[h.last].src, None, h.total, cause, &before);
+                        }
+                    }
                     // Whoever hits a unit with Thorns is hit back, once a slam. Thorns do not answer Thorns.
                     for h in impacts.iter() {
                         let n = self.all[h.target].s.thorns;
@@ -1518,6 +1543,223 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         }
         pending.clear();
         self.scratch = pending
+    }
+}
+
+/// Content made of data: a trigger hears a thing land and takes it, an ability gives, takes or hits.
+impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
+    /// How much of a thing could leave this unit. Its own power and HP are safe, a newcomer has none of its own.
+    fn loose(&self, r: Id, thing: Thing, new: bool) -> u32 {
+        let own = self.all[r].unit.map(|u| (u.p, u.hp));
+        let s = &self.all[r].s;
+        match thing {
+            Thing::Shield => s.sh,
+            Thing::Marks => s.expose,
+            Thing::Plague => s.plague,
+            Thing::Thorns => s.thorns,
+            Thing::Power if new => s.p,
+            Thing::Power => s.p.saturating_sub(own.map_or(0, |o| o.0)),
+            Thing::Hp if new => s.hp.max(0) as u32 / 2,
+            Thing::Hp => s.max.saturating_sub(own.map_or(s.max, |o| o.1)),
+            Thing::Body => 0,
+        }
+    }
+    fn lose(&mut self, r: Id, thing: Thing, n: u32, new: bool) {
+        let s = &mut self.all[r].s;
+        match thing {
+            Thing::Shield => s.sh -= n,
+            Thing::Marks => s.expose -= n,
+            Thing::Plague => s.plague -= n,
+            Thing::Thorns => s.thorns -= n,
+            Thing::Power => s.p -= n,
+            Thing::Hp if new => s.hp -= n as i32,
+            Thing::Hp => {
+                s.max -= n;
+                s.hp = s.hp.min(s.max as i32)
+            }
+            Thing::Body => (),
+        }
+    }
+    /// Something happened to `r`. Whoever hears it gets a number, all at the same moment.
+    #[allow(clippy::too_many_arguments)]
+    fn happens(&mut self, on: On, r: Id, other: Option<Id>, src: Option<Id>, n: u32, cause: usize, rows: &[Row; 2]) {
+        if n == 0 {
+            return;
+        }
+        let s = self.all[r].side;
+        let place = |row: &Row, id: Id| row.iter().position(|x| x == id);
+        let mut who: Vec<(Id, Hear)> = vec![];
+        for side in [s, 1 - s] {
+            for id in self.rows[side].iter() {
+                let Some(h) = self.trigger(id).and_then(|t| self.content.triggers[&t].hear) else { continue };
+                if h.on != on
+                    || h.whose == if side == s { Whose::Theirs } else { Whose::Ours }
+                    || (Some(id) == src && !self.content.law.alone)
+                {
+                    continue;
+                }
+                let hears = match h.who {
+                    Who::Any => id != r || h.whose != Whose::Ours,
+                    Who::Me => id == r,
+                    Who::Near => rows[side].near(id, r),
+                    Who::Front => place(&rows[s], r) == Some(0) && id != r,
+                    Who::Opposite => side != s && place(&rows[side], id) == place(&rows[s], r),
+                };
+                if hears {
+                    let w = &mut self.all[id];
+                    w.heard += 1;
+                    if w.heard >= h.every {
+                        w.heard = 0;
+                        who.push((id, h))
+                    }
+                }
+            }
+        }
+        if who.is_empty() {
+            return;
+        }
+        let new = on == On::Body;
+        let pipe = self.content.law.pipe;
+        let found: Vec<u32> = who.iter().map(|(_, h)| match h.take {
+            Some(t) if self.all[r].s.alive => self.loose(r, t, new),
+            Some(_) => 0,
+            None => n,
+        }).collect();
+        if pipe {
+            for thing in Thing::ALL {
+                // Whoever takes the biggest part decides what is left.
+                let gone = who.iter().zip(&found).filter(|((_, h), _)| h.take == Some(*thing)).map(|((id, _), &v)| {
+                    let [a, b] = self.content.triggers[&self.trigger(*id).unwrap()].mult;
+                    let part = v.min((u64::from(v) * u64::from(a)).div_ceil(u64::from(b)) as u32);
+                    if h.whose == Whose::Ours { part - (u64::from(part) * u64::from(self.content.law.leave.min(8)) / 8) as u32 } else { part }
+                }).max().unwrap_or(0);
+                if gone > 0 {
+                    self.lose(r, *thing, gone, new)
+                }
+            }
+        }
+        for ((id, h), v) in who.into_iter().zip(found) {
+            if v > 0 {
+                let that = if matches!(h.on, On::Hurt | On::Dies | On::Strikes) && self.all[r].side == self.all[id].side { other } else { Some(r) };
+                self.push(id, v, cause, that)
+            }
+        }
+    }
+    /// An ability made of data. Returns the number it passes on and whom it touched.
+    #[allow(clippy::too_many_arguments)]
+    fn perform(&mut self, q: Task, at: usize, i: usize, parent: i8, from: Number, a: u32, target: Option<Id>) -> (Number, Option<Id>) {
+        let w = q.id;
+        let node = self.all[w].unit.unwrap().nodes[i];
+        let d = &self.content.abilities[&node.ability];
+        let [num, den] = d.worth;
+        let mut run = a;
+        let mut touched = target.filter(|&t| self.all[t].s.alive);
+        let mut targets = vec![];
+        let mut lands: Vec<(Id, On, u32)> = vec![];
+        let mut dead = None;
+        let mut did = false;
+        for act in &d.acts {
+            let n = ((u64::from(run) * u64::from(num)).div_ceil(u64::from(den))).min(u64::from(CAP)) as u32;
+            let whom = if act.me { Some(w) } else { touched };
+            let mut note = |unit: Id, effect: Change, b: &Self| if FULL { targets.push(Effect { unit: b.id(unit), effect }) };
+            match (act.verb, act.thing) {
+                (Verb::Give, Some(Thing::Body)) => {
+                    let side = self.all[w].side;
+                    if let Some(v) = self.summon(side, n, "treant") {
+                        note(v, Change::Summon { summon: n, revived: false }, self);
+                        lands.push((v, On::Body, n));
+                        touched = Some(v);
+                        did = true;
+                    } else if let Some((v, p, h)) = self.grow(side, n.div_ceil(2), n, 1) {
+                        note(v, Change::Vitality { vitality: h }, self);
+                        lands.push((v, On::Power, p));
+                        touched = Some(v);
+                        did = true;
+                    }
+                }
+                (Verb::Take, Some(Thing::Body)) => {
+                    let v = self.rows[self.all[w].side].iter().filter(|&v| v != w).min_by_key(|&v| self.all[v].s.hp);
+                    if let (Some(v), None) = (v, dead) {
+                        run = add(run, self.all[v].s.hp.max(0) as u32);
+                        dead = Some(v);
+                        did = true;
+                    }
+                }
+                (Verb::Take, thing) => {
+                    let Some(t) = whom.filter(|&t| self.all[t].s.alive) else { continue };
+                    let thing = thing.unwrap_or_else(|| [Thing::Power, Thing::Hp, Thing::Thorns, Thing::Shield].into_iter().max_by_key(|&x| self.loose(t, x, false)).unwrap());
+                    let got = n.min(self.loose(t, thing, false));
+                    if got > 0 {
+                        self.lose(t, thing, got, false);
+                        run = add(run, got);
+                        note(t, Change::Rob { rob: got, what: Source::Power }, self);
+                        did = true;
+                    }
+                }
+                (Verb::Hit, _) => {
+                    let Some(t) = whom else { continue };
+                    let hit = self.hit(Some(w), OriginNode::Index(i), t, Number::cap(n, from.c));
+                    note(t, hit, self);
+                    did = true;
+                }
+                (Verb::Give, thing) => {
+                    let Some(t) = whom.filter(|&t| self.all[t].s.alive) else { continue };
+                    let s = &mut self.all[t].s;
+                    let more = |x: &mut u32| {
+                        let old = *x;
+                        *x = add(old, n);
+                        *x - old
+                    };
+                    let (on, change, landed) = match thing.unwrap_or(Thing::Shield) {
+                        Thing::Shield => (On::Shield, Change::Shield { shield: n }, more(&mut s.sh)),
+                        Thing::Power => (On::Power, Change::Strength { strength: n }, more(&mut s.p)),
+                        Thing::Marks => (On::Marks, Change::Expose { expose: n }, more(&mut s.expose)),
+                        Thing::Plague => (On::Plague, Change::Plague { plague: n }, more(&mut s.plague)),
+                        Thing::Thorns => (On::Thorns, Change::Thorns { thorns: n }, more(&mut s.thorns)),
+                        _ => {
+                            let back = (s.max as i32 - s.hp).clamp(0, n as i32);
+                            s.hp += back;
+                            let over = (n - back as u32).min(CAP - s.max.min(CAP));
+                            s.max += over;
+                            s.hp += over as i32;
+                            (On::Hp, Change::Heal { heal: n as i32 }, over)
+                        }
+                    };
+                    note(t, change, self);
+                    lands.push((t, on, landed));
+                    did = true;
+                }
+            }
+        }
+        let cause = event!(
+            self,
+            Some(at),
+            E::Node {
+                unit: self.id(w),
+                node: i,
+                parent,
+                ability: node.ability,
+                level: node.level,
+                from,
+                a: if did { run } else { 0 },
+                c: if did { from.c } else { 0 },
+                targets,
+                sacrifice: dead.map(|v: Id| self.id(v)),
+                fizzle: !did
+            }
+        );
+        let before = self.rows;
+        if let Some(v) = dead {
+            let death = self.die(v, None, cause);
+            self.mourn(v, None, self.all[v].s.hp.max(0) as u32, death, &before, Some(w))
+        }
+        for (r, on, n) in lands {
+            if self.all[r].s.alive {
+                let rows = self.rows;
+                self.happens(on, r, Some(w), Some(w), n, cause, &rows)
+            }
+        }
+        (Number::cap(run, from.c), touched)
     }
 }
 

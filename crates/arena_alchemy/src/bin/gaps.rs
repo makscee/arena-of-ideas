@@ -479,7 +479,7 @@ impl Lab {
         let (mut houses, mut heroes, mut triggers) = (BTreeMap::<String, f64>::new(), BTreeMap::<String, f64>::new(), BTreeMap::<String, f64>::new());
         let mut damage = BTreeMap::<String, f64>::new();
         // Always as many teams, or a longer list would look more varied.
-        let some = &won[..won.len().min(100)];
+        let some = &won[..won.len().min(self.n(100))];
         for t in some {
             let (mut fires, mut hurt) = (BTreeMap::<String, f64>::new(), BTreeMap::<String, f64>::new());
             for r in t.floors.iter().filter(|r| r.floor >= 8) {
@@ -521,6 +521,17 @@ impl Lab {
         println!("of {n} winners: {:.1} kinds, {:.1} engines, {:.1} finishers", many(&kinds), many(&engines), many(&ends));
         println!("kinds: {}\nengines: {}\nfinishers: {}", list(&kinds, 8), list(&engines, 16), list(&ends, 16));
         println!("houses: {}\ntriggers per 100 teams: {}\nheroes: {}", list(&houses, 12), list(&triggers, 20), list(&heroes, 60));
+        // For the dials: how often a piece is in a team that got to floor 7, won or lost.
+        let mut pieces: BTreeMap<String, f64> = BTreeMap::new();
+        let late: Vec<_> = runs.iter().filter(|t| t.floors.last().is_some_and(|f| f.floor >= 7)).collect();
+        for t in &late {
+            for u in &t.run.team {
+                for k in std::iter::once(format!("t {:?}", u.trigger)).chain(u.nodes.iter().map(|n| format!("a {:?}", n.ability))).chain(u.looks.iter().map(|l| format!("h {l}"))) {
+                    *pieces.entry(k).or_default() += 1.;
+                }
+            }
+        }
+        println!("pieces {} {}", late.len(), serde_json::to_string(&pieces).unwrap());
         let never: Vec<_> = c.heroes.iter().filter(|h| heroes.get(&h.name).is_none_or(|v| v / n < 0.05)).map(|h| h.name.clone()).collect();
         println!("under 5%: {}", never.join(" "));
         let (mut fights, mut draws, mut turns, mut loops, mut spent) = (0., 0., 0., 0., 0.);
