@@ -206,3 +206,33 @@ fn invalid_data_and_actions_are_rejected() {
     c.fatigue_percent = 0;
     assert!(c.validate().is_err());
 }
+#[test]
+fn four_abilities_and_shop_stacking() {
+    let (c, t, mut r) = shop();
+    assert!(c.fuse_needs_battle);
+    r.act(&c, &t, Buy { offer: 1, place: 0 }).unwrap();
+    assert!(
+        !r.legal_actions(&c)
+            .iter()
+            .any(|a| matches!(a, BuyAndFuse { .. }))
+    );
+    r.act(&c, &t, BuyAndStack { offer: 2, into: 0 }).unwrap();
+    assert_eq!(r.team[0].nodes[0].level, 4);
+    let mut base = r.team[0].clone();
+    for (i, name) in ["Fighter", "Caster", "Injector"].iter().enumerate() {
+        let mut u = hero(&c, name, i as u32 + 10);
+        base.battles = 1;
+        u.battles = 1;
+        base = fuse(&c, &base, &u, base.trigger).unwrap();
+    }
+    let mut extra = hero(&c, "Sensor", 90);
+    extra.battles = 1;
+    base.battles = 1;
+    assert_eq!(base.nodes.len(), 4);
+    assert!(!can_fuse(&c, &base, &extra));
+    let five = Content {
+        max_abilities: 5,
+        ..c
+    };
+    assert!(can_fuse(&five, &base, &extra));
+}

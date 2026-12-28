@@ -518,7 +518,13 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             n = if OLD {
                 Number { a: n.a * 2, c: n.c }
             } else {
-                Number::cap(mul(n.a, 2), n.c)
+                // Clipping the count after doubling can make an exposed hit
+                // smaller. Saturate the whole hit when it no longer fits.
+                if n.total() > CAP / 2 {
+                    Number::one(CAP)
+                } else {
+                    Number { a: n.a * 2, c: n.c }
+                }
             }
         }
         self.pending.push(Pending {
@@ -651,10 +657,8 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         self.left = self.content.budget;
         event!(self, None, E::Turn { n: self.out.turns });
         if self.content.unit_triggers_per_turn != 0 {
-            for row in self.rows {
-                for id in row.iter() {
-                    self.all[id].used = 0
-                }
+            for actor in &mut self.all {
+                actor.used = 0;
             }
         }
         if self.out.turns == 1 {
@@ -758,6 +762,9 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         }
     }
     fn act(&mut self, q: Task) {
+        if !self.all[q.id].s.alive {
+            return;
+        }
         let limit = self.content.unit_triggers_per_turn;
         if !OLD && limit > 0 {
             if self.all[q.id].used >= limit {
@@ -765,29 +772,27 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             }
             self.all[q.id].used += 1;
         }
-        if self.all[q.id].s.alive {
-            self.left -= 1;
-            let stat = &mut self.out.stats[q.id];
-            stat.triggers = add(stat.triggers, 1);
-            let at = event!(
-                self,
-                Some(q.cause),
-                E::Trigger {
-                    unit: self.id(q.id),
-                    trigger: self.trigger(q.id).unwrap(),
-                    a: q.a,
-                    c: 1
-                }
-            );
-            self.chain(q, at, -1, Number::one(q.a), None, None);
-            event!(
-                self,
-                None,
-                E::Done {
-                    unit: self.id(q.id)
-                }
-            );
-        }
+        self.left -= 1;
+        let stat = &mut self.out.stats[q.id];
+        stat.triggers = add(stat.triggers, 1);
+        let at = event!(
+            self,
+            Some(q.cause),
+            E::Trigger {
+                unit: self.id(q.id),
+                trigger: self.trigger(q.id).unwrap(),
+                a: q.a,
+                c: 1
+            }
+        );
+        self.chain(q, at, -1, Number::one(q.a), None, None);
+        event!(
+            self,
+            None,
+            E::Done {
+                unit: self.id(q.id)
+            }
+        );
     }
     fn settle(&mut self) {
         while !self.queue.is_empty() || !self.pending.is_empty() {
