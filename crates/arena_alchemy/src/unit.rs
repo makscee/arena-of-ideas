@@ -202,6 +202,25 @@ impl Unit {
             }
         }
     }
+    /// The ability above node `i` whose every hit does it again: the nearest Ricochet or Bone Cannon.
+    /// Expose and Reanimate happen once, however often they are repeated.
+    pub fn repeated_by(&self, i: usize) -> Option<u32> {
+        if matches!(
+            self.nodes[i].ability,
+            Ability::Expose | Ability::Reanimate
+        ) {
+            return None;
+        }
+        let mut p = self.nodes[i].parent;
+        while p >= 0 {
+            let n = self.nodes[p as usize];
+            if matches!(n.ability, Ability::Ricochet | Ability::Bone) {
+                return Some(n.key);
+            }
+            p = n.parent
+        }
+        None
+    }
     pub fn view(&self, c: &Content) -> UnitView {
         let spots = self.layout(c).expect("valid unit");
         let mut arrows = vec![];
