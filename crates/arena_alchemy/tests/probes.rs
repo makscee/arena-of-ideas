@@ -627,3 +627,112 @@ fn plague_can_be_spent_on_a_surviving_enemy_before_the_end_tick() {
     let f = play(&c, &a, &[e]);
     assert!(fired(&f, 1, X0).is_empty());
 }
+
+#[test]
+fn tested_shop_policies_cannot_read_the_next_enemy_or_spend_additional_draws() {
+    use Market::*;
+    let mut c = Content::default();
+    let t = Tower::placeholder(&c);
+    for seed in 12..36 {
+        c.law.probe.market = Off;
+        let mut reference = Run::new(&c, &t, seed);
+        let first = reference.clone();
+        let visit = |r: &mut Run, c: &Content| {
+            let kept = r.offers[1].as_ref().unwrap().unit.clone();
+            r.act(c, &t, Action::Freeze { offer: 1 }).unwrap();
+            r.act(c, &t, Action::Reroll).unwrap();
+            let held = r.offers[1].as_ref().unwrap();
+            assert!(held.frozen);
+            assert_eq!(held.unit, kept);
+        };
+        visit(&mut reference, &c);
+        for k in [
+            Plain, Unique, Colours, Tier, Listener, Provider, Either, Missing, Fresh,
+        ] {
+            c.law.probe.market = k;
+            let mut r = Run::new(&c, &t, seed);
+            if k == Plain {
+                assert_eq!(r, first);
+            }
+            let mut other = r.clone();
+            other.opponent.team.clear();
+            visit(&mut r, &c);
+            visit(&mut other, &c);
+            assert_eq!(r.offers, other.offers);
+            assert_eq!(r.rng, reference.rng);
+            if k == Plain {
+                assert_eq!(r, reference);
+            }
+            if k == Unique || k == Colours {
+                let mut keys = std::collections::BTreeSet::new();
+                for o in r.offers.iter().flatten() {
+                    let node = o.unit.nodes[0];
+                    let key = if k == Unique {
+                        o.unit.looks[0].clone()
+                    } else {
+                        format!("{:?}", c.abilities[&node.ability].colour)
+                    };
+                    assert!(keys.insert(key));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_link_needs_the_right_resource_and_recipient_and_cannot_supply_itself() {
+    let c = lab();
+    let t = Tower::placeholder(&c);
+    let mut r = Run::new(&c, &t, 111);
+    let mut receiver = piece(X0, Y2, Right, 1);
+    receiver.id = 84;
+    let ally = piece(Start, Y0, Left, 2);
+    let enemy = piece(Start, Y0, Right, 2);
+    let life = piece(Start, Y1, Left, 2);
+    r.team.push(receiver.clone());
+    assert_eq!(r.resource_fit(&c, &ally), [false, true, true]);
+    assert_eq!(r.resource_fit(&c, &life), [false, false, false]);
+    assert_eq!(r.resource_fit(&c, &enemy), [false, false, false]);
+    r.team.push(ally.clone());
+    let mut extra = ally;
+    extra.id = 95;
+    assert_eq!(r.resource_fit(&c, &extra), [false, true, false]);
+    assert_eq!(r.resource_fit(&c, &receiver), [true, false, false]);
+    r.team.clear();
+    r.team.push(piece(X0, Y0, Left, 3));
+    assert_eq!(r.resource_fit(&c, &extra), [false, true, true]);
+}
+
+#[test]
+fn frozen_shop_offers_leave_the_first_open_position_for_a_matching_resource() {
+    let mut c = lab();
+    let first = c.heroes.iter().find(|h| h.tier == 1).unwrap().clone();
+    c.heroes.push(Hero {
+        name: "supply".into(),
+        side: Left,
+        ability: Y0,
+        trigger: Start,
+        ..first.clone()
+    });
+    c.heroes.push(Hero {
+        name: "ear".into(),
+        side: Right,
+        ability: Y2,
+        trigger: X0,
+        ..first
+    });
+    let t = Tower::placeholder(&c);
+    for (mode, worker, expect) in [
+        (Market::Missing, "ear", "supply"),
+        (Market::Listener, "supply", "ear"),
+    ] {
+        c.law.probe.market = mode;
+        let mut r = Run::new(&c, &t, 111);
+        r.team = vec![make(&c, 90, c.hero(worker).unwrap())];
+        let first = r.offers[0].as_ref().unwrap().unit.clone();
+        r.act(&c, &t, Action::Freeze { offer: 0 }).unwrap();
+        r.act(&c, &t, Action::Reroll).unwrap();
+        assert_eq!(r.offers[0].as_ref().unwrap().unit, first);
+        assert_eq!(r.offers[1].as_ref().unwrap().unit.looks[0], expect);
+    }
+}

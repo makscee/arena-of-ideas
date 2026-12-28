@@ -48,6 +48,10 @@ def openings():
 
 
 def suite(name):
+    if name == "market":
+        from market import cases
+
+        return cases()
     if name in ("authors", "further"):
         from authors import libraries
 

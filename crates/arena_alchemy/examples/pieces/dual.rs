@@ -92,7 +92,7 @@ fn place(r: &Run, p: &[usize]) -> Vec<Unit> {
     p.iter().map(|&i| r.team[i].clone()).collect()
 }
 
-fn prefer(c: &Content, train: &Tower, pair: &[Run; 2], plan: &Plan) -> [usize; 3] {
+pub(super) fn prefer(c: &Content, train: &Tower, pair: &[Run; 2], plan: &Plan) -> [usize; 3] {
     assert_eq!(plan.layout.len(), 120);
     let mut high = [(0, 0); 3];
     for (j, p) in plan.layout.iter().enumerate() {

@@ -43,6 +43,104 @@ struct BattleLog {
     twins: bool,
     opposing: bool,
     buys: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    offers: Option<Availability>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct Availability {
+    distinct: usize,
+    choices: usize,
+    listeners: usize,
+    providers: usize,
+    missing: usize,
+    fielded: usize,
+    featured: [bool; 2],
+    possible: [bool; 2],
+    // Both directions require actual causation in the first fight after the
+    // purchase. A card left on the bench or consumed as a stack cannot count.
+    heard: bool,
+    supplied: bool,
+    direct: bool,
+    fresh: bool,
+    events: Vec<On>,
+}
+
+fn availability(c: &Content, record: &FloorRecord) -> Availability {
+    let before = &record.shop_start;
+    let mut ways = std::collections::BTreeSet::new();
+    let mut distinct = std::collections::BTreeSet::new();
+    let mut initial = BTreeMap::new();
+    let mut row = Availability::default();
+    for offer in before.offers.iter().flatten() {
+        let u = &offer.unit;
+        initial.insert(u.id, before.resource_fit(c, u));
+        if !distinct.insert(&u.looks[0]) {
+            continue;
+        }
+        let [listens, provides, missing] = initial[&u.id];
+        if matches!(u.trigger, Trigger::X20 | Trigger::X21) {
+            let i = usize::from(u.trigger == Trigger::X21);
+            row.featured[i] = true;
+            row.possible[i] |= listens;
+        }
+        row.listeners += usize::from(listens);
+        row.providers += usize::from(provides);
+        row.missing += usize::from(missing);
+        if listens || provides {
+            ways.insert(&u.looks[0]);
+        }
+    }
+    row.distinct = distinct.len();
+    row.choices = ways.len();
+    row.fielded = record
+        .team
+        .iter()
+        .filter(|u| initial.get(&u.id).is_some_and(|x| x[0] || x[1]))
+        .count();
+    let member = |name: &str| {
+        record.team.get(
+            name.strip_prefix('A')?
+                .parse::<usize>()
+                .ok()?
+                .checked_sub(1)?,
+        )
+    };
+    let old = |u: &Unit| before.team.iter().any(|a| a.id == u.id);
+    let new = |u: &Unit| !old(u) && !before.bench.iter().flatten().any(|a| a.id == u.id);
+    for e in &record.fight.events {
+        let EventKind::Trigger { unit, .. } = &e.kind else {
+            continue;
+        };
+        let Some(k) = e.cause else {
+            continue;
+        };
+        let EventKind::Node { unit: src, .. } = &record.fight.events[k].kind else {
+            continue;
+        };
+        let (Some(a), Some(b)) = (member(src), member(unit)) else {
+            continue;
+        };
+        let Some(h) = c.triggers[&b.trigger].hear else {
+            continue;
+        };
+        if !Thing::ALL.iter().any(|t| t.event() == h.on) {
+            continue;
+        }
+        if old(a) && new(b) || old(b) && new(a) {
+            row.direct = true;
+            if old(a) && initial.contains_key(&b.id) {
+                row.heard = true;
+                row.events.push(h.on);
+            } else if old(b) && initial.contains_key(&a.id) {
+                row.supplied = true;
+                row.events.push(h.on);
+            } else {
+                row.fresh = true;
+            }
+        }
+    }
+    row
 }
 
 #[derive(Serialize, Deserialize)]
@@ -177,6 +275,7 @@ fn battle(c: &Content, record: &FloorRecord) -> BattleLog {
         twins,
         opposing,
         buys: record.bought_heroes.clone(),
+        offers: (c.law.probe.market != Market::Off).then(|| availability(c, record)),
     }
 }
 

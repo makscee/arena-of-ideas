@@ -94,6 +94,7 @@ TRIALS = {
         True,
         "take observe wait clean push-pass shift blocked thorn share two-routes two-a two-b two-any two-step",
     ),
+    "market": Trial("market", 180, 2, 1101000, 529319, 0.21),
 }
 
 

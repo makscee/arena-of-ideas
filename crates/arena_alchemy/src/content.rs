@@ -22,7 +22,7 @@ names!(Who: Me,Near,Front,Opposite,Any);
 names!(Whose: Ours,Theirs,Both);
 names!(Verb: Give,Take,Hit,Advance,Retreat,Lean,Late,GiveHalf,Adapt);
 impl Thing {
-    pub(crate) fn event(self) -> On {
+    pub fn event(self) -> On {
         match self {
             Self::Shield => On::Shield,
             Self::Power => On::Power,
@@ -182,10 +182,29 @@ pub enum Aim {
     Weak,
 }
 
+/// Offline row-generation tests. Plain is the unmodified distribution with
+/// the same opportunity logging enabled as the other experiment arms.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Market {
+    #[default]
+    Off,
+    Plain,
+    Unique,
+    Colours,
+    Tier,
+    Listener,
+    Provider,
+    Either,
+    Missing,
+    Fresh,
+}
+
 /// Isolated probes for the second content experiment. No live JSON opts in.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, default)]
 pub struct Probe {
+    pub market: Market,
     /// Omit the shop bot's heuristic bonus for possible links. Combat is identical.
     pub no_links: bool,
     /// Let the bot consider all sensible moves instead of the first few.

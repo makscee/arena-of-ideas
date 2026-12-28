@@ -1,5 +1,6 @@
 use crate::*;
 use serde::{Deserialize, Serialize};
+mod market;
 /// Unit places from here on are the bench: `BENCH + slot`. Below it they are the team, from the front.
 pub const BENCH: usize = 100;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,6 +86,10 @@ impl Run {
             .filter(|h| h.tier <= c.tier(self.floor))
             .collect();
         self.offers.resize(c.offer_count(self.floor), None);
+        if !matches!(c.law.probe.market, Market::Off | Market::Plain) {
+            self.roll_experiment(c, &pool, new_floor);
+            return;
+        }
         for slot in &mut self.offers {
             if let Some(o) = slot
                 && o.frozen

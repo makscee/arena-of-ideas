@@ -547,6 +547,8 @@ fn seal(
 
 #[path = "pieces/dual.rs"]
 mod dual;
+#[path = "pieces/horizon.rs"]
+mod horizon;
 #[path = "pieces/recruit.rs"]
 mod recruit;
 
@@ -554,7 +556,7 @@ fn main() {
     let a: Vec<_> = env::args().skip(1).collect();
     assert!(
         a.len() >= 6,
-        "pieces CONTENT TRAIN_TOWER TEST_TOWER OUTPUT RUNS SEED [thin|full|follow|adaptive|all|continue|all-follow|menu|menu-follow|rank|rank-follow|seal|seal-rank|seal-follow|recruit|dual|clash] [FIGHT_INDEX]"
+        "pieces CONTENT TRAIN_TOWER TEST_TOWER OUTPUT RUNS SEED [thin|full|follow|adaptive|all|continue|all-follow|menu|menu-follow|rank|rank-follow|seal|seal-rank|seal-follow|recruit|dual|clash|resume|save] [FIGHT_INDEX]"
     );
     let mode = a.get(6).map(String::as_str).unwrap_or("thin");
     assert!(matches!(
@@ -571,6 +573,8 @@ fn main() {
             | "rank"
             | "rank-follow"
             | "seal"
+            | "resume"
+            | "save"
             | "clash"
             | "dual"
             | "recruit"
@@ -594,6 +598,8 @@ fn main() {
                     | "rank"
                     | "rank-follow"
                     | "seal"
+                    | "resume"
+                    | "save"
                     | "clash"
                     | "dual"
                     | "recruit"
@@ -616,7 +622,11 @@ fn main() {
     let mut n = a[4].parse::<usize>().unwrap();
     let seed = a[5].parse::<u32>().unwrap();
     for i in seed..seed + 2_000_000 {
-        let found = if matches!(mode, "dual" | "clash") {
+        let found = if matches!(mode, "resume" | "save") {
+            horizon::trial(&c, &train, &t, i, &plan, mode == "resume").map(|record| {
+                serde_json::to_writer(&mut out, &record).unwrap();
+            })
+        } else if matches!(mode, "dual" | "clash") {
             dual::trial(&c, &train, &t, i, &plan, mode == "dual").map(|record| {
                 serde_json::to_writer(&mut out, &record).unwrap();
             })

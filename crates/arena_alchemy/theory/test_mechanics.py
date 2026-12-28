@@ -16,11 +16,14 @@ import edges
 import entry
 import field
 import gain
+import horizon
+import market
 import markets
 import menu
 import mix
 import observations
 import panels
+import paths
 import pieces
 import pressure
 import recruit
@@ -38,6 +41,77 @@ def encode(c):
 
 
 class Inputs(unittest.TestCase):
+    def test_offer_policies_do_not_change_economy_or_heroes(self):
+        opts = market.cases()
+        self.assertEqual(len(opts), 40)
+        for key, c in opts.items():
+            library, mode = key.split("-")
+            base = copy.deepcopy(opts[library + "-plain"])
+            if mode == "larger":
+                base["offers"] = [3, 4, 5, 6]
+            else:
+                base["law"]["probe"]["market"] = mode
+            self.assertEqual(c, base, key)
+
+    def test_market_separates_first_offers_and_rerolls(self):
+        def shop(**fields):
+            o = {
+                "distinct": 3,
+                "choices": 0,
+                "missing": 0,
+                "fielded": 0,
+                "events": [],
+                "featured": [False, False],
+                "possible": [True, False],
+                "heard": False,
+                "supplied": False,
+                "fresh": False,
+                "direct": False,
+            }
+            return {"offers": dict(o, **fields)}
+
+        one = shop(direct=True, heard=True, supplied=True, events=["shield", "shield", "power"])
+        flip = shop(direct=True, fresh=True)
+        runs = [{"battles": [{}, {}, one, shop()]}, {"battles": [{}, {}, flip]}]
+        v = market.stats_for(runs)
+        self.assertEqual((v["ever"], v["everAll"]), (50, 100))
+        self.assertEqual((v["fired"], v["all"]), (33.33, 66.67))
+        self.assertEqual(v["variety"], 2)
+
+    def test_removal_of_the_original_seal_counts_as_zero(self):
+        def branch(retained, wins):
+            f = {"heard": retained, "trials": 32, "wins": wins, "retained": retained}
+            return {"fourth": True, "fifth": True, "clear": False, "floors": [f] * 5}
+
+        a = branch(True, [24, 8])
+        b = branch(True, [8, 24])
+        gone = branch(False, [0, 0])
+        rows = [
+            {"gold": 5, "third": False, "allies": ["Bat"], "arms": [a, b]},
+            {"gold": 5, "third": True, "allies": ["Virus"], "arms": [a, gone]},
+        ]
+        s = horizon.grade("immediate", rows)
+        self.assertEqual((s["chooseB"], s["pickedKept"], s["pickedN"]), (1, 50, 3))
+        self.assertEqual((s["pickedConditional"], s["pickedGain"]), (50, 25))
+        self.assertEqual((s["otherConditional"], s["otherGain"]), (-50, -50))
+        self.assertEqual(horizon.policy("race-24-2", {"allies": ["Ritualist"]}), 1)
+
+    def test_normalised_counts_merge_names_and_split_ties(self):
+        c = {
+            "triggers": {
+                "strike": {},
+                "reply": {"hear": {"on": "strikes"}},
+                "x": {"hear": {"on": "block"}},
+                "y": {"hear": {"on": "wound"}},
+            }
+        }
+        bag = Counter(paths.family(c, t) for t in c["triggers"])
+        self.assertEqual(bag, Counter(strike=2, damage=2))
+        totals = Counter()
+        paths.distribute(totals, bag)
+        paths.distribute(totals, Counter())
+        self.assertEqual(totals, Counter(strike=0.5, damage=0.5))
+
     def test_authors_keep_the_draw_and_all_ingredients(self):
         samples = authors.libraries()
         self.assertEqual(len(samples), 144)
