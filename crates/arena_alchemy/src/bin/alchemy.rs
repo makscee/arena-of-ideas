@@ -41,7 +41,7 @@ fn go() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    let tower = Tower::placeholder(&c);
+    let tower = Tower::default();
     let mut run = Run::new(&c, &tower, seed);
     println!("{HELP}");
     state(&c, &run);
