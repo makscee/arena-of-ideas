@@ -1,0 +1,133 @@
+use crate::*;
+use serde::{Deserialize,Serialize};
+pub type Spot=[i8;2];
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
+pub struct Unit {
+ pub id:u32,pub looks:Vec<String>,pub p:u32,pub hp:u32,pub trigger:Trigger,pub nodes:Vec<Node>,
+ #[serde(default)] pub battles:u32,
+}
+#[derive(Clone,Copy,Debug,Serialize,Deserialize,PartialEq,Eq)]
+pub struct Node {pub key:u32,pub ability:Ability,pub level:u32,pub parent:i8,pub dir:Side}
+#[derive(Clone,Copy,Debug,Serialize,Deserialize,PartialEq,Eq)]
+pub enum Place {Arrow{from:Option<u32>,dir:Side},Before(u32)}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
+pub struct Reach {pub side:Affinity,pub who:Target,pub same:bool,pub says:String,pub whom:String,pub fresh:bool}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
+pub struct Arrow {pub from:Option<u32>,pub dir:Side,pub at:Spot,pub child:Option<u32>,pub free:bool,#[serde(flatten)]pub reach:Reach}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
+pub struct NodeView {#[serde(flatten)]pub node:Node,#[serde(flatten)]pub reach:Reach}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
+pub struct UnitView {
+ pub id:u32,pub looks:Vec<String>,pub colors:Vec<Colour>,pub p:u32,pub hp:u32,pub trigger:Trigger,pub source:Option<Source>,
+ pub nodes:Vec<NodeView>,pub spots:Vec<Spot>,pub arrows:Vec<Arrow>,
+}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
+pub struct Link {pub from:u32,pub node:u32,pub to:u32,pub trigger:Trigger,pub maybe:bool}
+pub fn make(_c:&Content,id:u32,h:&Hero)->Unit {Unit{id,looks:vec![h.name.clone()],p:h.p,hp:h.hp,trigger:h.trigger,nodes:vec![Node{key:id,ability:h.ability,level:h.level,parent:-1,dir:h.side}],battles:0}}
+fn step([x,y]:Spot,d:Side)->Spot {match d {Side::Up=>[x,y-1],Side::Left=>[x-1,y],Side::Right=>[x+1,y],#[cfg(test)]Side::Down=>[x,y+1]}}
+fn spot(spots:&[Spot],p:i8)->Spot {if p<0 {[0,0]}else{spots[p as usize]}}
+impl Unit {
+ pub(crate) fn sides<'a>(&self,c:&'a Content,p:i8)->&'a Sides {if p<0 {&c.triggers[&self.trigger].sides}else{&c.abilities[&self.nodes[p as usize].ability].sides}}
+ fn parent_key(&self,p:i8)->Option<u32>{(p>=0).then(||self.nodes[p as usize].key)}
+ fn index(&self,k:u32)->Option<usize>{self.nodes.iter().position(|n|n.key==k)}
+ fn layout(&self,c:&Content)->RulesResult<Vec<Spot>>{
+ let mut pos=Vec::new();
+ for (i,n) in self.nodes.iter().enumerate(){
+ if n.parent < -1 || n.parent>=i as i8 || !self.sides(c,n.parent).contains_key(&n.dir){return Err(format!("invalid parent or side at node {i}"))}
+ let q=step(spot(&pos,n.parent),n.dir); if q==[0,0]||pos.contains(&q){return Err(format!("occupied grid spot at node {i}"))}pos.push(q)
+ }Ok(pos)}
+ pub fn validate(&self,c:&Content)->RulesResult<()>{
+ if self.nodes.is_empty()||self.nodes.len()>Colour::ALL.len()||self.looks.len()!=self.nodes.len()||self.p>CAP||self.battles>CAP||!(1..=CAP).contains(&self.hp){return Err(format!("invalid stats or node count on unit {}",self.id))}
+ for (i,n) in self.nodes.iter().enumerate(){if !(1..=CAP).contains(&n.level)||self.nodes[..i].iter().any(|o|o.key==n.key||c.abilities[&o.ability].colour==c.abilities[&n.ability].colour){return Err(format!("invalid level, duplicate key or colour at node {i}"))}}
+ self.layout(c).map(|_|())
+ }
+ fn resolved(&self,c:&Content,mut p:i8,mut d:Side)->(Target,bool) {
+ loop {let t=self.sides(c,p)[&d];if t!=Target::Same {
+ let fresh=if p<0 {matches!((self.trigger,t),(Trigger::Asummon,Target::ThatAlly)|(Trigger::Esummon,Target::ThatEnemy))}else{t==Target::ThatAlly&&matches!(self.nodes[p as usize].ability,Ability::Treant|Ability::Reanimate)};
+ return(t,fresh)}
+ let n=self.nodes[p as usize];p=n.parent;d=n.dir;}
+ }
+ pub fn reach(&self,c:&Content,p:i8,d:Side)->Reach{
+ let raw=self.sides(c,p)[&d];let (who,fresh)=self.resolved(c,p,d);
+ Reach{side:if who.foe(){Affinity::Foe}else{Affinity::Us},who,same:raw==Target::Same,says:c.words[raw.word()].clone(),whom:c.words[who.word()].clone(),fresh}
+ }
+ fn ports(&self,c:&Content,pos:&[Spot],mut f:impl FnMut(i8,Side,Spot,bool)){
+ for p in -1..self.nodes.len() as i8 {for &d in self.sides(c,p).keys(){let q=step(spot(pos,p),d);f(p,d,q,q!=[0,0]&&!pos.contains(&q))}}
+ }
+ pub fn view(&self,c:&Content)->UnitView{
+ let spots=self.layout(c).expect("valid unit");let mut arrows=vec![];
+ self.ports(c,&spots,|p,dir,at,free| arrows.push(Arrow{from:self.parent_key(p),dir,at,free,child:self.nodes.iter().find(|x|x.parent==p&&x.dir==dir).map(|x|x.key),reach:self.reach(c,p,dir)}));
+ UnitView{id:self.id,looks:self.looks.clone(),colors:self.nodes.iter().map(|n|c.abilities[&n.ability].colour).collect(),p:self.p,hp:self.hp,trigger:self.trigger,source:c.triggers[&self.trigger].source,
+ nodes:self.nodes.iter().map(|&node|NodeView{node,reach:self.reach(c,node.parent,node.dir)}).collect(),spots,arrows}
+ }
+ pub fn open(&self,c:&Content)->Vec<Arrow>{self.view(c).arrows.into_iter().filter(|a|a.free).collect()}
+ fn best(&self,c:&Content,a:Ability,want:Option<(i8,Side)>)->(i8,Side){
+ let pos=self.layout(c).unwrap();let mut best=None;
+ self.ports(c,&pos,|p,d,_,free|{if !free{return}
+ let likes=c.abilities[&a].likes;
+ let mut score=if likes==Affinity::Any||(likes==Affinity::Foe)==self.resolved(c,p,d).0.foe(){100}else{0};
+ if let Some((near,dir))=want && near==p{score+=if dir==d{1000}else{40}}
+ let mut k=p;while k>=0{score+=3;k=self.nodes[k as usize].parent}
+ if best.is_none_or(|(s,_,_)|score>s){best=Some((score,p,d))}
+ });let (_,p,d)=best.expect("topmost node has a free up side");(p,d)
+ }
+ fn wants(&self)->Vec<(Node,Option<u32>)>{self.nodes.iter().map(|&n|(n,self.parent_key(n.parent))).collect()}
+ // Parent keys survive reordering. Settle ancestors of player moves first.
+ fn settle(mut self,c:&Content,mut todo:Vec<(Node,Option<u32>)>,priority:&[u32])->RulesResult<Self>{
+ self.nodes.clear();
+ let mut first=priority.to_vec();
+ for _ in 0..todo.len(){for &(n,up) in &todo{if first.contains(&n.key)&&let Some(k)=up&&!first.contains(&k){first.push(k)}}}
+ while !todo.is_empty(){
+ let i=todo.iter().enumerate().filter(|(_,(_,p))|p.is_none_or(|k|self.index(k).is_some())).min_by_key(|(_, (n,_))|(!first.contains(&n.key),!priority.contains(&n.key))).map(|(i,_)|i).ok_or("circular placement")?;
+ let(mut n,up)=todo.remove(i);let p=up.map_or(-1,|k|self.index(k).unwrap() as i8);
+ (n.parent,n.dir)=self.best(c,n.ability,Some((p,n.dir)));self.nodes.push(n);
+ }Ok(self)
+ }
+ /// The transient building view keeps the unit's portrait while a node is held.
+ pub fn without(&self,c:&Content,key:u32)->RulesResult<Self>{
+ let x=self.nodes[self.index(key).ok_or("unknown ability key")?];let mut want=self.wants();want.retain(|(n,_)|n.key!=key);
+ let mut first=true;for (n,up) in &mut want {if *up==Some(key){*up=self.parent_key(x.parent);if first{n.dir=x.dir;first=false}}}
+ self.clone().settle(c,want,&[])
+ }
+ pub fn move_ability(&self,c:&Content,key:u32,to:Place)->RulesResult<Self>{
+ let mut n=self.nodes[self.index(key).ok_or("unknown ability key")?];let mut bare=self.without(c,key)?;
+ match to {
+ Place::Before(k)=>{let mut want=bare.wants();let (other,up)=&mut want[bare.index(k).ok_or("missing insertion target")?];n.dir=other.dir;let parent=*up;*up=Some(key);want.push((n,parent));bare.settle(c,want,&[key])}
+ Place::Arrow{from,dir}=>{if !bare.open(c).iter().any(|a|a.from==from&&a.dir==dir){return Err("side unavailable".into())}
+ n.parent=from.map_or(-1,|k|bare.index(k).unwrap() as i8);n.dir=dir;bare.nodes.push(n);Ok(bare)}
+ }}
+ pub fn swap(&self,c:&Content,was:&Unit,moved:&[u32])->RulesResult<Self>{
+ let mut u=self.clone();u.trigger=was.trigger;
+ let mut want=self.wants();for (n,up) in &mut want {if !moved.contains(&n.key){let old=was.nodes[was.index(n.key).ok_or("different fusion")?];*up=was.parent_key(old.parent);n.dir=old.dir}}
+ u.clone().settle(c,want,moved).or_else(|_|u.settle(c,self.wants(),moved))
+ }
+}
+pub fn can_fuse(c:&Content,a:&Unit,b:&Unit)->bool{
+ a.id!=b.id&&(!c.fuse_needs_battle||a.battles>0&&b.battles>0)&&!a.nodes.iter().any(|x|b.nodes.iter().any(|y|x.key==y.key||c.abilities[&x.ability].colour==c.abilities[&y.ability].colour))
+}
+pub fn fuse(c:&Content,a:&Unit,b:&Unit,t:Trigger)->RulesResult<Unit>{
+ if !can_fuse(c,a,b)||t!=a.trigger&&t!=b.trigger{return Err("fusion needs disjoint colours, eligible units and one of their triggers".into())}
+ let mut u=a.clone();u.trigger=t;u=u.settle(c,a.wants(),&[])?;
+ u.p=add(a.p,b.p);u.hp=add(a.hp,b.hp);u.battles=0;u.looks.extend_from_slice(&b.looks);
+ for mut x in b.nodes.iter().copied(){(x.parent,x.dir)=u.best(c,x.ability,None);u.nodes.push(x)}
+ Ok(u)
+}
+pub fn stack(c:&Content,a:&Unit,b:&Unit)->RulesResult<Unit>{
+ if a.id==b.id||b.nodes.len()!=1{return Err("drop a different single-ability unit".into())}
+ let mut u=a.clone();let x=b.nodes[0];let n=u.nodes.iter_mut().find(|n|n.ability==x.ability).ok_or("stack needs the same ability")?;
+ n.level=add(n.level,x.level);let bonus=mul(c.stack_bonus,x.level);u.p=add(u.p,bonus);u.hp=add(u.hp,bonus);Ok(u)
+}
+pub fn links(c:&Content,team:&[Unit])->Vec<Link>{
+ use Ability::*;use Trigger::*;
+ let mut out=vec![];
+ for a in team {for x in &a.nodes {let (who,_)=a.resolved(c,x.parent,x.dir);let foe=who.foe();
+ for b in team.iter().filter(|b|b.id!=a.id){
+ let wakes=match x.ability {
+ Bone=>matches!(b.trigger,Dealt|Edeath|Adeath),
+ Shot|Split|Ricochet|Plague=>match b.trigger {Dealt=>foe&&x.ability!=Plague,Edeath=>foe,Taken=>!foe&&(who!=Target::Me||x.ability==Split),Asummon=>foe&&x.ability==Plague,_=>false},
+ Bomb=>if foe{b.trigger==Edeath}else{matches!(b.trigger,Taken|Adeath)},
+ Treant|Reanimate=>b.trigger==Asummon,Shield=>b.trigger==if foe{Eshield}else{Ashield},Heal|Vitality=>!foe&&b.trigger==Ahp,Strength=>!foe&&b.trigger==Apower,Expose=>false};
+ if wakes{out.push(Link{from:a.id,node:x.key,to:b.id,trigger:b.trigger,maybe:matches!(b.trigger,Edeath|Taken)||matches!(x.ability,Bomb|Plague|Reanimate|Heal)})}
+ }}}
+ out
+}
