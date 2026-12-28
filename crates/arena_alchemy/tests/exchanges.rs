@@ -159,8 +159,13 @@ fn sacrificed_hp_multiplies_hits_and_death_uses_max_hp() {
             .sum::<u32>(),
         8
     );
-    woke(&f, "A3", Adeath, 2);
-    woke(&f, "B2", Edeath, 2)
+    let c = Content::default();
+    let scaled = |t: Trigger, raw: u32| {
+        let [num, den] = c.triggers[&t].mult;
+        (raw as u64 * num as u64).div_ceil(den as u64) as u32
+    };
+    woke(&f, "A3", Adeath, scaled(Adeath, 2));
+    woke(&f, "B2", Edeath, scaled(Edeath, 2))
 }
 #[test]
 fn bomb_hits_only_surviving_allies_in_next_slam() {
@@ -185,11 +190,17 @@ fn treant_and_reanimate_feed_both_summon_triggers() {
         &[u, piece(Asummon, Strength, Left, 1)],
         &[piece(Esummon, Expose, Right, 1)],
     );
-    woke(&f, "A2", Asummon, 3);
-    woke(&f, "B1", Esummon, 3);
+    let c = Content::default();
+    let scaled = |t: Trigger, raw: u32| {
+        let [num, den] = c.triggers[&t].mult;
+        (raw as u64 * num as u64).div_ceil(den as u64) as u32
+    };
+    woke(&f, "A2", Asummon, scaled(Asummon, 3));
+    woke(&f, "B1", Esummon, scaled(Esummon, 3));
     let state = node(&f, "A1", Vitality).after["At1"];
     assert_eq!((state.p, state.hp, state.max), (2, 7, 7));
-    assert_eq!(node(&f, "A2", Strength).after["At1"].p, 4);
+    let str_gain = (scaled(Asummon, 3) + 1).div_ceil(2);
+    assert_eq!(node(&f, "A2", Strength).after["At1"].p, 2 + str_gain);
     assert_eq!(node(&f, "B1", Expose).after["At1"].expose, 1);
     let g = play(
         &[
@@ -199,13 +210,14 @@ fn treant_and_reanimate_feed_both_summon_triggers() {
         ],
         &[piece(Esummon, Expose, Right, 1)],
     );
+    let revived_hp = scaled(Adeath, 1) + 3;
     let state = node(&g, "A2", Reanimate).after["A1"];
     assert_eq!(
         (state.alive, state.hp, state.max, state.rank),
-        (true, 4, 4, 2)
+        (true, revived_hp as i32, revived_hp, 2)
     );
-    woke(&g, "A3", Asummon, 4);
-    woke(&g, "B1", Esummon, 4)
+    woke(&g, "A3", Asummon, scaled(Asummon, revived_hp));
+    woke(&g, "B1", Esummon, scaled(Esummon, revived_hp))
 }
 #[test]
 fn plague_tick_raises_skeleton_for_opposite_team() {
@@ -227,8 +239,13 @@ fn plague_tick_raises_skeleton_for_opposite_team() {
     );
     assert_eq!((e.after["At1"].p, e.after["At1"].hp), (2, 3));
     assert!(matches!(f.events[e.cause.unwrap()].kind, E::Death { .. }));
-    woke(&f, "A2", Asummon, 3);
-    woke(&f, "B2", Esummon, 3);
+    let c = Content::default();
+    let scaled = |t: Trigger, raw: u32| {
+        let [num, den] = c.triggers[&t].mult;
+        (raw as u64 * num as u64).div_ceil(den as u64) as u32
+    };
+    woke(&f, "A2", Asummon, scaled(Asummon, 3));
+    woke(&f, "B2", Esummon, scaled(Esummon, 3));
 }
 #[test]
 fn shield_heal_power_react_to_actual_gain_and_reference() {
@@ -241,10 +258,15 @@ fn shield_heal_power_react_to_actual_gain_and_reference() {
         ],
         &[piece(Eshield, Expose, Right, 1)],
     );
-    woke(&f, "A2", Ashield, 3);
-    woke(&f, "B1", Eshield, 3);
-    woke(&f, "A3", Ahp, 5);
-    woke(&f, "A4", Apower, 3);
+    let c = Content::default();
+    let scaled = |t: Trigger, raw: u32| {
+        let [num, den] = c.triggers[&t].mult;
+        (raw as u64 * num as u64).div_ceil(den as u64) as u32
+    };
+    woke(&f, "A2", Ashield, scaled(Ashield, 3));
+    woke(&f, "B1", Eshield, scaled(Eshield, 3));
+    woke(&f, "A3", Ahp, scaled(Ahp, 5));
+    woke(&f, "A4", Apower, scaled(Apower, 3));
     assert_eq!(node(&f, "A3", Strength).after["A1"].p, 4);
     assert_eq!(node(&f, "B1", Expose).after["A1"].expose, 1);
     let g = play(
