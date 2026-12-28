@@ -15,8 +15,9 @@ let tune=null;try{tune=hash.has('tune')&&JSON.parse(atob(hash.get('tune').replac
 const KEY='arena-alchemy'+(tune?'-tune':'');addEventListener('hashchange',()=>location.reload());
 const game=globalThis.game={frames:0,born:performance.now(),ready:0,events:[],keys:'',stamp:0,drawn:0,last:[640,300,0]};
 const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
-const unzip=s=>new Response(new Blob([bytes(s)]).stream().pipeThrough(new DecompressionStream('gzip')));
-const data=await unzip('GZIP_DATA').json();
+// Everything is either in this page or, on the site, in a file of its own beside it.
+const unzip=async s=>new Response((s.startsWith('./')?(await fetch(s)).body:new Blob([bytes(s)]).stream()).pipeThrough(new DecompressionStream('gzip')));
+const wasm=unzip('GZIP_WASM'),data=await(await unzip('GZIP_DATA')).json();
 if(tune){const c=JSON.parse(data.content);for(const h of c.heroes)Object.assign(h,tune.heroes?.[h.name]);for(const k in tune.triggers)Object.assign(c.triggers[k]||{},tune.triggers[k]);for(const k in tune.rules)if(k in c)c[k]=tune.rules[k];
  data.content=JSON.stringify(c);data.data+=hash.get('tune');const p=document.createElement('p');p.id='tuned';p.textContent='Your numbers';document.body.append(p)}
 // A sandboxed page has no storage: then every visit is a new run.
@@ -38,13 +39,14 @@ addEventListener('keydown',e=>{const k={Space:'p',KeyR:'r',KeyS:'s'}[e.code];if(
 let clock=0,state=null,asked=-1e9;game.state=()=>{asked=performance.now();return state};globalThis.gameAsked=()=>hold||performance.now()-asked<3000;
 globalThis.gameState=s=>{state=JSON.parse(s)};
 // Sound. A browser only lets a page speak after the first click or key. M mutes, and that is remembered.
-const {mixer,decode,render,wav}=await import('data:text/javascript;base64,SOUND_JS'),noise=JSON.parse(document.getElementById('noise').textContent);
+const {mixer,decode,render,wav}=await import('SOUND_JS');
+let heard=null;const noise=()=>heard||=(async()=>{const n=JSON.parse(document.getElementById('noise').textContent);return n.from?(await unzip(n.from)).json():n})();
 let mute=false,ctx=null,mix=null,mood=null;try{mute=localStorage.getItem(KEY+'-mute')==='1'}catch{}
 globalThis.gameSound=s=>{const e=JSON.parse(s);if(e.mood)mood=e.mood;if(hold){game.sounds.push([clock,e]);return}
  if(!mix||ctx.state!=='running')return;const t=ctx.currentTime+.004;if(e.mood)mix.mood(t,...e.mood);for(const p of e.play||[])mix.play(t,p)};
 // Opening the device holds up a picture or five, so that happens early and asleep. The first click or key only wakes it.
 if(!hold){let woken=false,made=null;const make=()=>made||=(async()=>{try{const c=new AudioContext({latencyHint:'interactive'});ctx=c;c.onstatechange=()=>{if(c.state==='running'&&mix&&mood)mix.mood(c.currentTime+.02,...mood)};
-  const m=mixer(c,await decode(noise),{mute});m.start(c.currentTime+.05);if(mood)m.mood(c.currentTime+.05,...mood);mix=m}catch{}})();setTimeout(make,900);
+  const m=mixer(c,await decode(await noise()),{mute});m.start(c.currentTime+.05);if(mood)m.mood(c.currentTime+.05,...mood);mix=m}catch{}})();setTimeout(make,900);
  const wake=()=>{woken=true;make();if(ctx?.state==='suspended'&&!document.hidden)ctx.resume()};
  for(const e of['pointerdown','pointerup','keydown'])addEventListener(e,wake);
  document.addEventListener('visibilitychange',()=>{if(ctx&&woken)document.hidden?ctx.suspend():ctx.resume()});
@@ -52,7 +54,7 @@ if(!hold){let woken=false,made=null;const make=()=>made||=(async()=>{try{const c
  addEventListener('keydown',e=>{if(e.code!=='KeyM'||e.repeat||e.metaKey||e.ctrlKey||e.altKey)return;mute=!mute;if(mix)mix.out.gain.setTargetAtTime(mute?0:1,ctx.currentTime,.03);
   try{localStorage.setItem(KEY+'-mute',mute?'1':'0')}catch{}sign.classList.toggle('off',mute);sign.style.opacity=1;clearTimeout(gone);gone=setTimeout(()=>sign.style.opacity=0,900)})}
 // With the clock held every sound is written down with its frame, and `game.record(seconds)` plays them all into one WAV.
-game.sounds=[];game.record=async s=>wav(await render(game.sounds,s,noise));game.sound=()=>({state:ctx?.state,ready:!!mix,mute});
+game.sounds=[];game.record=async s=>wav(await render(game.sounds,s,await noise()));game.sound=()=>({state:ctx?.state,ready:!!mix,mute});
 // Every pointer event since the last frame: x, y, and 1 down, 0 up or -1 lost. A fast click is never lost.
 globalThis.gameHand=()=>{const e=game.events;game.events=[];game.drawn=game.stamp;game.stamp=0;return new Float32Array(e.flat())};
 game.hand=(x,y,down)=>game.events.push(game.last=[x,y,down]);
@@ -81,6 +83,6 @@ else{const box=document.createElement('pre');box.id='speed';box.hidden=true;docu
   if(z-shown>500){shown=z;rows=rows.filter(r=>z-r.z<4000);const g=rows.map(r=>r.gap).filter(Boolean),c=rows.map(r=>r.cpu),l=rows.map(r=>r.late).filter(Boolean),k=document.getElementById('arena');
    box.textContent=`${(1000*g.length/g.reduce((s,x)=>s+x,0)).toFixed(0)} fps, slowest frame ${mid(g,1)} ms\nscript ${mid(c)} ms, slowest ${mid(c,1)}\nmouse to drawn ${mid(l)} ms, slowest ${mid(l,1)}\nwindow ${innerWidth}x${innerHeight} at ${devicePixelRatio}, picture ${k.width}x${k.height}\n${(navigator.userAgent.match(/(Firefox|Zen|Edg|Chrome|Version)\/[\d.]+/g)||[]).join(' ')||navigator.userAgent}`}});
  addEventListener('keydown',e=>{if(e.key.toLowerCase()==='f'&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.repeat){on=!on;box.hidden=!on;rows=[];last=shown=0;if(on)box.textContent='measuring …'}})}
-const mod=await import('data:text/javascript;base64,BINDGEN_JS');
-await mod.default({module_or_path:await unzip('GZIP_WASM').arrayBuffer()});
+const mod=await import('BINDGEN_JS');
+await mod.default({module_or_path:await(await wasm).arrayBuffer()});
 </script>
