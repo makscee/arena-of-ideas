@@ -11,6 +11,7 @@ import base64,gzip
 o='lab/out/'
 js=base64.b64encode(open(o+'lab.js','rb').read()).decode()
 w=base64.b64encode(gzip.compress(open(o+'lab_bg.wasm','rb').read(),5,mtime=0)).decode()
-open(o+'index.html','w').write(open('lab/page.html').read().replace('BINDGEN_JS',js).replace('GZIP_WASM',w))
+rules=','.join('%s(module,require){%s\n}'%(n,open('lab/rules/%s.js'%n).read()) for n in ['engine','battle','words','shop','lesson'])
+open(o+'index.html','w').write(open('lab/page.html').read().replace('RULES_JS',rules).replace('BINDGEN_JS',js).replace('GZIP_WASM',w))
 PY
 echo "lab/out/index.html"

@@ -2,22 +2,23 @@
 //! falls in the slam, and flies on to whoever that wakes.
 #![allow(dead_code)]
 use super::kit::*;
+use super::marks::house_ring;
 use super::pen::*;
 use super::score::*;
 use bevy_egui::egui::*;
 use std::f32::consts::{PI, TAU};
 
-const HOT: Color32 = Color32::from_rgb(255, 74, 38);
-const EMBER: Color32 = Color32::from_rgb(255, 142, 84);
-const GOLD: Color32 = Color32::from_rgb(255, 200, 70);
-const LIFE: Color32 = Color32::from_rgb(255, 92, 96);
-const INK: Color32 = Color32::from_rgb(9, 11, 22);
-const PINK: Color32 = Color32::from_rgb(255, 120, 170);
-const EYE: Color32 = Color32::from_rgb(255, 214, 0);
-const ICE: Color32 = Color32::from_rgb(196, 214, 255);
+pub const HOT: Color32 = Color32::from_rgb(255, 74, 38);
+pub const EMBER: Color32 = Color32::from_rgb(255, 142, 84);
+pub const GOLD: Color32 = Color32::from_rgb(255, 200, 70);
+pub const LIFE: Color32 = Color32::from_rgb(255, 92, 96);
+pub const INK: Color32 = Color32::from_rgb(9, 11, 22);
+pub const PINK: Color32 = Color32::from_rgb(255, 120, 170);
+pub const EYE: Color32 = Color32::from_rgb(255, 214, 0);
+pub const ICE: Color32 = Color32::from_rgb(196, 214, 255);
 /// Whose side it is. Red is only ever damage and HP.
-const LEFT: Color32 = Color32::from_rgb(66, 226, 236);
-const RIGHT: Color32 = Color32::from_rgb(206, 128, 255);
+pub const LEFT: Color32 = Color32::from_rgb(66, 226, 236);
+pub const RIGHT: Color32 = Color32::from_rgb(206, 128, 255);
 const CUT: f32 = 0.3;
 /// Seconds a number falls.
 const FALL: f32 = 0.14;
@@ -166,8 +167,8 @@ fn camera(w: &Show, t: f32) -> Cam {
         }
         // Lean in while the number hangs.
         let lean = smooth(ramp(t, s.hold, s.impact - s.hold)) * (1. - ramp(t, s.impact, 0.25));
-        if lean > 0. && s.top > 300 {
-            zoom += 0.014 * lean;
+        if lean > 0. && s.top > w.big {
+            zoom += if w.n == LIVE { 0.03 * (s.top as f32 / w.peak as f32) } else { 0.014 } * lean;
             about = pos2(W * 0.5, 330.);
         }
     }
@@ -374,7 +375,7 @@ impl Scene<'_, '_, '_> {
     }
     /// The tether crackles while a big number strains on it.
     fn crackle(&self, head: Pos2, foot: Pos2, top: i64, hold: f32, k: f32) {
-        let power = (top as f32 / 2616.).sqrt();
+        let power = (top.min(6000) as f32 / 2616.).sqrt();
         let k = k * hold;
         if k < 0.01 {
             return;
@@ -406,14 +407,14 @@ impl Scene<'_, '_, '_> {
     }
     /// For an instant the dots are a web, and the shock runs through it.
     fn web(&self) {
-        for s in self.w.slams.iter().filter(|s| s.top > 300) {
+        for s in self.w.slams.iter().filter(|s| s.top > self.w.big) {
             let q = (self.t - s.impact) / 0.8;
             if !(0.0..1.).contains(&q) {
                 continue;
             }
             let at = self.feet(&s.hits.iter().max_by_key(|h| h.total).unwrap().unit);
             let wave = out3(q) * 940.;
-            let power = (s.top as f32 / 2616.).sqrt();
+            let power = if self.w.n == LIVE { 0.16 + 0.5 * (s.top as f32 / self.w.peak as f32) } else { (s.top as f32 / 2616.).sqrt() };
             let mut mesh = epaint::Mesh::default();
             for j in -10..=10 {
                 let line: Vec<_> = (-52..=52).map(|i| {
@@ -433,40 +434,18 @@ impl Scene<'_, '_, '_> {
         let g = self.g;
         let t = self.t;
         let k = 1. - 0.45 * self.look.dim;
-        self.pen.glow(pos2(120. + 40. * (t * 0.13).sin(), 300.), 760., Color32::from_rgb(20, 92, 120), 0.12 * k);
-        self.pen.glow(pos2(W - 120. + 40. * (t * 0.11).cos(), 300.), 760., Color32::from_rgb(92, 34, 118), 0.12 * k);
-        let c = pos2(W * 0.5, g.unit_y - 190.);
-        for (i, r) in [230., 330., 452., 600.].into_iter().enumerate() {
-            let a = t * [0.012, -0.009, 0.007, -0.005][i] + i as f32 * 0.31;
-            for q in 0..3 {
-                let from = a + q as f32 / 3.;
-                self.pen.arc(c, r, 1.8, from, from + 0.2 + 0.02 * i as f32, Color32::from_rgb(110, 130, 210), 0.07 * k);
-            }
-        }
+        backdrop(&self.pen, &g, t + self.w.base, k, 1.);
         for (id, l) in &self.w.lives {
             if t < l.born {
                 continue;
             }
-            let gone = if l.dead.is_some() { ramp(t, l.rest, 0.7) } else { 0. };
+            let gone = l.fall(t).map_or(0., |f| ramp(t, f.rest, 0.7));
             let at = self.feet(id);
             let open = self.open(id);
             let k = (0.04 + 0.13 * open) * (1. - gone) * (1. - 0.5 * self.hush()) * k;
-            self.pen.glow(at + vec2(18. * (t * 0.4 + at.x).sin(), -90. * open), 230. + 190. * open, tint(color(look_rgb(&self.w.b.unit(id).look)), self.team(id), 0.15), k);
+            self.pen.glow(at + vec2(18. * ((t + self.w.base) * 0.4 + at.x).sin(), -90. * open), 230. + 190. * open, tint(color(look_rgb(&self.w.b.unit(id).look)), self.team(id), 0.15), k);
         }
-        // Floor, running off to a far point.
-        let y = g.unit_y + g.r * 1.1;
-        let ink = Color32::from_rgb(92, 112, 190);
-        self.pen.trail(&[(pos2(-40., y), 0.05 * k), (pos2(W * 0.3, y), 0.3 * k), (pos2(W * 0.7, y), 0.3 * k), (pos2(W + 40., y), 0.05 * k)], 2.2, ink);
-        self.pen.trail(&[(pos2(-40., y), 0.), (pos2(W * 0.3, y), 0.15 * k), (pos2(W * 0.7, y), 0.15 * k), (pos2(W + 40., y), 0.)], 34., ink);
-        for i in -14..=14 {
-            let x = i as f32;
-            let a = pos2(W * 0.5 + x * 62., y);
-            let b = pos2(W * 0.5 + x * 128., 770.);
-            self.pen.trail(&[(a, 0.09 * k), (b, 0.01 * k)], 1.4, ink);
-        }
-        for d in [0.16, 0.42, 0.8] {
-            self.pen.line(pos2(-40., y + (770. - y) * d), pos2(W + 40., y + (770. - y) * d), 1.4, ink, 0.05 * k);
-        }
+        floor(&self.pen, &g, k, &|_| 0.);
     }
 
     fn draw(&mut self) {
@@ -489,9 +468,6 @@ impl Scene<'_, '_, '_> {
     /// A field of dust that every impact pushes through.
     fn field(&self) {
         let t = self.t;
-        let mut m = epaint::Mesh::default();
-        let step = 27.;
-        let y0 = 13.;
         let mut waves = vec![];
         for s in &self.w.slams {
             for h in &s.hits {
@@ -505,40 +481,7 @@ impl Scene<'_, '_, '_> {
                 }
             }
         }
-        for iy in 0..27 {
-            for ix in 0..48 {
-                let p = pos2(ix as f32 * step + 5., iy as f32 * step + y0);
-                if p.y > self.g.unit_y + self.g.r {
-                    continue;
-                }
-                let mut off = Vec2::ZERO;
-                let mut k = 0.3 + 0.13 * (0.5 + 0.5 * (p.x * 0.011 + t * 0.7).sin() * (p.y * 0.014 - t * 0.5).cos());
-                for &(c, r, amp, wide, pull) in &waves {
-                    let d = p - c;
-                    let l = d.length().max(1.);
-                    if pull {
-                        let g = (-(l / wide).powi(2)).exp();
-                        off -= d / l * (amp * 2. * g).min(l * 0.6);
-                        k += 0.02 * amp * g;
-                    } else {
-                        let g = (-((l - r) / wide).powi(2)).exp();
-                        off += d / l * amp * 1.6 * g;
-                        k += 0.05 * amp * g;
-                    }
-                }
-                let k = k.min(0.95) * (1. - 0.5 * self.look.dim);
-                let q = self.pen.cam.at(p + off);
-                let s = 1. + k * 1.3;
-                let c = light(Color32::from_rgb(120, 136, 190), k);
-                let b = m.vertices.len() as u32;
-                for (dx, dy) in [(-s, 0.), (0., -s), (s, 0.), (0., s)] {
-                    m.colored_vertex(q + vec2(dx, dy), c);
-                }
-                m.add_triangle(b, b + 1, b + 2);
-                m.add_triangle(b, b + 2, b + 3);
-            }
-        }
-        self.pen.s.paint.add(Shape::mesh(m));
+        dots(&self.pen, &self.g, t + self.w.base, 1. - 0.5 * self.look.dim, &waves, &|_| (Vec2::ZERO, 0.));
     }
 
     fn bodies(&mut self) {
@@ -552,8 +495,9 @@ impl Scene<'_, '_, '_> {
             if t < l.born {
                 continue;
             }
-            let fell = l.dead.map_or(0., |d| ramp(t, d, 0.12));
-            let gone = if fell > 0. { ramp(t, l.rest, 0.55) } else { 0. };
+            let fell = l.fall(t).map_or(0., |f| ramp(t, f.at, 0.12));
+            let gone = l.fall(t).map_or(0., |f| ramp(t, f.rest, 0.55));
+            let born = l.woke(t);
             if gone >= 1. {
                 continue;
             }
@@ -561,7 +505,8 @@ impl Scene<'_, '_, '_> {
             let me = Thing::Body(id.clone());
             let lum = self.lum(&me);
             let mut at = self.feet(&id);
-            let mut b = Body::new(self.w.n, &id, at, g.r, t + 3. * hash(at.x.floor() * 0. + id.len() as f32 + id.as_bytes()[1] as f32));
+            let mut b = Body::new(&id, &u.looks(), at, g.r, t + self.w.base + self.w.phases.get(&id).copied().unwrap_or_else(|| phase(&id)));
+            b.face = side;
             let act = self.open(&id);
             let wait = self.waiting(&id).map_or(0., |w| smooth(ramp(t, w.t1, 0.2)));
             let mut lit = 0.62f32.max(0.85 * wait).max(act);
@@ -599,11 +544,11 @@ impl Scene<'_, '_, '_> {
                 }
             }
             lit = mix(lit, 0.26, hush * (1. - struck));
-            if t > l.born && l.born > 0. {
-                let k = back(ramp(t, l.born, 0.4));
+            if t > born && born > 0. {
+                let k = back(ramp(t, born, 0.4));
                 stretch *= k;
-                b.flash = b.flash.max(1. - ramp(t, l.born, 0.35));
-                lit = lit.max(1. - ramp(t, l.born, 0.8));
+                b.flash = b.flash.max(1. - ramp(t, born, 0.35));
+                lit = lit.max(1. - ramp(t, born, 0.8));
             }
             if self.t > self.w.cues.last().unwrap().at && gone == 0. {
                 lit = 1.;
@@ -634,6 +579,9 @@ impl Scene<'_, '_, '_> {
             let k = k * (1. - 0.6 * fell);
             self.pen.arc(at, rim, 2.6, 0., 1., team, 0.26 * k);
             self.pen.arc(at, rim, 4.4, 0., (hp - bite) / max, team, 1.05 * k);
+            if self.w.marks {
+                house_ring(&self.pen, at, g.r, &u.looks(), 0., 0.9 * k);
+            }
             if bite > 0. {
                 let pulse = 0.65 + 0.35 * (t * 9.).sin();
                 self.pen.arc(at, rim, 5.5, (hp - bite) / max, hp / max, LIFE, pulse * k.max(0.5 * lum));
@@ -676,7 +624,7 @@ impl Scene<'_, '_, '_> {
                 }
             }
             self.pen.body(b);
-            self.stats(&id, k.max(0.62 * lum * (1. - gone)) * (1. - ramp(gone, 0., 0.3)) * ramp(t, l.born, 0.3));
+            self.stats(&id, k.max(0.62 * lum * (1. - gone)) * (1. - ramp(gone, 0., 0.3)) * ramp(t, born, 0.3));
             if let Some(n) = self.turn_in_line(&id) {
                 let p = at + vec2(-side, -1.) * g.r * 0.78;
                 let k = wait * lum.max(0.5);
@@ -704,7 +652,7 @@ impl Scene<'_, '_, '_> {
         for (tr, dx, c) in [(&l.p, -1., GOLD), (&l.hp, 1., LIFE)] {
             let (v, age) = tr.now(self.t);
             let hit = (1. - ramp(age, 0., 0.45)).powi(2);
-            let s = v.round().to_string();
+            let s = short(v.round() as i64);
             // Long numbers shrink to stay in their half.
             let room = (g.r + g.pad * 0.4) * 1.02;
             let size = g.stat.min(room / (0.6 * s.len() as f32)) * (1. + 0.42 * hit);
@@ -715,7 +663,7 @@ impl Scene<'_, '_, '_> {
         let chips: Vec<_> = [("shield", &l.sh, true), ("plague", &l.plague, true), ("bomb", &l.bomb, true)]
             .into_iter().filter(|c| c.1.now(self.t).0 > 0.).collect();
         let sz = g.stat * 0.78;
-        let wide = |c: &(&str, &Track, bool)| sz * 1.02 + if c.2 { self.pen.width(&c.1.now(self.t).0.to_string(), sz) + 5. } else { 0. };
+        let wide = |c: &(&str, &Track, bool)| sz * 1.02 + if c.2 { self.pen.width(&short(c.1.now(self.t).0 as i64), sz) + 5. } else { 0. };
         let mut cx = x - (chips.iter().map(wide).sum::<f32>() + 6. * chips.len().saturating_sub(1) as f32) * 0.5;
         for c in &chips {
             let (v, age) = c.1.now(self.t);
@@ -724,37 +672,16 @@ impl Scene<'_, '_, '_> {
             let at = pos2(cx + sz * 0.5, y + g.stat * 0.98);
             self.pen.icon(false, c.0, at, sz * (1. + 0.5 * hit), fade(tint(col, Color32::WHITE, hit), k));
             if c.2 {
-                self.pen.plain(&v.to_string(), at + vec2(sz * 0.6, 0.), Side::Left, sz * (1. + 0.2 * hit), tint(col, Color32::WHITE, 0.35 + hit), k);
+                self.pen.plain(&short(v as i64), at + vec2(sz * 0.6, 0.), Side::Left, sz * (1. + 0.2 * hit), tint(col, Color32::WHITE, 0.35 + hit), k);
             }
             cx += wide(c) + 6.;
         }
     }
 
-    /// One step of a unit. `level` is what an ability adds to the number that passes.
     #[allow(clippy::too_many_arguments)]
     fn plate(&self, at: Pos2, size: f32, trigger: bool, key: &str, level: Option<i64>, team: Color32, fired: f32, k: f32) {
-        let c = if trigger { team } else { bright(ability_rgb(key)) };
-        let r = Rect::from_center_size(at, Vec2::splat(size));
-        if k > 0.45 {
-            self.pen.solid.borrow_mut().push(Rect::from_min_max(self.pen.cam.at(r.min), self.pen.cam.at(r.max)));
-        }
-        let round = if trigger { size * 0.5 } else { size * 0.24 };
-        self.pen.plate(r, round * self.pen.cam.zoom, fade(tint(INK, c, fired), k), fade(c, k * (0.5 + 0.5 * fired)), (size * 0.034).max(1.4));
-        if fired > 0. {
-            self.pen.glow(at, size * 1.4, c, 0.3 * fired * k);
-        }
-        let ink = tint(tint(c, Color32::WHITE, 0.25), Color32::from_rgb(4, 5, 12), fired);
-        self.pen.icon(trigger, key, at - vec2(0., if level.is_some() { size * 0.06 } else { 0. }), size * 0.7, fade(ink, k));
-        if let Some(l) = level {
-            let s = format!("+{l}");
-            let h = (size * 0.31).max(15.);
-            let w = self.pen.width(&s, h) + 5.;
-            let p = r.right_bottom() - vec2(w * 0.5 - 4., h * 0.36);
-            self.pen.plate(Rect::from_center_size(p, vec2(w, h * 0.98)), 4., fade(INK, k), fade(c, 0.55 * k), 1.);
-            self.pen.num(&s, p, Side::Mid, h, tint(c, Color32::WHITE, 0.55), tint(c, Color32::WHITE, 0.55), k, c, 0.);
-        }
+        plate(&self.pen, at, size, trigger, key, level, team, fired, k);
     }
-
     fn circuits(&self) {
         let g = self.g;
         let hush = self.hush();
@@ -764,8 +691,8 @@ impl Scene<'_, '_, '_> {
         for (id, l) in &self.w.lives {
             let u = self.w.b.unit(id);
             let Some(trig) = &u.trigger else { continue };
-            let gone = l.dead.map_or(0., |d| ramp(self.t, d, 0.2));
-            let left = if gone > 0. { ramp(self.t, l.rest, 0.25) } else { 0. };
+            let gone = l.fall(self.t).map_or(0., |f| ramp(self.t, f.at, 0.2));
+            let left = l.fall(self.t).map_or(0., |f| ramp(self.t, f.rest, 0.25));
             if left >= 1. || self.t < l.born || self.w.acts.iter().any(|a| a.unit == *id && self.moving(a)) {
                 continue;
             }
@@ -794,6 +721,12 @@ impl Scene<'_, '_, '_> {
             let k = if hot { 1. } else { self.lum(&Thing::Pill(id.clone())) * mix(base, 1. - 0.5 * hush, w) };
             let p = self.pill(id);
             self.plate(p, self.size(id, -1), true, trig, None, team, if hot && wait.is_none() { 0.85 } else { 0. }, k);
+            if self.w.marks {
+                // The number takes the place of the mark.
+                let near = self.w.wakes.iter().filter(|w| w.unit == *id).map(|w| ramp(self.t, w.t1 - 0.1, 0.12) * (1. - ramp(self.t, w.until + 0.5, 0.4))).fold(0., f32::max);
+                let grow = self.w.wakes.iter().filter(|w| w.unit == *id).map(|w| ramp(self.t, w.t1 - 0.1, 0.12) * (1. - ramp(self.t, w.t1 + 0.02, 0.1))).fold(0., f32::max);
+                source_mark(&self.pen, p + vec2(0., self.size(id, -1) * 0.5 + 21.), 1. + 0.7 * grow, super::marks::source_of(trig), k * (1. - near));
+            }
             if let Some(wk) = wait {
                 self.held(id, wk, p, k);
             }
@@ -1011,8 +944,11 @@ impl Scene<'_, '_, '_> {
             let steps: Vec<usize> = [a.trig].into_iter().chain(a.nodes.iter().copied()).collect();
             let now = steps.iter().rposition(|&e| t >= self.w.cues[e].at).unwrap_or(0);
             let landed = |k: usize| k == 0 || t >= self.w.cues[steps[k]].land;
+            // Which ability a step is, and which step an ability is. What fizzled has none.
+            let node_of = |k: usize| if k == 0 { -1 } else { self.w.b.events[steps[k]].more["node"].as_i64().unwrap() as i32 };
+            let step_of = |n: i32| (0..steps.len()).find(|&k| node_of(k) == n);
             for (n, node) in u.nodes.iter().enumerate() {
-                let hop = if n + 1 <= now { ramp(t, self.w.cues[steps[n + 1]].at, self.w.cues[steps[n + 1]].land - self.w.cues[steps[n + 1]].at) } else { 0. };
+                let hop = step_of(n as i32).filter(|k| *k <= now).map_or(0., |k| ramp(t, self.w.cues[steps[k]].at, self.w.cues[steps[k]].land - self.w.cues[steps[k]].at));
                 let c = bright(ability_rgb(&node.ability));
                 // Pulling straight, a link flashes taut.
                 let pull = (PI * self.flex(id)).sin() * open;
@@ -1033,8 +969,9 @@ impl Scene<'_, '_, '_> {
             self.run(&stem, ((t - a.start + 0.06) * 2.6).fract(), team, 1.1 * open * lum(-1));
             self.plate(self.tile(id, -1), self.size(id, -1), true, u.trigger.as_ref().unwrap(), None, team, open, lum(-1));
             for (n, node) in u.nodes.iter().enumerate() {
-                let on = n + 1 < now || n + 1 == now && landed(now);
-                let age = steps.get(n + 1).map_or(9., |&e| t - self.w.cues[e].land);
+                let step = step_of(n as i32);
+                let on = step.is_some_and(|k| k < now || k == now && landed(now));
+                let age = step.map_or(9., |k| t - self.w.cues[steps[k]].land);
                 let pop = if on { 1. + 0.24 * (1. - ramp(age, 0., 0.22)).powi(2) } else { 1. };
                 let fired = if on { open } else { 0. };
                 let near = self.crowded(id);
@@ -1048,19 +985,20 @@ impl Scene<'_, '_, '_> {
                 let (ea, ec) = (e.a.unwrap_or(0), e.c.unwrap_or(1));
                 let live = k == now;
                 // The number it waited with never blinks as the pull begins.
-                let lum = lum(k as i32 - 1) * if k == 0 && t < a.start + 0.25 { 1. } else { open };
+                let lum = lum(node_of(k)) * if k == 0 && t < a.start + 0.25 { 1. } else { open };
                 let col = if k == 0 { team } else { self.rgb(steps[k]) };
                 let big = if low < 1. { small } else if k == 0 { g.cell * 0.6 } else { self.large(ea * ec) };
                 if live && !landed(k) {
                     // Climbing from its parent, picking up what this ability adds.
-                    let par = (u.nodes[k - 1].parent + 1) as usize;
+                    let me = &u.nodes[node_of(k) as usize];
+                    let par = step_of(me.parent).unwrap_or(0);
                     let pe = &self.w.b.events[steps[par]];
                     let q = ramp(t, c.at, c.land - c.at);
                     let s = text(pe.a.unwrap(), pe.c.unwrap_or(1));
-                    let from = self.digits(id, par as i32 - 1, &s, big);
-                    let plus = format!("+{}", u.nodes[k - 1].level);
+                    let from = self.digits(id, node_of(par), &s, big);
+                    let plus = format!("+{}", me.level);
                     let both = format!("{s}{plus}");
-                    let to = self.digits(id, k as i32 - 1, &both, big);
+                    let to = self.digits(id, node_of(k), &both, big);
                     let v = smooth(ramp(q, 0.05, 0.6));
                     let at = mixp(from, to, v);
                     self.pen.trail(&[(from + vec2(18., 0.), 0.), (at + vec2(18., 0.), 0.4 * v)], 14., col);
@@ -1073,7 +1011,7 @@ impl Scene<'_, '_, '_> {
                 }
                 // The step stays empty while its number is away: climbing on, or flying off.
                 let mut there = 1f32;
-                if !live && !landed(now) && (u.nodes[now - 1].parent + 1) as usize == k {
+                if !live && !landed(now) && step_of(u.nodes[node_of(now) as usize].parent) == Some(k) {
                     there = ramp(t, mix(self.w.cues[steps[now]].at, self.w.cues[steps[now]].land, 0.6), 0.08);
                 }
                 let go = self.leaves(steps[k]);
@@ -1085,12 +1023,12 @@ impl Scene<'_, '_, '_> {
                 let calm = if k == 0 { ramp(t, steps.get(1).map_or(1e9, |&e| self.w.cues[e].at), 0.12) } else { ramp(t, go, 0.1) };
                 let size = mix(big, small, calm) * (1. + 0.4 * hit);
                 let s = text(ea, ec);
-                let at = self.digits(id, k as i32 - 1, &s, size);
+                let at = self.digits(id, node_of(k), &s, size);
                 let lo = tint(col, Color32::WHITE, mix(0.55, 0.35, calm));
                 self.pen.num(&s, at, Side::Left, size, Color32::WHITE, lo, lum * there * mix(1., 0.8, calm), col, mix(1., 0.3, calm) + 1.4 * hit);
                 if live && k > 0 && low == 1. {
                     let q = ramp(age, 0., 0.4);
-                    self.pen.ring(self.tile(id, k as i32 - 1), g.cell * (0.5 + 0.9 * out3(q)), 6. * (1. - q) + 1., col, 0.8 * (1. - q));
+                    self.pen.ring(self.tile(id, node_of(k)), g.cell * (0.5 + 0.9 * out3(q)), 6. * (1. - q) + 1., col, 0.8 * (1. - q));
                     self.pen.glow(at + vec2(size * 0.7, 0.), size * 2.2, col, (0.2 + 0.4 * hit) * (1. - calm));
                 }
             }
@@ -1132,7 +1070,7 @@ impl Scene<'_, '_, '_> {
                     let to = self.under(e.more["target"].as_str().unwrap());
                     // Two blows pass each other: one low, one high.
                     let m = pos2(mix(from.x, to.x, 0.6), if side > 0. { from.y } else { mix(from.y, to.y, 0.8) });
-                    self.carry(from, m, to, u, 1, EMBER, &e.a.unwrap().to_string(), g.cell * 0.6, late);
+                    self.carry(from, m, to, u, 1, EMBER, &short(e.a.unwrap()), g.cell * 0.6, late);
                     if t > c.land {
                         let k = 1. - ramp(t, c.land, 0.3);
                         self.pen.glow(self.budget_at(), 130., EMBER, 0.35 * k);
@@ -1149,7 +1087,7 @@ impl Scene<'_, '_, '_> {
                         let to = self.under(to.as_str().unwrap());
                         let u = ramp(t, c.at + 0.04, c.arrive - c.at - 0.04);
                         let m = pos2(mix(from.x, to.x, 0.7), mix(from.y, to.y, 0.35));
-                        self.carry(from, m, to, smooth(u), 1, col, &e.more["n"].to_string(), g.cell * 0.66, late);
+                        self.carry(from, m, to, smooth(u), 1, col, &short(e.more["n"].as_i64().unwrap_or(0)), g.cell * 0.66, late);
                     }
                 }
                 "node" => {
@@ -1177,7 +1115,7 @@ impl Scene<'_, '_, '_> {
                             self.carry(from, m, to, u, n, col, &s, size, late);
                         } else {
                             let to = self.feet(to_id);
-                            let n = ["shield", "heal", "vitality", "strength", "plague", "bomb", "summon"].iter().find_map(|k| h.get(*k)).map_or(String::new(), |v| v.to_string());
+                            let n = ["shield", "heal", "vitality", "strength", "plague", "bomb", "summon"].iter().find_map(|k| h.get(*k)).map_or(String::new(), |v| short(v.as_i64().unwrap_or(0)));
                             let from = self.digits(unit, k, &n, size) + vec2(self.pen.width(&n, size) * 0.5, 0.);
                             let m = if to_id == unit {
                                 // Around its own numbers.
@@ -1252,7 +1190,7 @@ impl Scene<'_, '_, '_> {
     }
     /// The slam a hanging number waits for, and when it lands on this unit.
     fn next_hit(&self, id: &str) -> (&Slam, f32) {
-        let s = self.w.slams.iter().find(|s| self.t < s.impact).unwrap();
+        let s = self.w.slams.iter().find(|s| self.t < s.impact).unwrap_or(self.w.slams.last().unwrap());
         (s, s.hits.iter().find(|h| h.unit == id).map_or(s.impact, |h| h.at))
     }
 
@@ -1263,7 +1201,7 @@ impl Scene<'_, '_, '_> {
             let (v, age) = d.total.now(t);
             let lum = self.lum(&Thing::Doom(id.clone()));
             // An open eye waits over the target: the next hit doubles.
-            if life.expose.now(t).0 > 0. && life.dead.is_none_or(|x| t < x) {
+            if life.expose.now(t).0 > 0. && life.fall(t).is_none() {
                 let (_, a) = life.expose.now(t);
                 let k = (1. - ramp(a, 0., 0.3)).powi(2);
                 let y = if v > 0. { doom_size(v as i64) * 0.5 + 20. } else { 0. };
@@ -1293,7 +1231,7 @@ impl Scene<'_, '_, '_> {
             at.y = at.y.max(size * 0.37 + 8.);
             let mut thin = 1.;
             if drop > 0. {
-                let h = slam.hits.iter().find(|h| h.unit == *id).unwrap();
+                let Some(h) = slam.hits.iter().find(|h| h.unit == *id) else { continue };
                 let to = self.contact(h);
                 let q = drop.powi(3);
                 size = mix(size, h.tight * self.heft(h.total), drop * drop);
@@ -1305,7 +1243,7 @@ impl Scene<'_, '_, '_> {
             at.x = at.x.clamp(wide(size) + 40., W - wide(size) - 40.);
             self.pen.glow(at, size * 1.9, HOT, (0.2 + 0.25 * hit + 0.3 * hold) * lum);
             let hot = 0.8 * hit.max(hold);
-            self.pen.num(&v.to_string(), at, Side::Mid, size, Color32::WHITE, tint(HOT, Color32::WHITE, hot * 0.55), lum, HOT, 1. + hit + hold);
+            self.pen.num(&short(v), at, Side::Mid, size, Color32::WHITE, tint(HOT, Color32::WHITE, hot * 0.55), lum, HOT, 1. + hit + hold);
             // Its history: one layer per hit, as wide as its share.
             let from = self.w.slams.iter().rev().find(|s| s.impact <= t).map_or(-1., |s| s.impact);
             let adds: Vec<&Add> = d.adds.iter().filter(|a| a.t > from && a.t <= t).collect();
@@ -1374,7 +1312,7 @@ impl Scene<'_, '_, '_> {
                         self.pen.ring(at, r + (60. + f * 42.) * out3(q), (4. + f * 1.6) * (1. - q) + 1., if d > 0. { Color32::WHITE } else { c }, w * (1. - q));
                     }
                 }
-                if h.total > 300 {
+                if h.total > self.w.big {
                     self.rays(at, age, f, h.total as f32);
                 }
                 // A flat blade of light along the floor.
@@ -1410,7 +1348,7 @@ impl Scene<'_, '_, '_> {
                 let c0 = self.contact(h);
                 let half = full * 0.3 * h.total.to_string().len() as f32 + 40.;
                 let p = pos2(mix(c0.x, at.x.clamp(half, W - half), out3(up)), mix(mix(c0.y, h.y, out3(up)), h.up, knock));
-                self.pen.num(&h.total.to_string(), p, Side::Mid, size, Color32::WHITE, tint(Color32::WHITE, c, 0.7 * ramp(age, 0.03, still)), k * k, c, 2. * k);
+                self.pen.num(&short(h.total), p, Side::Mid, size, Color32::WHITE, tint(Color32::WHITE, c, 0.7 * ramp(age, 0.03, still)), k * k, c, 2. * k);
             }
             if white > 0.01 {
                 let h = s.hits.iter().max_by_key(|h| h.total).unwrap();
@@ -1418,10 +1356,10 @@ impl Scene<'_, '_, '_> {
             }
         }
         for l in self.w.lives.iter() {
-            if l.1.dead.is_some() {
+            for f in &l.1.falls {
                 let c = bright(look_rgb(&self.w.b.unit(l.0).look));
                 let at = self.feet(l.0);
-                let d = l.1.rest;
+                let d = f.rest;
                 self.sparks(at, 46, 190., t - d, 0.95, c, d);
                 let q = (t - d) / 0.6;
                 if (0.0..1.).contains(&q) {
@@ -1434,7 +1372,7 @@ impl Scene<'_, '_, '_> {
         if t > end {
             let mut col = ICE;
             for (id, l) in &self.w.lives {
-                if l.dead.is_none() {
+                if l.stands() {
                     col = self.team(id);
                     let q = ramp(t, end + 0.15, 1.1);
                     let at = self.feet(id);
@@ -1563,18 +1501,7 @@ impl Scene<'_, '_, '_> {
         bez(a.1, mid, b.1, u)
     }
     fn cursor(&self, p: Pos2, z: f32) {
-        let q = |x: f32, y: f32| p + vec2(x, y) * 1.35 * z;
-        let pts = [q(0., 0.), q(0., 17.), q(4., 13.4), q(6.8, 19.6), q(9.6, 18.4), q(6.8, 12.4), q(12., 12.)];
-        let mut m = epaint::Mesh::default();
-        for v in pts {
-            m.colored_vertex(v, Color32::WHITE);
-        }
-        for t in [[0, 1, 2], [0, 2, 5], [0, 5, 6], [2, 3, 4], [2, 4, 5]] {
-            m.add_triangle(t[0], t[1], t[2]);
-        }
-        self.pen.glow(p + vec2(6., 10.), 36., ICE, 0.35);
-        self.pen.s.paint.add(Shape::closed_line(pts.to_vec(), Stroke::new(4., Color32::BLACK)));
-        self.pen.s.paint.add(Shape::mesh(m));
+        cursor(&self.pen, p, z);
     }
     /// Where the hand rests, just off the thing so it stays readable.
     fn grip(&self, th: &Thing) -> Pos2 {
@@ -1796,4 +1723,159 @@ fn layer(key: &str) -> Color32 {
 /// Seconds between beats of the current in a waiting shape, long enough for one pass.
 fn node_beat(n: usize) -> f32 {
     1. + 0.5 * n as f32
+}
+
+/// Slow light and far rings. `foe` is how much the enemy's side glows.
+pub fn backdrop(pen: &Pen, g: &Geo, t: f32, k: f32, foe: f32) {
+    pen.glow(pos2(120. + 40. * (t * 0.13).sin(), 300.), 760., Color32::from_rgb(20, 92, 120), 0.12 * k);
+    pen.glow(pos2(W - 120. + 40. * (t * 0.11).cos(), 300.), 760., Color32::from_rgb(92, 34, 118), 0.12 * k * foe);
+    let c = pos2(W * 0.5, g.unit_y - 190.);
+    for (i, r) in [230., 330., 452., 600.].into_iter().enumerate() {
+        let a = t * [0.012, -0.009, 0.007, -0.005][i] + i as f32 * 0.31;
+        for q in 0..3 {
+            let from = a + q as f32 / 3.;
+            pen.arc(c, r, 1.8, from, from + 0.2 + 0.02 * i as f32, Color32::from_rgb(110, 130, 210), 0.07 * k);
+        }
+    }
+}
+/// The floor, running off to a far point. `dent` pushes it down.
+pub fn floor(pen: &Pen, g: &Geo, k: f32, dent: &dyn Fn(f32) -> f32) {
+    // Floor, running off to a far point.
+    let y = g.unit_y + g.r * 1.1;
+    let ink = Color32::from_rgb(92, 112, 190);
+    let skin: Vec<_> = (-4..=132).map(|i| {
+        let x = i as f32 * 10.;
+        let lit = mix(0.05, 0.3, ramp(x, -40., W * 0.3 + 40.).min(ramp(-x, -W - 40., W * 0.3 + 40.)));
+        (pos2(x, y + dent(x)), lit * k)
+    }).collect();
+    pen.trail(&skin, 2.2, ink);
+    pen.trail(&skin.iter().map(|p| (p.0, (p.1 - 0.05 * k) * 0.6)).collect::<Vec<_>>(), 34., ink);
+    for i in -14..=14 {
+        let x = i as f32;
+        let a = pos2(W * 0.5 + x * 62., y + dent(W * 0.5 + x * 62.));
+        let b = pos2(W * 0.5 + x * 128., 770.);
+        pen.trail(&[(a, 0.09 * k), (b, 0.01 * k)], 1.4, ink);
+    }
+    for d in [0.16, 0.42, 0.8] {
+        pen.line(pos2(-40., y + (770. - y) * d), pos2(W + 40., y + (770. - y) * d), 1.4, ink, 0.05 * k);
+    }
+}
+/// A wave through the dots: centre, radius, strength, width, and whether it pulls in.
+pub type Ripple = (Pos2, f32, f32, f32, bool);
+/// The field of dust. `warp` moves a dot and lights it.
+pub fn dots(pen: &Pen, g: &Geo, t: f32, dim: f32, waves: &[Ripple], warp: &dyn Fn(Pos2) -> (Vec2, f32)) {
+    let mut m = epaint::Mesh::default();
+    let step = 27.;
+    let y0 = 13.;
+        for iy in 0..27 {
+            for ix in 0..48 {
+                let p = pos2(ix as f32 * step + 5., iy as f32 * step + y0);
+                if p.y > g.unit_y + g.r {
+                    continue;
+                }
+                let (mut off, glow) = warp(p);
+                let mut k = 0.3 + 0.13 * (0.5 + 0.5 * (p.x * 0.011 + t * 0.7).sin() * (p.y * 0.014 - t * 0.5).cos());
+                for &(c, r, amp, wide, pull) in waves {
+                    let d = p - c;
+                    let l = d.length().max(1.);
+                    if pull {
+                        let g = (-(l / wide).powi(2)).exp();
+                        off -= d / l * (amp * 2. * g).min(l * 0.6);
+                        k += 0.02 * amp * g;
+                    } else {
+                        let g = (-((l - r) / wide).powi(2)).exp();
+                        off += d / l * amp * 1.6 * g;
+                        k += 0.05 * amp * g;
+                    }
+                }
+                let k = (k + glow).min(0.95) * dim;
+                let q = pen.cam.at(p + off);
+                let s = 1. + k * 1.3;
+                let c = light(Color32::from_rgb(120, 136, 190), k);
+                let b = m.vertices.len() as u32;
+                for (dx, dy) in [(-s, 0.), (0., -s), (s, 0.), (0., s)] {
+                    m.colored_vertex(q + vec2(dx, dy), c);
+                }
+                m.add_triangle(b, b + 1, b + 2);
+                m.add_triangle(b, b + 2, b + 3);
+            }
+        }
+        pen.s.paint.add(Shape::mesh(m));
+}
+    /// One step of a unit. `level` is what an ability adds to the number that passes.
+#[allow(clippy::too_many_arguments)]
+    pub fn plate(pen: &Pen, at: Pos2, size: f32, trigger: bool, key: &str, level: Option<i64>, team: Color32, fired: f32, k: f32) {
+        let c = if trigger { team } else { bright(ability_rgb(key)) };
+        let r = Rect::from_center_size(at, Vec2::splat(size));
+        if k > 0.45 {
+            pen.solid.borrow_mut().push(Rect::from_min_max(pen.cam.at(r.min), pen.cam.at(r.max)));
+        }
+        let round = if trigger { size * 0.5 } else { size * 0.24 };
+        pen.plate(r, round * pen.cam.zoom, fade(tint(INK, c, fired), k), fade(c, k * (0.5 + 0.5 * fired)), (size * 0.034).max(1.4));
+        if fired > 0. {
+            pen.glow(at, size * 1.4, c, 0.3 * fired * k);
+        }
+        let ink = tint(tint(c, Color32::WHITE, 0.25), Color32::from_rgb(4, 5, 12), fired);
+        pen.icon(trigger, key, at - vec2(0., if level.is_some() { size * 0.06 } else { 0. }), size * 0.7, fade(ink, k));
+        if let Some(l) = level {
+            let s = format!("+{l}");
+            let h = (size * 0.31).max(15.);
+            let w = pen.width(&s, h) + 5.;
+            let p = r.right_bottom() - vec2(w * 0.5 - 4., h * 0.36);
+            pen.plate(Rect::from_center_size(p, vec2(w, h * 0.98)), 4., fade(INK, k), fade(c, 0.55 * k), 1.);
+            pen.num(&s, p, Side::Mid, h, tint(c, Color32::WHITE, 0.55), tint(c, Color32::WHITE, 0.55), k, c, 0.);
+        }
+    }
+
+
+/// Every portrait moves at its own moment.
+pub fn phase(id: &str) -> f32 {
+    3. * hash(id.len() as f32 + id.as_bytes()[1] as f32)
+}
+/// The player's pointer.
+pub fn cursor(pen: &Pen, p: Pos2, z: f32) {
+        let q = |x: f32, y: f32| p + vec2(x, y) * 1.35 * z;
+        let pts = [q(0., 0.), q(0., 17.), q(4., 13.4), q(6.8, 19.6), q(9.6, 18.4), q(6.8, 12.4), q(12., 12.)];
+        let mut m = epaint::Mesh::default();
+        for v in pts {
+            m.colored_vertex(v, Color32::WHITE);
+        }
+        for t in [[0, 1, 2], [0, 2, 5], [0, 5, 6], [2, 3, 4], [2, 4, 5]] {
+            m.add_triangle(t[0], t[1], t[2]);
+        }
+        pen.glow(p + vec2(6., 10.), 36., ICE, 0.35);
+        pen.s.paint.add(Shape::closed_line(pts.to_vec(), Stroke::new(4., Color32::BLACK)));
+        pen.s.paint.add(Shape::mesh(m));
+    }
+
+/// What a trigger's number will start as: the colour of the stat it comes from, an empty ring for nothing.
+pub fn source_mark(pen: &Pen, at: Pos2, z: f32, source: Option<&str>, k: f32) {
+    if k < 0.01 {
+        return;
+    }
+    let (key, trigger, c) = match source {
+        Some("power") => ("apower", true, GOLD),
+        Some("hp") => ("ahp", true, LIFE),
+        Some("shield") => ("ashield", true, PINK),
+        Some(_) => ("", false, HOT),
+        None => {
+            pen.ring(at, 8.5 * z, 2.8, ICE, 0.95 * k);
+            return;
+        }
+    };
+    pen.glow(at, 24. * z, c, 0.3 * k);
+    if trigger {
+        pen.icon(true, key, at, 23. * z, fade(c, k));
+        return;
+    }
+    // Damage is a burst, the same red the hanging numbers wear.
+    let mut m = epaint::Mesh::default();
+    let ink = fade(c, k);
+    m.colored_vertex(pen.cam.at(at), ink);
+    for i in 0..16u32 {
+        let r = if i % 2 == 0 { 11.5 } else { 5.2 } * z;
+        m.colored_vertex(pen.cam.at(at + Vec2::angled((i as f32 / 16. - 0.25) * TAU) * r), ink);
+        m.add_triangle(0, 1 + i, 1 + (i + 1) % 16);
+    }
+    pen.s.paint.add(Shape::mesh(m));
 }

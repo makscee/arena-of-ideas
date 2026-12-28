@@ -1,6 +1,7 @@
 // Two-team battle for experiment 3. Produces a full event log; the prototypes only draw it.
 const E=require('./engine.js');
-const BUDGET=10,MAXSIDE=7;
+const BUDGET=10,MAXSIDE=7,CAP=1e9; // Loops double without end: no single effect goes past CAP.
+const cap=(n,k)=>{n=Math.min(n,CAP);return[n,Math.max(1,Math.min(k,Math.floor(CAP/Math.max(n,1))))]};
 const WHEN={start:'Battle starts',strike:'I strike',dealt:'An ally deals damage',taken:'I get hurt',asummon:'An ally is summoned',esummon:'An enemy is summoned',adeath:'An ally dies',edeath:'An enemy dies',ashield:'An ally gains Shield',ahp:'An ally gains HP',apower:'An ally gains power',eshield:'An enemy gains Shield'};
 const DOES={shot:'Deal {n}',ricochet:'Deal 1, {c} times',split:'Deal {n} to 2 enemies',plague:'Deal {n} every turn',bomb:'On death, deal {n} to its team',expose:'Next hit is doubled',bone:'Sacrifice an ally. Deal {n} per HP',treant:'Summon a {n} HP Treant',reanimate:'Revive an ally with {n} HP',shield:'{n} Shield',heal:'Heal {n}',vitality:'+{n} max HP',strength:'+{n} power'};
 const rng=s=>()=>{s|=0;s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
@@ -24,14 +25,14 @@ function fight({name,seed,teams},maxTurns=12){
    if(/new ally|shielded ally|who gained/.test(who)){const r=q.ref&&q.ref.pal&&by(q.ref.pal);if(r&&r.alive)return r}
    return pick(pals)||w};
   const go=(p,a,c)=>w.u.n.forEach((x,i)=>{if(x.p!==p)return;const io=(p<0?E.TRIG[w.u.t].io:E.ABIL[w.u.n[p].a].io)[x.d];let t=resolve(io,p),n=a+x.l,k=c,A=x.a;const out=[],o={unit:w.id,node:i,parent:p,ability:A,level:x.l,from:{a,c}};let note={};
-    if(A==='ricochet'){k=c*n;n=1}else if(A==='split')n=Math.ceil(n/2);
+    if(A==='ricochet'){k=c*n;n=1}else if(A==='split')n=Math.ceil(n/2);[n,k]=cap(n,k);
     if(!t||!t.alive&&A!=='bone'){ev('node',{...o,a:0,c:0,fizzle:true,cause:at,targets:[]});return}
     if(A==='shot'||A==='ricochet'){out.push(hit(w,i,t,n,k))}
     else if(A==='split'){const t2=pick(up(t.side).filter(z=>z!==t));out.push(hit(w,i,t,n,k));if(t2)out.push(hit(w,i,t2,n,k))}
     else if(A==='plague'){t.plague+=n*k;out.push({unit:t.id,plague:n*k})}
     else if(A==='bomb'){t.bomb+=n*k;out.push({unit:t.id,bomb:n*k})}
     else if(A==='expose'){t.expose++;out.push({unit:t.id,expose:1})}
-    else if(A==='bone'){const v=up(w.side).filter(z=>z!==w).sort((x,y)=>x.hp-y.hp)[0],f=pick(up(1-w.side));if(!v||!f){ev('node',{...o,a:0,c:0,fizzle:true,cause:at,targets:[]});return}k*=v.hp;note.sacrifice=v.id;got[i]=f;t=f;out.push(hit(w,i,f,n,k));got[i]=t;const id=ev('node',{...o,a:n,c:k,cause:at,targets:out,...note});die(v,null,v.hp,id);go(i,n,k);return}
+    else if(A==='bone'){const v=up(w.side).filter(z=>z!==w).sort((x,y)=>x.hp-y.hp)[0],f=pick(up(1-w.side));if(!v||!f){ev('node',{...o,a:0,c:0,fizzle:true,cause:at,targets:[]});return}[n,k]=cap(n,k*v.hp);note.sacrifice=v.id;got[i]=f;t=f;out.push(hit(w,i,f,n,k));got[i]=t;const id=ev('node',{...o,a:n,c:k,cause:at,targets:out,...note});die(v,null,v.hp,id);go(i,n,k);return}
     else if(A==='treant'){for(let z=0;z<Math.min(k,5);z++){const v=summon(w,n,'treant');if(!v)break;out.push({unit:v.id,summon:n});got[i]=v}if(!out.length){ev('node',{...o,a:0,c:0,fizzle:true,cause:at,targets:[]});return}t=got[i]}
     else if(A==='reanimate'){const v=fallen[w.side].pop();if(!v||up(w.side).length>=MAXSIDE){ev('node',{...o,a:0,c:0,fizzle:true,cause:at,targets:[]});return}v.alive=true;v.hp=n;v.expose=v.plague=v.bomb=0;out.push({unit:v.id,summon:n,revived:true});t=v}
     else if(A==='shield'){t.sh+=n*k;out.push({unit:t.id,shield:n*k})}

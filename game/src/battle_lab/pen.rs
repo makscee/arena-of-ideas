@@ -46,6 +46,12 @@ pub fn bez(a: Pos2, m: Pos2, b: Pos2, u: f32) -> Pos2 {
     (a.to_vec2() * (v * v) + m.to_vec2() * (2. * u * v) + b.to_vec2() * (u * u)).to_pos2()
 }
 
+const ROUND: usize = 144;
+/// The corners of a circle, worked out once.
+fn round<R>(f: impl FnOnce(&[Vec2]) -> R) -> R {
+    thread_local!(static T: Vec<Vec2> = (0..ROUND).map(|i| Vec2::angled(i as f32 / ROUND as f32 * std::f32::consts::TAU)).collect());
+    T.with(|t| f(t))
+}
 #[derive(Clone, Copy)]
 pub struct Cam {
     pub shift: Vec2,
@@ -83,7 +89,12 @@ pub enum Side {
     Right,
 }
 
-const CLASSES: [f32; 6] = [18., 28., 44., 70., 110., 180.];
+/// Every text is drawn from one of these sizes, in real pixels, and scaled as a mesh to what is asked for.
+/// Fixed sizes keep the font texture small in any window: past 80 % egui throws it away and rebuilds all of it,
+/// and with sizes that grow with the window that was every single frame.
+/// A letter of this font is 0.58 of its size wide. At these sizes that is a whole number of pixels, so egui needs one
+/// picture of each letter and not four, and all of them can be made while the page loads.
+const CLASSES: [f32; 6] = [12. / 0.58, 20. / 0.58, 30. / 0.58, 50. / 0.58, 80. / 0.58, 150. / 0.58];
 impl Pen<'_, '_> {
     fn v(&self, p: Pos2, c: Color32) -> Vertex {
         Vertex {
@@ -105,14 +116,19 @@ impl Pen<'_, '_> {
         let mut m = Mesh::default();
         m.vertices.push(self.v(at, light(c, k)));
         let rings = [(0.18, 0.72), (0.38, 0.4), (0.65, 0.13), (1., 0.)];
-        let n = 36u32;
-        for (q, a) in rings {
-            for i in 0..n {
-                let g = i as f32 / n as f32 * std::f32::consts::TAU;
-                m.vertices
-                    .push(self.v(at + Vec2::angled(g) * r * q, light(c, k * a)));
+        // A small light needs few corners.
+        let skip = if r < 18. { 12 } else if r < 60. { 8 } else if r < 150. { 6 } else { 4 };
+        let n = ROUND as u32 / skip;
+        m.vertices.reserve(1 + 4 * n as usize);
+        m.indices.reserve(21 * n as usize);
+        round(|round| {
+            for (q, a) in rings {
+                let c = light(c, k * a);
+                for i in 0..n {
+                    m.vertices.push(self.v(at + round[(i * skip) as usize] * r * q, c));
+                }
             }
-        }
+        });
         for i in 0..n {
             let j = (i + 1) % n;
             m.add_triangle(0, 1 + i, 1 + j);
@@ -199,7 +215,7 @@ impl Pen<'_, '_> {
             return;
         }
         let n = count.clamp(1, 170) as usize;
-        let spread = 5. + 9. * (count as f32).powf(0.42);
+        let spread = 5. + 9. * (count.min(4000) as f32).powf(0.42);
         let spread = if count <= 1 { 0. } else { spread };
         let dim = 1. / (n as f32).powf(0.38);
         let fade = 1. - ramp(u, 1., 0.35);
@@ -239,7 +255,8 @@ impl Pen<'_, '_> {
         if k < 0.004 || to <= from {
             return;
         }
-        let n = (((to - from) * 96.) as usize).max(3);
+        // A corner every few pixels.
+        let n = (((to - from) * (r * 1.1).clamp(24., 96.)) as usize).max(3);
         let pts: Vec<_> = (0..=n)
             .map(|i| {
                 let g = (mix(from, to, i as f32 / n as f32) - 0.25) * std::f32::consts::TAU;
@@ -263,7 +280,8 @@ impl Pen<'_, '_> {
         g.0.size().x * size / g.1
     }
     fn galley(&self, s: &str, size: f32) -> (std::sync::Arc<Galley>, f32) {
-        let class = CLASSES.iter().copied().find(|&c| c >= size * 0.98).unwrap_or(180.);
+        let real = self.s.ui.ctx().pixels_per_point();
+        let class = CLASSES.iter().copied().find(|&c| c >= size * real * 0.98).unwrap_or(CLASSES[5]) / real;
         let g = self
             .s
             .paint
@@ -309,12 +327,15 @@ impl Pen<'_, '_> {
             }
         }
     }
-    /// Fills the glyph atlas at every size class.
+    /// Makes every letter at every size while the page loads. One new letter later on sends the whole texture
+    /// to the graphics card again, which is 40 to 100 ms in the middle of a move.
     pub fn warm(&self) {
+        let real = self.s.ui.ctx().pixels_per_point();
+        let all: String = (' '..='~').chain("×→»…".chars()).collect();
         for c in CLASSES {
-            self.galley("0123456789×/+=→ ", c);
+            // The largest is only for numbers.
+            self.galley(if c > 200. { "0123456789×/+-=→ " } else { &all }, c / real);
         }
-        self.galley("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.,+-", 18.);
     }
     /// Text at any size and with any light, centred by its digits. `lo` colours the feet.
     #[allow(clippy::too_many_arguments)]
@@ -370,7 +391,7 @@ impl Pen<'_, '_> {
             stamp(d * (size * 0.035).max(1.2), &|_| dark);
         }
         if k > 0.004 {
-            for (r, n, a) in [(0.025, 8, 0.07), (0.05, 10, 0.04), (0.075, 12, 0.026), (0.1, 14, 0.017), (0.125, 16, 0.011), (0.15, 16, 0.007), (0.175, 18, 0.004)] {
+            for (r, n, a) in [(0.035, 8, 0.105), (0.08, 11, 0.05), (0.135, 13, 0.026)] {
                 for i in 0..n {
                     let d = Vec2::angled(i as f32 * std::f32::consts::TAU / n as f32);
                     stamp(d * r * size, &|_| light(halo, a * k * alpha));

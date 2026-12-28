@@ -4,6 +4,8 @@ use super::pen::*;
 use std::collections::BTreeMap;
 
 pub const W: f32 = 1280.;
+/// Fights that are played live from the shop, not one of the filmed battles.
+pub const LIVE: usize = 3;
 /// Values that change at moments.
 #[derive(Default, Clone, Debug)]
 pub struct Track(pub Vec<(f32, f32)>);
@@ -43,12 +45,31 @@ pub struct Cue {
     /// Leftovers after the winning kill are not shown.
     pub skip: bool,
 }
+/// One death. A unit can be brought back and fall again.
+#[derive(Clone, Copy)]
+pub struct Fall {
+    pub at: f32,
+    /// When the body lets go, after its death has done all it does.
+    pub rest: f32,
+    /// When it is revived, far away if never.
+    pub back: f32,
+}
+impl Life {
+    pub fn fall(&self, t: f32) -> Option<&Fall> {
+        self.falls.iter().find(|f| t >= f.at && t < f.back)
+    }
+    /// When it last came into being.
+    pub fn woke(&self, t: f32) -> f32 {
+        self.falls.iter().rev().find(|f| t >= f.back).map_or(self.born, |f| f.back)
+    }
+    pub fn stands(&self) -> bool {
+        self.falls.last().is_none_or(|f| f.back < 1e8)
+    }
+}
 #[derive(Default)]
 pub struct Life {
     pub born: f32,
-    pub dead: Option<f32>,
-    /// When the body lets go, after its death has done all it does.
-    pub rest: f32,
+    pub falls: Vec<Fall>,
     pub x: Track,
     pub p: Track,
     pub hp: Track,
@@ -110,7 +131,7 @@ pub fn stay(total: i64) -> f32 {
     0.17 + 0.024 * force(total) + if total > 2000 { 0.75 } else if total > 500 { 0.16 } else { 0. }
 }
 pub fn force(top: i64) -> f32 {
-    (top as f32).powf(0.36)
+    (top.min(6000) as f32).powf(0.36)
 }
 pub struct Slam {
     pub hold: f32,
@@ -132,6 +153,49 @@ pub struct Geo {
     pub rest_y: f32,
     pub sky: f32,
     pub stat: f32,
+}
+/// How much a unit wants of its row: its portrait or the resting shape above it, whichever is wider.
+pub fn width(g: &Geo, spots: &[[i32; 2]], k: f32) -> f32 {
+    let xs = spots.iter().map(|s| s[0]).chain([0]);
+    let cols = xs.clone().max().unwrap() - xs.min().unwrap() + 1;
+    (g.r * 2. + g.pad).max(cols as f32 * g.rest) * k
+}
+fn rows(spots: &[[i32; 2]]) -> i32 {
+    let ys = spots.iter().map(|s| s[1]).chain([0]);
+    ys.clone().max().unwrap() - ys.min().unwrap() + 1
+}
+impl Geo {
+    /// Table and live fight share this at scale 1.
+    pub const BASE: Geo = Geo { r: 55., cell: 64., pad: 20., gap: 66., unit_y: 546., pill_y: 0., rest: 55., rest_y: 0., sky: 88., stat: 32. };
+    /// The same table at another scale, with ladders for up to `tall` abilities.
+    pub fn fit(k: f32, tall: usize) -> Geo {
+        let mut g = Self::BASE;
+        g.r *= k;
+        g.pad *= k;
+        g.rest *= k;
+        g.stat *= 1. + (k - 1.) * 0.7;
+        // The top of the tallest ladder stays clear of the hanging number.
+        let room = g.unit_y - g.r * 1.1 - 185.;
+        g.cell = (64. * (1. + (k.min(1.3) - 1.) * 0.5)).min(room / (1.72 + 1.13 * tall as f32));
+        g.settle();
+        g
+    }
+    pub fn settle(&mut self) {
+        self.pill_y = self.unit_y - self.r * 1.1 - self.cell * 1.2;
+        self.rest_y = self.unit_y - self.r * 1.1 - held_size(self.rest) * 0.85 - 11. - self.rest * 0.46;
+    }
+    /// The scale that keeps the tallest shape on screen.
+    pub fn high<'a>(all: impl Iterator<Item = &'a [[i32; 2]]>) -> f32 {
+        435. / (80. + 55. * all.map(rows).max().unwrap_or(1) as f32)
+    }
+    /// The scale at which both rows fit their halves, and the tallest shape stays on screen.
+    pub fn scale<'a>(left: impl Iterator<Item = &'a [[i32; 2]]>, right: impl Iterator<Item = &'a [[i32; 2]]>, most: f32) -> f32 {
+        let g = Self::BASE;
+        let (l, r): (Vec<_>, Vec<_>) = (left.collect(), right.collect());
+        let wide = |v: &[&[[i32; 2]]]| v.iter().map(|s| width(&g, s, 1.)).sum::<f32>();
+        let k = (W * 0.5 - g.gap - 12.) / wide(&l).max(wide(&r)).max(1.);
+        k.min(Self::high(l.into_iter().chain(r))).clamp(0.4, most)
+    }
 }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Thing {
@@ -178,6 +242,19 @@ pub struct Show {
     closes: BTreeMap<usize, f32>,
     pub stops: Vec<Stop>,
     pub end: f32,
+    /// Film time before this fight began, so slow things never jump.
+    pub base: f32,
+    /// Shows under each trigger what its number will start as, and the houses in each rim.
+    pub marks: bool,
+    /// Most abilities in one unit.
+    pub tall: usize,
+    /// Slams above this crack the room open.
+    pub big: i64,
+    /// The biggest slam of the fight.
+    pub peak: i64,
+    /// Where each portrait is in its own motion, if it has been moving since before the fight.
+    pub phases: BTreeMap<String, f32>,
+    rests: BTreeMap<String, Vec<f32>>,
 }
 
 /// Size of the number a waiting unit holds.
@@ -186,10 +263,19 @@ pub fn held_size(rest: f32) -> f32 {
 }
 /// Size of a hanging number. It has to feel wrong when it is wrong.
 pub fn doom_size(total: i64) -> f32 {
-    36. * (total.max(1) as f32).powf(0.205)
+    // Past four digits it stops growing and only gets longer.
+    (36. * (total.max(1) as f32).powf(0.205)).min(560. / (0.6 * total.to_string().len() as f32))
 }
 pub fn text(a: i64, c: i64) -> String {
-    if c == 1 { a.to_string() } else { format!("{a}×{c}") }
+    if c == 1 { short(a) } else { format!("{}×{}", short(a), short(c)) }
+}
+/// Runaway loops reach numbers nobody can read in full.
+pub fn short(v: i64) -> String {
+    match v {
+        10_000_000.. => format!("{}M", v / 1_000_000),
+        1_000_000.. => format!("{:.1}M", v as f32 / 1e6),
+        _ => v.to_string(),
+    }
 }
 fn n(v: &serde_json::Value, k: &str) -> i64 {
     v[k].as_i64().unwrap_or(0)
@@ -198,6 +284,10 @@ fn n(v: &serde_json::Value, k: &str) -> i64 {
 /// How long moments take, 1 is unhurried.
 fn pace(b: usize, e: &Event) -> f32 {
     match (b, e.turn, e.round) {
+        // Each round of a chain is quicker than the last, so a loop runs away with itself.
+        (LIVE, 0 | 1, r) => [0.62, 0.62, 0.56, 0.44, 0.34, 0.27][r.clamp(0, 5) as usize],
+        (LIVE, 2, r) => [0.36, 0.34, 0.3, 0.24, 0.2, 0.16][r.clamp(0, 5) as usize],
+        (LIVE, ..) => 0.15,
         (0, 0 | 1, _) => 0.74,
         (0, 2, _) => 0.15,
         (0, 3, 0) => 0.15,
@@ -242,11 +332,14 @@ pub fn source(b: &Battle, ev: usize) -> String {
 
 impl Show {
     pub fn new(i: usize, b: Battle) -> Self {
+        let tall = b.units.iter().map(|u| u.nodes.len()).max().unwrap_or(1).max(1);
         let geo = [
             Geo { r: 86., cell: 71., pad: 58., gap: 124., unit_y: 532., pill_y: 0., rest: 74., rest_y: 0., sky: 84., stat: 38. },
             Geo { r: 55., cell: 64., pad: 20., gap: 66., unit_y: 546., pill_y: 0., rest: 55., rest_y: 0., sky: 88., stat: 32. },
             Geo { r: 41., cell: 56., pad: 8., gap: 48., unit_y: 564., pill_y: 0., rest: 45., rest_y: 0., sky: 100., stat: 30. },
+            Geo::BASE,
         ][i];
+        let peak = b.events.iter().filter(|e| e.kind == "slam").flat_map(|e| e.more["hits"].as_array().unwrap()).map(|h| n(h, "total")).max().unwrap_or(0);
         let mut s = Self {
             n: i,
             geo,
@@ -261,6 +354,13 @@ impl Show {
             closes: BTreeMap::new(),
             stops: vec![],
             end: 0.,
+            base: 0.,
+            marks: false,
+            tall,
+            big: if i == LIVE { (peak / 3).clamp(60, 300) } else { 300 },
+            peak,
+            phases: BTreeMap::new(),
+            rests: BTreeMap::new(),
             b,
         };
         s.time();
@@ -278,8 +378,9 @@ impl Show {
         let mut mourn = 0f32;
         let mut group: Vec<usize> = vec![];
         let mut rests: BTreeMap<String, f32> = BTreeMap::new();
+        let mut buried: Vec<(String, f32)> = vec![];
         for (i, e) in evs.iter().enumerate() {
-            let p = pace(self.n, e) * [0.86, 0.8, 0.88][self.n];
+            let p = pace(self.n, e) * [0.86, 0.8, 0.88, 0.8][self.n];
             let unit = e.unit.clone().unwrap_or_default();
             let next = evs.get(i + 1).map(|e| e.kind.as_str()).unwrap_or("");
             let mut c = Cue { at: t, ..default() };
@@ -339,6 +440,9 @@ impl Show {
                     if burst {
                         c.dur = 0.36;
                     }
+                    if self.n == LIVE && why.kind == "node" {
+                        c.dur = 0.3 + 0.5 * p;
+                    }
                     c.arrive = t0 + c.dur;
                     if why.kind == "death" {
                         let r = rests.get_mut(why.unit.as_ref().unwrap()).unwrap();
@@ -349,7 +453,7 @@ impl Show {
                     self.wakes.push(Wake { ev: i, unit, t0, t1: c.arrive, until: 1e9, dropped: false });
                 }
                 "trigger" => {
-                    t = t.max(ready[&unit] + 0.1 * p);
+                    t = t.max(ready.get(&unit).copied().unwrap_or(t) + 0.1 * p);
                     if (self.n, i) == (1, 11) {
                         // Two were woken at once. Let both be seen.
                         t = ready.values().fold(t, |a, b| a.max(*b)) + 0.3;
@@ -360,7 +464,10 @@ impl Show {
                     }
                     c.at = t;
                     c.dur = 0.52 * p;
-                    if let Some(w) = self.wakes.iter_mut().rev().find(|w| w.unit == unit) {
+                    let live = self.n == LIVE;
+                    // Woken twice, it answers the first call first.
+                    let call = if live { self.wakes.iter_mut().find(|w| w.unit == unit && w.until > 1e8) } else { self.wakes.iter_mut().rev().find(|w| w.unit == unit) };
+                    if let Some(w) = call {
                         w.until = t;
                     }
                     self.acts.push(Act { unit, trig: i, nodes: vec![], start: t, done: t });
@@ -419,6 +526,7 @@ impl Show {
                         2000.. => 1.35,
                         1000.. => 0.62,
                         300.. => 0.45,
+                        _ if self.n == LIVE && top == self.peak && e.turn == 1 => 0.95,
                         _ if self.n == 0 && e.turn == 1 => 0.5,
                         _ => 0.12 + 0.42 * p,
                     };
@@ -440,10 +548,21 @@ impl Show {
                     mourn = c.arrive + if top > 2000 { 0.75 } else { still * 0.7 };
                 }
                 "death" => {
+                    // A sacrifice falls the moment it is made.
+                    if self.n == LIVE && evs[e.cause.unwrap_or(0)].kind == "node" {
+                        mourn = mourn.max(self.cues[e.cause.unwrap()].land);
+                    }
+                    if self.n == LIVE {
+                        for w in self.wakes.iter_mut().filter(|w| w.unit == unit && w.until > 1e8) {
+                            w.until = mourn;
+                        }
+                    }
                     c.at = mourn;
                     c.dur = 0.6;
                     mourn = c.at + 0.3;
-                    rests.insert(unit.clone(), c.at + 0.16);
+                    if let Some(old) = rests.insert(unit.clone(), c.at + 0.16) {
+                        buried.push((unit.clone(), old));
+                    }
                     group.push(i);
                     t = t.max(c.at + 0.2);
                 }
@@ -461,7 +580,7 @@ impl Show {
                     let last = rests.values().fold(0f32, |a, b| a.max(*b));
                     t = t.max(last + 0.3);
                     c.at = t;
-                    t += [0.6, 0.65, 2.2][self.n];
+                    t += [0.6, 0.65, 2.2, 0.65][self.n];
                 }
                 _ => {}
             }
@@ -474,8 +593,13 @@ impl Show {
             self.cues.push(c);
         }
         self.end = t;
-        for (u, r) in rests {
-            self.lives.entry(u).or_default().rest = r;
+        if self.n == LIVE {
+            for w in self.wakes.iter_mut().filter(|w| w.until > 1e8) {
+                w.until = t;
+            }
+        }
+        for (u, r) in buried.into_iter().chain(rests) {
+            self.rests.entry(u).or_default().push(r);
         }
     }
     /// Slots, stats, births and deaths.
@@ -497,7 +621,18 @@ impl Show {
             let sum = |side: &str| e.after.iter().filter(|(id, s)| s.alive && self.b.unit(id).side == side).map(|(id, _)| self.slot(id, 1.)).sum::<f32>();
             let (a, b) = (sum("A"), sum("B"));
             let k = if over { 1180. / (a + b).max(1.) } else { (W * 0.5 - g.gap - 12.) / a.max(b).max(1.) };
-            let k = k.clamp(0.95, if over { [1.15, 1.7, 1.75][self.n] } else { [1., 1.32, 1.22][self.n] });
+            let k = k.clamp(0.95, if over { [1.15, 1.7, 1.75, 1.7][self.n] } else { [1., 1.32, 1.22, 1.32][self.n] });
+            let k = if self.n == LIVE {
+                let all = &self.b;
+                let row = |side: &'static str| e.after.iter().filter(move |(id, s)| s.alive && all.unit(id).side == side).map(move |(id, _)| all.unit(id).spots.as_slice());
+                if over {
+                    Geo::high(row("A").chain(row("B"))).min(1180. / (a + b).max(1.)).clamp(0.4, 1.7)
+                } else {
+                    Geo::scale(row("A"), row("B"), 1.32)
+                }
+            } else {
+                k
+            };
             let settle = if e.kind == "death" { self.closes.get(&i).copied().unwrap_or(t + 0.4) } else if over { t + 0.1 } else { t - 0.4 };
             self.room.set(settle, k);
             self.lift.set(settle, if over { 1. } else { 0. });
@@ -514,6 +649,9 @@ impl Show {
                     if l.x.0.is_empty() {
                         l.born = if i == 0 { -1. } else { t };
                     }
+                    if let Some(f) = l.falls.last_mut().filter(|f| f.back > 1e8) {
+                        f.back = t.max(f.at);
+                    }
                     l.x.set(if l.born == t { t } else { settle }, at);
                     if over {
                         continue;
@@ -529,23 +667,30 @@ impl Show {
                 }
             }
             if e.kind == "death" {
-                self.lives.get_mut(e.unit.as_ref().unwrap()).unwrap().dead = Some(c.at);
+                let id = e.unit.as_ref().unwrap();
+                let l = self.lives.get_mut(id).unwrap();
+                let rest = self.rests.get(id).and_then(|r| r.get(l.falls.len())).copied().unwrap_or(c.at);
+                l.falls.push(Fall { at: c.at, rest, back: 1e9 });
             }
         }
     }
     /// Room for the portrait or for the resting shape above it, whichever is wider.
     pub fn slot(&self, id: &str, k: f32) -> f32 {
-        let xs = self.b.unit(id).spots.iter().map(|s| s[0]).chain([0]);
-        let cols = xs.clone().max().unwrap() - xs.min().unwrap() + 1;
-        (self.geo.r * 2. + self.geo.pad).max(cols as f32 * self.geo.rest) * k
+        width(&self.geo, &self.b.unit(id).spots, k)
     }
     pub fn geo_at(&self, t: f32) -> Geo {
         let k = self.room.glide(t, 0.42);
+        if self.n == LIVE {
+            let mut g = Geo::fit(k, self.tall);
+            g.unit_y -= 70. * self.lift.glide(t, 0.6);
+            g.settle();
+            return g;
+        }
         let mut g = self.geo;
         g.r *= k;
         g.pad *= k;
         g.rest *= k;
-        g.cell *= 1. + (k.min(1.3) - 1.) * [0.5, 0.5, 0.6][self.n];
+        g.cell *= 1. + (k.min(1.3) - 1.) * [0.5, 0.5, 0.6, 0.5][self.n];
         g.stat *= 1. + (k - 1.) * 0.7;
         g.unit_y -= 70. * self.lift.glide(t, 0.6);
         g.pill_y = g.unit_y - g.r * 1.1 - g.cell * 1.2;
@@ -616,8 +761,26 @@ impl Show {
             }
             for h in &s.hits {
                 let got = sum.get(&h.unit).copied().unwrap_or(0);
-                assert_eq!(got, h.total, "battle {} pending on {} at {}", self.n, h.unit, s.impact);
-                self.dooms.get_mut(&h.unit).unwrap().total.set(h.at, 0.);
+                assert!(self.n == LIVE || got == h.total, "battle {} pending on {} at {}", self.n, h.unit, s.impact);
+                let x = self.lives[&h.unit].x.now(s.hold + 0.5).0;
+                let d = self.dooms.entry(h.unit.clone()).or_default();
+                if got != h.total {
+                    // Plague has no hit of its own to wait for: it shows up when it is due.
+                    let t = s.hold - 0.02;
+                    if d.total.0.is_empty() {
+                        d.total.set(-1., 0.);
+                    }
+                    d.total.set(t, h.total as f32);
+                    d.adds.push(Add { t: t.max(from + 0.001), how: String::new(), twice: false, n: (h.total - got).max(1), key: "plague".into() });
+                    if got == 0 {
+                        d.x.set(t - 0.3, x);
+                    }
+                }
+                d.total.set(h.at, 0.);
+            }
+            // Whoever is gone before it lands takes nothing.
+            for u in sum.keys().filter(|u| !s.hits.iter().any(|h| h.unit == **u)) {
+                self.dooms.get_mut(u).unwrap().total.set(s.impact, 0.);
             }
             from = s.impact;
         }
