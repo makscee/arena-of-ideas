@@ -6,7 +6,9 @@ fn random_team(c: &Content, r: &mut Rng, extreme: bool) -> Vec<Unit> {
             let id = i as u32 * 100;
             let mut u = make(c, id, &c.heroes[r.index(c.heroes.len())]);
             for k in 1..=r.index(7) {
-                let v = make(c, id + k as u32, &c.heroes[r.index(c.heroes.len())]);
+                let mut v = make(c, id + k as u32, &c.heroes[r.index(c.heroes.len())]);
+                u.battles = 1;
+                v.battles = 1;
                 if can_fuse(c, &u, &v) {
                     let t = if r.index(2) == 0 {
                         u.trigger

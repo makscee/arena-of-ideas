@@ -14,7 +14,8 @@ fn shop() -> (Content, Tower, Run) {
 }
 #[test]
 fn cancel_restores_a_frozen_purchase_and_moves_persist() {
-    let (c, t, mut r) = shop();
+    let (mut c, t, mut r) = shop();
+    c.fuse_needs_battle = false;
     r.act(&c, &t, Buy { offer: 0, place: 0 }).unwrap();
     r.act(&c, &t, Freeze { offer: 1 }).unwrap();
     let before = r.clone();
@@ -72,10 +73,15 @@ fn colour_stack_waiting_and_caps() {
     assert!(!can_fuse(&c, &a, &d));
     assert!(stack(&c, &a, &d).is_err());
     let stacked = stack(&c, &a, &b).unwrap();
-    assert_eq!((stacked.p, stacked.hp, stacked.nodes[0].level), (4, 8, 5));
+    assert_eq!((stacked.p, stacked.hp, stacked.nodes[0].level), (2, 6, 4));
     assert_eq!(stacked.looks, a.looks);
     let mut big = b.clone();
     big.nodes[0].level = CAP;
+    let a = Unit {
+        p: CAP,
+        hp: CAP,
+        ..a
+    };
     let capped = stack(&c, &a, &big).unwrap();
     assert_eq!(
         (capped.p, capped.hp, capped.nodes[0].level),
@@ -96,7 +102,8 @@ fn colour_stack_waiting_and_caps() {
 }
 #[test]
 fn reach_and_insert_before_preserve_identity() {
-    let (c, _, _) = shop();
+    let (mut c, _, _) = shop();
+    c.fuse_needs_battle = false;
     let a = hero(&c, "Caster", 1);
     let b = hero(&c, "Injector", 2);
     let f = fuse(&c, &a, &b, a.trigger).unwrap();

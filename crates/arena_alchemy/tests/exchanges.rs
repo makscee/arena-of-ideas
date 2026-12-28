@@ -64,7 +64,7 @@ fn start_strike_and_branches_use_unbuffed_strike_power() {
     assert_eq!(shield.after["B1"].sh, 2);
     let strength = node(&f, "A1", Strength);
     assert!(shield.i < strength.i);
-    assert_eq!(strength.after["A1"].p, 3);
+    assert_eq!(strength.after["A1"].p, 2);
     let shot = node(&f, "A1", Shot);
     assert!(matches!(shot.kind, E::Node { a: 3, c: 1, .. }));
     // Original strike of 1 plus missile of 3, less 2 shield.
@@ -188,8 +188,8 @@ fn treant_and_reanimate_feed_both_summon_triggers() {
     woke(&f, "A2", Asummon, 3);
     woke(&f, "B1", Esummon, 3);
     let state = node(&f, "A1", Vitality).after["At1"];
-    assert_eq!((state.p, state.hp, state.max), (1, 7, 7));
-    assert_eq!(node(&f, "A2", Strength).after["At1"].p, 5);
+    assert_eq!((state.p, state.hp, state.max), (2, 7, 7));
+    assert_eq!(node(&f, "A2", Strength).after["At1"].p, 4);
     assert_eq!(node(&f, "B1", Expose).after["At1"].expose, 1);
     let g = play(
         &[
@@ -202,7 +202,7 @@ fn treant_and_reanimate_feed_both_summon_triggers() {
     let state = node(&g, "A2", Reanimate).after["A1"];
     assert_eq!(
         (state.alive, state.hp, state.max, state.rank),
-        (true, 4, 4, 0)
+        (true, 4, 4, 2)
     );
     woke(&g, "A3", Asummon, 4);
     woke(&g, "B1", Esummon, 4)
@@ -225,7 +225,7 @@ fn plague_tick_raises_skeleton_for_opposite_team() {
         f.units.iter().find(|u| u.id == "At1").unwrap().look,
         "Skeleton"
     );
-    assert_eq!((e.after["At1"].p, e.after["At1"].hp), (1, 3));
+    assert_eq!((e.after["At1"].p, e.after["At1"].hp), (2, 3));
     assert!(matches!(f.events[e.cause.unwrap()].kind, E::Death { .. }));
     woke(&f, "A2", Asummon, 3);
     woke(&f, "B2", Esummon, 3);
@@ -244,8 +244,8 @@ fn shield_heal_power_react_to_actual_gain_and_reference() {
     woke(&f, "A2", Ashield, 3);
     woke(&f, "B1", Eshield, 3);
     woke(&f, "A3", Ahp, 5);
-    woke(&f, "A4", Apower, 6);
-    assert_eq!(node(&f, "A3", Strength).after["A1"].p, 7);
+    woke(&f, "A4", Apower, 3);
+    assert_eq!(node(&f, "A3", Strength).after["A1"].p, 4);
     assert_eq!(node(&f, "B1", Expose).after["A1"].expose, 1);
     let g = play(
         &[piece(Taken, Heal, Up, 5), piece(Ahp, Shield, Left, 1)],
@@ -280,7 +280,9 @@ fn summon_limit_and_fatigue() {
     let E::Node { targets, .. } = &node(&f, "A1", Treant).kind else {
         panic!()
     };
-    assert_eq!(targets.len(), 6);
+    assert_eq!(targets.len(), 8);
+    let front = node(&f, "A1", Treant).after["At6"];
+    assert_eq!((front.rank, front.p, front.hp), (0, 10, 15));
     let shield = piece(Start, Shield, Up, 200);
     let g = play(
         &[shield.clone(), piece(Taken, Heal, Up, 3)],

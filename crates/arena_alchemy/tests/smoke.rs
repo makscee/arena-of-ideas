@@ -3,7 +3,7 @@ use arena_alchemy::*;
 #[test]
 fn hero_duels() {
     let c = Content::default();
-    assert_eq!(c.heroes.len(), 36);
+    assert_eq!(c.heroes.len(), 37);
     for (i, h) in c.heroes.iter().enumerate() {
         let a = make(&c, 1, h);
         a.validate(&c).unwrap();

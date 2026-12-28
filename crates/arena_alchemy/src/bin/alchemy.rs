@@ -260,7 +260,7 @@ fn describe(c: &Content, f: &Fight) {
             }
             Death { unit, .. } => println!("{unit} dies"),
             Bomb { unit, n, .. } => println!("{unit} explodes for {n}"),
-            Summon { unit, n } => println!("{unit} Skeleton 1/{n} rises"),
+            Summon { unit, n } => println!("{unit} +{}/{n} from Skeleton", n.div_ceil(2)),
             Slam { hits, .. } | Fatigue { hits, .. } => {
                 match &e.kind {
                     Fatigue { percent, .. } => print!("Fatigue {percent}%"),
