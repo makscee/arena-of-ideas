@@ -3,7 +3,7 @@
  "triggers": {
   "start": "Once, before the first strike. The number starts at 0, so only levels count.",
   "strike": "Each time this unit strikes. Starts with its power.",
-  "dealt": "Another ally's damage lands on a foe. Starts with that damage.",
+  "dealt": "Another ally's damage lands on a foe, the first time each turn. Starts with that damage.",
   "taken": "This unit is hit and lives. Starts with the whole hit, the blocked part too.",
   "asummon": "Another unit summons for us. Starts with the HP of whoever joined.",
   "esummon": "They summon someone. Starts with the HP of whoever joined.",
@@ -37,6 +37,7 @@
   "sell": ["Selling gives", "gold"],
   "offers": ["Offers by floor", "at most 5, the last one repeats"],
   "tiers": ["Tiers open on floor", "I, II, III, IV"],
+  "bench": ["Bench slots", "they wait and do not fight"],
   "lives": ["Lives", ""],
   "life_every": ["A life back every", "floors, with the next win"],
   "budget": ["Triggers a turn", "shared by both teams"],

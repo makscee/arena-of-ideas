@@ -7,7 +7,7 @@ use super::content::rules as data;
 use super::rules::{self, Link, Meet, ShopNode, ShopUnit, To};
 use super::score::{self, *};
 use super::yard::{Best, Coin, Cry};
-use arena_alchemy::{Action, Run, Tower};
+use arena_alchemy::{Action, BENCH, Run, Tower};
 use bevy_egui::egui::{emath::Rot2, *};
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
@@ -22,8 +22,10 @@ pub const FALL: f32 = 0.24;
 pub const FLOOR: usize = 129;
 /// How far an open fusion floats above its place, in cells.
 const LOFT: f32 = 1.42;
-/// The largest the table gets.
-const MAX: f32 = 1.32;
+/// The largest the table gets: the shelf above the offers stays clear of them.
+const MAX: f32 = 1.2;
+/// The middle of the units on the bench.
+const SHELF: f32 = 164.;
 
 #[derive(Clone, Copy, Default)]
 pub struct Hand {
@@ -118,6 +120,8 @@ pub struct Stat {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Home {
     Row(usize),
+    /// Ours too, but it only waits: a slot on the shelf.
+    Bench(usize),
     Offer(usize),
     /// Whom the next fight is against.
     Foe(usize),
@@ -184,6 +188,13 @@ impl Unit {
     pub fn row(&self) -> bool {
         matches!(self.home, Home::Row(_)) && self.gone.is_none()
     }
+    pub fn benched(&self) -> bool {
+        matches!(self.home, Home::Bench(_)) && self.gone.is_none()
+    }
+    /// In the team or on the bench.
+    pub fn ours(&self) -> bool {
+        self.row() || self.benched()
+    }
     /// Takes over what the rules say it is now.
     fn become_(&mut self, d: &ShopUnit) {
         for n in &d.nodes {
@@ -215,6 +226,8 @@ impl Held {
 pub enum Aim {
     Home,
     Slot(usize),
+    /// A slot of the bench.
+    Bench(usize),
     Fuse(String),
     /// Onto the same ability, which grows.
     Stack(String),
@@ -409,6 +422,23 @@ impl Board {
     pub fn offer(&self, i: usize) -> Pos2 {
         pos2(W * 0.5 + self.g.gap + (self.g.r * 2. + self.g.pad) * (i as f32 + 0.5), self.g.unit_y)
     }
+    /// A slot of the bench: a shelf over the offers, where no rope ever goes.
+    pub fn bench(&self, i: usize) -> Pos2 {
+        pos2(W * 0.5 + 134. + 112. * i as f32, SHELF)
+    }
+    /// How large a unit stands there: small, and smaller still under a tall constellation.
+    pub fn bench_size(&self, u: &ShopUnit) -> f32 {
+        (40. / self.g.r).min(150. / self.tall(u)).min(1.)
+    }
+    /// From the middle of a portrait up to the top of its constellation.
+    fn tall(&self, u: &ShopUnit) -> f32 {
+        self.g.rest * 0.5 - u.spots.iter().chain([&[0, 0]]).map(|s| self.cell(u, *s).y).fold(0., f32::min)
+    }
+    /// An open fusion needs more room than the shelf has: it comes down in front of it.
+    fn bench_open(&self, i: usize, u: &ShopUnit) -> Pos2 {
+        let y = 14. + self.tall(u) + LOFT * self.g.rest;
+        pos2(self.bench(i).x, y.clamp(SHELF, self.g.unit_y))
+    }
     pub fn roll(&self) -> Pos2 {
         pos2(1243., self.g.unit_y)
     }
@@ -573,6 +603,7 @@ impl Table {
         self.face = Face { gold: self.run.gold, lives: self.run.lives, spare: self.run.spare, floor: self.run.floor };
         let mut want: Vec<(ShopUnit, Home, bool)> = self.run.team.iter().enumerate().map(|(i, u)| (rules::view(u), Home::Row(i), false)).collect();
         if !self.run.over {
+            want.extend(self.run.bench.iter().enumerate().filter_map(|(i, u)| u.as_ref().map(|u| (rules::view(u), Home::Bench(i), false))));
             want.extend(self.run.offers.iter().enumerate().filter_map(|(i, o)| o.as_ref().map(|o| (rules::view(&o.unit), Home::Offer(i), o.frozen))));
         }
         for u in self.units.iter_mut().filter(|u| u.gone.is_none()) {
@@ -596,6 +627,7 @@ impl Table {
                 Home::Row(i) => (pos2(W * 0.5 - 130. - 110. * i as f32, self.b.g.unit_y - 420. - 60. * i as f32), 500.),
                 // Each one starts higher, so they land one after another.
                 Home::Offer(i) => (pos2(self.b.offer(i).x, self.b.g.unit_y - 380. - 60. * fresh as f32), 1300.),
+                Home::Bench(i) => (self.b.bench(i) - vec2(0., 260.), 300.),
                 Home::Foe(_) => continue,
             };
             fresh += matches!(home, Home::Offer(_)) as usize;
@@ -606,7 +638,10 @@ impl Table {
                 u.born = u.born.max(hold);
             }
             u.frozen = frozen;
-            u.air = true;
+            u.air = !u.benched();
+            if u.benched() {
+                u.size = Dial::at(self.b.bench_size(&u.data));
+            }
         }
         self.count();
         self.refresh(true);
@@ -629,12 +664,33 @@ impl Table {
     pub fn team(&self) -> Vec<arena_alchemy::Unit> {
         self.row().iter().map(|u| u.data.raw.clone()).collect()
     }
+    /// Its place as the run counts them.
     fn index(&self, id: &str) -> Option<usize> {
-        self.row().iter().position(|u| u.id == id)
+        match self.unit(id)?.home {
+            Home::Bench(i) => Some(BENCH + i),
+            _ => self.row().iter().position(|u| u.id == id),
+        }
+    }
+    pub fn on_bench(&self, slot: usize) -> Option<&Unit> {
+        self.units.iter().find(|u| u.benched() && u.home == Home::Bench(slot))
+    }
+    /// Who has to change places with the one in the hand if it is let go now, and where that one would go.
+    pub fn trade(&self) -> Option<(String, Home)> {
+        let me = self.unit(self.held_unit()?).filter(|u| u.ours())?;
+        let other = match self.aim {
+            Aim::Bench(i) => self.on_bench(i)?.id.clone(),
+            Aim::Slot(r) if me.benched() && self.row().len() >= data().team_size => self.row().get(r)?.id.clone(),
+            _ => return None,
+        };
+        (other != me.id).then_some((other, me.home))
+    }
+    /// How large its constellation stands: whole in the team, as small as its portrait on the bench.
+    pub fn span(&self, u: &Unit) -> f32 {
+        if u.benched() && self.held_unit() != Some(&u.id) { u.size.x } else { 1. }
     }
     /// How many coins go if the hand does what it is about to do.
     pub fn price(&self) -> u32 {
-        let shop = self.held_unit().and_then(|h| self.unit(h)).is_some_and(|u| !u.row());
+        let shop = self.held_unit().and_then(|h| self.unit(h)).is_some_and(|u| !u.ours());
         let stack = matches!(self.aim, Aim::Stack(_));
         if shop { if stack { data().stack } else { data().cost } } else if self.near_roll > 0.5 { data().reroll } else { 0 }
     }
@@ -656,7 +712,7 @@ impl Table {
     }
     /// There is gold for this one, as a new hero or as a level for one of ours.
     pub fn affords(&self, u: &Unit) -> bool {
-        self.rich() || self.face.gold >= data().stack && self.row().iter().any(|x| matches!(rules::meet(&x.data, &u.data), Meet::Stack(_)))
+        self.rich() || self.face.gold >= data().stack && self.units.iter().any(|x| x.ours() && matches!(rules::meet(&x.data, &u.data), Meet::Stack(_)))
     }
     pub fn floor_at(&self, x: f32) -> f32 {
         let x = (x / 10.).clamp(0., FLOOR as f32 - 1.001);
@@ -750,7 +806,7 @@ impl Table {
             tiles,
             p: stat(data.p, false),
             hp: stat(data.hp, true),
-            own: on(matches!(home, Home::Row(_))),
+            own: on(matches!(home, Home::Row(_) | Home::Bench(_))),
             lum: 1.,
             born: self.t,
             gone: None,
@@ -780,7 +836,19 @@ impl Table {
                 if u.row() {
                     return None;
                 }
+                if let Some((out, _)) = self.trade() {
+                    let out = self.unit(&out)?.data.raw.id;
+                    team.retain(|u| u.id != out);
+                }
                 team.push(u.data.raw.clone());
+                Some(team)
+            }
+            (Some(Held::Unit(id, _)), Aim::Bench(_)) => {
+                let u = self.unit(id).filter(|u| u.row())?.data.raw.id;
+                team.retain(|x| x.id != u);
+                if let Some((other, _)) = self.trade() {
+                    team.push(self.unit(&other)?.data.raw.clone());
+                }
                 Some(team)
             }
             _ => None,
@@ -890,7 +958,7 @@ impl Table {
         for u in self.units.iter().filter(|u| self.there(u) && !u.foe()) {
             for t in u.tiles.iter().filter(|t| t.burn.is_none()) {
                 let d = (t.at.x - p).length();
-                let whole = !u.row() || t.kind == Kind::Trigger;
+                let whole = !u.ours() || t.kind == Kind::Trigger;
                 if d < t.size.x * 0.6 && best.as_ref().is_none_or(|b| d < b.0) {
                     // Abilities of your own come out alone, everything else is the unit.
                     best = Some((d, if whole { Held::Unit(u.id.clone(), u.at.x - p) } else { Held::Tile(u.id.clone(), t.key.clone(), t.at.x - p) }));
@@ -900,7 +968,7 @@ impl Table {
         if best.is_none() {
             for u in self.units.iter().filter(|u| self.there(u) && !u.foe()) {
                 let d = (u.at.x - p).length();
-                if d < self.b.g.r * 1.12 && best.as_ref().is_none_or(|b| d < b.0) {
+                if d < self.b.g.r * 1.12 * if u.benched() { u.size.x } else { 1. } && best.as_ref().is_none_or(|b| d < b.0) {
                     best = Some((d, Held::Unit(u.id.clone(), u.at.x - p)));
                 }
             }
@@ -913,7 +981,7 @@ impl Table {
         let mut off = self.b.cell(&u.data, p.cell) + p.lean * g.rest;
         // Never on the portrait: under the lowest row it is just below its node.
         off.y = off.y.min(g.rest_y - g.unit_y + g.rest * 0.44 + 15.);
-        u.at.x + self.loft(u) + off
+        u.at.x + self.loft(u) + off * self.span(u)
     }
     fn aim(&mut self) {
         let p = self.hand.at;
@@ -926,15 +994,19 @@ impl Table {
                 let line = b.g.unit_y - b.g.r * 1.12;
                 self.sky = p.y < line + if self.sky { 14. } else { -14. };
                 let Some(me) = self.unit(id) else { return };
-                let shop = !me.row();
+                let shop = !me.ours();
                 if shop && !self.affords(me) {
                     Aim::Home
                 } else if !shop && (p - b.coins()).length() < if self.aim == Aim::Sell { 74. } else { 60. } {
                     Aim::Sell
+                } else if let Some(i) = self.shelf(p, me) {
+                    if me.home == Home::Bench(i) { Aim::Home } else { Aim::Bench(i) }
                 } else if self.sky {
                     let mut best: Option<(f32, &Unit)> = None;
-                    for u in self.units.iter().filter(|u| u.id != *id && u.row()) {
+                    for u in self.units.iter().filter(|u| u.id != *id && u.ours()) {
                         let (mid, far) = b.middle(&u.data);
+                        let z = z * self.span(u);
+                        let (mid, far) = (mid * self.span(u), far * self.span(u));
                         let same = matches!(&self.aim, Aim::Fuse(x) | Aim::Stack(x) | Aim::Shun(x) if *x == u.id);
                         let reach = far + if same { 128. } else { 98. } * z;
                         let d = (u.at.x + mid - p).length() / reach;
@@ -969,7 +1041,13 @@ impl Table {
                     Aim::Home
                 } else if p.x < W * 0.5 + 10. {
                     let others: Vec<f32> = self.row().iter().filter(|u| u.id != *id).map(|u| b.wide(&u.data)).collect();
-                    if others.len() >= data().team_size {
+                    if others.len() >= data().team_size && me.benched() {
+                        // No room: it takes somebody's place.
+                        let near = |u: &&Unit| (self.places().iter().find(|x| x.0 == u.id).map_or(u.at.x.x, |x| x.1.x) - p.x).abs();
+                        let row = self.row();
+                        let r = (0..row.len()).min_by(|i, j| near(&row[*i]).total_cmp(&near(&row[*j]))).unwrap_or(0);
+                        Aim::Slot(r)
+                    } else if others.len() >= data().team_size {
                         Aim::Full
                     } else {
                         let mine = b.wide(&me.data);
@@ -998,7 +1076,7 @@ impl Table {
                     let mut best: Option<(f32, usize)> = None;
                     for (i, x) in l.places.iter().enumerate() {
                         let mine = self.aim == Aim::Put(i);
-                        let d = (self.place_at(u, x) - p).length() / b.g.rest - if mine { 0.1 } else { 0. };
+                        let d = (self.place_at(u, x) - p).length() / (b.g.rest * self.span(u)) - if mine { 0.1 } else { 0. };
                         if d < 0.62 && best.is_none_or(|b| d < b.0) {
                             best = Some((d, i));
                         }
@@ -1017,6 +1095,20 @@ impl Table {
             self.aimed = self.t;
             self.refresh(false);
         }
+    }
+    /// The slot of the bench under the hand, if it can take what the hand holds.
+    fn shelf(&self, p: Pos2, me: &Unit) -> Option<usize> {
+        if !me.ours() && !self.rich() {
+            return None;
+        }
+        (0..self.run.bench.len()).find(|i| {
+            let c = self.b.bench(*i);
+            let near = if self.aim == Aim::Bench(*i) { 8. } else { 0. };
+            let taken = self.on_bench(*i).filter(|u| u.id != me.id);
+            // Whoever stands there keeps its stars for itself: only the ground under them is the slot.
+            let top = taken.map_or(170., |u| self.b.g.r * u.size.x * 1.05);
+            (p.x - c.x).abs() < 55. + near && p.y > c.y - top - near && p.y < c.y + 86. + near && (me.ours() || taken.is_none())
+        })
     }
     /// Every place the ability could go, from the rules.
     fn pull_out(&self, id: &str, key: &str) -> Option<Lift> {
@@ -1070,7 +1162,7 @@ impl Table {
             return;
         }
         // An empty row may only go when nothing can be bought any more.
-        if self.row().is_empty() && self.rich() {
+        if self.row().is_empty() && (self.rich() || self.units.iter().any(|u| u.benched())) {
             return;
         }
         self.fight = Some(self.t);
@@ -1128,9 +1220,17 @@ impl Table {
                 }
             }
         }
+        let h = match h {
+            // On the bench it is smaller than it will be in the hand.
+            Held::Unit(id, g) => {
+                let k = self.unit(&id).map_or(1., |u| u.size.x.max(0.3));
+                Held::Unit(id, g / k)
+            }
+            h => h,
+        };
         self.held = Some(h);
         self.meets = match self.held_unit().and_then(|h| self.unit(h)) {
-            Some(me) => self.row().iter().filter(|u| u.id != me.id).map(|u| (u.id.clone(), rules::meet(&u.data, &me.data))).collect(),
+            Some(me) => self.units.iter().filter(|u| u.ours() && u.id != me.id).map(|u| (u.id.clone(), rules::meet(&u.data, &me.data))).collect(),
             None => vec![],
         };
     }
@@ -1236,7 +1336,7 @@ impl Table {
     /// The open fusion as the run has it: now, and under the other trigger.
     fn open_ways(&self) -> [ShopUnit; 2] {
         let f = self.run.fusion.as_ref().expect("open fusion");
-        [rules::view(&self.run.team[f.unit]), rules::view(&f.other)]
+        [rules::view(self.run.at(f.unit).expect("its unit")), rules::view(&f.other)]
     }
     fn seal(&mut self) {
         let t = self.t;
@@ -1270,7 +1370,7 @@ impl Table {
             self.aim = Aim::Home;
         }
         self.refused = self.why().map(|r| Refusal { at: Some(self.hand.at), since: self.t, ..r });
-        let poor = !lost && !self.rich() && !matches!(self.aim, Aim::Stack(_)) && self.held_unit().and_then(|h| self.unit(h)).is_some_and(|u| !u.row()) && (self.hand.at.x < W * 0.5 + 10. || self.sky) && (self.hand.at - self.grip).length() > 40.;
+        let poor = !lost && !self.rich() && !matches!(self.aim, Aim::Stack(_)) && self.held_unit().and_then(|h| self.unit(h)).is_some_and(|u| !u.ours()) && (self.hand.at.x < W * 0.5 + 10. || self.sky) && (self.hand.at - self.grip).length() > 40.;
         if self.refused.is_some() || poor {
             self.say("no", 0.7, 0., self.hand.at.x);
         }
@@ -1298,7 +1398,7 @@ impl Table {
         }
         match (held, aim) {
             // A click on an offer keeps it for later.
-            (Held::Unit(id, _), _) if still && self.unit(&id).is_some_and(|u| !u.row()) => {
+            (Held::Unit(id, _), _) if still && self.unit(&id).is_some_and(|u| !u.ours()) => {
                 if let Some((Home::Offer(offer), was, x)) = self.unit(&id).map(|u| (u.home, u.frozen, u.at.x.x)) {
                     self.act(Action::Freeze { offer });
                     self.say(if was { "thaw" } else { "freeze" }, 1., 0., x);
@@ -1320,8 +1420,29 @@ impl Table {
                     Some(Home::Row(from)) if from != r => {
                         self.act(Action::Reorder { from, to: r });
                     }
+                    Some(Home::Bench(i)) => {
+                        self.act(Action::Reorder { from: BENCH + i, to: r });
+                    }
                     _ => {}
                 }
+                self.sync();
+            }
+            (Held::Unit(id, _), Aim::Bench(i)) => {
+                match self.unit(&id).map(|u| u.home) {
+                    Some(Home::Offer(offer)) => {
+                        if self.act(Action::Buy { offer, place: BENCH + i }) {
+                            self.pay = Some(id.clone());
+                            self.bought = true;
+                        }
+                    }
+                    Some(Home::Row(_) | Home::Bench(_)) => {
+                        let from = self.index(&id).unwrap();
+                        self.act(Action::Reorder { from, to: BENCH + i });
+                    }
+                    _ => {}
+                }
+                let at = self.b.bench(i);
+                self.say("land", 0.35, 5., at.x);
                 self.sync();
             }
             (Held::Unit(id, _), Aim::Sell) => {
@@ -1335,10 +1456,8 @@ impl Table {
             }
             (Held::Unit(id, _), Aim::Fuse(host)) => {
                 if let (Some(j), Some(into)) = (joined, self.index(&host)) {
-                    let a = match self.unit(&id).map(|u| u.home) {
-                        Some(Home::Row(from)) => Action::Fuse { from, into },
-                        _ => return,
-                    };
+                    let Some(from) = self.index(&id) else { return };
+                    let a = Action::Fuse { from, into };
                     if self.act(a) {
                         self.pay = Some(host.clone());
                         self.bought = true;
@@ -1358,6 +1477,7 @@ impl Table {
                     let a = match me.home {
                         Home::Offer(offer) => Action::BuyAndStack { offer, into },
                         Home::Row(from) => Action::Stack { from, into },
+                        Home::Bench(i) => Action::Stack { from: BENCH + i, into },
                         Home::Foe(_) => return,
                     };
                     if self.act(a) {
@@ -1464,12 +1584,12 @@ impl Table {
             // Where the ability in the hand could go, as the rules name it.
             "tos": self.lift.as_ref().map(|l| l.places.iter().map(|p| serde_json::json!(p.to)).collect::<Vec<_>>()),
             "whom": self.lift.as_ref().map(|l| l.places.iter().map(|p| p.whom.clone()).collect::<Vec<_>>()), "fight": self.fight.is_some(), "held": self.held.as_ref().map(|h| format!("{h:?}")), "aim": format!("{:?}", self.aim),
-            "roll": p(self.b.roll()), "start": p(self.b.start()), "coins": p(self.b.coins()), "seal": self.seal_at().map(p), "merge": self.merge.as_ref().map(|m| &m.into), "open": self.open().is_some(),
+            "roll": p(self.b.roll()), "start": p(self.b.start()), "coins": p(self.b.coins()), "bench": (0..self.run.bench.len()).map(|i| p(self.b.bench(i))).collect::<Vec<_>>(), "seal": self.seal_at().map(p), "merge": self.merge.as_ref().map(|m| &m.into), "open": self.open().is_some(),
             "scale": self.scale.x, "links": self.links.len(), "ropes": self.ropes.iter().filter(|r| r.real).map(|r| r.k).collect::<Vec<_>>(),
             "log": self.deeds, "last": self.log.last(), "legal": self.run.legal_actions(data()),
             "places": self.lift.as_ref().and_then(|l| self.held.as_ref().and_then(|h| self.unit(h.unit())).map(|u| l.places.iter().map(|x| p(self.place_at(u, x))).collect::<Vec<_>>())),
             "units": self.units.iter().filter(|u| u.gone.is_none()).map(|u| serde_json::json!({
-                "id": u.id, "home": format!("{:?}", u.home), "there": self.there(u), "at": p(u.at.x), "size": u.size.x, "lum": u.lum, "frozen": u.frozen, "data": u.data.raw, "sky": p(u.at.x + self.b.middle(&u.data).0 + self.loft(u)),
+                "id": u.id, "home": format!("{:?}", u.home), "there": self.there(u), "at": p(u.at.x), "size": u.size.x, "lum": u.lum, "frozen": u.frozen, "data": u.data.raw, "sky": p(u.at.x + self.b.middle(&u.data).0 * self.span(u) + self.loft(u)),
                 "tiles": u.tiles.iter().map(|x| serde_json::json!({"key": x.key, "at": p(x.at.x), "loose": x.loose})).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
         })
@@ -1492,7 +1612,8 @@ impl Table {
     /// Back from the fight: everyone walks home from where it left them.
     pub fn leave(&mut self, show: &Show, tau: f32, won: bool) {
         self.ends(won);
-        self.units.retain(|u| u.row());
+        let over = self.run.over;
+        self.units.retain(|u| u.row() || u.benched() && !over);
         self.fight = None;
         self.entry = None;
         self.waves.clear();
@@ -1546,7 +1667,7 @@ impl Table {
                 }
             }
             if now.is_none() && !self.seal_at().is_some_and(|s| (s - p).length() < self.b.g.rest * 0.52) {
-                now = self.units.iter().filter(|u| self.there(u) && !u.air).find(|u| (u.at.x - p).length() < self.b.g.r * 1.05).map(|u| (u.id.clone(), String::new()));
+                now = self.units.iter().filter(|u| self.there(u) && !u.air).find(|u| (u.at.x - p).length() < self.b.g.r * 1.05 * if u.benched() { u.size.x } else { 1. }).map(|u| (u.id.clone(), String::new()));
             }
         }
         match (&now, &mut self.near) {
@@ -1628,15 +1749,21 @@ impl Table {
     fn fits(&self) -> f32 {
         let mut row: Vec<Vec<[i32; 2]>> = self.row().iter().map(|u| u.data.spots.clone()).collect();
         if let (Some(id), Aim::Slot(_)) = (self.held_unit(), &self.aim) {
-            if let Some(u) = self.unit(id).filter(|u| !u.row()) {
+            if let Some(u) = self.unit(id).filter(|u| !u.row() && self.trade().is_none()) {
                 row.push(u.data.spots.clone());
             }
         }
         if let Some(m) = &self.merge {
             // Room above for a shape that floats.
             row.push(m.ways[0].spots.iter().copied().chain([[0, 1]]).collect());
-            if let Some(i) = self.index(&m.into) {
-                row.swap_remove(i);
+            match self.index(&m.into) {
+                Some(i) if i < BENCH => {
+                    row.swap_remove(i);
+                }
+                // On the bench it has the whole height to itself.
+                _ => {
+                    row.pop();
+                }
             }
         }
         if self.over() {
@@ -1689,11 +1816,16 @@ impl Table {
             match &self.aim {
                 Aim::Slot(r) => {
                     let w = self.unit(id).map_or(100., |u| self.b.wide(&u.data));
-                    row.retain(|x| x.0 != id);
+                    let out = self.trade().map(|t| t.0);
+                    row.retain(|x| x.0 != id && Some(&x.0) != out.as_ref());
                     row.insert((*r).min(row.len()), (id.into(), w));
                 }
                 // Over another unit the gap stays open: whatever you aim at stands still.
                 Aim::Sell => row.retain(|x| x.0 != id),
+                Aim::Bench(_) => match (self.trade(), row.iter().position(|x| x.0 == id)) {
+                    (Some((other, _)), Some(i)) => row[i] = (other.clone(), self.unit(&other).map_or(100., |u| self.b.wide(&u.data))),
+                    _ => row.retain(|x| x.0 != id),
+                },
                 _ => {}
             }
         }
@@ -1719,8 +1851,8 @@ impl Table {
         // Units of its own colour push it out of their sky.
         let mut shuns: Vec<(String, Pos2, f32)> = vec![];
         if held.is_some() {
-            for u in self.units.iter().filter(|u| u.row() && self.meet(&u.id).is_some_and(|m| !matches!(m, Meet::Fuse | Meet::Stack(_)))) {
-                shuns.push((u.id.clone(), u.at.x + b.middle(&u.data).0, b.halo(&u.data) + b.g.r * 0.9));
+            for u in self.units.iter().filter(|u| u.ours() && self.meet(&u.id).is_some_and(|m| !matches!(m, Meet::Fuse | Meet::Stack(_)))) {
+                shuns.push((u.id.clone(), u.at.x + b.middle(&u.data).0 * self.span(u), (b.halo(&u.data) + b.g.r * 0.9) * self.span(u)));
             }
         }
         let grab = match &self.held {
@@ -1739,6 +1871,8 @@ impl Table {
         let fight = self.fight.is_some();
         let poor: Vec<String> = self.units.iter().filter(|u| matches!(u.home, Home::Offer(_)) && !self.affords(u)).map(|u| u.id.clone()).collect();
         let looked = self.looks().map(|h| h.unit.clone());
+        let trade = self.trade();
+        let joined = self.joined.clone();
         let foes: Vec<Pos2> = match &self.entry {
             Some(e) => e.1[1].iter().map(|x| pos2(*x, b.g.unit_y)).collect(),
             None => vec![],
@@ -1748,13 +1882,20 @@ impl Table {
         let invites = !self.bought && self.held.is_none() && self.fight.is_none();
         for u in &mut self.units {
             let me = held.as_ref() == Some(&u.id) && u.gone.is_none();
-            let row = matches!(u.home, Home::Row(_));
-            let mut place = match u.home {
+            // Whoever makes way for the one in the hand already leans to its new place.
+            let home = trade.as_ref().filter(|x| x.0 == u.id).map_or(u.home, |x| x.1);
+            let bench = matches!(home, Home::Bench(_));
+            let row = matches!(home, Home::Row(_)) || bench;
+            let mut place = match home {
                 Home::Row(_) => places.iter().find(|p| p.0 == u.id).map_or(u.at.x, |p| p.1),
+                Home::Bench(i) if merge.as_ref().is_some_and(|w| w.0 == u.id) => b.bench_open(i, &u.data),
+                Home::Bench(i) => b.bench(i),
                 Home::Offer(i) => b.offer(i),
                 Home::Foe(i) => foes.get(i).copied().unwrap_or(u.at.x),
             };
-            place.y += floor_at(u.at.x.x);
+            if !bench {
+                place.y += floor_at(u.at.x.x);
+            }
             if t < u.born && u.air {
                 continue;
             }
@@ -1773,12 +1914,21 @@ impl Table {
                 let k = (1. - ramp(d.length(), s.2 * 0.5, s.2 * 0.9)) * sky;
                 place += d.normalized() * 40. * k + vec2((t * 31.).sin(), (t * 27.).cos()) * 2.2 * k;
             }
-            let mut size = 1.;
+            let mut size = if bench && !merge.as_ref().is_some_and(|w| w.0 == u.id) {
+                // With a fusion on offer the whole new shape has to stand under the ceiling.
+                b.bench_size(match (&aim, &joined) {
+                    (Aim::Fuse(x), Some(j)) if *x == u.id => &j[0],
+                    _ => &u.data,
+                })
+            } else {
+                1.
+            };
             let m = u.mass();
             if me {
                 // The hand has it: exactly there, in this very step. Everything else follows on springs.
                 size = match aim {
                     Aim::Slot(_) => 0.8,
+                    Aim::Bench(_) => b.bench_size(&u.data) * 0.9,
                     Aim::Fuse(_) | Aim::Stack(_) => 0.4,
                     Aim::Sell => 0.5,
                     _ => mix(1., 0.6, sky),
@@ -1789,7 +1939,7 @@ impl Table {
                 // The floor lets go of it.
                 u.at.v.y += 5200. * DT;
                 u.at.x.y += u.at.v.y * DT;
-            } else if u.air && (u.at.x.y < place.y) && ((u.at.x.x - place.x).abs() < 90. || u.at.x.y < place.y - 200.) && !merge.as_ref().is_some_and(|w| w.0 == u.id) {
+            } else if u.air && !bench && (u.at.x.y < place.y) && ((u.at.x.x - place.x).abs() < 90. || u.at.x.y < place.y - 200.) && !merge.as_ref().is_some_and(|w| w.0 == u.id) {
                 // Free fall, drifting over its place.
                 let w = TAU * 3.4;
                 u.at.v.x += ((place.x - u.at.x.x) * w * w - u.at.v.x * 1.5 * w) * DT;
@@ -1813,7 +1963,7 @@ impl Table {
             u.squash.pull(0., 4.6, 0.3);
             let lean = if me { (u.at.v.x * 0.00042).clamp(-0.4, 0.4) } else { (u.at.v.x * 0.00022).clamp(-0.2, 0.2) };
             u.tilt.pull(lean, 3.4, 0.42);
-            ease(&mut u.own, on(row || me && matches!(aim, Aim::Slot(_) | Aim::Fuse(_) | Aim::Stack(_))), 11.);
+            ease(&mut u.own, on(row || me && matches!(aim, Aim::Slot(_) | Aim::Bench(_) | Aim::Fuse(_) | Aim::Stack(_))), 11.);
             let merging = merge.as_ref().filter(|w| w.0 == u.id);
             let lum: f32 = if fight || me {
                 1.
@@ -1951,7 +2101,7 @@ impl Table {
             _ => None,
         };
         let host = match (&aim, &self.joined) {
-            (Aim::Fuse(into), Some(j)) => self.unit(into).map(|u| (into.clone(), j.clone(), u.at.x)),
+            (Aim::Fuse(into), Some(j)) => self.unit(into).map(|u| (into.clone(), j.clone(), u.at.x, self.span(u))),
             _ => None,
         };
         let shapes: Vec<(Vec<Goal>, Vec2)> = self.units.iter().map(|u| {
@@ -1975,8 +2125,9 @@ impl Table {
                 goals.push(Goal { key: "t".into(), off: u.at.x + vec2(0., -b.g.r * 0.78) - *foot, size: b.size() * 0.62 });
             }
             let root = into.map(|j| j.2).or(onto.map(|o| o.2)).unwrap_or(u.at.x) + loft;
+            let whole = into.map_or(1., |j| j.3);
             let into = into.map(|_| ()).or(onto.map(|_| ()));
-            let k = if into.is_some() { 1. } else { 0.36 + 0.64 * u.size.x };
+            let k = if into.is_some() { whole } else if u.benched() && !mine { u.size.x } else { 0.36 + 0.64 * u.size.x };
             let whirl = merge.as_ref().filter(|m| m.into == u.id && m.open.is_none());
             let rival = merge.as_ref().filter(|m| m.into == u.id).is_some();
             if rival {
@@ -2023,7 +2174,7 @@ impl Table {
                     let p = hand + grab;
                     let home = if g.is_some() { to } else { p };
                     let pull = (p - home).length();
-                    if x.kind == Kind::Ability && !x.loose && pull > 0.42 * b.g.rest {
+                    if x.kind == Kind::Ability && !x.loose && pull > 0.42 * b.g.rest * k {
                         // The link gives way.
                         x.loose = true;
                         x.heat = 1.;
@@ -2210,6 +2361,67 @@ mod tests {
         grab(&mut t, false, at);
         t.step(Hand { at, down: false, lost: true });
         assert_eq!(stands(&t), was);
+    }
+    fn waits(t: &Table) -> Vec<Option<u32>> {
+        t.run.bench.iter().map(|u| u.as_ref().map(|u| u.id)).collect()
+    }
+    fn drop(t: &mut Table, id: u32, to: Pos2) {
+        for _ in 0..150 {
+            t.step(Hand { lost: false, ..t.hand });
+        }
+        let at = t.unit(&id.to_string()).unwrap().at.x;
+        moved(t, at, false);
+        moved(t, at, true);
+        moved(t, to, true);
+        t.step(Hand { at: to, down: false, lost: false });
+    }
+    #[test]
+    fn the_bench_takes_gives_back_and_trades() {
+        let mut t = table();
+        let first = t.run.team[0].id;
+        let seat = [t.b.bench(0), t.b.bench(1)];
+        // Down from the row, over to the other slot, and an offer straight onto the free one.
+        drop(&mut t, first, seat[0]);
+        assert_eq!((waits(&t), t.run.team.len()), (vec![Some(first), None], 0));
+        drop(&mut t, first, seat[1]);
+        assert_eq!(waits(&t), [None, Some(first)]);
+        let offer = t.run.offers.iter().flatten().next().unwrap().unit.id;
+        let gold = t.run.gold;
+        drop(&mut t, offer, seat[0]);
+        assert_eq!((waits(&t), t.run.gold), (vec![Some(offer), Some(first)], gold - data().cost));
+        // With nobody in the team there is no fight.
+        t.go();
+        assert!(t.fight.is_none());
+        // Back to the ground, and then the two change places.
+        let ground = pos2(400., t.b.g.unit_y);
+        drop(&mut t, first, ground);
+        assert_eq!((waits(&t), t.run.team[0].id), (vec![Some(offer), None], first));
+        drop(&mut t, first, seat[0]);
+        assert_eq!((waits(&t), t.run.team[0].id), (vec![Some(first), None], offer));
+        assert!(t.units.iter().all(|u| u.gone.is_some() || t.index(&u.id).is_none_or(|i| t.run.at(i).is_some_and(|x| x.id.to_string() == u.id))));
+    }
+    #[test]
+    fn a_full_team_trades_with_the_bench() {
+        let mut t = table();
+        let team = content_team(&t);
+        t.run.team = team.clone();
+        let mut extra = team[0].clone();
+        extra.id = 990;
+        extra.nodes[0].key = 990;
+        t.run.bench[0] = Some(extra);
+        t.sync();
+        let to = t.b.row(&t.row().iter().map(|u| t.b.wide(&u.data)).collect::<Vec<_>>())[2];
+        drop(&mut t, 990, to);
+        assert_eq!(t.run.team.len(), data().team_size);
+        assert!(t.run.team.iter().any(|u| u.id == 990) && waits(&t)[0].is_some_and(|x| x != 990));
+    }
+    fn content_team(t: &Table) -> Vec<arena_alchemy::Unit> {
+        (0..data().team_size as u32).map(|i| {
+            let mut u = t.run.team[0].clone();
+            u.id = 900 + i;
+            u.nodes[0].key = 900 + i;
+            u
+        }).collect()
     }
     #[test]
     fn nothing_lands_off_the_board() {

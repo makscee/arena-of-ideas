@@ -91,6 +91,10 @@ pub fn how(foe: bool, every: &str) -> &'static str {
 pub fn called(look: &str) -> String {
     look.replace('_', " ")
 }
+/// 1 to 4. Guests that only a fight brings have none.
+pub fn tier(look: &str) -> usize {
+    rules().hero(look).map_or(0, |h| h.tier as usize)
+}
 /// The end of that line when every hit of something above does it again.
 pub fn every(ability: &str) -> &'static str {
     let e = &all().ui.every;

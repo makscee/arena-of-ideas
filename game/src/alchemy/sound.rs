@@ -31,7 +31,7 @@ impl Track {
             let who = e.unit.as_deref().unwrap_or("");
             let x = if who.is_empty() { W * 0.5 } else { at(who, c.at) };
             let ours = !who.is_empty() && s.b.unit(who).side == "A";
-            let mut say = |t: f32, kind: &'static str, gain: f32, pitch: f32, x: f32| out.cries.push((s.played(t), Cry { kind, gain, pitch, x }));
+            let mut say = |t: f32, kind: &'static str, gain: f32, pitch: f32, x: f32| out.cries.push((t, Cry { kind, gain, pitch, x }));
             match e.kind.as_str() {
                 "strike" => say(c.land, "strike", 1., 0., x),
                 "queue" => say(c.at, "wake", 1., scale(climb.min(5)) * 0.5, x),
@@ -87,7 +87,7 @@ impl Track {
             let left = if e.kind == "turn" { 1. } else { e.budget as f32 / s.b.budget.max(1) as f32 };
             let v = ramp(1. - left, 0.4, 0.6);
             if out.strain.last().is_none_or(|l| l.1 != v) {
-                out.strain.push((s.played(c.at), v));
+                out.strain.push((c.at, v));
             }
         }
         out.cries.sort_by(|a, b| a.0.total_cmp(&b.0));

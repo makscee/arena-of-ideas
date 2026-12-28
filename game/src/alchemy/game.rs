@@ -17,8 +17,6 @@ use serde::{Deserialize, Serialize};
 
 /// From calling the fight until everyone stands and the battle takes over.
 const ARRIVE: f32 = 1.15;
-/// The winners get a breath at the end.
-const TAIL: f32 = 0.25;
 
 /// A fight that has been called: it waits for `begins` on the table's clock.
 struct Fight {
@@ -199,25 +197,22 @@ impl Game {
     }
     fn fight(&mut self, s: &mut Stage, dt: f32, click: bool, keys: &str) {
         let f = self.fight.as_mut().unwrap();
-        let end = f.film.show.length();
-        f.player.keys(keys, end);
-        // Once it is over any click goes home.
+        let end = f.film.show.end;
+        f.player.keys(keys, &f.film);
         let was = f.player.at;
-        let over = was >= end;
-        let home = over && (click || keys.contains('p')) || f.player.at >= end + TAIL;
-        self.bad = f.film.play(s, &mut f.player, Input { pointer: Some(self.hand.at), click: click && !over, dt });
+        self.bad = f.film.play(s, &mut f.player, Input { pointer: Some(self.hand.at), click, down: self.hand.down, dt });
         self.twice = f.player.twice;
         // Whoever skips hears how it ended, not everything in between at once.
-        let from = if f.player.at - was > 0.4 { end - 1.2 } else { was };
         let now = f.player.at;
-        self.ear.hear(f.track.between(from, now), if f.player.paused { 0.3 } else { 1. }, f.track.strain(now));
+        let from = if f.player.skipped { end - 1.2 } else if f.player.jumped { now } else { was };
+        self.ear.hear(f.track.between(from, now), if f.player.paused || now > end + 1. { 0.3 } else { 1. }, f.track.strain(now));
         cursor(&Pen::new(Cam { shift: Vec2::ZERO, zoom: 1., about: Pos2::ZERO }, s), self.hand.at, if self.hand.down { 0.84 } else { 1. });
-        if home {
+        if f.player.home {
             self.table.t = f.begins + f.player.at;
             self.table.hand = self.hand;
             let f = self.fight.take().unwrap();
             self.table.best = f.best;
-            self.table.leave(&f.film.show, f.film.show.clock(end), f.won);
+            self.table.leave(&f.film.show, end, f.won);
             self.debt = 0.;
             self.kept = None;
         }
@@ -235,13 +230,17 @@ impl Game {
         if let Some(f) = &self.fight {
             v["playing"] = (self.table.t >= f.begins).into();
             v["tau"] = f.player.at.into();
-            v["end"] = f.film.show.length().into();
+            v["end"] = f.film.show.end.into();
             // Moments to look at: numbers of a new size, and the last blow.
             let show = &f.film.show;
-            v["marks"] = show.slams.iter().filter(|s| s.mark > 0).map(|s| (show.played(s.hold), s.mark, s.crown.clone(), s.hits.iter().filter(|h| s.crown.as_ref() == Some(&h.unit)).map(|h| h.total).max(), s.top)).collect::<Vec<_>>().into_iter().map(|m| serde_json::json!(m)).collect();
-            v["tired"] = show.slams.iter().filter_map(|s| s.tired).map(|t| show.played(t)).collect::<Vec<_>>().into();
-            v["last"] = show.last.as_ref().map(|l| serde_json::json!([show.played(l.from), show.played(l.to), l.unit, l.victim, l.act.is_some()])).into();
+            v["marks"] = show.slams.iter().filter(|s| s.mark > 0).map(|s| (s.hold, s.mark, s.crown.clone(), s.hits.iter().filter(|h| s.crown.as_ref() == Some(&h.unit)).map(|h| h.total).max(), s.top)).map(|m| serde_json::json!(m)).collect();
+            v["tired"] = show.slams.iter().filter_map(|s| s.tired).collect::<Vec<_>>().into();
+            v["last"] = show.last.as_ref().map(|l| serde_json::json!([l.from, l.to, l.unit, l.victim, l.act.is_some()])).into();
             v["paused"] = f.player.paused.into();
+            v["done"] = f.player.read(f.film.show.end).into();
+            v["skip"] = serde_json::json!([super::film::bar::BUTTONS[3].1, 706.]);
+            let next = super::film::tally::Tally::next().center();
+            v["onward"] = serde_json::json!([next.x, next.y]);
         }
         page::gameState(&v.to_string());
     }

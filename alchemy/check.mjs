@@ -30,7 +30,7 @@ const all={
  async fights(){
   const s=await late(b,page,9),before=JSON.parse(s).path.length,h=await from(s);await h.step(60);await h.click(h.st.start);for(let i=0;i<90&&!h.st.playing;i++)await h.step(2);await h.step(30);
   const mid=await saved(h),shown=h.st.record;is('the fight plays',h.st.playing);is('its floor is already in the path',mid.path.length===before+1&&mid.run.floor===10,`path ${mid.path.length}, floor ${mid.run.floor}`);
-  for(let i=0;i<900&&h.st.fighting;i++)await h.step(10);await h.step(30);const end=await saved(h);
+  await h.click(h.st.skip);for(let i=0;i<900&&h.st.fighting;i++){if(h.st.done)await h.key('p');await h.step(10)}await h.step(30);const end=await saved(h);
   is('a save from the middle is the save from the end',JSON.stringify([mid.run,mid.best,mid.path])===JSON.stringify([end.run,end.best,end.path]),`record ${shown} then ${mid.best.hit}`);
   const again=await from(mid);await again.step(60);is('reloaded there, the run goes on with its record',again.st.floor===end.run.floor&&again.st.record===end.best.hit,`floor ${again.st.floor}, record ${again.st.record}`)},
  async champions(){
@@ -39,7 +39,7 @@ const all={
   // On the last floor, against the last of them, with a team that cannot lose.
   Object.assign(s.run,{floor:50,wins:49,losses:0,spare:Math.floor(50/JSON.parse(fs.readFileSync(new URL('../crates/arena_alchemy/content.json',import.meta.url))).life_every)});s.run.opponent=champion(40);for(const u of s.run.team){u.p=9e6;u.hp=9e6}
   const h=await from(s);await h.step(60);is('a tower of 50 floors opens',h.st.floor===50,`floor ${h.st.floor}`);await h.click(h.st.start);for(let i=0;i<90&&!h.st.playing;i++)await h.step(2);
-  await h.key('p');for(let i=0;i<900&&h.st.fighting;i++){if(i===3)await h.key('p');await h.step(10)}await h.step(600);const end=await saved(h);
+  await h.key('p');for(let i=0;i<900&&h.st.fighting;i++){if(i===3||h.st.done)await h.key('p');if(i===6)await h.click(h.st.skip);await h.step(10)}await h.step(600);const end=await saved(h);
   is('it is won',h.st.won);is('40 champions stay, the oldest leaves, the newest is on top',end.top.length===40&&end.top[0][0].origin.wins===2&&end.top[39][0].origin.wins===50,`${end.top.length}, ${end.top[0][0].origin.wins} to ${end.top.at(-1)[0].origin.wins}`);is('nothing is off the screen or covered',!h.st.bad?.length,JSON.stringify(h.st.bad?.slice(0,3)));
   await h.click(h.st.again);await h.step(60);is('and a new run begins',h.st.floor===1&&!h.st.over);is('no complaints',!h.errors.length,h.errors[0])},
  // A page of its own, with a real clock and the browser's real storage.

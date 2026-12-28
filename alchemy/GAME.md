@@ -21,18 +21,20 @@ Same place, same idea, so it can be learnt: **up** stays (this unit, or the same
 |---|---|---|---|---|
 | Battle Start `start` | the fight begins, 0 | self | front foe | random ally |
 | Strike `strike` | it strikes, **half** its power | self | the foe it struck | – |
-| Damage Dealt `dealt` | another ally's damage lands on them, **half** of it | self | the foe hit | random ally |
+| Damage Dealt `dealt` | another ally's damage lands on them, **once a turn** for each unit that has it, **a quarter** of that damage | self | the foe hit | random ally |
 | Damage Taken `taken` | it is hit and lives, **half** the hit, blocked part included (M liked "a block can start an answer") | self | the attacker | – |
 | Ally Summon `asummon` | another unit summons for us, **half** the HP | self | front foe | the new ally |
 | Enemy Summon `esummon` | they summon, **half** the HP | self | the new foe | random ally |
-| Ally Death `adeath` | another ally dies, **half** its max HP | self | the killer | random ally |
-| Enemy Death `edeath` | a foe dies, **half** the last hit | self | random foe | random ally |
-| Ally Shielded `ashield` | another unit shields one of ours, the Shield | self | front foe | that ally |
-| Ally Healed `ahp` | another unit gives one of ours HP, that HP | self | front foe | that ally |
+| Ally Death `adeath` | another ally dies, **a quarter** of its max HP | self | the killer | random ally |
+| Enemy Death `edeath` | a foe dies, **a quarter** of the last hit | self | random foe | random ally |
+| Ally Shielded `ashield` | another unit shields one of ours, **double** the Shield | self | front foe | that ally |
+| Ally Healed `ahp` | another unit gives one of ours HP, **double** that HP | self | front foe | that ally |
 | Ally Empowered `apower` | another unit gives one of ours power, **double** that power | self | front foe | that ally |
-| Enemy Shielded `eshield` | a foe gains Shield, the Shield | self | that foe | random ally |
+| Enemy Shielded `eshield` | a foe gains Shield, **double** the Shield | self | that foe | random ally |
 
-**Half** is Maks's idea: "a multiplier on triggers [...] frequent triggers halving the value". It is a number in the data (`mult`), as is a double. Half always rounds up.
+**Half** is Maks's idea: "a multiplier on triggers [...] frequent triggers halving the value". The multiplier lives in the data (`mult`). Fractions round up.
+
+**A, 2026-12-28.** Maks said “damage dealt may be the easiest to retrigger and chain”. Each Damage Dealt unit now reacts once per turn, to the first slam in which another ally hits a foe. Add the other allies’ hits in that slam, including blocked damage. The unit’s own hits never counted. Both sides still share ten activations. See [BALANCE.md](BALANCE.md) for the comparison.
 
 Maks approved the last four names on 2026-12-28.
 
@@ -74,7 +76,7 @@ Plague's Skeleton is the real game's rule (2024), lost in the experiment. Bomb i
 - Climb a tower of 10 floors. One shop, then one fight per floor against a team that a real run left on that floor. Go up after a win or a loss.
 - 4 lives. A loss or a draw costs one. At 0 the run is over. Reaching floor 5 and floor 10 banks a life. The next win gives a lost one back, never more than 4 (M).
 - Floor 10 is the champion. Beat it and **your team becomes the champion of floor 11** for the next run (kept in the browser when it allows storage).
-- **Shop:** 4 gold on floor 1, enough for one hero (M), then 6, 6 and 7 a floor. Unspent gold stays. A hero costs 3, a stack straight from the shop 2 (M). Reroll 1. Sell 1. Freeze is free. 3 offers, 4 from floor 2, 5 from floor 4 (A). Five places in the team. The same offers stay after a purchase, the bought one leaves a gap.
+- **Shop:** 4 gold on floor 1, enough for one hero (M), then 6, 6 and 7 a floor. Unspent gold stays. A hero costs 3, a stack straight from the shop 2 (M). Reroll 1. Sell 1. Freeze is free. 3 offers, 4 from floor 2, 5 from floor 4 (A). Five places in the team. **A bench** (M: "kinda want to have a couple bench slots") of two slots (**A**): whoever waits there is ours, can be bought there, stacked, fused, rebuilt and sold, but does not fight, so it does not earn the fight it needs before it can fuse. The same offers stay after a purchase, the bought one leaves a gap.
 - Tiers open on floors 1, 3, 5 and 7 (M). Every open hero is equally likely.
 - **The next enemy stays hidden** until the fight starts, on every floor (M, 2026-12-28: "previewing next enemy breaks gameplay significantly"). Nothing in the shop hints at it. **A:** the champion is hidden too.
 

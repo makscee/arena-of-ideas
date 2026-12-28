@@ -8,6 +8,15 @@ pub struct Player {
     pub at: f32,
     pub paused: bool,
     pub twice: bool,
+    /// The player has read how it ended and goes on.
+    pub home: bool,
+    /// One step forward: it runs to here and stops.
+    until: Option<f32>,
+    /// The hand holds the line of time.
+    drag: bool,
+    /// It went somewhere else instead of playing on: what lies between is not heard.
+    pub jumped: bool,
+    pub skipped: bool,
     dim: f32,
     focus: Option<(Thing, f32)>,
     /// What was looked at last fades out where it was.
@@ -21,76 +30,146 @@ pub struct Player {
 pub struct Input {
     pub pointer: Option<Pos2>,
     pub click: bool,
+    pub down: bool,
     pub dt: f32,
 }
 impl Player {
     pub fn new(twice: bool) -> Self {
         Self { twice, ..Default::default() }
     }
-    pub fn keys(&mut self, keys: &str, end: f32) {
+    pub fn keys(&mut self, keys: &str, film: &Film) {
         for key in keys.chars() {
             match key {
-                'p' => self.toggle(end),
+                'p' if self.at >= film.show.end => self.home |= self.read(film.show.end),
+                'p' => self.toggle(film.show.end),
                 's' => self.twice = !self.twice,
+                'b' => self.back(film),
+                'n' => self.forth(film),
                 _ => {}
             }
         }
     }
-    pub fn toggle(&mut self, end: f32) {
+    /// Whether how it ended is there to read.
+    pub fn read(&self, end: f32) -> bool {
+        self.at > end + CURTAIN + 0.2
+    }
+    fn toggle(&mut self, end: f32) {
+        self.until = None;
         if self.at < end {
             self.paused = !self.paused;
             self.click = Some(0.);
         }
     }
+    fn go(&mut self, t: f32) {
+        self.at = t;
+        self.until = None;
+        self.jumped = true;
+    }
+    fn back(&mut self, film: &Film) {
+        self.go(film.line.before(self.at.min(film.show.end)));
+        self.paused = true;
+    }
+    /// It plays what happens next and stops. Asked again on the way, it is there at once.
+    fn forth(&mut self, film: &Film) {
+        if let Some(t) = self.until {
+            self.go(t);
+        }
+        self.until = film.line.next(self.at);
+        self.paused = false;
+    }
 }
+/// How long the winners have the stage before the sum of the fight.
+const CURTAIN: f32 = 0.75;
 impl Film {
     /// The fight under a person's hand.
     pub fn play(&self, s: &mut Stage, p: &mut Player, input: Input) -> Vec<String> {
         let show = &self.show;
-        let end = show.length();
+        let end = show.end;
         let spare = (s.size - vec2(W, 720.)) * 0.5;
         let pad = vec2(if spare.x < 0.5 { 0. } else { spare.x }, if spare.y < 0.5 { 0. } else { spare.y });
         let hand = input.pointer.map(|q| q - pad);
-        if !p.paused {
+        let foot = 706.;
+        let press = hand.and_then(|h| bar::at(h, foot));
+        (p.jumped, p.skipped) = (false, false);
+        if input.click {
+            match press {
+                Some(bar::Press::Back) => p.back(self),
+                Some(bar::Press::Forth) if p.at < end => p.forth(self),
+                Some(bar::Press::Play) if p.at >= end => {
+                    p.go(0.);
+                    p.paused = false;
+                }
+                Some(bar::Press::Play) => p.toggle(end),
+                Some(bar::Press::Speed) => p.twice = !p.twice,
+                Some(bar::Press::Skip) if p.at < end => {
+                    p.go(end);
+                    (p.paused, p.jumped, p.skipped) = (false, false, true);
+                }
+                Some(bar::Press::Line) => p.drag = true,
+                None if p.read(end) => {
+                    let h = hand.unwrap_or_default();
+                    if Tally::next().contains(h) {
+                        p.home = true;
+                    } else if Tally::graph().contains(h) {
+                        p.go(bar::t_of(h.x, end));
+                        p.paused = false;
+                    }
+                }
+                _ => {}
+            }
+        }
+        p.drag &= input.down;
+        if let Some(h) = hand.filter(|_| p.drag) {
+            let to = bar::t_of(h.x, end);
+            if (to - p.at).abs() > 0.001 {
+                p.go(to);
+            }
+        } else if !p.paused {
             p.at += input.dt * if p.twice { 2. } else { 1. };
+            if let Some(t) = p.until.filter(|t| p.at >= *t) {
+                p.until = None;
+                if t < end {
+                    p.at = t;
+                    p.paused = true;
+                }
+            }
         }
         if let Some(c) = &mut p.click {
             *c += input.dt;
         }
-        let f = p.at;
-        let over = f >= end;
-        let tau = show.clock(f);
+        let t = p.at;
+        let over = t >= end;
+        let flat = Cam { shift: pad, zoom: 1., about: Pos2::ZERO };
+        let curtain = smooth(ramp(t, end + CURTAIN, 0.3));
+        if curtain >= 1. {
+            // How it ended has the stage to itself.
+            let mut pen = Pen::new(flat, s);
+            pen.warm();
+            pen.keep = Some(Rect::from_min_size(Pos2::ZERO, pen.s.size).shrink(5.));
+            backdrop(&pen, &show.geo_at(end), t + show.base, 1., 1., 1.);
+            let k = ramp(t, end + CURTAIN + 0.3, 0.35);
+            self.tally.draw(&mut pen, show, &self.line, k, t + show.base, hand);
+            self.line.draw(&pen, show, foot, end, hand, press, p.drag, false, p.twice);
+            return pen.check();
+        }
         let look = Look { dim: 0., hot: vec![], hand: None };
-        let mut cam = camera(show, tau);
+        let mut cam = camera(show, t);
         cam.shift += pad;
-        let mut scene = Scene { w: show, g: show.geo_at(tau), t: tau, look, digits_now: show.digits(tau), pen: Pen::new(cam, s) };
+        let mut scene = Scene { w: show, g: show.geo_at(t), t, look, digits_now: show.digits(t), pen: Pen::new(cam, s) };
         scene.pen.warm();
         // A slam shakes the board only as far as its lowest line still shows.
         let low = show.lives.keys().filter(|u| scene.stands(u)).flat_map(|u| scene.chips(u)).map(|c| c.at.y + c.size * 0.4).fold(0., f32::max);
-        let spill = scene.pen.cam.at(pos2(0., low)).y - (scene.pen.s.size.y - 6.);
+        let spill = scene.pen.cam.at(pos2(0., low)).y - (pad.y + foot - 16.);
         scene.pen.cam.shift.y -= spill.max(0.);
         scene.pen.keep = Some(Rect::from_min_size(Pos2::ZERO, scene.pen.s.size).shrink(5.));
 
         // What the hand is on.
         let dial = scene.dial() + 8.;
-        let at_dial = !over && hand.is_some_and(|h| (h - scene.budget_at()).length() < dial);
-        let foot = 720. + pad.y - 17.;
-        let right = W + pad.x - 22.;
-        let strip = |x: f32, w: f32| Rect::from_min_max(pos2(x - 8., foot - 15.), pos2(x + w + 8., foot + 15.));
-        let (at_speed, at_skip) = (strip(right - 24., 24.), strip(right - 66., 20.));
-        let on = |r: Rect| hand.is_some_and(|h| r.contains(h));
-        let busy = at_dial || on(at_speed) || on(at_skip);
-        if input.click {
-            if at_dial {
-                p.toggle(end);
-            } else if on(at_speed) {
-                p.twice = !p.twice;
-            } else if on(at_skip) {
-                p.at = end;
-                p.paused = false;
-            }
+        let at_dial = !over && press.is_none() && !p.drag && hand.is_some_and(|h| (h - scene.budget_at()).length() < dial);
+        if input.click && at_dial {
+            p.toggle(end);
         }
-        let thing = if busy { None } else { hand.and_then(|h| scene.under_hand(h)) };
+        let thing = if at_dial || over || press.is_some() || p.drag { None } else { hand.and_then(|h| scene.under_hand(h)) };
         match (&mut p.focus, thing) {
             (Some((a, age)), Some(b)) if *a == b => *age += input.dt,
             (was, now) => {
@@ -105,8 +184,8 @@ impl Film {
             *out += input.dt;
         }
         p.last = p.last.take().filter(|l| l.2 < 0.12);
-        // A pause dims the board a little, a look dims everything else.
-        let goal = if !p.paused || over { 0. } else if p.focus.is_some() { 1. } else { 0.45 };
+        // A look dims everything else. A pause alone changes nothing: it is there to look at.
+        let goal = if !p.paused || over || p.focus.is_none() { 0. } else { 1. };
         p.dim += (goal - p.dim) * (1. - (-input.dt * 14.).exp());
         if (goal - p.dim).abs() < 0.01 {
             p.dim = goal;
@@ -118,10 +197,9 @@ impl Film {
         }
         scene.draw();
         let mut bad = scene.pen.check();
-        scene.pen.cam = Cam { shift: pad, zoom: 1., about: Pos2::ZERO };
-        scene.bars(if p.paused && !over { p.dim.max(0.3) / 0.45 } else { 0. }.min(1.));
+        scene.pen.cam = flat;
         let center = scene.budget_at();
-        if at_dial && !p.paused {
+        if at_dial {
             scene.pen.ring(center, dial - 1., 4., Color32::WHITE, 0.45);
         }
         if let Some(q) = p.click.map(|c| c / 0.45).filter(|q| *q < 1. && !over) {
@@ -151,19 +229,12 @@ impl Film {
                 }
             }
         }
-
-        // Tiny controls in the corners.
-        let pen = &scene.pen;
-        let ink = |r: Rect| if on(r) { 1f32 } else { 0.42 };
-        pen.num(if p.twice { "2×" } else { "1×" }, pos2(right, foot), Side::Right, 17., ICE, ICE, if p.twice { ink(at_speed).max(0.8) } else { ink(at_speed) }, ICE, 0.);
-        let c = pos2(right - 56., foot);
-        // Straight to the end.
-        let k = if over { 0. } else { ink(at_skip) };
-        for x in [-7., 0.] {
-            pen.line(c + vec2(x, -6.), c + vec2(x + 6., 0.), 2.2, ICE, k);
-            pen.line(c + vec2(x, 6.), c + vec2(x + 6., 0.), 2.2, ICE, k);
+        if curtain > 0. {
+            let all = Rect::from_min_size(Pos2::ZERO, scene.pen.s.size).translate(-pad).expand(20.);
+            scene.pen.plate(all, 0., fade(Color32::from_rgb(4, 5, 12), curtain), Color32::TRANSPARENT, 0.);
         }
-        pen.line(c + vec2(8., -6.), c + vec2(8., 6.), 2.2, ICE, k);
+        self.line.draw(&scene.pen, show, foot, t.min(end), hand, press, p.drag, !p.paused && !over, p.twice);
+        bad.extend(scene.pen.check());
         bad
     }
 }

@@ -17,6 +17,6 @@ const was=base.heroes.find(h=>h.name==='Caster').hp;assert.deepEqual(change(base
 const f={q:'plague',tiers:[],triggers:[],abilities:[],group:'none',sort:'hp',changed:false},v=view(base,f,{late:{},links:()=>0,changed:()=>false})[0].heroes;
 assert(v.length&&v.every(h=>h.ability==='plague')&&v.every((h,i)=>!i||h.hp<=v[i-1].hp));console.log('ok   changes, undoing, search and sorting');
 const page=process.argv.find(x=>x.startsWith('--page='))?.slice(7),b=await launch();
-const rich=change(base,change(base,{},'rules','gold',null,[9]),'heroes','Caster','p',77);
-for(let seed=1,found=false;!found;seed++){assert(seed<30);const g=await open(b,{page,seed,hash:'&tune='+pack(rich)});await g.step(40);assert.equal(g.st.gold,9);const c=g.offers().find(o=>o.data.looks[0]==='Caster');if(c){assert.equal(c.data.p,77);found=true;assert.equal(await g.p.textContent('#tuned'),'Your numbers')}assert.deepEqual(g.errors,[]);await g.p.close()}
+const rich=change(base,change(base,{},'rules','gold',null,[9]),'heroes','Passer','p',77);
+for(let seed=1,found=false;!found;seed++){assert(seed<30);const g=await open(b,{page,seed,hash:'&tune='+pack(rich)});await g.step(40);assert.equal(g.st.gold,9);const c=g.offers().find(o=>o.data.looks[0]==='Passer');if(c){assert.equal(c.data.p,77);found=true;assert.equal(await g.p.textContent('#tuned'),'Your numbers')}assert.deepEqual(g.errors,[]);await g.p.close()}
 const g=await open(b,{page,seed:1});await g.step(30);assert.equal(g.st.gold,base.gold[0]);await b.close();console.log('ok   the game plays with changed numbers, and without them as shipped\nall well');

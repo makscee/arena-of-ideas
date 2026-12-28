@@ -34,9 +34,10 @@ fn coins(pen: &Pen, tb: &Table) {
     let shy = (1. - ramp(t - tb.short, 0., 0.5)).powi(2);
     let own: Vec<&Coin> = tb.coins.iter().filter(|c| c.spent.is_none()).collect();
     let (n, price) = (own.len(), tb.price() as usize);
+    let go = going(n, price.min(n));
     for (i, c) in own.iter().enumerate() {
         // Those that would go are lit while something to buy is in the hand.
-        let hot = i + price >= n && !tb.over();
+        let hot = go.contains(&i) && !tb.over();
         let new = ramp(t, c.born, 0.12);
         coin(pen, c.at.x + vec2((t * 60.).sin() * 3. * shy, 0.), 6.4 * if hot { 1.15 } else { 1. }, if hot { 1. } else { 0.72 }, k * new);
     }
@@ -64,7 +65,7 @@ fn coins(pen: &Pen, tb: &Table) {
     // One of ours in the hand could become these.
     let more = content::rules().sell as usize;
     let sell = tb.selling();
-    if sell == 0 && tb.held_unit().and_then(|h| tb.unit(h)).is_some_and(|u| u.row()) {
+    if sell == 0 && tb.held_unit().and_then(|h| tb.unit(h)).is_some_and(|u| u.ours()) {
         let k = ramp(t, tb.grabbed + 0.1, 0.25) * (0.3 + 0.12 * (t * 4.).sin());
         for i in n..n + more {
             pen.ring(coin_at(&b, i, n + more), 7., 1.8, GOLD, k * 1.6);

@@ -1,5 +1,7 @@
 use crate::*;
 use serde::{Deserialize, Serialize};
+/// Unit places from here on are the bench: `BENCH + slot`. Below it they are the team, from the front.
+pub const BENCH: usize = 100;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Action {
     Buy { offer: usize, place: usize },
@@ -40,6 +42,9 @@ pub struct Run {
     /// Lives banked on the way up. A win spends one when a life is missing.
     pub spare: u32,
     pub team: Vec<Unit>,
+    /// They wait: no fight, no damage, and no fight on their record either.
+    #[serde(default)]
+    pub bench: Vec<Option<Unit>>,
     pub offers: Vec<Option<Offer>>,
     pub opponent: Opponent,
     pub fusion: Option<Fusion>,
@@ -62,6 +67,7 @@ impl Run {
             losses: 0,
             spare: 0,
             team: vec![],
+            bench: vec![None; c.bench],
             offers: vec![],
             opponent,
             fusion: None,
@@ -96,6 +102,9 @@ impl Run {
     }
     pub fn validate(&self, c: &Content) -> RulesResult<()> {
         validate_team(c, &self.team)?;
+        if self.bench.len() > c.bench {
+            return Err("too many bench slots".into());
+        }
         validate_team(c, &self.opponent.team)?;
         if self.floor == 0
             || self.lives > c.lives
@@ -113,6 +122,12 @@ impl Run {
             .iter()
             .flat_map(|u| u.nodes.iter().map(|n| n.key))
             .collect();
+        for u in self.bench.iter().flatten() {
+            u.validate(c)?;
+            if u.nodes.iter().any(|n| !keys.insert(n.key)) {
+                return Err("duplicate key on the bench".into());
+            }
+        }
         for o in self.offers.iter().flatten() {
             o.unit.validate(c)?;
             if o.unit.nodes.len() != 1 || !keys.insert(o.unit.id) {
@@ -128,10 +143,55 @@ impl Run {
         }
         Ok(())
     }
-    fn member(&self, i: usize) -> RulesResult<&Unit> {
+    /// Whoever stands at a place, in the team or on the bench.
+    pub fn at(&self, i: usize) -> Option<&Unit> {
+        match i.checked_sub(BENCH) {
+            Some(slot) => self.bench.get(slot)?.as_ref(),
+            None => self.team.get(i),
+        }
+    }
+    /// Everybody who is yours, with their places.
+    pub fn members(&self) -> impl Iterator<Item = (usize, &Unit)> {
+        let bench = self.bench.iter().enumerate();
         self.team
-            .get(i)
-            .ok_or_else(|| format!("no unit at place {i}"))
+            .iter()
+            .enumerate()
+            .chain(bench.filter_map(|(i, u)| Some((BENCH + i, u.as_ref()?))))
+    }
+    /// The first empty bench slot.
+    pub fn bench_room(&self) -> Option<usize> {
+        self.bench
+            .iter()
+            .position(Option::is_none)
+            .map(|i| BENCH + i)
+    }
+    fn member(&self, i: usize) -> RulesResult<&Unit> {
+        self.at(i).ok_or_else(|| format!("no unit at place {i}"))
+    }
+    fn put(&mut self, i: usize, u: Unit) {
+        match i.checked_sub(BENCH) {
+            Some(slot) => self.bench[slot] = Some(u),
+            None => self.team[i] = u,
+        }
+    }
+    fn lift(&mut self, i: usize) -> Unit {
+        match i.checked_sub(BENCH) {
+            Some(slot) => self.bench[slot].take().unwrap(),
+            None => self.team.remove(i),
+        }
+    }
+    /// A free place where a unit can be set down. In the team those behind step back.
+    fn free(&self, c: &Content, i: usize) -> bool {
+        match i.checked_sub(BENCH) {
+            Some(slot) => self.bench.get(slot).is_some_and(Option::is_none),
+            None => i <= self.team.len() && self.team.len() < c.team_size,
+        }
+    }
+    fn set_down(&mut self, i: usize, u: Unit) {
+        match i.checked_sub(BENCH) {
+            Some(slot) => self.bench[slot] = Some(u),
+            None => self.team.insert(i, u),
+        }
     }
     fn offer(&self, i: usize) -> RulesResult<&Unit> {
         self.offers
@@ -160,15 +220,15 @@ impl Run {
             (stack(base, drop)?, None)
         } else {
             let open = Fusion {
-                unit: into - usize::from(from < into),
+                unit: into - usize::from(from < into && into < BENCH),
                 other: fuse(c, base, drop, drop.trigger)?,
                 moved: vec![],
                 before: Box::new(self.clone()),
             };
             (fuse(c, base, drop, base.trigger)?, Some(open))
         };
-        self.team[into] = built;
-        self.team.remove(from);
+        self.put(into, built);
+        self.lift(from);
         self.fusion = open;
         Ok(())
     }
@@ -197,18 +257,20 @@ impl Run {
         {
             return Err("seal or cancel the fusion first".into());
         }
+        // A run saved before there was a bench.
+        self.bench.resize(c.bench, None);
         match action {
             Buy { offer, place } => {
-                if place > self.team.len() || self.team.len() >= c.team_size {
+                if !self.free(c, place) {
                     return Err("no room at this place".into());
                 }
                 let u = self.take(offer, c.cost)?;
-                self.team.insert(place, u)
+                self.set_down(place, u)
             }
             BuyAndStack { offer, into } => {
                 let built = stack(self.member(into)?, self.offer(offer)?)?;
                 self.take(offer, c.stack)?;
-                self.team[into] = built
+                self.put(into, built)
             }
             Fuse { from, into } => self.combine(c, from, into, false)?,
             Stack { from, into } => self.combine(c, from, into, true)?,
@@ -218,7 +280,10 @@ impl Run {
             Cancel => *self = *self.fusion.take().ok_or("no open fusion")?.before,
             SwapTrigger => {
                 let f = self.fusion.as_mut().ok_or("no open fusion")?;
-                let current = &mut self.team[f.unit];
+                let current = match f.unit.checked_sub(BENCH) {
+                    Some(slot) => self.bench[slot].as_mut().unwrap(),
+                    None => &mut self.team[f.unit],
+                };
                 if f.other.trigger == current.trigger {
                     return Err("both triggers are identical".into());
                 }
@@ -228,7 +293,7 @@ impl Run {
             }
             MoveAbility { unit, key, to } => {
                 let u = self.member(unit)?.move_ability(c, key, to)?;
-                self.team[unit] = u;
+                self.put(unit, u);
                 if let Some(f) = &mut self.fusion
                     && !f.moved.contains(&key)
                 {
@@ -237,16 +302,26 @@ impl Run {
             }
             Reorder { from, to } => {
                 self.member(from)?;
-                self.member(to)?;
                 if from == to {
                     return Err("choose a different place".into());
                 }
-                let u = self.team.remove(from);
-                self.team.insert(to, u)
+                if from < BENCH && to < BENCH {
+                    self.member(to)?;
+                    let u = self.lift(from);
+                    self.set_down(to, u)
+                } else if self.free(c, to) {
+                    let u = self.lift(from);
+                    self.set_down(to, u)
+                } else {
+                    // Somebody is there and there is no room beside them: they trade places.
+                    let (u, other) = (self.member(from)?.clone(), self.member(to)?.clone());
+                    self.put(to, u);
+                    self.put(from, other)
+                }
             }
             Sell { unit } => {
                 self.member(unit)?;
-                self.team.remove(unit);
+                self.lift(unit);
                 self.gold = add(self.gold, c.sell)
             }
             Reroll => {
@@ -299,7 +374,7 @@ impl Run {
         if self.over {
             return out;
         }
-        for (unit, u) in self.team.iter().enumerate() {
+        for (unit, u) in self.members() {
             if self.fusion.as_ref().is_some_and(|f| f.unit != unit) {
                 continue;
             }
@@ -325,11 +400,15 @@ impl Run {
         }
         if let Some(f) = &self.fusion {
             out.extend([Seal, Cancel]);
-            if f.other.trigger != self.team[f.unit].trigger {
+            if self
+                .at(f.unit)
+                .is_some_and(|u| u.trigger != f.other.trigger)
+            {
                 out.push(SwapTrigger)
             }
             return out;
         }
+        let bench = BENCH..BENCH + self.bench.len();
         // Even a player who spent everything and sold the last hero can advance.
         out.push(StartFight);
         if self.gold >= c.reroll {
@@ -338,24 +417,31 @@ impl Run {
         for (offer, slot) in self.offers.iter().enumerate() {
             let Some(o) = slot else { continue };
             out.push(Freeze { offer });
-            if self.gold >= c.cost && self.team.len() < c.team_size {
-                for place in 0..=self.team.len() {
-                    out.push(Buy { offer, place })
+            if self.gold >= c.cost {
+                for place in (0..=self.team.len()).chain(bench.clone()) {
+                    if self.free(c, place) {
+                        out.push(Buy { offer, place })
+                    }
                 }
             }
-            for (into, a) in self.team.iter().enumerate() {
+            for (into, a) in self.members() {
                 if self.gold >= c.stack && stack(a, &o.unit).is_ok() {
                     out.push(BuyAndStack { offer, into })
                 }
             }
         }
-        for (from, b) in self.team.iter().enumerate() {
+        for (from, b) in self.members() {
             out.push(Sell { unit: from });
-            for (into, a) in self.team.iter().enumerate() {
+            for to in (0..=self.team.len()).chain(bench.clone()) {
+                let free = (from >= BENCH || to >= BENCH) && self.free(c, to);
+                if from != to && (free || self.at(to).is_some()) {
+                    out.push(Reorder { from, to })
+                }
+            }
+            for (into, a) in self.members() {
                 if from == into {
                     continue;
                 }
-                out.push(Reorder { from, to: into });
                 if can_fuse(c, a, b) {
                     out.push(Fuse { from, into })
                 }
