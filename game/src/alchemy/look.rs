@@ -1166,10 +1166,14 @@ impl Look<'_, '_, '_> {
             let mut tries: Vec<_> = spots.map(|(off, face)| self.aside(content::side(&a.says), x.at.x + off, face, ink, k)).into();
             if d.x != 0. {
                 // Under the node, away from its middle, a word a line: there two sides never meet.
-                tries.push(content::side(&a.says).split(' ').enumerate().flat_map(|(i, w)| {
-                    let at = x.at.x + vec2(d.x * 4., half + 12. + 12. * i as f32);
-                    self.aside(w, at, vec2(d.x, 0.), ink, k)
-                }).collect());
+                // On a crowded board a line lower, or above it.
+                let lines = content::side(&a.says).split(' ').count() as f32;
+                for top in [half + 12., half + 24., -half - 12. * lines] {
+                    tries.push(content::side(&a.says).split(' ').enumerate().flat_map(|(i, w)| {
+                        let at = x.at.x + vec2(d.x * 4., top + 12. * i as f32);
+                        self.aside(w, at, vec2(d.x, 0.), ink, k)
+                    }).collect());
+                }
             }
             out.extend(self.freest(tries, taken));
         }
