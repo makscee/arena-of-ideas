@@ -11,7 +11,7 @@ alchemy/build.sh data play  # only new numbers and words into the last build, a 
 alchemy/build.sh play host  # also alchemy/out/host: the site, small files and the gallery
 node alchemy/serve.mjs alchemy/out/host 8931   # that site on this machine
 ```
-Every build also writes the gallery, `alchemy/out/gallery.html`.
+`alchemy/deploy.sh` puts `alchemy/out/host` online and checks that it arrived. Every build also writes the gallery, `alchemy/out/gallery.html`.
 
 ## Play
 Open the page. It keeps the run, also after closing. Drag to buy, order, fuse and sell. **Space** fights or pauses, **R** rerolls, **M** mutes, **F** shows the speed. `#seed=7` starts a certain run.
