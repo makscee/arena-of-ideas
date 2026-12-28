@@ -24,7 +24,7 @@ cargo run --release -p arena_alchemy --bin balance -- report
 - Written runs in `film/` belong to the numbers they were found on. `cargo run --release -p arena_alchemy --bin film` finds new ones.
 
 ## Film
-Needs Node, Playwright (`PLAYWRIGHT=…/node_modules/playwright`) and ffmpeg. The clock is held, so a slow machine makes the same film.
+Needs Node, Playwright (where Node finds it, or `PLAYWRIGHT=…/node_modules/playwright`) and ffmpeg. The clock is held, so a slow machine makes the same film.
 ```sh
 P=alchemy/out/play.html
 node alchemy/perform.mjs alchemy/film/03.json run.json --page=$P --brisk=2,3,4,7,8,9
@@ -36,11 +36,12 @@ node alchemy/record.mjs run.json full.mp4 --page=$P --mb=115 --short=short.mp4 -
 | | |
 |---|---|
 | `node alchemy/play.mjs 21` | a bot plays a whole run with the mouse; `faults` has to stay empty |
+| `node alchemy/check.mjs $P` | the pointer taken away, a second finger, saves in long runs, in a fight and on a full storage, 40 champions; ends with `all well` |
 | `node alchemy/browsers.mjs $P zen` or `chrome` | frames a second in a real browser, hidden |
 | `node alchemy/browsers.mjs $P zen late.json` | the same on the fullest table, from `node alchemy/late.mjs $P > late.json` |
 | `node alchemy/loud.mjs 31` | loudness of every shop, fight and the biggest hit; `--ten` for ten triggers in a row |
 | `cargo test --locked -p arena_alchemy` | the rules |
-| `cargo test --locked -p arena --features alchemy --bin alchemy` | how long the fights take |
+| `cargo test --locked -p arena --features alchemy --bin alchemy` | the hand, the crown, the tower, a stored run, and how long the fights take |
 
 ## Read more
 [GAME.md](GAME.md) the rules and why, [SCREENS.md](SCREENS.md) what the player sees, [BALANCE.md](BALANCE.md) how the numbers were found, [film/README.md](film/README.md) the runs to film, [EVENTS.md](../crates/arena_alchemy/EVENTS.md) the log of a fight.

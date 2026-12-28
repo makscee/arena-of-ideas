@@ -2223,6 +2223,10 @@ mod tests {
         t
     }
     fn grab(t: &mut Table, ours: bool, to: Pos2) {
+        // Whatever still flies home lands first.
+        for _ in 0..120 {
+            t.step(Hand { lost: false, ..t.hand });
+        }
         let at = t.units.iter().find(|u| if ours { u.row() } else { matches!(u.home, Home::Offer(_)) }).unwrap().at.x;
         moved(t, at, false);
         moved(t, at, true);
