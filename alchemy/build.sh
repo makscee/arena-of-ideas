@@ -9,7 +9,7 @@ T="${CARGO_TARGET_DIR:-$PWD/target}"
 P=lab; O=index.html; ONLY=; HOST=
 for a in "$@"; do case "$a" in play) P=web; O=play.html;; data) ONLY=1;; host) HOST=1;; esac; done
 if [ -z "$ONLY" ]; then
-  CARGO_TARGET_DIR="$T" cargo build --locked -p arena --features alchemy --bin alchemy --profile $P --target wasm32-unknown-unknown
+  CARGO_TARGET_DIR="$T" cargo build --locked -p arena --bin alchemy --profile $P --target wasm32-unknown-unknown
   mkdir -p alchemy/out/$P
   wasm-bindgen --target web --no-typescript --out-name game --out-dir alchemy/out/$P "$T/wasm32-unknown-unknown/$P/alchemy.wasm"
 fi

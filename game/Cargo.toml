@@ -3,36 +3,20 @@ name = "arena"
 version = "0.1.0"
 edition = "2024"
 publish = false
-default-run = "arena"
 
 [dependencies]
-arena_alchemy = { path = "../crates/arena_alchemy", optional = true }
-arena_core = { path = "../crates/arena_core" }
+arena_alchemy = { path = "../crates/arena_alchemy" }
 bevy = { version = "0.18", default-features = false, features = [
     "default_app", "bevy_winit", "bevy_ui_render", "default_font",
     "webgl2", "x11", "wayland",
 ] }
 bevy_egui = { version = "0.39.1", default-features = false, features = ["default_fonts", "render", "manage_clipboard"] }
-lewton = "0.10"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-rodio = { version = "0.20", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
 
-[features]
-arena-review = []
-alchemy = ["dep:arena_alchemy"]
-
-[[bin]]
-name = "arena-review"
-path = "src/constellation/main.rs"
-required-features = ["arena-review"]
-
 [[bin]]
 name = "alchemy"
 path = "src/alchemy/main.rs"
-required-features = ["alchemy"]

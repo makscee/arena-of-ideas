@@ -20,5 +20,5 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --locked --workspace --all-targets
       - run: cargo test --locked --workspace
-      - name: Check standalone WebGL2 game
+      - name: Check the game for the browser
         run: cargo check --locked -p arena --target wasm32-unknown-unknown
