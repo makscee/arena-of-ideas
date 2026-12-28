@@ -22,7 +22,7 @@ pub fn clock_of(id: &str) -> f32 {
     3. * hash(id.bytes().fold(0., |a, b| a * 1.7 % 91. + b as f32))
 }
 /// Hands back every text it drew, and what is off screen or on top of something.
-pub fn draw_table(tb: &Table, s: &mut Stage, record: u32) -> (Vec<String>, Vec<String>) {
+pub fn draw_table(tb: &Table, s: &mut Stage) -> (Vec<String>, Vec<String>) {
     let mut cam = Cam { shift: Vec2::ZERO, zoom: 1., about: pos2(W * 0.5, 420.) };
     for w in &tb.waves {
         let age = tb.t - w.t;
@@ -45,7 +45,7 @@ pub fn draw_table(tb: &Table, s: &mut Stage, record: u32) -> (Vec<String>, Vec<S
     }
     let pen = Pen::new(cam, s);
     pen.warm();
-    let mut look = Look { tb, b: tb.b, t: tb.t, pen, record, words: vec![], dots: vec![] };
+    let mut look = Look { tb, b: tb.b, t: tb.t, pen, words: vec![], dots: vec![] };
     look.draw();
     let said = look.pen.seen.borrow().iter().map(|s| s.what.clone()).collect();
     (said, look.pen.check())
@@ -56,7 +56,6 @@ pub struct Look<'a, 'b, 'c> {
     pub b: Board,
     pub t: f32,
     pub pen: Pen<'b, 'c>,
-    record: u32,
     /// The small words beside nodes on this frame.
     words: Vec<Word>,
     /// Where the ability in the hand could go.
@@ -116,12 +115,13 @@ impl Look<'_, '_, '_> {
         backdrop(&self.pen, &g, self.t, 1., 1. - tb.shop, 1. - tb.shop);
         self.field();
         floor(&self.pen, &g, 1., &|x| tb.floor_at(x));
+        self.dust();
         self.goals();
-        if !tb.run.over {
+        if !tb.over() {
             self.buttons();
         }
         let moving = std::mem::replace(&mut self.pen.cam, Cam { shift: Vec2::ZERO, zoom: 1., about: Pos2::ZERO });
-        frame::draw(&self.pen, tb, self.record);
+        frame::draw(&self.pen, tb);
         self.pen.cam = moving;
         // The one in the hand goes over everyone else.
         let held = tb.held.as_ref().map(|h| h.unit());
@@ -139,6 +139,7 @@ impl Look<'_, '_, '_> {
         self.ropes(true);
         self.whirl(true);
         self.sealing();
+        frame::pride(&self.pen, tb);
         self.growing();
         self.aiming();
         for w in &self.words {
@@ -212,6 +213,8 @@ impl Look<'_, '_, '_> {
         let wells = self.wells();
         let lead = self.lead().map(|l| (l.0, l.1, ramp(self.t, tb.grabbed, 0.25)));
         let floor_y = self.b.floor_y();
+        // The world goes down past a tower that grows.
+        let climb = (tb.height() * 25.).rem_euclid(27.);
         let warp = |p: Pos2| {
             let mut q = p;
             let mut lit = 0f32;
@@ -229,6 +232,7 @@ impl Look<'_, '_, '_> {
                 q -= d * 0.42 * g;
                 lit += 0.24 * g;
             }
+            q.y += climb;
             // Near the floor they ride its dents.
             q.y += tb.floor_at(p.x) * (-((floor_y - p.y) / 90.).powi(2)).exp();
             (q - p, lit)
@@ -262,6 +266,25 @@ impl Look<'_, '_, '_> {
         self.pen.s.paint.add(Shape::mesh(m));
     }
 
+    /// What a landing throws up, along the floor.
+    fn dust(&self) {
+        let y = self.b.floor_y();
+        for p in &self.tb.puffs {
+            let age = self.t - p.t;
+            let mut m = epaint::Mesh::default();
+            for i in 0..(14. * p.force) as usize {
+                let h = |k: f32| hash(i as f32 * 1.7 + k + p.t);
+                let a = age / (0.3 + 0.35 * h(1.));
+                if a >= 1. {
+                    continue;
+                }
+                let s = if i % 2 == 0 { 1. } else { -1. };
+                let at = |a: f32| pos2(p.at.x + s * self.b.g.r * 0.7 + s * (30. + 110. * h(2.)) * p.force * out3(a), y - (4. + 34. * h(3.) * p.force) * (a * PI).sin());
+                self.pen.trail_into(&mut m, &[(at((a - 0.14).max(0.)), 0.), (at(a), 0.75 * (1. - a))], 3., if h(4.) > 0.5 { ICE } else { LEFT });
+            }
+            self.pen.s.paint.add(Shape::mesh(m));
+        }
+    }
     /// Where it lands: a waiting ring in the floor, or gold around whoever can take it.
     fn goals(&self) {
         let tb = self.tb;
@@ -363,7 +386,7 @@ impl Look<'_, '_, '_> {
         smooth(ramp(self.b.g.unit_y - 40. - self.tb.hand.at.y, 0., 90.))
     }
 
-    fn buttons(&self) {
+    fn buttons(&mut self) {
         let tb = self.tb;
         let t = self.t;
         let held = if tb.held.is_some() || tb.merge.is_some() { 0.3 } else { 1. };
@@ -401,7 +424,18 @@ impl Look<'_, '_, '_> {
             let a = turn + i as f32 / 10. + 0.012;
             self.pen.arc(at, r + 4. * on + 5. * hit, 3. + 2. * on, a, a + 0.076, shut, mix(0.2 + 0.75 * on, 0.2, gone) * mix(held * ready, 1., gone));
         }
-        go_icon(&self.pen, at + vec2(12. * hit, 0.), 1. + 0.16 * on + 0.5 * hit, tint(tint(ICE, LEFT, 0.5), Color32::WHITE, on), (0.6 + 0.4 * on) * held * ready * (1. - gone));
+        // Whoever stands in front over there looks out of it.
+        if let Some(u) = tb.units.iter().find(|u| u.home == Home::Foe(0) && u.gone.is_none()) {
+            let here = (1. - tb.peek) * (1. - gone) * held * (1. - ramp(tb.hold - t, 0., 0.3));
+            if here > 0.01 {
+                let mut b = Body::new(&u.id, &u.data.looks, at, r * 0.74, t + phase(&u.id));
+                b.face = -1.;
+                b.alpha = mix(0.42, 0.25, on) * here;
+                b.depth = -0.5;
+                self.pen.body(b);
+            }
+        }
+        go_icon(&self.pen, at + vec2(12. * hit, 0.), 1. + 0.16 * on + 0.5 * hit, tint(tint(ICE, LEFT, 0.3), Color32::WHITE, on), (0.8 + 0.2 * on) * held * ready * (1. - gone));
         self.pen.glow(at, 70., LEFT, 0.22 * on + 0.8 * hit);
         if hit > 0. && tb.fight.is_some() {
             self.pen.ring(at, r + 150. * (1. - hit), 7. * hit + 1., Color32::WHITE, hit);
@@ -428,7 +462,7 @@ impl Look<'_, '_, '_> {
             Home::Foe(_) if self.tb.fight.is_none() => self.tb.peek,
             Home::Offer(_) => 1. - self.tb.peek,
             _ => 1.,
-        };
+        } * on(self.t >= u.born);
         born * turn * u.gone.map_or(1., |g| 1. - ramp(self.t, g, 0.17))
     }
     fn side(&self, u: &Unit) -> Color32 {
@@ -517,7 +551,7 @@ impl Look<'_, '_, '_> {
         let (layers, open) = self.layers(u);
         let looks: Vec<String> = layers.iter().map(|l| l.look.clone()).collect();
         house_ring(&self.pen, at, r * stretch.x.min(stretch.y).min(1.), &looks, open, 0.9 * lit);
-        let mut b = Body::new(&u.id, &looks, at, r, t + if u.foe() { phase(&u.id) } else { clock_of(&u.id) });
+        let mut b = Body::new(&u.id, &looks, at, r, t + if u.foe() { phase(&u.id) } else { clock_of(&u.id) - u.lag });
         b.layers = layers;
         b.face = if u.foe() { -1. } else { 1. };
         b.stretch = stretch;
@@ -526,6 +560,7 @@ impl Look<'_, '_, '_> {
         b.depth = depth;
         b.flash = 0.35 * (1. - ramp(t - u.p.hit, 0., 0.3)).powi(2) + 0.6 * (1. - ramp(t - u.sealed, 0., 0.3)).powi(2);
         self.pen.body(b);
+        self.ice(u, at, rim, lit);
         // Sealed: the two halves of the rim weld.
         let q = ramp(t, u.sealed, 0.6);
         if q < 1. {
@@ -534,10 +569,36 @@ impl Look<'_, '_, '_> {
             self.pen.glow(at, r * 2.6, GOLD, 0.7 * (1. - q));
         }
         // Power and HP.
-        let k = self.rest(0.62, 0.95).max(on(me)) * u.lum * show;
+        // At the end of a run it is no longer about them.
+        let last = if self.tb.over() { 1. - ramp(t, self.tb.hold - 0.5, 0.4) } else { 1. };
+        let k = self.rest(0.62, 0.95).max(on(me)) * u.lum * show * last;
         let plus = if let (true, Aim::Fuse(_)) = (me, &self.tb.aim) { ramp(t, self.tb.aimed, 0.15) } else { 0. };
         for (s, c) in [(&u.p, GOLD), (&u.hp, LIFE)] {
             self.stat(s, c, mix(g.stat * mix(0.45, 1., u.size.x), g.stat * 0.68, plus), k * (1. - 0.25 * plus), plus > 0.5);
+        }
+    }
+    /// Kept for later: its time stands still under a cold rim.
+    fn ice(&self, u: &Unit, at: Pos2, rim: f32, lit: f32) {
+        if u.frost < 0.01 {
+            return;
+        }
+        let q = back(u.frost.min(1.));
+        let cold = Color32::from_rgb(150, 214, 255);
+        self.pen.arc(at, rim + 1., 5., 0., 1., cold, 0.85 * u.frost * lit);
+        self.pen.glow(at, rim * 1.7, cold, 0.2 * u.frost * lit);
+        for i in 0..18 {
+            let h = |k: f32| hash(i as f32 * 2.7 + k);
+            let a = (i as f32 + 0.5 * h(1.)) / 18. * TAU;
+            let d = Vec2::angled(a);
+            let len = (7. + 13. * h(2.)) * q;
+            let root = at + d * (rim - 1.);
+            let side = d.rot90() * (3. + 3. * h(3.));
+            let mut m = epaint::Mesh::default();
+            for (p, k) in [(root + side, 0.55), (root + d * len, 1.), (root - side, 0.85)] {
+                m.colored_vertex(self.pen.cam.at(p), fade(tint(cold, Color32::WHITE, 0.5 * k), 0.9 * k * u.frost * lit));
+            }
+            m.add_triangle(0, 1, 2);
+            self.pen.s.paint.add(Shape::mesh(m));
         }
     }
     fn stat(&self, s: &Stat, c: Color32, size: f32, k: f32, plus: bool) {
@@ -647,6 +708,14 @@ impl Look<'_, '_, '_> {
             }
             if caught || x.heat > 0.05 {
                 self.pen.glow(x.at.x, x.size.x * 1.3, c, 0.16 + 0.3 * x.heat);
+            }
+            let up = ramp(t, u.grown.1, 0.75);
+            if up < 1. && u.grown.0 == x.key {
+                self.pen.ring(x.at.x, x.size.x * (0.6 + 1.1 * out3(up)), 7. * (1. - up) + 1., GOLD, 1. - up);
+                self.pen.glow(x.at.x, x.size.x * 2.4, GOLD, 0.8 * (1. - up).powi(2));
+                let at = x.at.x - vec2(0., x.size.x * (0.75 + 0.35 * out3(up)));
+                self.pen.settled(false);
+                self.pen.num(&x.level.to_string(), at, Side::Mid, x.size.x * 0.62 * back(ramp(up, 0., 0.25)), Color32::WHITE, GOLD, 1. - ramp(up, 0.7, 0.3), GOLD, 0.8);
             }
             if seen {
                 let r = Rect::from_center_size(x.at.x, Vec2::splat(x.size.x + 9.));
@@ -1111,7 +1180,10 @@ impl Look<'_, '_, '_> {
                 let r = of(x);
                 Row { icon: Some((x.kind != Kind::Ability, x.icon.clone(), r.ink.unwrap())), name: None, ..r }
             }).collect();
-            (LISTED, rows.chunks(2).map(|c| c.to_vec()).collect::<Vec<_>>(), 0.)
+            // Who is in there, then what it does.
+            let names: Vec<Row> = u.data.looks.iter().map(|l| Row { name: Some(l.clone()), ink: Some(bright(look_rgb(l))), ..Default::default() }).collect();
+            let per = names.len().max(2);
+            (LISTED, std::iter::once(names).chain(rows.chunks(per).map(|c| c.to_vec())).collect::<Vec<_>>(), 0.)
         } else {
             let Some(x) = live.iter().find(|x| x.key == *tile) else { return };
             // As wide as the longest thing it can say about this unit, so nothing jumps from node to node.
@@ -1131,11 +1203,12 @@ impl Look<'_, '_, '_> {
     fn under(&self, u: &Unit, size: Vec2, cols: &[Vec<Row>], each: &[f32], st: &Style, first: f32, k: f32) {
         let g = self.b.g;
         let x = (u.at.x.x - size.x * 0.5).clamp(14., W - 14. - size.x);
-        let r = Rect::from_min_size(pos2(x, g.unit_y + g.r * 1.1 + g.stat * 1.16 + 10.), size);
+        let r = Rect::from_min_size(pos2(x, g.unit_y + g.r * 1.1 + g.stat * if self.tb.over() { 0.1 } else { 1.16 } + 10.), size);
         self.pen.settled(true);
         card::paint(&self.pen, r, cols, each, st, self.t - first, 0., ICE, k);
     }
 }
+
 fn on(b: bool) -> f32 {
     b as i32 as f32
 }

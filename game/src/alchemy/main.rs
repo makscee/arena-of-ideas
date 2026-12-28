@@ -14,6 +14,7 @@ mod ropes;
 mod rules;
 mod score;
 mod table;
+mod yard;
 
 use arena::spirit_render::{Spirit, ensure_fallback_spirit_shader, ensure_tinted_hero_shader};
 use arena::{expression, hero_visual::visual_linear};

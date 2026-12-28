@@ -9,7 +9,8 @@ export async function open(browser,{seed=1,page='alchemy/out/index.html',size=[1
  await p.goto(pathToFileURL(path.resolve(page)).href+`#seed=${seed}&hold${hash}`);await p.waitForFunction(()=>game.frames>0,null,{timeout:60000,polling:50});
  const h={p,errors,frame:0,at:[640,300],events:[],keys:[],
   // Every frame of the script is one call, so nothing depends on how fast this machine is.
-  async step(n=1){h.frame+=n;return h.st=await p.evaluate(n=>{game.step(n);return game.state()},n)},
+  // Half a second at most in one go: between two calls the browser frees what the last pictures used.
+  async step(n=1){h.frame+=n;do{const k=Math.min(n,30);n-=k;h.st=await p.evaluate(n=>{game.step(n);return game.state()},k)}while(n>0);return h.st},
   /** A list of [x,y,down], one a frame. */
   async run(list){list.forEach((e,i)=>h.events.push([h.frame+i,...e.map(v=>Math.round(v*10)/10)]));h.frame+=list.length;h.at=list.at(-1).slice(0,2);return h.st=await p.evaluate(l=>{for(const e of l){game.hand(...e);game.step()}return game.state()},list)},
   path(to,n,down){const [x,y]=h.at,d=Math.hypot(to[0]-x,to[1]-y);n??=Math.max(4,Math.round(8+d/38));const bow=[(to[1]-y)*.07,(x-to[0])*.07];return Array.from({length:n},(_,i)=>{const u=(i+1)/n,s=u*u*u*(u*(6*u-15)+10),b=Math.sin(s*Math.PI);return[x+(to[0]-x)*s+bow[0]*b,y+(to[1]-y)*s+bow[1]*b,down?1:0]})},

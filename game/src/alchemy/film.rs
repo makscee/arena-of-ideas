@@ -31,8 +31,8 @@ pub struct Film {
     pub show: Show,
 }
 impl Film {
-    pub fn new(battle: Battle) -> Self {
-        Self { show: Show::new(battle) }
+    pub fn new(battle: Battle, best: i64) -> Self {
+        Self { show: Show::new(battle, best) }
     }
 }
 
@@ -238,6 +238,46 @@ impl Scene<'_, '_, '_> {
         }).fold(0., f32::max)
     }
 
+    /// After the last blow only what dealt it stays lit.
+    fn finale(&self) -> Option<(&Last, f32)> {
+        let l = self.w.last.as_ref()?;
+        let k = smooth(ramp(self.t, l.from + 0.25, 0.3)) * (1. - smooth(ramp(self.t, l.to, 0.35)));
+        (k > 0.).then_some((l, k))
+    }
+    /// The way of the last blow, from the ability that dealt it to where they stood.
+    fn verdict(&self) {
+        let Some((l, k)) = self.finale() else { return };
+        let g = self.g;
+        let (to, age) = (self.feet(&l.victim), self.t - l.from);
+        if l.unit.is_empty() {
+            self.pen.ring(to, g.r * (0.9 + 0.08 * (age * 5.).sin()), 3., EMBER, 0.7 * k);
+            self.pen.glow(to, g.r * 2., HOT, 0.35 * k);
+            return;
+        }
+        let at = self.feet(&l.unit);
+        let ability = (l.node >= 0).then(|| self.w.b.unit(&l.unit).nodes.get(l.node as usize)).flatten();
+        let c = ability.map_or(EMBER, |n| bright(ability_rgb(&n.ability)));
+        let from = if l.act.is_some() { self.tile(&l.unit, l.node) } else { at - vec2(0., g.r) };
+        self.pen.ring(at, g.r * 1.3, 5., self.team(&l.unit), 0.9 * k);
+        self.pen.glow(at, g.r * 3., c, 0.35 * k);
+        self.path(from, to, 90., age, c, k);
+        // Where they fell a ring of embers cools down.
+        self.pen.ring(to, g.r * (0.9 + 0.08 * (age * 5.).sin()), 3., c, 0.7 * k);
+        self.pen.glow(to, g.r * 1.8, HOT, 0.3 * k);
+    }
+    /// A number that has to share the air with someone acting across from it.
+    fn fitted(&self, id: &str, node: i32, s: &str, size: f32) -> f32 {
+        if node < 0 {
+            return size;
+        }
+        let me = self.w.x(id, self.t);
+        let face = self.face(id);
+        let room = self.w.acts.iter().filter(|a| self.face(&a.unit) != face && self.moving(a)).map(|a| {
+            // Up to the middle between the two ladders.
+            (self.w.x(&a.unit, self.t) - me) * face * 0.5 - self.size(id, node) * 0.5 - 12.
+        }).fold(1e9, f32::min);
+        size * (room / self.pen.width(s, size).max(1.)).clamp(0.35, 1.)
+    }
     /// A spark with a short tail running along a line.
     fn run(&self, pts: &[Pos2], u: f32, c: Color32, k: f32) {
         if k < 0.01 || !(0.0..=1.).contains(&u) {
@@ -358,6 +398,7 @@ impl Scene<'_, '_, '_> {
         self.ladders();
         self.flights();
         self.dooms();
+        self.verdict();
         self.impacts();
         self.pen.travellers();
     }
@@ -441,6 +482,9 @@ impl Scene<'_, '_, '_> {
                 }
             }
             lit = mix(lit, 0.26, hush * (1. - struck));
+            if let Some((l, k)) = self.finale() {
+                lit = mix(lit, if l.unit == id { 1. } else { 0.22 }, k);
+            }
             if t > span.born && span.born > 0. {
                 let k = back(ramp(t, span.born, 0.4));
                 stretch *= k;
@@ -638,6 +682,7 @@ impl Scene<'_, '_, '_> {
             let wait = self.waiting(id);
             let w = wait.map_or(0., |w| smooth(ramp(self.t, w.t1, 0.16)));
             let team = self.team(id);
+            let left = self.finale().map_or(left, |(l, k)| if l.unit == *id { left } else { left.max(0.75 * k) });
             let base = mix(0.7, 0.55, busy.iter().map(|b| b.2).fold(0., f32::max)) * (1. - 0.86 * hush) * (1. - 0.6 * gone) * (1. - left);
             for (n, node) in u.nodes.iter().enumerate() {
                 let th = Thing::Tile(id.clone(), n as i32);
@@ -944,6 +989,7 @@ impl Scene<'_, '_, '_> {
                     let from = self.digits(id, who[par], &s, big);
                     let plus = format!("+{}", u.nodes[me as usize].level);
                     let both = format!("{s}{plus}");
+                    let big = self.fitted(id, me, &both, big);
                     let to = self.digits(id, me, &both, big);
                     let v = smooth(ramp(q, 0.05, 0.6));
                     let at = mixp(from, to, v);
@@ -972,6 +1018,7 @@ impl Scene<'_, '_, '_> {
                 let calm = if k == 0 { ramp(t, steps.get(1).map_or(1e9, |&e| self.w.cues[e].at), 0.12) } else { ramp(t, go, 0.1) };
                 let size = mix(big, small, calm) * (1. + 0.4 * hit);
                 let s = text(ea, ec);
+                let size = self.fitted(id, me, &s, size);
                 let at = self.digits(id, me, &s, size);
                 self.pen.settled(!live && calm >= 1. && there >= 1. && self.flex(id) >= 1.);
                 let lo = tint(col, Color32::WHITE, mix(0.55, 0.35, calm));
@@ -1285,7 +1332,8 @@ impl Scene<'_, '_, '_> {
                 let at = self.feet(&h.unit);
                 let f = force(h.total);
                 let blocked = h.lost == 0;
-                let c = if blocked { PINK } else { HOT };
+                let first = s.mark > 0 && h.total == s.top;
+                let c = if first { GOLD } else if blocked { PINK } else { HOT };
                 let r = g.r;
                 self.pen.glow(at, r * (2.5 + f * 0.65), c, 0.75 * (1. - age / 0.5).max(0.));
                 self.pen.glow(at, r * (1.4 + f * 0.25), Color32::WHITE, 0.45 * (1. - age / 0.14).max(0.));
@@ -1294,6 +1342,9 @@ impl Scene<'_, '_, '_> {
                     if (0.0..1.).contains(&q) {
                         self.pen.ring(at, r + (60. + f * 42.) * out3(q), (4. + f * 1.6) * (1. - q) + 1., if d > 0. { Color32::WHITE } else { c }, w * (1. - q));
                     }
+                }
+                if first {
+                    self.crown_of(at, age, s.mark);
                 }
                 if h.total > 300 {
                     self.rays(at, age, f, (h.total % 9973) as f32);
@@ -1374,6 +1425,34 @@ impl Scene<'_, '_, '_> {
             }
             self.pen.s.paint.add(Shape::mesh(m));
         }
+    }
+    /// The first number of its size in a run: the room turns gold once, wider with every nought.
+    fn crown_of(&self, at: Pos2, age: f32, mark: u32) {
+        let big = mark as f32 - 1.;
+        let life = 1.1 + 0.25 * big;
+        if age > life {
+            return;
+        }
+        let q = age / life;
+        let n = 8 * mark;
+        let mut m = epaint::Mesh::default();
+        for i in 0..n {
+            let a = i as f32 / n as f32 * TAU + 0.5 * out3(q);
+            let dir = Vec2::angled(a);
+            let far = (150. + 130. * big) * out3(q * 1.6);
+            let len = (60. + 40. * big) * (1. - q);
+            self.pen.trail_into(&mut m, &[(at + dir * (far - len).max(self.g.r), 0.), (at + dir * far, 1. - q)], 5. + big, if i % 2 == 0 { GOLD } else { Color32::WHITE });
+        }
+        self.pen.s.paint.add(Shape::mesh(m));
+        // One ring for every nought.
+        for i in 0..mark {
+            let q = (age - 0.11 * i as f32) / life;
+            if (0.0..1.).contains(&q) {
+                self.pen.ring(at, self.g.r + (220. + 170. * big) * out3(q), (12. + 2. * big) * (1. - q) + 1., GOLD, 1. - q);
+            }
+        }
+        self.pen.glow(at, 420. + 200. * big, GOLD, 0.55 * (1. - q).powi(2));
+        self.sparks(at, 40 + 40 * mark as usize, 520. + 160. * big, age, life, GOLD, 17. + mark as f32);
     }
     /// Only numbers that break the game crack the dark open.
     fn rays(&self, at: Pos2, age: f32, f: f32, seed: f32) {

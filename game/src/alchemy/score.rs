@@ -151,7 +151,21 @@ pub fn force(top: i64) -> f32 {
 pub fn power(top: i64) -> f32 {
     (top as f32 / PEAK).min(1.3).sqrt()
 }
+/// What ended the fight: who dealt it, the act it came from, and who fell to it.
+#[derive(Clone)]
+pub struct Last {
+    /// Empty when nobody did.
+    pub unit: String,
+    pub act: Option<usize>,
+    pub node: i32,
+    pub victim: String,
+    /// From the blow until everyone else may shine again.
+    pub from: f32,
+    pub to: f32,
+}
 pub struct Slam {
+    /// 2 when a number of ours passes 100 for the first time in this run, 3 for 1,000 and so on.
+    pub mark: u32,
     pub hold: f32,
     pub impact: f32,
     pub hits: Vec<Hit>,
@@ -196,6 +210,12 @@ impl Geo {
         g.stat *= 1. + (k - 1.) * 0.7;
         g.settle();
         g
+    }
+    /// The same arrangement higher up.
+    pub fn raised(mut self, by: f32) -> Geo {
+        self.unit_y -= by;
+        self.settle();
+        self
     }
     /// Part of the way to another arrangement.
     pub fn towards(&self, o: &Geo, u: f32) -> Geo {
@@ -258,6 +278,7 @@ pub struct Show {
     pub wakes: Vec<Wake>,
     pub dooms: BTreeMap<String, Doom>,
     pub slams: Vec<Slam>,
+    pub last: Option<Last>,
     /// Hanging numbers shrink together when they fill the sky.
     pub squeeze: Track,
     /// Rows of the tallest shape alive.
@@ -272,6 +293,8 @@ pub struct Show {
     pub pace: String,
     /// Played seconds at each step of battle time.
     warp: Vec<f32>,
+    /// Time given to the end of the fight.
+    gift: f32,
     /// When the row closes after each death, by event.
     closes: BTreeMap<usize, f32>,
     pub end: f32,
@@ -296,6 +319,22 @@ pub fn span(s: &str, size: f32) -> f32 {
 }
 pub fn text(a: i64, c: i64) -> String {
     if c == 1 { short(a) } else { format!("{}×{}", short(a), short(c)) }
+}
+/// Digits past the first: 2 from 100 on, 3 from 1,000 on.
+pub fn order(v: i64) -> u32 {
+    v.max(1).ilog10()
+}
+/// The biggest number that landed on the other side, and which of ours had the largest share in it.
+pub fn proudest(b: &Battle) -> (i64, Option<String>) {
+    let hits = b.events.iter().filter(|e| e.kind == "slam").filter_map(|e| e.more["hits"].as_array()).flatten();
+    let Some(h) = hits.filter(|h| h["unit"].as_str().is_some_and(|u| b.unit(u).side == "B")).max_by_key(|h| n(h, "total")) else { return (0, None) };
+    let mut by: BTreeMap<&str, i64> = BTreeMap::new();
+    for p in h["parts"].as_array().into_iter().flatten() {
+        if let Some(s) = p["src"].as_str() {
+            *by.entry(s).or_default() += n(p, "a") * p["c"].as_i64().unwrap_or(1);
+        }
+    }
+    (n(h, "total"), by.into_iter().max_by_key(|x| x.1).map(|x| x.0.into()))
 }
 fn n(v: &serde_json::Value, k: &str) -> i64 {
     v[k].as_i64().unwrap_or(0)
@@ -373,7 +412,8 @@ struct Raw {
 }
 
 impl Show {
-    pub fn new(b: Battle) -> Self {
+    /// `best` is the biggest number our side has landed so far in this run.
+    pub fn new(b: Battle, best: i64) -> Self {
         let geo = geo_of(86., 58.);
         let ranks = b.units.iter().map(|u| {
             let mut order = vec![];
@@ -392,6 +432,7 @@ impl Show {
             rests: BTreeMap::new(),
             special: vec![],
             warp: vec![],
+            gift: 0.,
             pace: String::new(),
             room: Track::default(),
             lift: Track(vec![(-1., 0.)]),
@@ -401,6 +442,7 @@ impl Show {
             wakes: vec![],
             dooms: BTreeMap::new(),
             slams: vec![],
+            last: None,
             closes: BTreeMap::new(),
             end: 0.,
             base: 0.,
@@ -410,7 +452,7 @@ impl Show {
         // The biggest number of the fight decides how much sky the shapes leave free.
         let top = s.b.events.iter().filter(|e| e.kind == "slam").flat_map(|e| e.more["hits"].as_array().unwrap()).map(|h| n(h, "total")).max().unwrap_or(0);
         s.geo.roof = (doom_size(top) * 0.42 + 26.).max(58.);
-        s.time();
+        s.time(best);
         s.lay();
         s.weigh();
         s.land();
@@ -419,7 +461,7 @@ impl Show {
     }
     /// Any fight, with no tuning by hand: the first time something happens it takes its time,
     /// the tenth time it is brisk. Two sides that do something for the same reason do it together.
-    fn time(&mut self) {
+    fn time(&mut self, best: i64) {
         let evs = self.b.events.clone();
         let count = |kind: &str| evs.iter().filter(|e| e.kind == kind).count();
         let base = mix(0.6, 0.42, ramp(count("trigger") as f32, 4., 22.));
@@ -435,6 +477,7 @@ impl Show {
         // The biggest hit of the fight is the other one that gets its full moment.
         let size = |e: &Event| e.more["hits"].as_array().map_or(0, |h| h.iter().map(|h| n(h, "total")).max().unwrap_or(0));
         let peak = (0..evs.len()).filter(|&i| evs[i].kind == "slam").max_by_key(|&i| (size(&evs[i]), std::cmp::Reverse(i))).unwrap_or(0);
+        let mut grade = order(best);
         // Blows exchanged so far, and since when this one runs.
         let (mut blows, mut round) = (0usize, 0f32);
         for (i, e) in evs.iter().enumerate() {
@@ -563,7 +606,10 @@ impl Show {
                             huge: false,
                         }).collect();
                     let top = hits.iter().map(|h| h.total).max().unwrap_or(1);
-                    let news = i == peak || i == last_slam;
+                    let ours = hits.iter().filter(|h| self.b.unit(&h.unit).side == "B").map(|h| h.total).max().unwrap_or(0);
+                    let mark = if order(ours) > grade.max(1) { order(ours) } else { 0 };
+                    grade = grade.max(order(ours));
+                    let news = i == peak || i == last_slam || mark > 0;
                     // Nothing but the two in front hitting each other: one beat.
                     let plain = self.acts.last().is_none_or(|a| a.start < round) && e.more["kind"] != "chain" && !news;
                     if e.more["kind"] != "chain" {
@@ -573,6 +619,7 @@ impl Show {
                         2000.. if news => 1.35,
                         1000.. if news => 0.62,
                         300.. if news => 0.45,
+                        _ if mark > 0 => 0.5,
                         _ if plain => 0.1 + 0.2 * p,
                         _ => 0.12 + 0.42 * p,
                     };
@@ -590,7 +637,7 @@ impl Show {
                         }
                         hits[order[w]].at = at;
                     }
-                    self.slams.push(Slam { hold: c.at, impact: c.arrive, hits, top });
+                    self.slams.push(Slam { mark, hold: c.at, impact: c.arrive, hits, top });
                     let still = stay(top);
                     t = c.arrive + still + 0.1 * p;
                     mourn = c.arrive + if top > 2000 { 0.75 } else { still * 0.7 };
@@ -640,9 +687,23 @@ impl Show {
                 "end" => {
                     let last = self.rests.values().fold(0f32, |a, b| a.max(*b));
                     t = t.max(last + 0.3);
+                    let blow = self.cues[last_slam].arrive;
+                    if self.decide(last_slam, blow) {
+                        // The eye rests on what did it.
+                        let was = t;
+                        // A chain is more to read than a blow, and a plague has nobody to look at.
+                        let l = self.last.as_ref().unwrap();
+                        t = t.max(blow + if l.act.is_some() { 1.6 } else if !l.unit.is_empty() { 1.2 } else { 0.8 });
+                        self.gift += t - was;
+                        let l = self.last.as_mut().unwrap();
+                        l.to = t;
+                        if let Some(a) = l.act {
+                            self.acts[a].done = t;
+                        }
+                    }
                     c.at = t;
                     t += 1.1;
-                    self.special.push((c.at - 0.5, t, 1.));
+                    self.special.push((c.at - 1.2, t, 2.));
                 }
                 _ => {}
             }
@@ -664,6 +725,30 @@ impl Show {
             }
             w.until = w.until.min(t);
         }
+    }
+    /// Finds the unit and the chain behind the blow that ended it.
+    fn decide(&mut self, slam: usize, blow: f32) -> bool {
+        let evs = &self.b.events;
+        let alive = |id: &str| evs.last().and_then(|e| e.after.get(id)).is_some_and(|s| s.alive);
+        let Some(hits) = evs.get(slam).and_then(|e| e.more["hits"].as_array()) else { return false };
+        // Best one who still stands, then one who fell with them. Plague and fatigue have nobody: then only who fell.
+        let mut best: Option<((bool, i64), Last)> = None;
+        for h in hits.iter().filter(|h| h["unit"].as_str().is_some_and(|u| !alive(u))) {
+            for p in h["parts"].as_array().into_iter().flatten() {
+                let src = p["src"].as_str().unwrap_or("");
+                let v = (alive(src), if src.is_empty() { -1 } else { n(p, "a") * p["c"].as_i64().unwrap_or(1) });
+                if best.as_ref().is_some_and(|b| b.0 >= v) {
+                    continue;
+                }
+                let node = p["node"].as_i64().unwrap_or(-1) as i32;
+                let fired = |a: &Act| a.unit == src && a.nodes.iter().any(|&e| e < slam && evs[e].more["node"] == node);
+                // Only if it has not moved on to something else since.
+                let act = self.acts.iter().rposition(|a| a.unit == src).filter(|&a| node >= 0 && fired(&self.acts[a]));
+                best = Some((v, Last { unit: src.into(), act, node, victim: h["unit"].as_str().unwrap().into(), from: blow, to: blow }));
+            }
+        }
+        self.last = best.map(|b| b.1);
+        self.last.is_some()
     }
     /// Routine moments play faster until the fight is short enough. Special ones keep their time.
     fn bend(&mut self) {
@@ -689,9 +774,10 @@ impl Show {
         // What was seen before never plays slower than this. Up to 7 s that is all, beyond it closes in on 14.5.
         const LOW: f32 = 2.;
         const TOP: f32 = 3.;
-        let own = total(LOW, 1.);
+        // The last look comes on top: nothing else hurries for it.
+        let own = total(LOW, 1.) - self.gift;
         let over = (own - 7.).max(0.);
-        let goal = own - over + 7.5 * (1. - (-over / 12.).exp());
+        let goal = own - over + 7.5 * (1. - (-over / 12.).exp()) + self.gift;
         let mut care = 1.;
         while care > 0.5 && total(TOP, care) > goal {
             care -= 0.05;
@@ -1076,8 +1162,7 @@ impl Show {
         self.warp.last().copied().unwrap_or(0.)
     }
     /// When a moment of battle time is played.
-    #[cfg(test)]
-    fn played(&self, t: f32) -> f32 {
+    pub fn played(&self, t: f32) -> f32 {
         self.warp[((t / GRAIN) as usize).min(self.warp.len() - 1)]
     }
     /// Battle time at a played time.
@@ -1115,7 +1200,7 @@ mod tests {
                     let a: Action = serde_json::from_value(a.clone()).unwrap();
                     let (floor, team, foes) = (run.floor, run.team.clone(), run.opponent.team.clone());
                     if let Some(f) = run.act(c, &tower, a).unwrap() {
-                        out.push((floor, Show::new(rules::battle(&f, [&team, &foes]))));
+                        out.push((floor, Show::new(rules::battle(&f, [&team, &foes]), 0)));
                     }
                 }
             }
@@ -1126,7 +1211,7 @@ mod tests {
     fn pool() -> Vec<(usize, Show)> {
         let c = content::rules();
         Tower::default().floors.iter().enumerate().flat_map(|(i, f)| f.chunks(2).take(20).map(move |p| (i + 1, &p[0].team, &p[1].team)).collect::<Vec<_>>())
-            .map(|(floor, a, b)| (floor, Show::new(rules::battle(&fight(c, a, b, 7, Log::Full), [a, b])))).collect()
+            .map(|(floor, a, b)| (floor, Show::new(rules::battle(&fight(c, a, b, 7, Log::Full), [a, b]), 1 << 40))).collect()
     }
     /// `cargo test … -- --ignored --nocapture`: one ordinary first fight, moment by moment.
     #[test]
@@ -1140,6 +1225,23 @@ mod tests {
             println!("{:>8} {:4} own {:5.2} to {:5.2}  played {:5.2}", e.kind, e.unit.as_deref().unwrap_or(""), c.at, c.arrive, s.played(c.at));
         }
     }
+    /// Fights worth a look at their end or at their numbers: floor, both teams, what there is to see.
+    #[test]
+    #[ignore]
+    fn picks() {
+        let c = content::rules();
+        for (i, f) in Tower::default().floors.iter().enumerate() {
+            for (j, p) in f.chunks(2).enumerate() {
+                let [a, b] = p else { continue };
+                let s = Show::new(rules::battle(&fight(c, &a.team, &b.team, 7, Log::Full), [&a.team, &b.team]), 0);
+                let marks: Vec<_> = s.slams.iter().filter(|s| s.mark > 0).map(|s| s.top).collect();
+                let chain = s.last.as_ref().is_some_and(|l| l.act.is_some() && l.unit.starts_with('A'));
+                if chain || !marks.is_empty() {
+                    println!("pick {} {} {} chain {chain} marks {marks:?} {:.1}s", i + 1, j * 2, j * 2 + 1, s.length());
+                }
+            }
+        }
+    }
     #[test]
     fn pace() {
         for (what, all) in [("films", films()), ("pool", pool())] {
@@ -1151,6 +1253,15 @@ mod tests {
                 let line: Vec<String> = [0, v.len() / 2, v.len() * 9 / 10, v.len() - 1].iter().map(|&i| format!("{:5.1}s ({} {}t {}w)", v[i].length(), &v[i].pace[v[i].pace.find("at ").map_or(0, |_| v[i].pace.rfind("at ").unwrap() + 3)..], kinds(v[i], "turn"), kinds(v[i], "trigger"))).collect();
                 println!("{floor:3} {}", line.join("  "));
             }
+            // How many end with something to rest the eye on, and what the others ended with.
+            let mut other: BTreeMap<String, usize> = BTreeMap::new();
+            for (_, s) in all.iter().filter(|x| x.1.last.is_none()) {
+                let e = s.b.events.iter().rev().find(|e| e.kind == "slam");
+                let parts: Vec<String> = e.iter().flat_map(|e| e.more["hits"].as_array().unwrap()).flat_map(|h| h["parts"].as_array().unwrap()).map(|p| format!("{}{}", if p["src"].is_string() { "src " } else { "" }, p["k"])).take(2).collect();
+                *other.entry(parts.join(",")).or_default() += 1;
+            }
+            let chain = all.iter().filter(|x| x.1.last.as_ref().is_some_and(|l| l.act.is_some())).count();
+            println!("last blow known in {} of {}, by a chain in {chain}, others {other:?}", all.iter().filter(|x| x.1.last.is_some()).count(), all.len());
         }
     }
 }
