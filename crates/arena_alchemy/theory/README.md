@@ -2,6 +2,18 @@
 
 This is a simulator branch for [the rework](https://github.com/makscee/games/issues/193). No site release. The generated examples are test inputs, with no new art, names or gameplay decisions for the live game. The nine-House base in `library.py` is an experimental translation of ideas from the old game. It is not a faithful 2024 port.
 
+## Testing new offers on the 37-hero roster
+
+Use [the shop study and submission guide](DECISIONS.md) to check a proposed House, trigger or ability before it joins the game. The submission tool runs in a separate directory and never edits the playable roster. To reproduce the full existing-roster study with Python 3.14 and locked Rust dependencies, allow several hours on a multi-core machine and use a new scratch directory.
+
+```sh
+T=crates/arena_alchemy/theory
+W="$(mktemp -d)"
+bash "$T/reproduce_decisions.sh" "$W" 6
+```
+
+The optional stage list after the worker count is `build fields controls learn choices free links shelf pool reference stories`. The control run needs build and fields. The learning stage freezes the visible rules before the test stage. Use the same checkout and toolchain across all stages. Running the control stage again rechecks cached trials. Use fresh scratch space when changing any simulation or scoring code.
+
 ## Reproduce the comparison
 
 Run from the root with Python 3.14 and the locked Rust dependencies. An isolated target directory prevents accidentally running a binary built on a different branch. The bot never sees the next opponent before a fight.

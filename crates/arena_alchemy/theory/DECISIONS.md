@@ -456,3 +456,28 @@ fizzle. It cannot certify strategy quality. The two distances have a
 separate multiple-testing correction over the distinct withdrawals.
 This check was added after the initial development fields, outside the
 primary rule and removal screens.
+
+## Can players use a visible link without a trained rule?
+
+Neon's additional check, specified before opening middle fields 4–9,
+uses the same visible event dictionary as the pooled policy. It compares
+a purchase with a stat-matched rival in shops with and without a possible
+cross-colour link. A link means a fielded unit sharing no ability colour
+with the offer can produce an event its trigger listens for, or vice
+versa. Potential links need not fire. This question ignores turn order,
+survival, range and repeated opportunities. It does not treat an enemy's
+hidden team or a future reroll as a source.
+
+Within each independent test field and floor, divide teams into thirds by
+total visible Power, HP and ability levels. Keep ties together. Match the
+same offer, floor, strength band, whether the team is full and whether a
+level upgrade is legal. Require both linked and unlinked shops. Weight
+each cell by the product of its group sizes divided by their sum. Average
+these contrasts equally over fields. Report the difference between linked
+and unlinked shops for buy minus matched and for upgrade minus pass
+(eligible shops only). Check buy minus blank, buy minus pass, and the same
+question on the second shopper. Also report the direct policy of buying
+any linked offer and passing unlinked ones **in all shops**. This additional
+test can discover an interaction even when the link does not reverse a
+purchase. A positive estimate is an association. More precise scoring,
+an actually useful shopping rule, and enjoyment are separate questions.

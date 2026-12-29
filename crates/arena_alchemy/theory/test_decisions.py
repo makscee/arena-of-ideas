@@ -597,3 +597,34 @@ class VictorySets(unittest.TestCase):
         self.assertEqual(yes["after"]["distance"], 0.5)
         self.assertEqual(yes["keptAfter"], yes["keptBefore"])
         self.assertIsNone(no["common"])
+
+
+class DirectSignals(unittest.TestCase):
+    def test_strata_do_not_split_tied_strength(self):
+        from shop_signal import band
+
+        self.assertEqual([band([1, 2, 3], v) for v in (1, 2, 3)], [0, 1, 2])
+        self.assertEqual(band([1, 1, 1], 1), 1)
+
+    def test_matched_never_mixes_heroes_or_discards_unmatched_for_policy(self):
+        from shop_signal import compare
+
+        def row(h, l, y):
+            return {
+                "hero": h,
+                "linked": l,
+                "legal": False,
+                "floor": 6,
+                "band": 1,
+                "full": True,
+                "outcomes": {"buy": y, "pass": 0.5},
+            }
+
+        rows = [row("A", True, 0.8), row("A", False, 0.35), row("B", False, 0.7)]
+        got = compare(rows, "buy", "pass")
+        self.assertEqual(got["covered"], 2)
+        self.assertEqual(got["all"], 3)
+        self.assertAlmostEqual(got["difference"], 0.45)
+        self.assertAlmostEqual(got["vsPass"], 0.075)
+        self.assertAlmostEqual(got["vsBuy"], -0.0625)
+        self.assertEqual(compare(rows, "stack", "pass")["all"], 0)
