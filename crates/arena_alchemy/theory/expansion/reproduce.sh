@@ -61,6 +61,27 @@ for stage in "$@"; do
   python3 "$Z/components.py" "$folder/pool" "$folder/compare" "$D/fields" "$folder/diagnosis" \
       --cases $cases --blocks 0 1 2 --compute
   ;;
+ without)
+  # Eight independent omissions from the locked playtest. Keep the candidate
+  # order and print in every other slot exactly as it was.
+  names=(hero-Rose hero-Rogue_Bat hero-Bat hero-Whistleblower hero-Custodian hero-Folla hero-Scavenger hero-Pediatrician)
+  W=$O/leave
+  python3 "$T/pool.py" "$W/pool" --base "$O/intake/trial.json" --blocks 10 --runs 256 \
+    --grow 0.35 --tower-seed 723091 --seed 2100100 --jobs "$J" --only "${names[@]}"
+  python3 "$T/pool_audit.py" "$W/pool" "$W/duels" "$O/intake/base/fields" --compute --each \
+    --jobs "$J" --only "${names[@]}" > "$W/less.csv"
+  python3 "$Z/without.py" "$O" "$D/fields" roster
+  python3 "$Z/without.py" "$O" "$D/fields" decline
+  for policy in ordinary neutral; do
+    seed=187711090
+    flag=()
+    if [ "$policy" = neutral ]; then seed=197711090; flag=(--neutral); fi
+    python3 "$T/shop_test.py" "$O/intake/proposal" "first-$policy" --content "$O/intake/trial.json" \
+      --reference "$O/intake/reference.json" --window opening --only Rose --floors 1 --count 480 \
+      --panel 20 --seed "$seed" --arms buy pass free hold blank --reps 2 --jobs "$J" ${flag[@]+"${flag[@]}"}
+  done
+  python3 "$Z/without.py" "$O" "$D/fields" first
+  ;;
  spend)
   for case_name in current expanded; do
    for step in train learn test score; do
