@@ -28,6 +28,7 @@ const FALL: f32 = 0.14;
 
 pub mod bar;
 mod play;
+pub(super) mod reading;
 pub mod tally;
 use tally::Tally;
 pub use play::{Input, Player};
@@ -420,9 +421,9 @@ impl Scene<'_, '_, '_> {
         floor(&self.pen, &g, k, &|_| 0.);
     }
 
-    fn draw(&mut self) {
+    fn draw(&mut self, taps: &[(Pos2, f32)]) {
         self.air();
-        self.field();
+        self.field(taps);
         self.web();
         self.bodies();
         self.tethers();
@@ -440,9 +441,13 @@ impl Scene<'_, '_, '_> {
     }
 
     /// A field of dust that every impact pushes through.
-    fn field(&self) {
+    fn field(&self, taps: &[(Pos2, f32)]) {
         let t = self.t;
         let mut waves = vec![];
+        for &(at, age) in taps {
+            let q = age / 1.3;
+            waves.push((at, 20. + 900. * out3(q), 7.2 * (1. - q), 55., false));
+        }
         for s in &self.w.slams {
             for h in &s.hits {
                 let at = self.feet(&h.unit);
@@ -1063,11 +1068,7 @@ impl Scene<'_, '_, '_> {
                     let q = ramp(t, c.at, c.land - c.at);
                     let s = text(pe.a.unwrap(), pe.c.unwrap_or(1));
                     let from = self.digits(id, who[par], &s, big);
-                    let level = u.nodes[me as usize].level;
-                    let converted = ea - pe.a.unwrap() - level;
-                    let plus = if content::rules().rules_version == 2 && converted > 0 {
-                        format!("+{level}+{}", short(converted))
-                    } else { format!("+{level}") };
+                    let plus = reading::Step::read(e, content::rules().rules_version).plus();
                     let both = format!("{s}{plus}");
                     let big = self.fitted(id, me, &both, big);
                     let to = self.digits(id, me, &both, big);
@@ -1105,9 +1106,9 @@ impl Scene<'_, '_, '_> {
                 self.pen.num(&s, at, Side::Left, size, Color32::WHITE, lo, lum * there * mix(1., 0.8, calm), col, mix(1., 0.3, calm) + 1.4 * hit);
                 if k > 0 {
                     // What came up to it and what it put on top: the sum goes on to the next one.
-                    let from = e.more["from"]["a"].as_i64().unwrap_or(0);
-                    let (a, b) = (short(from), format!("+{}", u.nodes[me as usize].level));
-                    let z = (cell * 0.25).clamp(12., 17.);
+                    let step = reading::Step::read(e, content::rules().rules_version);
+                    let (a, b) = (short(step.from), step.plus());
+                    let z = self.fitted(id, me, &format!("{a}{b}"), (cell * 0.25).clamp(12., 17.));
                     let (wa, wb) = (self.pen.width(&a, z), self.pen.width(&b, z));
                     let x = if self.face(id) > 0. { at.x + 1. } else { at.x + self.pen.width(&s, size) - wa - wb - 1. };
                     let y = at.y + size * 0.5 + z * 0.42;
@@ -1214,7 +1215,7 @@ impl Scene<'_, '_, '_> {
                         let to_id = h["unit"].as_str().unwrap();
                         if h.get("damage").is_some() {
                             let n = h["c"].as_i64().unwrap();
-                            let amount = if content::rules().rules_version == 2 { h["a"].as_i64().unwrap() } else { e.a.unwrap() };
+                            let amount = if content::rules().rules_version >= 2 { h["a"].as_i64().unwrap() } else { e.a.unwrap() };
                             let s = text(amount, n);
                             let from = self.digits(unit, k, &s, size) + vec2(self.pen.width(&s, size) * 0.5, 0.);
                             let to = self.under(to_id);
@@ -1226,7 +1227,7 @@ impl Scene<'_, '_, '_> {
                             // target. Carry one legible value for both.
                             if matches!(ability, "blessing" | "grow") && h.get("strength").is_some() { continue; }
                             if ability == "siphon" && h.get("vitality").is_some() { continue; }
-                            let n = if content::rules().rules_version == 2 {
+                            let n = if content::rules().rules_version >= 2 {
                                 // A single flight shows the total change for one target.
                                 if targets[..part].iter().any(|g| g["unit"] == to_id) { continue; }
                                 let total: i64 = targets.iter().filter(|g| g["unit"] == to_id)
@@ -1730,12 +1731,6 @@ impl Scene<'_, '_, '_> {
         self.pen.volley(a, m, b, u, 1, c, 0.8 * k);
     }
 
-    /// The number of an ability in a card: from the last time it fired, or what it adds.
-    fn says(&self, id: &str, node: usize, act: Option<&Act>) -> String {
-        let evs = &self.w.b.events;
-        act.and_then(|a| a.nodes.iter().map(|&e| &evs[e]).find(|e| e.more["node"] == node && e.a.unwrap_or(0) > 0))
-            .map_or_else(|| format!("+{}", self.w.b.unit(id).nodes[node].level), |e| text(e.a.unwrap(), e.c.unwrap_or(1)))
-    }
     fn last_act(&self, id: &str) -> Option<&Act> {
         self.w.acts.iter().rev().find(|a| a.unit == id && a.start < self.t)
     }
@@ -1745,16 +1740,41 @@ impl Scene<'_, '_, '_> {
         Row { icon: Some((true, key.into(), content::trigger_ink(key, self.team(id)))), name: Some(content::name(true, key)), bits: vec![(line.concat(), Color32::WHITE)], end: number_ink(key), rule: false, ink: None }
     }
     /// An ability the same way, with whom it touches and its number.
-    fn ability_row(&self, id: &str, node: usize, end: String) -> Row {
-        let n = &self.w.b.unit(id).nodes[node];
+    fn ability_row(&self, id: &str, node: usize, fired: Option<usize>) -> Row {
+        use reading::Team;
+        let unit = self.w.b.unit(id);
+        let n = &unit.nodes[node];
         let c = bright(ability_rgb(&n.ability));
-        let [a, whom, b] = content::line(false, &n.ability, &n.whom, content::how(n.side == "foe", &n.every));
-        let side = match n.side.as_str() {
-            "" => Color32::WHITE,
-            // Theirs is the other side for a unit of theirs.
-            s => tint(if (s == "foe") == (self.face(id) > 0.) { RIGHT } else { LEFT }, Color32::WHITE, 0.25),
+        let version = content::rules().rules_version;
+        let event = fired.map(|i| &self.w.b.events[i]);
+        let mut to = reading::recipient(unit.trigger.as_deref().unwrap_or(""), &n.whom, n.side == "foe");
+        if unit.nodes.get(n.parent as usize).is_some_and(|p| p.whom == n.whom) {
+            to = to.inherited();
+        }
+        // The first logged recipient is the anchor even after a Split or Ricochet.
+        let actual = event.filter(|_| version >= 2).and_then(|e| e.more["targets"][0]["unit"].as_str());
+        if let Some(target) = actual {
+            to.team = if id == target { Team::Me } else if self.face(target) == self.face(id) { Team::Ally } else { Team::Foe };
+        }
+        let how = if to.team == Team::Either { "either" } else { content::how(to.team == Team::Foe, &n.every) };
+        let [a, mut whom, b] = content::line(false, &n.ability, if version >= 2 { to.whom } else { &n.whom }, how);
+        let side = if n.side.is_empty() { Color32::WHITE } else { to.team.ink(self.face(id) < 0.) };
+        if version >= 2 && !whom.is_empty() {
+            let label = to.team.badge(&n.ability).0;
+            whom = match actual {
+                Some(target) => format!("{} ({label})", content::called(&self.w.b.unit(target).look)),
+                None => format!("{whom} ({label})"),
+            };
+        }
+        let end = match event {
+            Some(e) if e.a == Some(0) => content::ui("stopped").into(),
+            Some(e) => reading::Step::read(e, version).equation(e.c.unwrap_or(1)),
+            None => format!("+{}", n.level),
         };
         let mut bits: Vec<_> = vec![(a, Color32::WHITE), (whom, side), (b, Color32::WHITE)].into_iter().filter(|b| !b.0.is_empty()).collect();
+        if event.is_some_and(|e| e.a == Some(0)) {
+            bits = vec![(content::ui("fizzled").into(), ICE)];
+        }
         if !n.every.is_empty() {
             bits.push((content::every(&n.ability).into(), bright(ability_rgb(&n.every))));
         }
@@ -1793,16 +1813,22 @@ impl Scene<'_, '_, '_> {
         let whose: String;
         match card {
             Card::Ability(e) => {
-                let e = &evs[*e];
-                let id = e.unit.as_deref().unwrap();
-                let n = e.more["node"].as_i64().unwrap() as usize;
-                let end = format!("{}+{} = {}", short(e.more["from"]["a"].as_i64().unwrap_or(0)), self.w.b.unit(id).nodes[n].level, text(e.a.unwrap(), e.c.unwrap_or(1)));
-                cols[0].push(self.ability_row(id, n, end));
+                let id = evs[*e].unit.as_deref().unwrap();
+                let n = evs[*e].more["node"].as_i64().unwrap() as usize;
+                cols[0].push(self.ability_row(id, n, Some(*e)));
+                if let Some(extra) = reading::Step::read(&evs[*e], content::rules().rules_version).extra {
+                    let label = match evs[*e].more.get("sacrifice").and_then(|v| v.as_str()) {
+                        Some(v) => content::ui("sacrificed").replace("{}", &content::called(&self.w.b.unit(v).look)),
+                        None if evs[*e].more["ability"] == "break" => content::ui("took shield").into(),
+                        None => content::ui("took hp").into(),
+                    };
+                    cols[0].push(Row { bits: plain(label), end: Some((format!("+{}", exact(extra)), self.rgb(*e))), rule: true, ..Default::default() });
+                }
                 spot = self.crown(id) - vec2(0., 1.);
                 whose = id.into();
             }
             Card::Plain(id, n) => {
-                cols[0].push(self.ability_row(id, *n, self.says(id, *n, None)));
+                cols[0].push(self.ability_row(id, *n, None));
                 spot = self.crown(id) - vec2(0., 1.);
                 whose = id.into();
             }
@@ -1816,9 +1842,12 @@ impl Scene<'_, '_, '_> {
                 let e = &evs[*q];
                 let id = e.unit.as_deref().unwrap();
                 let key = e.more["trigger"].as_str().unwrap();
-                // The number itself, when the board had to cut it.
-                let end = e.a.filter(|a| *a >= 10_000).map(|a| (exact(a), Color32::WHITE));
                 let row = self.trigger_row(id, key);
+                let end = match e.a {
+                    Some(a) if content::rules().rules_version >= 2 => Some((format!("→ {}", exact(a)), row.end.as_ref().map_or(ICE, |v| v.1))),
+                    Some(a) if a >= 10_000 => Some((exact(a), Color32::WHITE)),
+                    _ => None,
+                };
                 cols[0].push(Row { end: end.or(row.end.clone()), ..row });
                 spot = self.crown(id) - vec2(0., 1.);
                 whose = id.into();
@@ -1888,11 +1917,10 @@ impl Scene<'_, '_, '_> {
                 let (p, hp, max) = (l.p.whole(self.t), l.hp.whole(self.t), l.max.whole(self.t));
                 if let Some(trig) = &unit.trigger {
                     cols[0].push(self.trigger_row(u, trig));
-                    let act = self.last_act(u);
                     let mut order: Vec<usize> = (0..unit.nodes.len()).collect();
                     order.sort_by_key(|&n| self.w.rank(u, n as i32));
                     for n in order {
-                        cols[0].push(self.ability_row(u, n, self.says(u, n, act)));
+                        cols[0].push(self.ability_row(u, n, self.fired(u, n as i32)));
                     }
                 }
                 // Its stats, when nothing else is there to tell or the board had to cut them.
@@ -2217,6 +2245,17 @@ pub const LESS: Color32 = Color32::from_rgb(255, 122, 110);
 pub const MORE: Color32 = Color32::from_rgb(120, 230, 140);
 /// Where a trigger's number comes from and what becomes of it, for the end of its line.
 pub fn number_ink(trigger: &str) -> Option<(String, Color32)> {
+    if content::rules().rules_version >= 2 {
+        let (s, ink) = match trigger {
+            "start" => ("0".to_string(), ICE),
+            "adeath" | "edeath" => (content::ui("max hp").into(), LIFE),
+            "ahp" | "asummon" | "esummon" => (content::ui("from hp").into(), LIFE),
+            "ashield" | "eshield" => (content::ui("from shield").into(), PINK),
+            "strike" | "apower" => (content::ui("from power").into(), GOLD),
+            _ => (content::number(trigger)?.0, EMBER),
+        };
+        return Some((format!("→ {s}"), ink));
+    }
     let (s, more) = content::number(trigger)?;
     Some((s, if content::times(trigger).is_none() { ICE } else if more { MORE } else { LESS }))
 }

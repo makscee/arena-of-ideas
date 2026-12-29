@@ -31,12 +31,17 @@ pub struct Player {
     scrub: bool,
     /// Seconds since the ring was pressed.
     click: Option<f32>,
+    // Cosmetic taps use wall time so pausing or scrubbing the film never replays them.
+    tapping: Option<Pos2>,
+    taps: Vec<(Pos2, f32)>,
+    pub tap_sound: Option<f32>,
 }
 /// Real input for one frame, in screen points.
 #[derive(Default, Clone, Copy)]
 pub struct Input {
     pub pointer: Option<Pos2>,
     pub click: bool,
+    pub moved_or_lost: bool,
     pub down: bool,
     pub dt: f32,
 }
@@ -97,6 +102,7 @@ const CURTAIN: f32 = 0.75;
 impl Film {
     /// The fight under a person's hand.
     pub fn play(&self, s: &mut Stage, p: &mut Player, input: Input) -> Vec<String> {
+        p.tap_sound = None;
         let show = &self.show;
         let end = show.end;
         let spare = (s.size - vec2(W, 720.)) * 0.5;
@@ -209,6 +215,26 @@ impl Film {
             p.toggle(end);
         }
         let thing = if at_dial || over || press.is_some() || p.drag { None } else { hand.and_then(|h| scene.under_hand(h)) };
+        // An uninterrupted tap, empty at both ends. Dials, bars, scrubs,
+        // inspection targets and post-fight panels have their own gestures.
+        for (_, age) in &mut p.taps {
+            *age += input.dt;
+        }
+        p.taps.retain(|(_, age)| *age < 1.3);
+        let empty = hand.filter(|h| !over && !at_dial && !p.drag && press.is_none() && thing.is_none()
+            && h.x >= 0. && h.x <= W && h.y >= 0. && h.y < scene.g.unit_y + scene.g.r);
+        if input.click {
+            p.tapping = empty;
+        }
+        if input.moved_or_lost || !p.tapping.zip(empty).is_some_and(|(a, b)| a.distance(b) < 9.) {
+            p.tapping = None;
+        }
+        if !input.down && let Some(h) = p.tapping.take() {
+            let cam = scene.pen.cam;
+            let at = cam.about + (h + pad - cam.about - cam.shift) / cam.zoom;
+            p.taps.push((at, 0.));
+            p.tap_sound = Some(h.x);
+        }
         match (&mut p.focus, thing) {
             (Some((a, age)), Some(b)) if *a == b => *age += input.dt,
             (was, now) => {
@@ -234,7 +260,7 @@ impl Film {
         if let Some((th, _)) = &p.focus {
             scene.look.hot = scene.kin(th);
         }
-        scene.draw();
+        scene.draw(&p.taps);
         let mut bad = scene.pen.check();
         scene.pen.cam = flat;
         let center = scene.budget_at();
@@ -356,10 +382,11 @@ impl Scene<'_, '_, '_> {
         self.waiting(id).map(|w| w.ev)
     }
     /// The event of an ability in the chain that runs now.
-    fn fired(&self, id: &str, node: i32) -> Option<usize> {
+    pub(super) fn fired(&self, id: &str, node: i32) -> Option<usize> {
         let evs = &self.w.b.events;
         let a = self.last_act(id)?;
-        a.nodes.iter().copied().find(|&e| evs[e].more["node"] == node && evs[e].a.unwrap_or(0) > 0 && self.t >= self.w.cues[e].land)
+        a.nodes.iter().copied().find(|&e| evs[e].more["node"] == node && self.t >= self.w.cues[e].land &&
+            (content::rules().rules_version >= 2 || evs[e].a.unwrap_or(0) > 0))
     }
     fn about(&self, th: &Thing) -> Option<Card> {
         Some(match th {

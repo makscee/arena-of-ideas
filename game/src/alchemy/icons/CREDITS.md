@@ -6,12 +6,18 @@ Those from [Game-icons.net](https://game-icons.net) are used under [CC BY 3.0](h
 |---|---|---|
 | `abomb` | [Fire bomb](https://game-icons.net/1x1/lorc/fire-bomb.html) | Lorc |
 | `abone` | [Cannon](https://game-icons.net/1x1/lorc/cannon.html) | Lorc |
+| [`abreak`](abreak.svg) | [Cracked shield](https://game-icons.net/1x1/lorc/cracked-shield.html) | Lorc |
+| [`acleanse`](acleanse.svg) | [Droplets](https://game-icons.net/1x1/lorc/droplets.html) | Lorc |
 | `aexpose` | [Eye target](https://game-icons.net/1x1/delapouite/eye-target.html) | Delapouite |
+| [`agrow`](agrow.svg) | [Growth](https://game-icons.net/1x1/delapouite/growth.html) | Delapouite |
 | `aheal` | [Health normal](https://game-icons.net/1x1/sbed/health-normal.html) | sbed |
 | `aplague` | [Biohazard](https://game-icons.net/1x1/lorc/biohazard.html) | Lorc |
 | `areanimate` | [Ankh](https://game-icons.net/1x1/lorc/ankh.html) | Lorc |
+| [`arob`](arob.svg) | [Domino mask](https://game-icons.net/1x1/lorc/domino-mask.html) | Lorc |
 | `ashield` | [Shield](https://game-icons.net/1x1/sbed/shield.html) | sbed |
 | `ashot` | [Rocket](https://game-icons.net/1x1/lorc/rocket.html) | Lorc |
+| [`asiphon`](asiphon.svg) | [Heart drop](https://game-icons.net/1x1/lorc/heart-drop.html) | Lorc |
+| [`athorns`](athorns.svg) | [Crown of thorns](https://game-icons.net/1x1/lorc/crown-of-thorns.html) | Lorc |
 | `atreant` | [Pine tree](https://game-icons.net/1x1/lorc/pine-tree.html) | Lorc |
 | `tadeath` | [Tombstone](https://game-icons.net/1x1/sbed/tombstone.html) | sbed |
 | `tashield` | [Shield](https://game-icons.net/1x1/sbed/shield.html) | sbed |
@@ -23,20 +29,21 @@ Those from [Game-icons.net](https://game-icons.net) are used under [CC BY 3.0](h
 | `tstrike` | [Crossed swords](https://game-icons.net/1x1/lorc/crossed-swords.html) | Lorc |
 | `ttaken`, `tehurt` | [Claw slashes](https://game-icons.net/1x1/lorc/claw-slashes.html) | Lorc |
 
-## Private expansion labels
+## Rebuild the six second-playtest icons
 
-The seven trial files `athorns`, `arob`, `asiphon`, `ablessing`, `agrow`,
-`tanydeath` and `tarob` are temporary type labels from the game's own
-Sometype Mono Bold. [labels.py](../../../../crates/arena_alchemy/theory/expansion/labels.py)
-prints the masks. The original hero portraits still come from the game.
-
-## First pool
-
-Codex drew [Break](abreak.svg) and [Cleanse](acleanse.svg) for Arena. Rebuild
-their raw 128 × 128 alpha masks from this directory with librsvg and FFmpeg.
+The linked SVGs use the original paths from the [white on transparent archive](https://game-icons.net/archives/ffffff/transparent/game-icons.net.svg.zip).
+Their padded view boxes match the other tiles. From this directory, run librsvg
+and FFmpeg to regenerate the raw 128 × 128 alpha masks.
 
 ```sh
-for icon in abreak acleanse; do
+for icon in abreak acleanse agrow arob asiphon athorns; do
   rsvg-convert "$icon.svg" | ffmpeg -v error -i pipe:0 -vf alphaextract -pix_fmt gray -f rawvideo pipe:1 > "$icon.alpha"
 done
 ```
+
+## Private expansion labels
+
+Only `ablessing`, `tanydeath` and `tarob` still use Sometype Mono Bold.
+The historical [labels.py](../../../../crates/arena_alchemy/theory/expansion/labels.py)
+also overwrites four released masks with trial abbreviations. After reproducing
+that experiment, rerun the loop above to restore the released icons.

@@ -1,5 +1,5 @@
 //! The one card of the game: what a thing is called, one short line, maybe a number. Shop and fight fill in the rows.
-use super::film::ICE;
+use super::film::{ICE, INK};
 use super::kit::fade;
 use super::pen::*;
 use bevy_egui::egui::*;
@@ -20,7 +20,7 @@ pub struct Style {
 }
 impl Style {
     pub fn high(&self, r: &Row) -> f32 {
-        if r.name.is_some() { self.step } else { self.step.min(34.) }
+        if r.name.is_some() { self.step } else if self.mid { 27. } else { self.step.min(34.) }
     }
 }
 #[derive(Clone, Default)]
@@ -40,7 +40,8 @@ fn first(pen: &Pen, rows: &[Row], st: &Style) -> Option<f32> {
     st.even.then(|| rows.iter().filter_map(|r| r.name.as_ref()).map(|n| pen.width(n, st.name)).fold(0., f32::max) + 16.)
 }
 fn wide(pen: &Pen, r: &Row, st: &Style, first: Option<f32>) -> f32 {
-    let bits: f32 = r.bits.iter().map(|b| pen.width(&b.0, st.line)).sum();
+    let size = if st.mid && r.name.is_none() { st.name } else { st.line };
+    let bits: f32 = r.bits.iter().map(|b| pen.width(&b.0, size)).sum();
     let title = r.name.as_ref().map_or(0., |n| pen.width(n, st.name));
     let end = r.end.as_ref().map_or(0., |e| GAP + pen.width(&e.0, st.line));
     let icon = if r.icon.is_some() { st.icon + 14. } else { 0. };
@@ -101,15 +102,23 @@ pub fn paint(pen: &Pen, r: Rect, cols: &[Vec<Row>], each: &[f32], st: &Style, ag
                 after = Some(end + GAP * 0.6).filter(|_| st.mid && st.two);
                 x = if st.two { from } else { first.map_or(end + 12., |f| x + f) };
             }
+            let size = if st.mid && row.name.is_none() { st.name } else { st.line };
             if st.mid && st.two {
-                x = center - row.bits.iter().map(|b| pen.width(&b.0, st.line)).sum::<f32>() * 0.5;
+                x = center - row.bits.iter().map(|b| pen.width(&b.0, size)).sum::<f32>() * 0.5;
             }
             for (s, c) in &row.bits {
-                x = pen.num(s, pos2(x, line), Side::Left, st.line, *c, *c, k, ICE, 0.).right();
+                x = pen.num(s, pos2(x, line), Side::Left, size, *c, *c, k, ICE, 0.).right();
             }
             if let Some((s, c)) = &row.end {
                 let (x, side, size) = after.map_or((right - 13., Side::Right, st.line), |x| (x, Side::Left, st.name));
-                pen.num(s, pos2(x, head), side, size, *c, *c, k, halo, 0.3);
+                // As on a tile, keep the value or target apart from the name.
+                let chip = st.mid || row.icon.as_ref().is_some_and(|i| i.0) && row.name.is_some();
+                if chip {
+                    let width = pen.width(s, size);
+                    let center = pos2(x + if after.is_some() { width * 0.5 } else { -width * 0.5 }, head);
+                    pen.plate(Rect::from_center_size(center, vec2(width + 12., size * 1.15)), 5., fade(INK, k), fade(*c, 0.6 * k), 1.2);
+                }
+                pen.num(s, pos2(x, head), side, size, if chip { Color32::WHITE } else { *c }, *c, k, if chip { *c } else { halo }, 0.3);
             }
         }
         left = right;

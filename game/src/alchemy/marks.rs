@@ -6,6 +6,23 @@ use super::pen::*;
 use bevy_egui::egui::*;
 use std::f32::consts::TAU;
 
+/// Match the level tab on abilities. The diamond and violet belong to enemy events.
+pub fn reach_tag(pen: &Pen, at: Pos2, size: f32, key: &str, reach: arena_alchemy::Where, k: f32) {
+    use arena_alchemy::Where;
+    let tag = match (key, reach) {
+        ("start" | "strike" | "taken", _) => return,
+        (_, Where::Near) => "reach near",
+        (_, Where::Front) => "reach front",
+        _ => "reach any",
+    };
+    let c = if of_theirs(key) { RIGHT } else { LEFT };
+    let s = content::ui(tag);
+    let h = (size * 0.37).clamp(11.5, 16.).min(size / pen.width(s, 1.));
+    let p = at + vec2(0., size * 0.5 + 2.);
+    pen.plate(Rect::from_center_size(p, vec2(pen.width(s, h) + 7., h * 1.1)), 4., fade(INK, k), fade(c, 0.64 * k), 1.);
+    pen.num(s, p, Side::Mid, h, Color32::WHITE, c, k, c, 0.12);
+}
+
 /// The houses in a unit, one arc each. `open` keeps the arcs apart, as in a fusion that is not sealed.
 pub fn house_ring(pen: &Pen, at: Pos2, r: f32, looks: &[String], open: f32, k: f32) {
     let n = looks.len().max(1) as f32;
