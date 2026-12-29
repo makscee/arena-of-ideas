@@ -178,6 +178,13 @@ a particular sort of opponent or in a particular setup.
 two legal destinations in one shop. [CONTINUITY.md](CONTINUITY.md)
 also describes a re-training check for familiar offers.
 
+See [SHORTLIST.md](SHORTLIST.md) for the reasoning about which set to
+play. To inspect the comparison without specifying a roster, run
+`python3 "$Z/shortlist.py" "$O"`. The `shortlist` stage additionally
+verifies the chosen overlay and saves its digest. For a different
+submission, run `intake` directly. The generic assessment does not
+require a particular development screen.
+
 ## Run the whole study
 
 [reproduce.sh](reproduce.sh) accepts the original study directory, a new
@@ -189,7 +196,7 @@ set `PROPOSAL` to a validated overlay and use the intake stage directly.
 
 ```sh
 Z=crates/arena_alchemy/theory/expansion
-bash "$Z/reproduce.sh" "$D" "$O" 3 build tune screen refine carry inherited sources solos
+bash "$Z/reproduce.sh" "$D" "$O" 3 build tune screen refine carry trim inherited sources solos shortlist
 bash "$Z/reproduce.sh" "$D" "$O" 3 intake audit limits alternatives foresight continuity refresh stacks theft
 bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance simple bookmarks play
 ```

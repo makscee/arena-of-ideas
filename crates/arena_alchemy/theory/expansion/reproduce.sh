@@ -51,6 +51,9 @@ for stage in "$@"; do
   python3 "$Z/components.py" "$folder/pool" "$folder/compare" "$D/fields" "$folder/diagnosis" \
       --cases $cases --blocks 0 1 2 --compute
   ;;
+ shortlist)
+  python3 "$Z/shortlist.py" "$O" --selected "${PROPOSAL:-$Z/selected.json}"
+  ;;
  inherited)
   python3 "$Z/inherited.py" "$O" "$D/fields"
   ;;
