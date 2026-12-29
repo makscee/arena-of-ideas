@@ -174,8 +174,8 @@ set `PROPOSAL` to a validated overlay and use the intake stage directly.
 ```sh
 Z=crates/arena_alchemy/theory/expansion
 bash "$Z/reproduce.sh" "$D" "$O" 3 build tune screen refine carry inherited sources solos
-bash "$Z/reproduce.sh" "$D" "$O" 3 intake audit alternatives foresight continuity
-bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance bookmarks play
+bash "$Z/reproduce.sh" "$D" "$O" 3 intake audit limits alternatives foresight continuity
+bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance simple bookmarks play
 ```
 
 - **Screen and refine** use separate seeds from the final intake. The
@@ -194,6 +194,10 @@ bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance bookmarks play
 - **[Continuity](CONTINUITY.md)** replays buying decisions for the original
   37 against the selected roster and four equally large pools of familiar
   offers. It checks access separately from the value of making a decision.
+- **[Limits](../LIMITS.md)** replay every winner for its final board, check
+  the game targets and keep track of changes since the original library.
+  [limits.json](limits.json) fixes the provisional review margins for this
+  trial. No margin is a game rule or an automatic acceptance decision.
 - **Foresight** uses the first 40 independent eligible shops per new hero
   from each frozen test field. Both shoppers provide initial rows. Each
   forecast sees only a sanitized copy, a fresh planner and opponents from
@@ -203,6 +207,10 @@ bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance bookmarks play
 - **Tower and balance** use the actual uninstrumented content, independently
   regrown enemies and equal report seeds. No tower result changes the
   shared activation budget, visibility, fusion or stacking rules.
+- **Simple** plays the existing forced strategies, including no fusions,
+  no stacks, just stats and a fixed pair. Screen all pairs on twenty
+  separate starts each and retest the best twelve on the same 300 starts
+  as free play. Scoring uses each library’s independent playable tower.
 - **Bookmarks** capture real shops, moments before fusion and prepared teams
   on the newly grown tower. The first qualifying state wins each slot. No
   selector sees a future fight or the hidden opponent. [casebook.rs](../../examples/casebook.rs)

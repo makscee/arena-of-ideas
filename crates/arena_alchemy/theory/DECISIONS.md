@@ -360,6 +360,14 @@ one row per independent field for each parent. It reports both the
 last increment and the cumulative change from the original field.
 No command promotes content, rewrites a deployment or changes a save.
 
+### Review the size of possible damage
+
+[Which changes are small enough to live with?](LIMITS.md) gives the
+additional command for absolute game targets, previous and original
+libraries and same-tier copy controls. Choose the review margins before
+reading the full results. See the worked [settings](expansion/limits.json)
+and keep the additional archive with the main history.
+
 ## Secondary question on the value of knowing one's team
 
 This check was specified after reading development fields 0 and 1

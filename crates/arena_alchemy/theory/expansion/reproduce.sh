@@ -28,7 +28,7 @@ for stage in "$@"; do
   cargo build --locked --release -j "$J" -p arena_alchemy --bin alchemy --bin balance \
     --example choice --example coverage --example answers --example duels --example yardstick \
     --example probe --example components --example context_swaps --example casebook --example calibrate --example inherited --example seals \
-    --example death_sources --example avoid
+    --example death_sources --example avoid --example final_teams
   cargo test --locked -j "$J" -p arena_alchemy --all-targets
   python3 -m unittest discover -s "$T"
   python3 "$Z/provenance.py" | diff - "$Z/provenance.csv"
@@ -68,6 +68,9 @@ for stage in "$@"; do
   python3 "$T/assess.py" "${PROPOSAL:-$Z/selected.json}" "$O/intake" --mode full --jobs "$J"
   python3 "$T/shop_view.py" "$O/intake" "$O/choices.html"
   ;;
+ limits)
+  python3 "$T/shop_limits.py" "$O/intake" --settings "$Z/limits.json" --jobs "$J"
+  ;;
  audit)
   root=$O/intake
   python3 "$Z/routes.py" "$root/pool" "$root/duels" "$root/routes" --cases current expanded copies0 copies1 copies2 copies3
@@ -98,6 +101,10 @@ for stage in "$@"; do
  balance)
   balance --content "$P/content.json" --threads "$J" report --tower "$P/tower.json" --seed 2808791 > "$P/balance.txt"
   balance --content "$C/content.json" --threads "$J" report --tower "$C/tower.json" --seed 2808791 > "$P/original.txt"
+  ;;
+ simple)
+  balance --content "$P/content.json" --threads "$J" break --tower "$P/tower.json" --runs 300 --seed 3812057 > "$P/expanded-break.txt"
+  balance --content "$C/content.json" --threads "$J" break --tower "$C/tower.json" --runs 300 --seed 3812057 > "$P/original-break.txt"
   ;;
  bookmarks)
   casebook trace "$P/content.json" "$P/tower.json" 93187601 192 "$P/discovery.jsonl"
