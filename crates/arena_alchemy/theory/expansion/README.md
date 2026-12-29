@@ -162,6 +162,8 @@ See [SWAPS.md](SWAPS.md) for what makes a change of fusion preference count.
 The comparison with sales and a retained body belongs in the shopping
 assay. Neither rematch scores how much fun a person has discovering it.
 
+[THEFT.md](THEFT.md) asks if the theft component of Rob helps against
+a particular sort of opponent or in a particular setup.
 [STACKS.md](STACKS.md) tests where to put the same upgrade by comparing
 two legal destinations in one shop. [CONTINUITY.md](CONTINUITY.md)
 also describes a re-training check for familiar offers.
@@ -178,7 +180,7 @@ set `PROPOSAL` to a validated overlay and use the intake stage directly.
 ```sh
 Z=crates/arena_alchemy/theory/expansion
 bash "$Z/reproduce.sh" "$D" "$O" 3 build tune screen refine carry inherited sources solos
-bash "$Z/reproduce.sh" "$D" "$O" 3 intake audit limits alternatives foresight continuity refresh stacks
+bash "$Z/reproduce.sh" "$D" "$O" 3 intake audit limits alternatives foresight continuity refresh stacks theft
 bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance simple bookmarks play
 ```
 
