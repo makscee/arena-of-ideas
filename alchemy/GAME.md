@@ -58,6 +58,14 @@ These are the agreed outputs for the next build. An output is an available place
 
 **Open for discussion.** The outputs for adjacent Shield and power, how Adjacent Ally Deals Damage identifies Source and Same across several hits, and the seasonal roster are open. Maks suggested a separate colour for both teams and “anyone gains Shield” with only that unit as the target. Agreeing on outputs does not add a card to the roster.
 
+### Ability values and Houses (M, 2026-12-29)
+
+- **Pass the full value by default.** On whether Split Shot should pass the whole number, Maks said “I feel like it should passing full value, it is simple to understand, we need to have a very convincing reason to do otherwise”. With 10 coming in, Split Shot at level 2 hits two units for 6 each and passes 12 to each following ability. A survivor hit only by that shot starts Damage Taken at 6. The split belongs to the effect. Each branch still carries the full 12.
+- **Grow.** “this one should split the value between hp and pwr”. At 12, add 6 HP and 6 power and pass 12. Which stat gets an odd point is open.
+- **Damage across Houses.** Maks wants to be able to fuse different damaging shots because keeping all of them together “kills variety”. Keep one ability per colour. The [gallery](gallery/about.json) names the current Houses. Magic Missile, Split Shot and Ricochet are all Mages. Plague belongs to Death Knights, as in the 2024 House definition. Bone Cannon and Bomb are Warlocks, Heal and Vitality are Medics.
+
+**Still under discussion.** Maks suggested Ricochet “could lose half dmg on each jump” and that Plague's House “should be called Death and have the reanimate ability”. Reanimate stays in the pool. Its House, the distribution of shots and any change to the previously settled repeat rules for Ricochet or Bone Cannon need a separate decision. Maks wants a clear definition of Rob, questions keeping both Heal and Vitality and wants to rethink Siphon. Grow, Rob and Siphon are private trial abilities.
+
 ### Content experiments, 2026-12-28
 
 **M** on authoring content (Maks, via T3) — “players can come up with more and more houses, triggers and abilities, that are unique and weird and interesting.” A House is “Good at one thing”. “Keep what works”. A strategy “can be built piece by piece”. Leave room for “loops that go brr”.
