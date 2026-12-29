@@ -106,8 +106,14 @@ if(show){game.zoom=1;document.documentElement.classList.add('show');const all=do
  if(parent!==window)parent.postMessage({arena:'ready'},'*')}
 globalThis.gameTime=()=>hold?clock:performance.now()/1000;
 const raf=requestAnimationFrame.bind(window);
-if(hold){let next=[];window.requestAnimationFrame=f=>next.push(f);
- const draw=t=>{const a=next;next=[];for(const f of a)f(t)};
+if(hold){
+ // The window can replace its next frame many times between steps (e.g. behind
+ // a gallery). Keep only live requests. A callback can cancel a later one in
+ // this frame, but any newly requested callback belongs to the next frame.
+ let id=0;const next=new Map();
+ window.requestAnimationFrame=f=>{next.set(++id,f);return id};
+ window.cancelAnimationFrame=id=>{next.delete(id)};
+ const draw=t=>{for(const key of [...next.keys()]){const f=next.get(key);if(f){next.delete(key);f(t)}}};
  // Loading runs by itself. From the first drawn frame on, only when told.
  const load=()=>{if(game.frames)return;draw(performance.now());raf(load)};raf(load);
  game.step=(n=1)=>{for(let i=0;i<n;i++){clock+=1/60;draw(clock*1000)}}}

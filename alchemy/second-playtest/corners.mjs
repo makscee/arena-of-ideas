@@ -183,9 +183,54 @@ async function walk(mobile){
  await context.close();
  console.log(mobile?'touch':'desktop','passed');
 }
+// The gallery animates independently even when the game clock is held. An old
+// RAF shim forgot cancellations, leaving hundreds of render passes per step.
+async function held(){
+ const page=await browser.newPage({viewport:{width:1280,height:720}});
+ page.on('pageerror',e=>errors.push(e.message));
+ await page.goto(url+'#seed=3&hold',{timeout:90000});await ready(page);
+ const calls=await page.evaluate(()=>{
+  const log=[];
+  const early=requestAnimationFrame(()=>log.push('early'));
+  cancelAnimationFrame(early);
+  requestAnimationFrame(()=>{
+   log.push('first');
+   cancelAnimationFrame(later);
+   requestAnimationFrame(()=>log.push('next'));
+  });
+  const later=requestAnimationFrame(()=>log.push('later'));
+  game.step();
+  log.push('between');
+  game.step();
+  return log;
+ });
+ assert.deepEqual(calls,['first','between','next']);
+ // Use browser coordinates since the page owns animation frame delivery.
+ const press=async selector=>{
+  const [x,y]=await page.locator(selector).evaluate(async el=>{
+   await Promise.all(document.getAnimations().map(anim=>anim.finished.catch(()=>{})));
+   const r=el.getBoundingClientRect();
+   return [r.left+r.width/2,r.top+r.height/2];
+  });
+  await page.mouse.click(x,y);
+ };
+ await press('#menu-button');
+ await press('#browse');
+ const frame=await page.locator('#book iframe').elementHandle({timeout:15000}).then(el=>el.contentFrame());
+ await frame.waitForFunction(()=>globalThis.gallery?.now,null,{timeout:90000,polling:100});
+ await ready(await frame.locator('#shelf').elementHandle().then(el=>el.contentFrame()));
+ await press('#back');
+ // One step at a time so a regression fails before exhausting GPU memory.
+ for(let i=0;i<3;i++)assert.equal(await page.evaluate(()=>{
+  const before=game.frames;game.step();return game.frames-before;
+ }),1,'one draw per held clock step');
+ await page.close();
+ console.log('held frame cancellation passed');
+}
 try{
  await walk(false);
  await walk(true);
+ await held();
  assert.deepEqual(errors,[]);
 }finally{
  await browser.close();
