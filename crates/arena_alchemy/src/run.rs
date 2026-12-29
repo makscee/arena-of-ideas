@@ -101,12 +101,22 @@ impl Run {
                 o.frozen = !new_floor;
                 continue;
             }
-            let unit = make(c, self.next_id, pool[self.rng.index(pool.len())]);
+            let hero = pool[self.rng.index(pool.len())];
+            let id = self.next_id;
             self.next_id += 1;
-            *slot = Some(Offer {
-                unit,
-                frozen: false,
-            });
+            *slot = if c
+                .law
+                .probe
+                .decline
+                .is_some_and(|pair| pair.contains(&hero.ability))
+            {
+                None
+            } else {
+                Some(Offer {
+                    unit: make(c, id, hero),
+                    frozen: false,
+                })
+            };
         }
     }
     pub fn validate(&self, c: &Content) -> RulesResult<()> {

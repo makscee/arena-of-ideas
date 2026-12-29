@@ -27,7 +27,8 @@ for stage in "$@"; do
  build)
   cargo build --locked --release -j "$J" -p arena_alchemy --bin alchemy --bin balance \
     --example choice --example coverage --example answers --example duels --example yardstick \
-    --example probe --example components --example context_swaps --example casebook --example calibrate --example inherited --example seals
+    --example probe --example components --example context_swaps --example casebook --example calibrate --example inherited --example seals \
+    --example death_sources --example avoid
   cargo test --locked -j "$J" -p arena_alchemy --all-targets
   python3 -m unittest discover -s "$T"
   python3 "$Z/provenance.py" | diff - "$Z/provenance.csv"
@@ -51,6 +52,14 @@ for stage in "$@"; do
   ;;
  inherited)
   python3 "$Z/inherited.py" "$O" "$D/fields"
+  ;;
+ sources)
+  python3 "$Z/deaths.py" "$O" "$D/fields"
+  python3 "$Z/avoid.py" "$O" "$D/fields" --jobs "$J"
+  ;;
+ alternatives)
+  python3 "$Z/deaths.py" "$O" "$D/fields" --intake
+  python3 "$Z/avoid.py" "$O" "$D/fields" --intake --jobs "$J"
   ;;
  solos)
   python3 "$T/assess.py" "$O/selection/inputs/tuned.json" "$O/solos" --mode smoke --separate --jobs "$J"

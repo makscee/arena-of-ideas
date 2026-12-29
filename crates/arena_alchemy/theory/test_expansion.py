@@ -298,3 +298,77 @@ class PlayableSeals(unittest.TestCase):
             keep(freeze, dict(chosen, traces=hashfile(trace)))
             with self.assertRaises(AssertionError):
                 list(examples(root))
+
+
+class DeathSources(unittest.TestCase):
+    def test_symmetric_shared_credit_uses_both_orders(self):
+        from expansion.deaths import decompose
+
+        # Both summoned signals are necessary. Their last-step effects
+        # would count the same win twice.
+        v = decompose(sum(1 << m for m in range(16) if m & 12 == 12))
+        self.assertEqual((v["full"], v["original"], v["tokens"]), (1, 0, 1))
+        self.assertEqual((v["ownWith"], v["enemyWith"], v["interaction"]), (1, 1, 1))
+        self.assertEqual((v["ally"], v["enemy"], v["ownToken"], v["enemyToken"]), (0, 0, 0.5, 0.5))
+        v = decompose(sum(1 << m for m in range(16) if m & 12))
+        self.assertEqual((v["ownWith"], v["enemyWith"], v["interaction"]), (0, 0, -1))
+        self.assertEqual((v["ownToken"], v["enemyToken"]), (0.5, 0.5))
+
+    def test_crowding_is_allowed_to_lose_a_fight(self):
+        from expansion.deaths import decompose
+
+        v = decompose(sum(1 << m for m in range(16) if not m & 4))
+        self.assertEqual((v["ownToken"], v["tokens"], v["tokensWorse"]), (-1, -1, 1))
+        self.assertEqual((v["enemyToken"], v["original"]), (0, 0))
+
+    def test_missed_floors_are_zero_per_start_and_excluded_per_fight(self):
+        from collections import defaultdict
+
+        from expansion.deaths import aggregate
+
+        f = {
+            "seed": 40,
+            "wins": 0xAAAA,
+            "drops": [0] * 4,
+            "withoutTokens": [0] * 4,
+            "silent": [0] * 4,
+            "fired": [1, 0, 0, 0],
+            "revive": False,
+            "b": False,
+        }
+        row = {
+            "seed": 1,
+            "fights": [f, dict(f, seed=41)],
+            "a": False,
+            "revive": False,
+            "listens": False,
+            "team": [],
+        }
+        results = {r["group"]: r for r in aggregate([row, {"fights": []}], 2, defaultdict(list))}
+        self.assertEqual(results["all"]["full"], 100)
+        self.assertEqual(results["all"]["fullPerStart"], 50)
+        self.assertEqual(results["first"]["fullPerStart"], 25)
+        self.assertEqual(results["noReturnEither"]["boards"], 1)
+
+    def test_copy_controls_and_cost_are_paired_within_fields(self):
+        from expansion.avoid import COPIES, METRICS, compare
+
+        groups = ["current", "expanded", *COPIES]
+        rows = []
+        for i in [3, 20, 7]:
+            for case, base, cost in zip(
+                groups, [40, 42, 38, 43, 41, 38], [10, 5, 12, 10, 8, 10], strict=True
+            ):
+                for key, d in [("open", 0), ("pass", cost)]:
+                    rows.append(
+                        dict(case=case, block=i, arm=key, **dict.fromkeys(METRICS, i + base - d))
+                    )
+        results = {
+            (r["case"], r["arm"], r["against"]): r
+            for r in compare(rows, groups)
+            if r["metric"] == "fixed"
+        }
+        self.assertEqual(results["expanded", "pass", "copies"]["mean"], 7)
+        self.assertEqual(results["expanded", "skipCost", "current"]["mean"], -5)
+        self.assertEqual(results["expanded", "pass", "copies"]["n"], 3)
+        self.assertEqual(results["expanded", "pass", "copies"]["lo"], 7)

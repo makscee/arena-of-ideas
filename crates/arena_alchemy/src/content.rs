@@ -238,6 +238,9 @@ pub enum Component {
     RobAsHit,
     OnlyTheftWakes,
     IgnoreSummonedDeaths,
+    /// Which deaths team A may hear via Any Death. Low bits are original
+    /// allies and enemies, high bits are their summoned bodies.
+    DeathSources(u8),
     SiphonAsHit,
     NoRetaliation,
     GrowthPower,
@@ -261,6 +264,9 @@ pub struct Probe {
     pub limit_sources: Option<(usize, u8)>,
     #[serde(skip)]
     pub shelf: Option<(Colour, Shelf)>,
+    /// Offline shopper declines both verbs, including on rerolls. No refill.
+    #[serde(skip)]
+    pub decline: Option<[Ability; 2]>,
     #[serde(skip)]
     pub mute_colour: Option<Colour>,
     #[serde(skip)]
@@ -327,6 +333,7 @@ impl Probe {
             count_nodes: false,
             limit_sources: None,
             shelf: None,
+            decline: None,
             mute_colour: None,
             component: None,
             ..*self

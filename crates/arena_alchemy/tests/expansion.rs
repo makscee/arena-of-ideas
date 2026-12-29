@@ -282,3 +282,99 @@ fn ignoring_tokens_keeps_regular_death_events() {
     assert!(fired(&normal, Anydeath).len() > fired(&muted, Anydeath).len());
     assert!(!fired(&muted, Anydeath).is_empty());
 }
+
+#[test]
+fn hearing_one_source_preserves_all_other_death_rules() {
+    let mut c = trial();
+    let mut player = ["Planter", "Passer", "Scavenger"].map(|n| unit(&c, n));
+    player[0].trigger = Start;
+    player[0].p = 10;
+    player[0].hp = 1;
+    player[1].p = 20;
+    player[2].hp = 60;
+    let enemy = player.clone();
+    let ordinary = play(&c, &player, &enemy, 0);
+    let mut observed = [false; 4];
+    for mask in 0u8..16 {
+        c.law.probe.component = Some(Component::DeathSources(mask));
+        let f = play(&c, &player, &enemy, 0);
+        if mask == 15 {
+            assert_eq!(f, ordinary);
+        }
+        if mask == 3 {
+            c.law.probe.component = Some(Component::IgnoreSummonedDeaths);
+            assert_eq!(f, play(&c, &player, &enemy, 0));
+        }
+        let mut enemy_heard = false;
+        for e in &f.events {
+            if let E::Trigger {
+                unit,
+                trigger: Anydeath,
+                ..
+            } = &e.kind
+            {
+                let E::Death { unit: id, .. } = &f.events[e.cause.unwrap()].kind else {
+                    unreachable!()
+                };
+                if unit.starts_with('A') {
+                    let k = match &id.as_bytes()[..2] {
+                        b"At" => 2,
+                        b"Bt" => 3,
+                        _ if id.starts_with('A') => 0,
+                        _ => 1,
+                    };
+                    assert_ne!(mask & (1 << k), 0);
+                    observed[k] = true;
+                } else {
+                    enemy_heard = true;
+                }
+            }
+        }
+        assert!(enemy_heard);
+    }
+    assert!(observed.iter().all(|v| *v), "{observed:?}");
+}
+
+#[test]
+fn the_offline_shopper_passes_ordinary_draws_without_replacing_them() {
+    let c = Content::default();
+    let mut restricted = c.clone();
+    restricted.law.probe.decline = Some([Treant, Plague]);
+    assert_eq!(
+        serde_json::to_value(&restricted).unwrap(),
+        serde_json::to_value(&c).unwrap()
+    );
+    assert!(serde_json::from_str::<Probe>(r#"{"decline":["treant","plague"]}"#).is_err());
+    let t = Tower::default();
+    let mut dropped = 0;
+    for seed in 8..60 {
+        let mut r = Run::new(&c, &t, seed);
+        let mut p = Run::new(&restricted, &t, seed);
+        for i in 0..3 {
+            let mut observed = r.clone();
+            for offer in &mut observed.offers {
+                if offer
+                    .as_ref()
+                    .is_some_and(|o| matches!(o.unit.nodes[0].ability, Treant | Plague))
+                {
+                    *offer = None;
+                    dropped += 1;
+                }
+            }
+            assert_eq!(p, observed);
+            if i == 0
+                && let Some(offer) = p.offers.iter().position(|o| o.is_some())
+            {
+                for (cfg, world) in [(&c, &mut r), (&restricted, &mut p)] {
+                    world.act(cfg, &t, Action::Freeze { offer }).unwrap();
+                }
+            }
+            if !p.legal_actions(&restricted).contains(&Action::Reroll) {
+                break;
+            }
+            r.act(&c, &t, Action::Reroll).unwrap();
+            p.act(&restricted, &t, Action::Reroll).unwrap();
+        }
+    }
+    assert!(dropped > 0);
+}

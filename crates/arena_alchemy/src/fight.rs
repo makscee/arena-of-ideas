@@ -818,12 +818,20 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         // Scavenger's 2024 AnyDeath is an event only, not a transfer
         // of the victim's HP. Only its survivors are eligible.
         if self.all_deaths {
+            let summoned = self.all[id].unit.is_none();
+            let ignore = match self.content.law.probe.component {
+                Some(Component::IgnoreSummonedDeaths) => summoned,
+                Some(Component::DeathSources(bits)) => {
+                    bits & (1 << (s + 2 * usize::from(summoned))) == 0
+                }
+                _ => false,
+            };
             for side in self.order {
+                if side == 0 && ignore {
+                    continue;
+                }
                 for w in survivors[side].iter() {
-                    let ignore = side == 0
-                        && self.content.law.probe.component == Some(Component::IgnoreSummonedDeaths)
-                        && self.all[id].unit.is_none();
-                    if self.trigger(w) == Some(T::Anydeath) && !ignore {
+                    if self.trigger(w) == Some(T::Anydeath) {
                         self.push(w, 0, at, None);
                     }
                 }
