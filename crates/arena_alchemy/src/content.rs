@@ -241,6 +241,13 @@ pub enum Component {
     /// Which deaths team A may hear via Any Death. Low bits are original
     /// allies and enemies, high bits are their summoned bodies.
     DeathSources(u8),
+    /// On one contested tenth act, mute its chain. Pay the cost or let
+    /// the next waiting actor take it. Never grant an additional action.
+    LastSlot {
+        turn: u32,
+        actor: u8,
+        pay: bool,
+    },
     SiphonAsHit,
     NoRetaliation,
     GrowthPower,

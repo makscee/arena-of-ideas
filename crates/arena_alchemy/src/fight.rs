@@ -1052,6 +1052,32 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         }
     }
     fn act(&mut self, mut q: Task) {
+        let mut silent = false;
+        if !OLD
+            && self.left == 1
+            && let Some(Component::LastSlot { turn, actor, pay }) = self.content.law.probe.component
+            && self.out.turns == turn
+            && usize::from(actor) == q.id
+            && self.all[q.id].side == 0
+            && self.all[q.id].s.alive
+            && self.trigger(q.id) != Some(T::Start)
+            && self
+                .queue
+                .iter()
+                .find(|t| self.all[t.id].s.alive)
+                .is_some_and(|t| t.id != q.id)
+        {
+            // The alternative actor must already be waiting before the
+            // original action. A repeated request by this unit is ineligible.
+            assert_eq!(self.content.budget, 10);
+            assert_eq!(self.content.reaction, Reaction::Normal);
+            assert_eq!(self.content.unit_triggers_per_turn, 0);
+            assert!(!self.content.law.probe.alternate);
+            if !pay {
+                return;
+            }
+            silent = true;
+        }
         let actor = &mut self.all[q.id];
         let limit = self.content.unit_triggers_per_turn;
         if !actor.s.alive || (!OLD && limit > 0 && actor.used >= limit) {
@@ -1093,7 +1119,9 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 c: 1
             }
         );
-        self.chain(q, at, -1, Number::one(q.a), None, None);
+        if !silent {
+            self.chain(q, at, -1, Number::one(q.a), None, None);
+        }
         event!(
             self,
             None,
