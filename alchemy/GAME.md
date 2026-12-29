@@ -114,6 +114,15 @@ These are the agreed outputs for the next build. An output is an available place
 
 **A · Before assigning heroes.** The old offers need a target check. Enemy Death now points to Self or the killer. When an ally kills an enemy, the old Rat and Director would have to aim Plague or Split Shot at their own side. Protector's old Shield would help the enemy in the example above. Nurse and Detective use the removed Enemy Hurt trigger. No hero changes are implied by this review.
 
+### First pool mission (M, 2026-12-29)
+
+Maks gave the following direction via T3.
+
+> I think making this into actual content should be done automatically by agents through similar experiments. We need to provide enough accessibility for strategies, variety and balance, We've settled on all the pieces, now the actual content pool can be created automatically. We need way more heroes, names and visuals can be taken from original game, if there are obvious gaps they can be filled by agents. We need to create a healthy pool for initial game and verify it through simulations.
+> I want you to prepare a mission for this to hand it off to a new thread. It should also consult Neon at every point that makes sense.
+
+For this pool, agents may assemble and tune heroes, reuse original names and visuals and fill obvious gaps. The approved rules and pieces above still govern. The [mission brief](first-pool/MISSION.md) separates those decisions from proposed experiments and playtest targets.
+
 ### Content experiments, 2026-12-28
 
 **M** on authoring content (Maks, via T3) — “players can come up with more and more houses, triggers and abilities, that are unique and weird and interesting.” A House is “Good at one thing”. “Keep what works”. A strategy “can be built piece by piece”. Leave room for “loops that go brr”.
