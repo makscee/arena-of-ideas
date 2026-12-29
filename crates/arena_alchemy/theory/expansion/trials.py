@@ -14,9 +14,9 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import field
+from expansion.tune import BASE, DRAFT, HERE, assemble, keep, read
 from proposals import digest, expand
 from shop_test import hashfile
-from tune import BASE, DRAFT, HERE, assemble, keep, read
 
 # Compare numbers at a fixed tier. Do not repair a dependency by adding stats.
 # The shared +n/+n conversion must be the same on every member of that House.
@@ -63,11 +63,6 @@ def select(root):
                 choices.setdefault(name, int(record["variant"]))
     if choices.keys() != TARGETS.keys():
         raise ValueError("incomplete calibration table")
-    # No Rob on a stock board. That trigger never activates alone.
-    # Preserve the authored draft body for the dependency test.
-    candidates = read(root / "variants.json")
-    d = next(h for h in DRAFT["heroes"] if h["name"] == "Distractor")
-    choices["Distractor"] = next(i for i, v in enumerate(candidates) if v["hero"] == d)
     return choices
 
 
@@ -75,13 +70,21 @@ def proposals(root):
     picked = select(root)
 
     def items(names):
-        return assemble(root, [picked[n] for n in names])
+        # A stock board has no source of Rob. A silent trigger cannot
+        # justify tuning, so restore Distractor's original draft body even
+        # if it falls between two points in the numerical grid.
+        proposal = assemble(root, [picked[n] for n in names])
+        original = {h["name"]: h for h in DRAFT["heroes"]}
+        proposal["heroes"] = [
+            original["Distractor"] if h["name"] == "Distractor" else h for h in proposal["heroes"]
+        ]
+        return proposal
 
     cases = {key: items(members) for key, members in GROUPS.items()}
     for key in TARGETS:
         cases[key] = items([key])
     cases["raw"] = DRAFT
-    cases["tuned"] = items(TARGETS)
+    cases["tuned"] = items([h["name"] for h in DRAFT["heroes"]])
     return cases
 
 

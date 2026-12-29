@@ -27,6 +27,8 @@ FAMILIES = {
     "wound": "damage",
     "block": "damage",
     "adeath": "death",
+    "anydeath": "death",
+    "arob": "rob",
     "edeath": "death",
     "dies": "death",
     "inherit": "death",
@@ -57,6 +59,7 @@ TYPES = (
     "thorns",
     "movement",
     "denied",
+    "rob",
 )
 
 

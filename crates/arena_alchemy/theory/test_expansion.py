@@ -1,0 +1,115 @@
+"""Private roster admission, conversion and paired fusion controls."""
+
+import tempfile
+import unittest
+from copy import deepcopy
+from pathlib import Path
+
+from expansion import swaps, trials
+from expansion.tune import BASE, DRAFT, assemble, variants
+from paths import TYPES, family
+from proposals import expand, keep
+
+
+def seat(index, old, new, check=None, near=False):
+    def pair(values):
+        return {
+            "old": values[0],
+            "new": values[1],
+            "independent": values[1],
+            "placebo": values[0],
+            "stat": values,
+        }
+
+    a = pair((old, new))
+    return {
+        "j": index,
+        "near": near,
+        "panels": [a, deepcopy(a), pair(check) if check else deepcopy(a)],
+    }
+
+
+def choice(*seats):
+    return {"a": "strike", "b": "adeath", "seats": list(seats)}
+
+
+class Screen(unittest.TestCase):
+    def test_native_families_and_reachable_groups(self):
+        c, added = expand(BASE, DRAFT)
+        self.assertEqual(len(added), 13)
+        self.assertEqual(set(trials.TARGETS), {h["hero"] for h in added})
+        self.assertEqual(family(c, "anydeath"), "death")
+        self.assertEqual(family(c, "arob"), "rob")
+        self.assertFalse({family(c, t) for t in c["triggers"]} - set(TYPES))
+        for names in trials.GROUPS.values():
+            self.assertTrue(set(names) <= trials.TARGETS.keys())
+            self.assertEqual(len(set(names)), len(names))
+            if "Distractor" in names:
+                self.assertIn("Saboteur", names)
+                self.assertIn("Rogue_Bat", names)
+
+    def test_no_hidden_native_modification(self):
+        for key in ["thorns", "rob", "blessing", "siphon"]:
+            d = deepcopy(DRAFT)
+            d["abilities"][key]["acts"] = [{"hit": 10}]
+            with self.assertRaises(ValueError):
+                expand(BASE, d)
+        d = deepcopy(DRAFT)
+        d["abilities"]["grow"]["worth"] = [5, 1]
+        with self.assertRaises(ValueError):
+            expand(BASE, d)
+        d = deepcopy(DRAFT)
+        d["heroes"][-1]["ability"] = "shield"
+        with self.assertRaises(ValueError):
+            expand(BASE, d)
+
+    def test_conversion_is_a_property_of_the_ability(self):
+        data = variants()
+
+        def locate(name, den):
+            return next(
+                i for i, v in enumerate(data) if v["hero"]["name"] == name and v["den"] == den
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            keep(root / "variants.json", data)
+            with self.assertRaisesRegex(ValueError, "inconsistent conversion"):
+                assemble(root, [locate("Folla", 1), locate("Scavenger", 3)])
+            proposal = assemble(root, [locate("Folla", 3), locate("Scavenger", 3)])
+            self.assertEqual(proposal["abilities"]["grow"]["worth"], [1, 3])
+            self.assertEqual(set(proposal["triggers"]), {"anydeath"})
+
+
+class TriggerContext(unittest.TestCase):
+    sizes = (20, 20, 20)
+
+    def test_ties_keep_existing_layout_and_trigger(self):
+        same = choice(seat(0, [8, 8], [8, 8]), seat(1, [8, 8], [8, 8]))
+        self.assertEqual(swaps.score(same["seats"], "new"), ((0, 0), (0, 0)))
+        self.assertEqual(swaps.policy(same, self.sizes, "new", 0)["joint"], 0)
+        self.assertEqual(swaps.reversal(same, self.sizes, "new")["passed"], 0)
+
+    def test_same_trigger_sham_and_neighbour_check(self):
+        pair = choice(seat(0, [10, 10], [4, 4]), seat(1, [3, 3], [13, 13], near=True))
+        result = swaps.reversal(pair, self.sizes, "new", True)
+        self.assertEqual(result["confirmed"], 1)
+        self.assertEqual((result["preferred"], result["changed"]), ("strike", "adeath"))
+        self.assertIsNone(swaps.reversal(pair, self.sizes, "new", False))
+        self.assertEqual(swaps.reversal(pair, self.sizes, "placebo")["passed"], 0)
+        self.assertAlmostEqual(swaps.policy(pair, self.sizes, "new", 0)["joint"], 0.15)
+
+    def test_confirmation_requires_both_initiatives_and_frozen_choice(self):
+        pair = choice(
+            seat(0, [15, 15], [2, 2]),
+            seat(1, [1, 1], [16, 16], check=([5, 6], [18, 5])),
+            seat(2, [4, 4], [11, 11], check=([0, 0], [20, 20])),
+        )
+        result = swaps.reversal(pair, self.sizes, "new")
+        self.assertEqual((result["passed"], result["swap"], result["confirmed"]), (1, 1, 0))
+        self.assertGreater(result["check"], 0.05)
+        # A better result on seat 2 must never make this a confirmed reversal.
+        pair["seats"][1]["panels"][2]["new"] = [18, 12]
+        self.assertEqual(swaps.reversal(pair, self.sizes, "new")["confirmed"], 1)
+        pair["seats"][1]["panels"][1]["new"] = [1, 1]
+        self.assertEqual(swaps.reversal(pair, self.sizes, "new")["confirmed"], 0)
