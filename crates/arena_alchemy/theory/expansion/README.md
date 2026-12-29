@@ -224,3 +224,16 @@ bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance bookmarks play
   its Play button there. The code only supports portraits present in the
   game and previously implemented icons. Never promote generated test IDs
   or a simulated tower with probes to the player-facing library.
+- **Open the examples.** The same play stage produces
+  `playtest/out/decisions.html`. Pick an option to see the three-floor
+  scores, later clears, alternative bodies and the moves in the first
+  continuation. The comparison uses the same hidden draws within each
+  pair. Small differences in one position are weak evidence. Enlarge the
+  screenshot or follow the game link to play either choice. Scores and
+  screenshots stay local to the page. Links starting with `#lab-` followed
+  by a key select a situation. When sharing the files separately use
+  `python3 "$Z/playbook.py" "$P" "$P/out/decisions.html" --play "$GAME_URL"`.
+  For a longer report embed `playbook.fragment(playbook.entries(P, url))`
+  and run `ALCHEMY_TRIAL="$P" node alchemy/check_playbook.mjs PAGE.html`.
+  It visits every decision and verifies screenshots, links and choices at
+  three screen widths.

@@ -112,6 +112,8 @@ for stage in "$@"; do
   node alchemy/gallery/check.mjs --page="$P/out/play.html"
   node alchemy/check.mjs "$P/out/play.html"
   node alchemy/trial.mjs --shots="$P/shots" --gallery --isolated
+  python3 "$Z/playbook.py" "$P" "$P/out/decisions.html"
+  node alchemy/check_playbook.mjs
   unset ALCHEMY_TRIAL
   ;;
  *) echo "Unknown stage $stage" >&2; exit 2 ;;
