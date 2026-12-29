@@ -173,6 +173,11 @@ def report(out, commit, counters):
         else:
             notes.append("- **Replies.** No equal-size counter test is available.")
         notes.append("")
+    if (post / "examples/EXAMPLES.md").exists():
+        notes += [
+            "[Open the actual shops and first battle on each branch](proposal/examples/EXAMPLES.md).",
+            "",
+        ]
     details = table(out / "scores/effect-detail.csv")
     notes += [
         "## Whole pool",

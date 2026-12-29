@@ -502,3 +502,43 @@ class Context(unittest.TestCase):
             (effect_row["three"], effect_row["blankSpecific"], effect_row["matchedSpecific"]),
             (50, 50, 25),
         )
+
+
+class Stories(unittest.TestCase):
+    def test_examples_do_not_look_at_purchase_or_winner(self):
+        from shop_stories import opportunities
+
+        sample = shop(5)
+        spec = {"index": 0, "slot": 0}
+
+        def choose():
+            return list(opportunities([sample], [spec], BASE, {}, None, 1, 1, partner="Planter"))
+
+        before = choose()
+        self.assertEqual(before[0][0], "with Planter")
+        sample["bot"] = None
+        sample["bought"] = []
+        sample["run"]["opponent"] = None
+        sample["run"]["rng"] = 1
+        self.assertEqual(choose(), before)
+
+    def test_examples_track_legal_swaps_sales_and_stacks(self):
+        from shop_stories import shopping
+
+        def unit(*xs):
+            return {"names": xs}
+
+        prior = {"team": [unit("a"), unit("b")], "bench": [unit("c"), None]}
+        actions = [
+            {"Fuse": {"into": 1, "from": 0}},
+            "SwapTrigger",
+            "Seal",
+            {"Buy": {"offer": 0, "place": 1}},
+            {"Sell": {"unit": 1}},
+            {"BuyAndStack": {"offer": 1, "into": 0}},
+            {"Reorder": {"from": 100, "to": 0}},
+            "StartFight",
+        ]
+        narrative = shopping(prior, actions, ["d", "e"], [unit("c"), unit("b", "a")])
+        self.assertIn("Sell d", narrative)
+        self.assertIn("Stack e on b+a", narrative)

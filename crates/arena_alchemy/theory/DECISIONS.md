@@ -412,3 +412,26 @@ Squared coefficient penalties are 24 for offer and stack eligibility,
 64 for shared conditions, 96 for per-offer interactions. Fit upgrade
 values only on legal shops. Ties favor pass, then recruit, then
 upgrade. The origin of each offer is held fixed across arms.
+
+## Reading actual choices
+
+`shop_stories.py` picks the first eligible sampled rows using only visible
+information. Split by a frozen rule or by a named ally. The optional
+`--count` is per side of that split. Each shop gets a fresh hidden stream.
+The score includes every continuation, including eliminations. The
+example actions and battle always come from continuation one. The script
+checks that the logged continuation matches the separately scored one,
+that both sides saw identical hidden opponents and seeds at common
+floors, and that replaying the action list reconstructs the first team.
+The example can show spending gold on a unit that never fights. In that
+case no victory is credited to its ability. Follow the event's cause
+chain back to see the actual source when it fires. Within the first
+three fights, show the first one with an action by this purchased node.
+If none occurs, show the first fight and report the absence.
+
+A submission receives one example of each available rule outcome in
+`proposal/examples/EXAMPLES.md` and the machine-readable shops,
+choices, enemy and player unit names, events, and scores in
+`proposal/examples/examples.json`. These examples illustrate choices
+and can be replayed independently. Each still counts as a single shop
+for inference.

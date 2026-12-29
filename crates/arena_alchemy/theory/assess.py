@@ -210,6 +210,22 @@ def branches(root, cf, reference, jobs, p, labels):
                 "--blocks",
                 *test,
             )
+    run(
+        "shop_stories.py",
+        root,
+        "middle",
+        root / "examples",
+        "--content",
+        cf,
+        "--rules",
+        questions,
+        "--blocks",
+        *test,
+        "--reps",
+        2 if p["quick"] else 16,
+        "--threads",
+        jobs,
+    )
     if early:
         study(
             "opening",
