@@ -15,6 +15,12 @@ export function sets(c,ability,who){
  if(ability==='shield')sure.push(f?'eshield':'ashield');
  if(!f&&['heal','vitality'].includes(ability))sure.push('ahp');
  if(!f&&ability==='strength')sure.push('apower');
+ if(!f&&['blessing','grow'].includes(ability))sure.push('ahp','apower');
+ if(ability==='rob')sure.push('arob'),maybe.push('ashield','ahp','apower');
+ if(ability==='siphon')maybe.push('ahp');
+ if(ability==='siphon'&&f)sure.push('dealt'),maybe.push('ehurt','edeath');
+ if((ability==='rob'&&f)||(ability==='thorns'&&!f))maybe.push('dealt','ehurt','edeath');
+ if(['shot','split','ricochet','bone','bomb','plague','siphon','thorns','rob'].includes(ability))maybe.push('anydeath');
  return{sure,maybe}}
 export function wakes(c,h){const s=sets(c,h.ability,target(c,h));return c.heroes.filter(x=>x.name!==h.name).flatMap(x=>s.sure.includes(x.trigger)?[{hero:x,maybe:false}]:s.maybe.includes(x.trigger)?[{hero:x,maybe:true}]:[])}
 export const wokenBy=(c,h)=>c.heroes.filter(x=>x.name!==h.name).flatMap(x=>{const s=sets(c,x.ability,target(c,x));return s.sure.includes(h.trigger)?[{hero:x,maybe:false}]:s.maybe.includes(h.trigger)?[{hero:x,maybe:true}]:[]});
@@ -61,7 +67,7 @@ export const GROUPS={tier:'Tier',house:'House',trigger:'Trigger',ability:'Abilit
 export function view(c,f,x){
  const q=f.q.trim().toLowerCase(),hit=(set,v)=>!set.length||set.includes(v);
  const text=h=>[called(h.name),c.triggers[h.trigger].name,c.abilities[h.ability].name,c.abilities[h.ability].colour].join(' ').toLowerCase();
- const list=c.heroes.filter(h=>hit(f.tiers,h.tier)&&hit(f.triggers,h.trigger)&&hit(f.abilities,h.ability)&&(!f.changed||x.changed(h.name))&&(!q||q.split(/\s+/).every(w=>text(h).includes(w))));
+ const list=c.heroes.filter(h=>(!f.added||x.added?.has(h.name))&&hit(f.tiers,h.tier)&&hit(f.triggers,h.trigger)&&hit(f.abilities,h.ability)&&(!f.changed||x.changed(h.name))&&(!q||q.split(/\s+/).every(w=>text(h).includes(w))));
  const by=SORTS[f.sort][1];list.sort((a,b)=>by(a,x)-by(b,x)||(f.sort==='name'?0:a.tier-b.tier)||a.name.localeCompare(b.name));
  const house=h=>c.abilities[h.ability].colour,key=h=>f.group==='none'?'':f.group==='house'?house(h):h[f.group],order=f.group==='tier'?[1,2,3,4]:f.group==='house'?[...new Set(Object.values(c.abilities).map(a=>a.colour))]:f.group==='trigger'?Object.keys(c.triggers):f.group==='ability'?Object.keys(c.abilities):[''];
  return order.map(k=>({key:k,heroes:list.filter(h=>key(h)===k)})).filter(g=>g.heroes.length)}

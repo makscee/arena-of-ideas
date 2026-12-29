@@ -40,11 +40,18 @@ table{border-collapse:collapse;width:100%}td,th{padding:11px 16px 11px 0;border-
 .bad .field,.field.bad{border-color:var(--life)}#close{display:none}
 #filters{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}#filters>*{flex:none}@media(max-width:1400px){#filters{gap:10px 8px}.set{gap:1px;padding-right:8px}.chip{min-width:31px}}
 @media(max-width:1080px){main{display:block}header{padding:10px 12px}#filters .chip{width:auto;padding:0 5px}#rules{padding-left:16px;padding-right:16px}aside{position:fixed;inset:auto 0 0;z-index:5;max-height:82vh;background:#05060b;border:0;border-top:1px solid var(--teal);display:none;padding:16px 16px 100px}aside.open{display:block}#close{display:block;position:absolute;right:16px;top:14px;height:36px;padding:0 12px}#changes{flex-wrap:wrap;padding:10px 16px;gap:10px 18px}#changes p{flex-basis:100%;-webkit-line-clamp:1}#rules .wide{overflow-x:auto}.end{margin-left:0}}
-@media(max-width:520px){#q{width:100%}}
+@media(max-width:520px){
+ header .bar:first-child{gap:9px}
+ .tabs{gap:9px;margin:0}.tabs button{font-size:18px}
+ .end{order:-1;gap:8px;margin-left:auto;font-size:13px}.tabs{order:-2}
+ .go{padding:0 12px}
+ #q{width:100%}aside{max-height:calc(100dvh - 57px)}
+}
+@media(max-width:374px){#count{display:none}}
 </style>
 <header><div class="bar"><div class="tabs" role="tablist"><button role="tab" id="tab-heroes">Heroes</button><button role="tab" id="tab-rules">Rules</button></div>
 <input id="q" class="field" type="search" placeholder="Search" aria-label="Search heroes"><label class="pick">Group <select id="group" class="field"></select></label><label class="pick">Sort <select id="sort" class="field"></select></label>
-<div class="end"><span id="count" class="t"></span><a class="go" id="play">Play</a></div></div><div class="bar" id="filters"></div></header>
+<div class="end"><button id="added" class="quiet" hidden aria-pressed="false">New only</button><span id="count" class="t"></span><a class="go" id="play">Play</a></div></div><div class="bar" id="filters"></div></header>
 <main><div id="list"><iframe id="shelf" title="Heroes as the game shows them"></iframe><p class="none" hidden>Nobody fits. <button class="quiet" data-clear>Clear filters</button></p></div><aside aria-live="polite"></aside><div id="rules" hidden></div></main>
 <div id="changes" hidden><p></p><button class="quiet" id="undo">Undo all</button><button class="quiet" id="copy">Copy for the chat</button><a class="go" id="try">Play with these</a></div>
 <video id="cast" muted loop playsinline autoplay hidden src="CAST_VIDEO"></video>
@@ -54,12 +61,13 @@ MODEL_JS
 const {content:BASE,ui:UI,about:ABOUT,late:LATE,cast:CAST}=D,$=s=>document.querySelector(s),KEY='arena-gallery';
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
 const keep={get:k=>{try{return JSON.parse(localStorage.getItem(k))}catch{return null}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
-let tune=settle(BASE,keep.get(KEY)||{}),now=tuned(BASE,tune),f={q:'',tiers:[],triggers:[],abilities:[],changed:false,group:'tier',sort:'tier',...keep.get(KEY+'-view'),q:''},tab='heroes',me=null;
-{const n=decodeURIComponent(location.hash.slice(1));if(n==='rules')tab='rules';else if(BASE.heroes.some(h=>h.name===n))me=n}
+let tune=settle(BASE,keep.get(KEY)||{}),now=tuned(BASE,tune),f={q:'',tiers:[],triggers:[],abilities:[],changed:false,group:'tier',sort:'tier',...keep.get(KEY+'-view'),q:'',added:!!D.added?.length},tab='heroes',me=null;
+function linkedHero(){try{return decodeURIComponent(location.hash.slice(1))}catch{return ''}}
+{const n=linkedHero();if(n==='rules')tab='rules';else if(BASE.heroes.some(h=>h.name===n)){me=n;if(!D.added?.includes(n))f.added=false}}
 const root=document.documentElement.style;for(const[k,v]of Object.entries(D.icons))root.setProperty('--'+k,`url(${v})`);
 const ink=a=>'#'+UI.colours[BASE.abilities[a].colour],icon=(t,k)=>`<i class="icon" style="--i:var(--${t?'t':'a'}${k})"></i>`;
 const whom=h=>{const t=target(now,h);return(UI.whom[`${h.trigger}:${t}`]||UI.whom[t])[0]},side=(part,t)=>(UI.whom[`${part}:${t}`]||UI.whom[t])[0],WAY={U:'↑',R:'→',L:'←'};
-const x={late:LATE,links:h=>wakes(now,h).length+wokenBy(now,h).length,changed:n=>!!tune.heroes?.[n]},hero=n=>now.heroes.find(h=>h.name===n),was=n=>BASE.heroes.find(h=>h.name===n);
+const x={added:new Set(D.added),late:LATE,links:h=>wakes(now,h).length+wokenBy(now,h).length,changed:n=>!!tune.heroes?.[n]},hero=n=>now.heroes.find(h=>h.name===n),was=n=>BASE.heroes.find(h=>h.name===n);
 const SOURCE={power:'power',hp:'HP',damage:'damage',shield:'Shield'};
 const tint=t=>now.triggers[t].colour?'#'+UI.colours[now.triggers[t].colour]:'',house=h=>ABOUT.houses[now.abilities[h.ability].colour];
 /** What arrives at the one ability of a hero that stands alone. */
@@ -69,7 +77,7 @@ function sum(h){const d=now.triggers[h.trigger],[a,b]=d.mult,by=a===b?'':` ${tim
 const PLAY=D.play||'play.html',shelf=$('#shelf');let ready=false,order=[];
 const head=g=>({tier:()=>({title:`Tier ${TIERS[g.key-1]}`,tier:g.key}),house:()=>({title:ABOUT.houses[g.key],house:g.key}),trigger:()=>({title:now.triggers[g.key].name,icon:[true,g.key],house:now.triggers[g.key].colour||''}),
  ability:()=>({title:now.abilities[g.key].name,icon:[false,g.key],house:now.abilities[g.key].colour}),none:()=>({title:''})})[f.group]();
-function list(){const g=view(now,f,x);order=g.map(g=>({...head(g),names:g.heroes.map(h=>h.name)}));const n=order.reduce((s,g)=>s+g.names.length,0);
+function list(){$('#added').hidden=!D.added?.length||tab!=='heroes';$('#added').setAttribute('aria-pressed',String(!!f.added));$('#added').textContent=f.added?'Show all':'New only';const g=view(now,f,x);order=g.map(g=>({...head(g),names:g.heroes.map(h=>h.name)}));const n=order.reduce((s,g)=>s+g.names.length,0);
  $('#list .none').hidden=!!n;$('#count').textContent=n===now.heroes.length?`${n} heroes`:`${n} of ${now.heroes.length}`;mark()}
 function mark(){if(!ready)return;const h=me&&hero(me);
  shelf.contentWindow.postMessage({arena:'show',wish:{content:JSON.stringify(now),groups:order,chosen:me||'',linked:h?[...new Set([...wakes(now,h),...wokenBy(now,h)].map(l=>l.hero.name))]:[],changed:Object.keys(tune.heroes||{})}},'*')}
@@ -85,7 +93,7 @@ function detail(){const a=$('aside');if(!me){a.innerHTML='';return}
  const pick=(k,n,o,say)=>`<label class="row ${old(k)&&'moved'}"><span>${n}</span><span><select class="field" data-field="${k}">${opts(o,h[k])}</select>${old(k)&&`<span class="was">${old(k,say)}</span>`}</span></label>`;
  const from=wokenBy(now,h),to=wakes(now,h);
  a.innerHTML=`<button id="close" class="quiet">Close</button><div class="face"><canvas data-look="${h.name}" width="256" height="256"></canvas><div><h2>${esc(called(h.name))}</h2><p><span style="color:${ink(h.ability)}">${esc(house(h))}</span></p><p>In ${LATE[h.name]||0}% of late bot teams</p>${x.changed(me)?'<button class="quiet" data-reset>Undo changes</button>':''}</div></div>
- <div class="edit">${num('p','Power')}${num('hp','HP')}${num('level','Level')}</div><div class="edit two">${pick('tier','Tier',{1:'I',2:'II',3:'III',4:'IV'},v=>TIERS[v-1])}${pick('trigger','Trigger',Object.fromEntries(Object.entries(now.triggers).map(([k,d])=>[k,d.name])),v=>now.triggers[v].name)}${pick('side','Direction',Object.fromEntries(['U','R','L'].filter(d=>t.sides[d]).map(d=>[d,`${WAY[d]} ${side(h.trigger,t.sides[d])}`])),v=>WAY[v])}${pick('ability','Ability',Object.fromEntries(Object.entries(now.abilities).map(([k,d])=>[k,d.name])),v=>now.abilities[v].name)}</div>
+ <div class="edit">${num('p','Power')}${num('hp','HP')}${num('level','Level')}</div><div class="edit two">${pick('tier','Tier',{1:'I',2:'II',3:'III',4:'IV'},v=>TIERS[v-1])}${pick('trigger','Trigger',Object.fromEntries(Object.entries(now.triggers).filter(([k,d])=>!d.colour||d.colour===b.colour).map(([k,d])=>[k,d.name])),v=>now.triggers[v].name)}${pick('side','Direction',Object.fromEntries(['U','R','L'].filter(d=>t.sides[d]).map(d=>[d,`${WAY[d]} ${side(h.trigger,t.sides[d])}`])),v=>WAY[v])}${pick('ability','Ability',Object.fromEntries(Object.entries(now.abilities).filter(([k,d])=>!t.colour||d.colour===t.colour).map(([k,d])=>[k,d.name])),v=>now.abilities[v].name)}</div>
  <section><div class="say"><span style="color:${tint(h.trigger)}">${icon(1,h.trigger)}</span><div><b>${esc(t.name)}</b>${esc(ABOUT.triggers[h.trigger])}${times(t.mult)==='×1'?'':` It counts ${times(t.mult)}.`}</div></div><div class="say" style="color:${ink(h.ability)}">${icon(0,h.ability)}<div><b>${esc(b.name)} ${WAY[h.side]} ${esc(whom(h))}</b><span style="color:var(--ink)">${esc(ABOUT.abilities[h.ability].replaceAll('{n}','n'))}</span></div></div><p class="sum">n = ${esc(sum(h))}</p></section>
  <section><h3>Woken by ${from.length}</h3>${links(from,h.trigger==='start'?'Nobody needed':h.trigger==='strike'?'Its own strikes':h.trigger==='taken'?'Enemy hits':'Nobody yet')}</section><section><h3>Wakes ${to.length}</h3>${links(to,'Nobody')}</section>
  <section><h3>What can hang on ${esc(b.name)}</h3>${sides(h.ability,b.sides)}</section>`;watch()}
@@ -99,10 +107,15 @@ function rules(){const n=k=>{const list=Array.isArray(BASE[k]),moved=JSON.string
  <h2>Abilities</h2><div class="wide"><table><tr><th>Name<th>What it does with the number n<th>What can hang on it<th>Heroes</tr>${Object.entries(now.abilities).map(([k,d])=>`<tr><td style="color:${ink(k)}">${icon(0,k)}${esc(d.name)}<td>${esc(ABOUT.abilities[k].replaceAll('{n}','n'))}<td>${sides(k,d.sides)}<td>${who('ability',k)}</tr>`).join('')}</table></div>
  <p class="credit">Some icons by Lorc, Delapouite and sbed, <a href="https://game-icons.net">game-icons.net</a>, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>, changed.</p>`}
 function bar(){const l=told(BASE,tune,ABOUT,whom);$('#changes').hidden=!l.length;$('#changes p').textContent=l.join('; ');$('#try').href=`${PLAY}#tune=${pack(tune)}`;$('#play').href=PLAY}
-function show(){$('#tab-heroes').setAttribute('aria-selected',tab==='heroes');$('#tab-rules').setAttribute('aria-selected',tab==='rules');for(const e of[$('#list'),$('aside'),$('#filters'),...document.querySelectorAll('.pick'),$('#q'),$('#count')])e.hidden=tab!=='heroes',e.style.display=tab==='heroes'?'':'none';$('#rules').hidden=tab!=='rules';if(tab==='rules')rules();bar();place()}
+function show(){$('#added').hidden=!D.added?.length||tab!=='heroes';$('#tab-heroes').setAttribute('aria-selected',tab==='heroes');$('#tab-rules').setAttribute('aria-selected',tab==='rules');for(const e of[$('#list'),$('aside'),$('#filters'),...document.querySelectorAll('.pick'),$('#q'),$('#count')])e.hidden=tab!=='heroes',e.style.display=tab==='heroes'?'':'none';$('#rules').hidden=tab!=='rules';if(tab==='rules')rules();bar();place()}
 const place=()=>root.setProperty('--top',$('header').offsetHeight+'px');addEventListener('resize',place);new ResizeObserver(place).observe($('header'));
 function all(){now=tuned(BASE,tune);keep.set(KEY,tune);filters();list();detail();show()}
-function pickHero(n,open=true){me=n;tab='heroes';history.replaceState(null,'','#'+n);detail();mark();show();if(open)$('aside').classList.add('open')}
+function pickHero(n,open=true){
+ me=n;tab='heroes';if(f.added&&!x.added.has(n)){f.added=false;list()}
+ try{history.replaceState(null,'','#'+encodeURIComponent(n))}catch{}
+ detail();mark();show();if(open)$('aside').classList.add('open')
+}
+addEventListener('hashchange',()=>{const n=linkedHero();if(hero(n))pickHero(n);else if(n==='rules'){tab='rules';show()}});
 function set(kind,name,field,v){
  // A direction the new trigger does not have would be no hero at all.
  tune=change(BASE,tune,kind,name,field,v);if(field==='trigger'){const h=tuned(BASE,tune).heroes.find(h=>h.name===name),s=BASE.triggers[h.trigger].sides;if(!s[h.side])tune=change(BASE,tune,kind,name,'side',s.R?'R':'U')}
@@ -113,7 +126,7 @@ function read(k,s){const v=s.trim().split(/[\s,]+/).map(Number);if(!s.trim()||v.
  if(k==='offers'&&v.some(n=>n<1||n>5))return null;if(k==='tiers'&&(v.length!==4||v[0]!==1||v.some((n,i)=>n<1||i&&n<v[i-1])))return null;return v.length<=10?v:null}
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
  if(d.hero)return pickHero(d.hero);if(b.id==='tab-heroes'||b.id==='tab-rules'){tab=b.id.slice(4);history.replaceState(null,'',tab==='rules'?'#rules':me?'#'+me:'#');scrollTo(0,0);return show()}
- if(d.set){const v=d.set==='tiers'?+d.v:d.v;f[d.set]=f[d.set].includes(v)?f[d.set].filter(o=>o!==v):[...f[d.set],v]}else if(b.id==='changed')f.changed=!f.changed;else if('clear'in d){f={...f,q:'',tiers:[],triggers:[],abilities:[],changed:false};$('#q').value=''}
+ if(d.set){const v=d.set==='tiers'?+d.v:d.v;f[d.set]=f[d.set].includes(v)?f[d.set].filter(o=>o!==v):[...f[d.set],v]}else if(b.id==='added'){f.added=!f.added;if(f.added&&!x.added.has(me))pickHero(D.added[0],false)}else if(b.id==='changed')f.changed=!f.changed;else if('clear'in d){f={...f,q:'',tiers:[],triggers:[],abilities:[],changed:false,added:false};$('#q').value=''}
  else if('reset'in d){const t=structuredClone(tune);delete t.heroes[me];tune=settle(BASE,t);return all()}
  else if(b.id==='undo'){tune={};f.changed=false;return all()}else if(b.id==='close')return $('aside').classList.remove('open');
  else if(b.id==='copy'){const s='Arena numbers\n'+told(BASE,tune,ABOUT,whom).join('\n');copy(s).then(()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy for the chat',1400)});return}else return;
@@ -136,5 +149,11 @@ let last=-1;(function tick(){requestAnimationFrame(tick);if(film.currentTime===l
 film.addEventListener('loadeddata',()=>{for(const c of seen)paint(c)});if(matchMedia('(prefers-reduced-motion:reduce)').matches){film.autoplay=false;film.pause()}else film.play().catch(()=>{});
 $('#group').innerHTML=opts(GROUPS,f.group);$('#sort').innerHTML=opts(Object.fromEntries(Object.entries(SORTS).map(([k,v])=>[k,v[0]])),f.sort);
 if(!me)me=view(now,f,x)[0]?.heroes[0].name||BASE.heroes[0].name;
-all();shelf.src=PLAY+'#show';globalThis.gallery={get tune(){return tune},get now(){return now}};
+all();if(hero(linkedHero()))$('aside').classList.add('open');
+if(D.shelf){
+ const bytes=Uint8Array.from(atob(D.shelf),c=>c.charCodeAt(0));
+ delete D.shelf;
+ new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text().then(html=>shelf.srcdoc=html);
+}else shelf.src=PLAY+'#show';
+globalThis.gallery={get tune(){return tune},get now(){return now}};
 </script></html>

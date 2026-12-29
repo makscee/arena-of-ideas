@@ -47,6 +47,8 @@ pub struct State {
     pub expose: i64,
     pub plague: i64,
     pub bomb: i64,
+    #[serde(default)]
+    pub thorns: i64,
 }
 /// Common fields are typed. Everything else is in `more` (see EVENTS.md).
 #[derive(Deserialize, Clone, Debug)]
@@ -255,7 +257,8 @@ fn icon_alpha(trigger: bool, key: &str) -> &'static [u8] {
     icons!(trigger, key,
         "tstart" "tstrike" "tdealt" "ttaken" "tasummon" "tesummon" "tadeath" "tedeath" "tehurt" "tashield"
         "teshield" "tahp" "tapower" "ashot" "aricochet" "asplit" "aplague" "abomb" "aexpose"
-        "abone" "afatigue" "atreant" "areanimate" "ashield" "aheal" "avitality" "astrength")
+        "abone" "afatigue" "atreant" "areanimate" "ashield" "aheal" "avitality" "astrength"
+        "tanydeath" "tarob" "athorns" "asiphon" "arob" "agrow" "ablessing")
 }
 
 const FONTS: &[(&str, &[u8])] = &[

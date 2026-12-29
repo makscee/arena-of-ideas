@@ -29,6 +29,14 @@ let moved=false,shelf=null;const open=()=>shelf||=new Promise((ok,no)=>{const q=
 const big=(how,f)=>open().then(d=>new Promise((ok,no)=>{const t=d.transaction('run',how),q=f(t.objectStore('run'));t.oncomplete=()=>ok(q.result);t.onerror=t.onabort=()=>no(t.error)}));
 if(!fixed&&!save)try{save=await Promise.race([big('readonly',s=>s.get(0)),new Promise(r=>setTimeout(r,1500))])||null;moved=!!save}catch{}
 if(hash.has('save'))save=hash.get('save');
+if(data.examples){
+ const key=hash.get('try');
+ if(fixed&&!tune&&!show&&!hash.has('save')&&Object.hasOwn(data.examples,key)){
+  const example=data.examples[key];
+  if(example.run.seed===Number(hash.get('seed')))save=JSON.stringify({...example,data:data.data});
+ }
+ delete data.examples;
+}
 globalThis.gameSetup=()=>JSON.stringify({...data,save,show,cast:hash.get('cast')?.split(','),seed:+(hash.get('seed')||Math.floor(Math.random()*4e9))});
 globalThis.gameSave=s=>{game.saved=s;if(fixed)return;
  try{localStorage.setItem(KEY,s);if(moved){moved=false;big('readwrite',b=>b.delete(0)).catch(()=>{})}}

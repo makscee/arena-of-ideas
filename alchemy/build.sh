@@ -6,23 +6,52 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 T="${CARGO_TARGET_DIR:-$PWD/target}"
+OUT=alchemy/out
 P=lab; O=index.html; ONLY=; HOST=
 for a in "$@"; do case "$a" in play) P=web; O=play.html;; data) ONLY=1;; host) HOST=1;; esac; done
+if [ -n "${ALCHEMY_TRIAL:-}" ]; then
+  # The private build has its own output, tower, portraits and save key.
+  test -z "$HOST" || { echo "Trials only build self-contained files" >&2; exit 1; }
+  ALCHEMY_TRIAL="$(cd "$ALCHEMY_TRIAL" && pwd -P)"
+  export ALCHEMY_TRIAL
+  test -s "$ALCHEMY_TRIAL/content.json" && test -s "$ALCHEMY_TRIAL/tower.json" || exit 1
+  OUT="$ALCHEMY_TRIAL/out"
+  python3 - "$OUT" <<'PY'
+import os,sys
+# Avoid case aliases, relative paths or a symlink into the published output.
+dest = os.path.realpath(sys.argv[1])
+default = os.path.realpath('alchemy/out')
+if dest.casefold()==default.casefold() or os.path.islink(sys.argv[1]):
+    sys.exit('Choose a separate trial directory')
+PY
+fi
 if [ -z "$ONLY" ]; then
   CARGO_TARGET_DIR="$T" cargo build --locked -p arena --bin alchemy --profile $P --target wasm32-unknown-unknown
-  mkdir -p alchemy/out/$P
-  wasm-bindgen --target web --no-typescript --out-name game --out-dir alchemy/out/$P "$T/wasm32-unknown-unknown/$P/alchemy.wasm"
+  mkdir -p "$OUT/$P"
+  wasm-bindgen --target web --no-typescript --out-name game --out-dir "$OUT/$P" "$T/wasm32-unknown-unknown/$P/alchemy.wasm"
 fi
 python3 - "$P" "$O" "$HOST" <<'PY'
 import base64,gzip,hashlib,json,os,sys
 p,o,host=sys.argv[1:]
-d=f'alchemy/out/{p}/'
+trial=os.getenv('ALCHEMY_TRIAL')
+outdir=os.path.join(trial or 'alchemy', 'out')
+d=os.path.join(outdir,p,'')
 b64=lambda b:base64.b64encode(b).decode()
 pack=lambda b:b64(gzip.compress(b,9 if p=='web' else 5,mtime=0))
 read=lambda f:open(f).read() if os.path.exists(f) else None
-data={'content':read('crates/arena_alchemy/content.json'),'tower':read('crates/arena_alchemy/tower.json')}
+folder=trial or 'crates/arena_alchemy'
+data={k:read(os.path.join(folder,k+'.json')) for k in ('content','tower')}
 data['data']=hashlib.sha256(json.dumps(data).encode()).hexdigest()[:12]
 page=open('alchemy/page.html').read()
+if trial:
+    cases=read(os.path.join(trial,'examples.json'))
+    if cases:
+        examples=json.loads(cases)
+        assert examples and all(not v['run']['over'] and len(v['path'])+1==v['run']['floor'] for v in examples.values())
+        data['examples']=examples
+    assert page.count("KEY='arena-alchemy'")==1
+    page=page.replace("KEY='arena-alchemy'","KEY='arena-alchemy-trial'")
+    page=page.replace('<title>Arena</title>','<title>Arena · Playtest</title>')
 import re
 js=open('alchemy/sound.js').read()
 files=sorted(set(re.findall(r":\['(\w+)',",js)))
@@ -38,7 +67,17 @@ def fill(how):
     return out
 def inside(k,name,b):
     return b.decode() if k=='SOUND_FILES' else 'data:text/javascript;base64,'+b64(b) if name.endswith('.js') else pack(b)
-open('alchemy/out/'+o,'w').write(fill(inside))
+open(os.path.join(outdir,o),'w').write(fill(inside))
+if trial:
+    # Private shares run with an opaque origin. The gallery carries its own
+    # read-only shelf, so it never needs credentials for an embedded resource.
+    def preview(k,name,b):
+        if k=='SOUND_FILES': return '{}'
+        if k=='GZIP_DATA': b=json.dumps({n:v for n,v in data.items() if n!='examples'}).encode()
+        return inside(k,name,b)
+    assert page.count("show=hash.has('show')")==1
+    shelf=fill(preview).replace("show=hash.has('show')","show=true")
+    open(os.path.join(outdir,'shelf.gz'),'wb').write(gzip.compress(shelf.encode(),6,mtime=0))
 if host:
     import shutil
     shutil.rmtree('alchemy/out/host',ignore_errors=True);os.makedirs('alchemy/out/host/assets')
@@ -50,6 +89,16 @@ if host:
     open('alchemy/out/host/index.html','w').write(fill(beside))
 PY
 G=$O; [ -z "$HOST" ] || G=/
+if [ -n "${ALCHEMY_TRIAL:-}" ]; then
+  if ! python3 - "$ALCHEMY_TRIAL" <<'PY'
+import json,sys,pathlib
+p=pathlib.Path(sys.argv[1])
+cast=p/'out/cast.json'
+names=sorted(h['name'] for h in json.loads((p/'content.json').read_text())['heroes'])+['Treant','Skeleton']
+sys.exit(0 if (p/'out/cast.mp4').is_file() and cast.is_file() and json.loads(cast.read_text())==names else 1)
+PY
+  then node alchemy/cast.mjs --page="$OUT/$O"; fi
+fi
 python3 alchemy/gallery/build.py "$G"
 [ -z "$HOST" ] || mv alchemy/out/gallery.html alchemy/out/host/heroes.html
-echo "alchemy/out/$O"
+echo "$OUT/$O"

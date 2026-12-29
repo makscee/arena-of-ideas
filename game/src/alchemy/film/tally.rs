@@ -46,7 +46,7 @@ pub struct Tally {
     /// Who dealt the last blow, to whom, how much.
     last: Option<(String, String, i64)>,
 }
-const GIFTS: [&str; 8] = ["shield", "heal", "vitality", "strength", "summon", "plague", "bomb", "expose"];
+const GIFTS: [&str; 10] = ["shield", "heal", "vitality", "strength", "summon", "plague", "bomb", "expose", "thorns", "rob"];
 
 impl Tally {
     pub fn new(s: &Show) -> Self {

@@ -3,6 +3,7 @@
 // a full storage, and more champions than the tower keeps. Says what is wrong and ends with 1.
 import fs from 'node:fs';import path from 'node:path';import {pathToFileURL} from 'node:url';import {launch,open} from './hand.mjs';import {late} from './late.mjs';
 const page=process.argv[2]||'alchemy/out/index.html',b=await launch(),bad=[];
+const storage=fs.readFileSync(page,'utf8').includes("KEY='arena-alchemy-trial'")?'arena-alchemy-trial':'arena-alchemy';
 const is=(what,ok,more='')=>{console.log(ok?'ok  ':'BAD ',what,more);if(!ok)bad.push(what)};
 const saved=h=>h.p.evaluate(()=>JSON.parse(game.saved)),from=(s,o={})=>open(b,{page,seed:5,hash:'&save='+encodeURIComponent(typeof s==='string'?s:JSON.stringify(s)),...o});
 /** Real pointer events, in the picture's own 1280 × 720. */
@@ -46,10 +47,10 @@ const all={
   await h.click([640,150]);await h.step(4);await h.click(h.st.open);await h.step(4);is('the fight opens there',!h.st.done&&!h.st.paused&&h.st.tau>pin-6&&h.st.tau<pin+.5,`${h.st.tau} for ${pin}`);
   await h.click(h.st.skip);await h.step(60);is('and one press leads back',h.st.done);await h.click(h.st.onward);await h.step(60);is('and on',!h.st.fighting);is('no complaints there',!h.errors.length,h.errors[0])},
  async champions(){
-  const s=JSON.parse(await late(b,page,10)),tower=JSON.parse(fs.readFileSync(new URL('../crates/arena_alchemy/tower.json',import.meta.url))).floors;
+  const s=JSON.parse(await late(b,page,10)),tower=JSON.parse(fs.readFileSync(process.env.ALCHEMY_TRIAL ? process.env.ALCHEMY_TRIAL+'/tower.json' : new URL('../crates/arena_alchemy/tower.json',import.meta.url))).floors;
   const champion=i=>({team:tower[9][0].team,origin:{strategy:'player',wins:i,losses:0}});s.top=Array.from({length:40},(_,i)=>[champion(i+1)]);
   // On the last floor, against the last of them, with a team that cannot lose.
-  Object.assign(s.run,{floor:50,wins:49,losses:0,spare:Math.floor(50/JSON.parse(fs.readFileSync(new URL('../crates/arena_alchemy/content.json',import.meta.url))).life_every)});s.run.opponent=champion(40);for(const u of s.run.team){u.p=9e6;u.hp=9e6}
+  Object.assign(s.run,{floor:50,wins:49,losses:0,spare:Math.floor(50/JSON.parse(fs.readFileSync(process.env.ALCHEMY_TRIAL ? process.env.ALCHEMY_TRIAL+'/content.json' : new URL('../crates/arena_alchemy/content.json',import.meta.url))).life_every)});s.run.opponent=champion(40);for(const u of s.run.team){u.p=9e6;u.hp=9e6}
   const h=await from(s);await h.step(60);is('a tower of 50 floors opens',h.st.floor===50,`floor ${h.st.floor}`);await h.click(h.st.start);for(let i=0;i<90&&!h.st.playing;i++)await h.step(2);
   await h.key('p');for(let i=0;i<900&&h.st.fighting;i++){if(i===3||h.st.done)await h.key('p');if(i===6)await h.click(h.st.skip);await h.step(10)}await h.step(600);const end=await saved(h);
   is('it is won',h.st.won);is('40 champions stay, the oldest leaves, the newest is on top',end.top.length===40&&end.top[0][0].origin.wins===2&&end.top[39][0].origin.wins===50,`${end.top.length}, ${end.top[0][0].origin.wins} to ${end.top.at(-1)[0].origin.wins}`);is('nothing is off the screen or covered',!h.st.bad?.length,JSON.stringify(h.st.bad?.slice(0,3)));
@@ -62,11 +63,11 @@ const all={
   const roll=async()=>{await p.keyboard.press('r');await p.waitForTimeout(400)};
   await roll();const first=await deeds();await fill();
   // What is there may be replaced by something as short. A longer save does not fit.
-  await p.evaluate(()=>localStorage.removeItem('arena-alchemy'));await fill();await roll();const full=await deeds();
-  is('the storage is full',await p.evaluate(()=>{try{localStorage.setItem('more','x'.repeat(4000));return false}catch{return true}})&&!await p.evaluate(()=>localStorage.getItem('arena-alchemy')));
+  await p.evaluate(key=>localStorage.removeItem(key),storage);await fill();await roll();const full=await deeds();
+  is('the storage is full',await p.evaluate(()=>{try{localStorage.setItem('more','x'.repeat(4000));return false}catch{return true}})&&!await p.evaluate(key=>localStorage.getItem(key),storage));
   await p.reload();await ready();await roll();const next=await deeds();is('the run survives a reload all the same',next.seed===full.seed&&next.gold===full.gold-1&&full.gold===first.gold-1,`gold ${first.gold}, ${full.gold}, ${next.gold}`);
   await p.evaluate(()=>{for(const k of Object.keys(localStorage))if(k.startsWith('ballast'))localStorage.removeItem(k)});await roll();const back=await deeds();await p.reload();await ready();
-  is('with room again it moves back',await p.evaluate(()=>!!localStorage.getItem('arena-alchemy'))&&JSON.parse(await p.evaluate(()=>localStorage.getItem('arena-alchemy'))).run.gold===back.gold);await c.close()},
+  is('with room again it moves back',await p.evaluate(key=>!!localStorage.getItem(key),storage)&&JSON.parse(await p.evaluate(key=>localStorage.getItem(key),storage)).run.gold===back.gold);await c.close()},
 };
 await Promise.all(Object.entries(all).map(([n,f])=>f().catch(e=>is(n,false,e.message.slice(0,300)))));
 await b.close();console.log(bad.length?`${bad.length} wrong`:'all well');process.exit(bad.length?1:0);

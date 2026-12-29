@@ -75,6 +75,7 @@ pub struct Life {
     pub expose: Track,
     pub plague: Track,
     pub bomb: Track,
+    pub thorns: Track,
 }
 impl Life {
     /// The life it is in now, or its first one.
@@ -848,6 +849,7 @@ impl Show {
                     l.expose.set(t, st.expose as f64);
                     l.plague.set(t, st.plague as f64);
                     l.bomb.set(t, st.bomb as f64);
+                    l.thorns.set(t, st.thorns as f64);
                 }
             }
             if e.kind == "death" {
@@ -905,7 +907,13 @@ impl Show {
                 let mine = |p: &serde_json::Value| p["src"].as_str() == src.as_deref() && (p["node"].is_number() || p["node"] == key);
                 let q = parts.get_mut(unit);
                 // Not there: its target was gone before the slam.
-                let landed = q.filter(|q| q.front().is_some_and(mine)).and_then(|q| q.pop_front());
+                // Retaliations have no Node event. They can precede
+                // another actor's hit in the next simultaneous slam.
+                let landed = q.and_then(|q| {
+                    let i = q.iter().position(|p| p["node"] != "thorns")?;
+                    if !mine(&q[i]) { return None; }
+                    q.remove(i)
+                });
                 let (full, n) = landed.map_or((a, n), |p| (p["a"].as_i64().unwrap(), p["c"].as_i64().unwrap()));
                 let blunt = matches!(key, "strike" | "bomb");
                 let twice = full == a * 2 && a > 0;
@@ -932,6 +940,20 @@ impl Show {
                     }
                 }
                 "slam" => {
+                    // Thorns are queued directly as damage. Attribute the
+                    // entire hit to the original wearer, even after death.
+                    for (unit, q) in &parts {
+                        for p in q.iter().filter(|p| p["node"] == "thorns") {
+                            let a = n(p, "a");
+                            let count = n(p, "c");
+                            let at = (c.at - 0.2).max(from);
+                            let src = p["src"].as_str().map(String::from);
+                            batch.push(Raw { t: at, unit: unit.clone(), add: Add {
+                                t: at, how: text(a, count), twice: false, n: a * count,
+                                key: "thorns".into(), src, a, c: count,
+                            }});
+                        }
+                    }
                     // Plague ticks on its own, just before it lands.
                     for (u, q) in &parts {
                         for p in q.iter().filter(|p| p["node"] == "plague" || p["node"] == "fatigue") {

@@ -56,7 +56,14 @@ fn build(rules: al::Content) -> All {
     let ui: Ui = serde_json::from_str(include_str!("ui.json")).expect("ui.json");
     let house = |c: al::Colour| ui.colours.get(&key(c)).map_or([0xf2; 3], |h| rgb(h));
     let triggers = rules.triggers.iter().map(|(t, d)| (key(t), (d.name.clone(), d.line.clone(), d.colour.map(house)))).collect();
-    let abilities = rules.abilities.iter().map(|(a, d)| (key(a), (d.name.clone(), d.line.clone(), house(d.colour)))).collect();
+    let abilities = rules.abilities.iter().map(|(a, d)| {
+        let line = match (a, d.worth) {
+            (al::Ability::Blessing | al::Ability::Grow, [1, den]) if den > 1 =>
+                format!("{} (1/{})", d.line, den),
+            _ => d.line.clone(),
+        };
+        (key(a), (d.name.clone(), line, house(d.colour)))
+    }).collect();
     let looks = rules.heroes.iter().map(|h| (h.name.clone(), house(rules.abilities[&h.ability].colour))).chain(ui.guests.iter().map(|(n, h)| (n.clone(), rgb(h)))).collect();
     All { rules, triggers, abilities, looks, ui }
 }

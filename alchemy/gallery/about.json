@@ -1,6 +1,6 @@
 {
  "about": "What the gallery says beyond the game's own short lines: one full sentence for each trigger and ability, and what the numbers of the rules mean. {n} is the number that arrives.",
- "houses": {"blue": "Mages", "pink": "Paladins", "orange": "Druids", "yellow": "Rogues", "teal": "Medics", "purple": "Warlocks", "green": "Death Knights", "brown": "Warriors"},
+ "houses": {"blue": "Mages", "pink": "Paladins", "orange": "Druids", "yellow": "Rogues", "teal": "Medics", "purple": "Warlocks", "green": "Death Knights", "brown": "Warriors", "holy": "Holy", "dragon": "Dragons", "red": "Vampires"},
  "triggers": {
   "start": "Once, before the first strike. The number starts at 0, so only levels count.",
   "strike": "Each time this unit strikes. Starts with its power.",
@@ -14,7 +14,9 @@
   "ashield": "Another unit shields one of ours. Starts with that Shield.",
   "ahp": "Another unit heals one of ours or adds HP. Starts with that HP.",
   "apower": "Another unit gives one of ours power. Starts with that power.",
-  "eshield": "A foe gains Shield. Starts with that Shield."
+  "eshield": "A foe gains Shield. Starts with that Shield.",
+  "arob": "Each time our team uses Rob, even when it hits. Starts at 0, so only levels count.",
+  "anydeath": "Whenever another unit dies on either side. Each death starts a separate action at 0."
  },
  "abilities": {
   "shot": "Hits for {n}.",
@@ -29,7 +31,12 @@
   "bone": "Gives up the weakest other ally and hits for {n}, once per HP it had.",
   "bomb": "On death it hits all its allies for {n}.",
   "plague": "{n} damage every turn, past any Shield. Whoever dies infected rises as a Skeleton on the other side.",
-  "strength": "Adds half of {n} as power."
+  "strength": "Adds half of {n} as power.",
+  "blessing": "Adds {amount} to both power and max HP. Allies can react to both gains. The next ability still receives the full number.",
+  "grow": "Adds {amount} to both power and max HP. Allies can react to both gains. The next ability still receives the full number.",
+  "siphon": "Hit for {n} and heal the caster for {n}, even through Shield. Excess healing becomes extra HP. Only this overheal wakes Ally Healed.",
+  "rob": "Steal up to {n} of the largest bonus on the target. Shield, added power and extra max HP count. With no bonus to steal, hit for {n} instead.",
+  "thorns": "Gives {n} Thorns. After hits land, strike each enemy attacker back once for the full stack. Thorns never answer Thorns."
  },
  "rules": {
   "gold": ["Gold by floor", "the last one repeats"],

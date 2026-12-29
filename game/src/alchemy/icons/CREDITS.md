@@ -22,3 +22,10 @@ Those from [Game-icons.net](https://game-icons.net) are used under [CC BY 3.0](h
 | `tesummon` | [Dragon head](https://game-icons.net/1x1/lorc/dragon-head.html) | Lorc |
 | `tstrike` | [Crossed swords](https://game-icons.net/1x1/lorc/crossed-swords.html) | Lorc |
 | `ttaken`, `tehurt` | [Claw slashes](https://game-icons.net/1x1/lorc/claw-slashes.html) | Lorc |
+
+## Private expansion labels
+
+The seven trial files `athorns`, `arob`, `asiphon`, `ablessing`, `agrow`,
+`tanydeath` and `tarob` are temporary type labels from the game's own
+Sometype Mono Bold. [labels.py](../../../../crates/arena_alchemy/theory/expansion/labels.py)
+prints the masks. The original hero portraits still come from the game.
