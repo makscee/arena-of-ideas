@@ -45,6 +45,8 @@ NAMES = {
     "fight-shield": "Shield after a summon",
     "fight-bat": "Siphon and overheal",
     "fight-rob": "Take a bonus or hit",
+    "order-simple": "Two listeners",
+    "order-fused": "Two fused listeners",
 }
 PROMPTS = {
     "opening": "Would you start with Thorns before you know what else will turn up?",
@@ -118,6 +120,7 @@ def entries(root, play, shots=True):
     )
     scores = read(seals / "scores.json")["scores"] if choices else {}
     assert choices.keys() == scores.keys()
+    orders = read(root / "orders/scores.json") if any("switch" in s for s in index) else {}
     book = []
     for s in index:
         key = s["key"]
@@ -148,6 +151,12 @@ def entries(root, play, shots=True):
                 entry["triggers"] = [b["team"][action[k]]["trigger"] for k in ("into", "from")]
         else:
             assert s["kind"] == "ready"
+            if "switch" in s:
+                v = orders[key]
+                i = s["switch"]
+                assert v["switch"] == i and v["seed"] == s["seed"]
+                assert all(b["team"][j]["trigger"] == "asummon" for j in (i, i + 1))
+                entry["order"] = v
         if shots:
             png = (root / "shots" / (key + ".png")).read_bytes()
             assert png.startswith(b"\x89PNG")
@@ -160,6 +169,7 @@ def entries(root, play, shots=True):
             for k in ("seal-new", "seal-ally", "seal-original")
             if scores.get(k, {}).get("confirmed")
         ),
+        "order-simple",
         *FEATURED,
     ]
 

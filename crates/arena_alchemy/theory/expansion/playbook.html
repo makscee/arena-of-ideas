@@ -140,6 +140,26 @@ function reversal(q,pick){
  html+='<p class="sb-key">'+(v.confirmed?'The stronger trigger switched after the swap. Both margins cleared five points, and the direction held for either starting side.':'This example missed the check. The original prediction needed a reversal of at least five points each way, with both starting sides favouring the same choices.')+'</p>';
  return html+'<p class="sb-info">We deliberately searched two practice towers for a reversal. These scores use '+v.n+' fights per option on '+v.fields+' other towers. They show this position only. ★ Higher rate. ✓ Your original pick.</p>';
 }
+function listeners(q){
+ const j=q.order.switch,team=q.before.team;
+ return '<h3>Which listener belongs nearer the front?</h3>'+
+ '<p>Both hear Ally Summon. Count from the centre. Place '+(j+1)+' has '+names(team[j].names)+'. Place '+(j+2)+' has '+names(team[j+1].names)+'.</p>'+
+ '<p class="sb-info">Keep the row or drag the two allies past one another. Fight, then reopen the same team to try the other order.</p>'+
+ options([['keep','Keep order'],['swap','Swap them']]);
+}
+function orderResult(q,pick){
+ const v=q.order;
+ let html='<h3>Same team, same opponents</h3>';
+ const first=v.keep>=v.swap?'keep':'swap';
+ for(const k of [first,first==='keep'?'swap':'keep']){
+  html+=bar(k==='keep'?'Keep order':'Swap them',v[k],k===first&&v.keep!==v.swap,k===pick);
+ }
+ const unclear=v.lo<=0&&v.hi>=0;
+ return html+'<p class="sb-key">Swapping won more often on '+v.ahead+' of '+v.fields+' towers and less often on '+v.behind+'. '+
+ (unclear?'The results leave the better order open.':(v.gain>0?'The interval favours swapping.':'The interval favours keeping the order.'))+'</p>'+
+ '<p class="sb-info">Change from swapping, in percentage points '+points(v.gain)+'. The 95% interval runs from '+points(v.lo)+' to '+points(v.hi)+'.</p>'+
+ '<p class="sb-info">Each order faced '+v.trials+' battles, with both starting sides. Moving a listener can also change targets and survival. These scores say nothing about your next opponent. ★ Higher average. ✓ Your pick.</p>';
+}
 function draw(){
  const q=opt(picker.value),b=q.before;
  chosen=null;
@@ -150,6 +170,7 @@ function draw(){
   html+='<h3>'+name(q.hero)+' · Offer '+(q.slot+1)+' from the left</h3><p>'+e(q.prompt)+'</p>'+options(mainArms(q).map(k=>[k,words[k]]))+
   '<p class="sb-info">Recruit puts the body in play. Pass skips its copies on this row.'+(q.arms.stack?' Stack adds levels to an existing ability.':'')+' Pick one to compare all '+q.reps+' continuations.</p>';
  }else if(q.kind==='fusion')html+=fusion(q);
+ else if(q.order)html+=listeners(q);
  else html+='<p>'+e(q.prompt)+'</p><p class="sb-info">The team is ready. Press the centre button to fight. Reopen the link to start from the same moment.</p>';
  body.innerHTML=html;
  if(q.photo){
@@ -159,7 +180,7 @@ function draw(){
  for(const btn of body.querySelectorAll('[data-choice]'))btn.onclick=()=>{
   chosen=btn.dataset.choice;
   for(const v of body.querySelectorAll('[data-choice]'))v.setAttribute('aria-pressed',String(v===btn));
-  find('.sb-res').innerHTML=q.kind==='shop'?verdict(q,chosen):reversal(q,chosen);
+  find('.sb-res').innerHTML=q.kind==='shop'?verdict(q,chosen):q.order?orderResult(q,chosen):reversal(q,chosen);
  };
 }
 function shift(by){picker.selectedIndex=(picker.selectedIndex+by+picker.length)%picker.length;draw()}

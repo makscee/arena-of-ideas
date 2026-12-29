@@ -16,6 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from expansion.neighbours import examples as reorder_cases
 from expansion.seals import examples as seal_cases
 from field import ROOT
 from proposals import read
@@ -122,6 +123,8 @@ def selection(root):
     rows = list(real_cases(stream(root / "discovery.jsonl"), content))
     # Optional fusion illustrations chosen against separate practice fields.
     rows.extend(seal_cases(root))
+    extra = {h["name"] for h in content["heroes"]} - {h["name"] for h in read(DEFAULT)["heroes"]}
+    rows.extend(reorder_cases(stream(root / "discovery.jsonl"), extra))
     assert rows and len({r["key"] for r in rows}) == len(rows)
     write_data(root / "picks.jsonl", rows)
     # A companion export always replays the complete action list on the selected tower.
@@ -149,7 +152,7 @@ def selection(root):
             "kind": s["kind"],
             "seed": s["run"]["seed"],
             "before": visible(s["run"]),
-            **{k: s[k] for k in ("next", "slot", "hero") if k in s},
+            **{k: s[k] for k in ("next", "slot", "hero", "switch") if k in s},
         }
         for s in rows
     ]

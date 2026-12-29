@@ -49,6 +49,41 @@ async function isolated(){
  await p.close();
  console.log('ok private viewer, saved shop and embedded gallery with no storage or external files');
 }
+async function exchange(h,key,j,row){
+ const to=j+1,unit=h.place(j),rest=h.row().filter(u=>u.id!==unit.id);
+ const x=to===rest.length?rest.at(-1).at[0]-95:(rest[to-1].at[0]+rest[to].at[0])/2;
+ const y=h.st.start[1]-8, slot='Slot('+to+')';
+ await h.drag(unit.at,[Math.max(58,x),y]);
+ for(let i=0;i<40&&h.st.aim!==slot;i++){
+  const current=+(/Slot\((\d+)\)/.exec(h.st.aim)?.[1]??to);
+  const step=current<to?-16:current>to?16:(i%2?1:-1)*7*(i+1);
+  await h.run(h.path([Math.max(40,Math.min(h.st.start[0],h.at[0]+step)),y],3,1));
+ }
+ assert.equal(h.st.aim,slot,key);await h.drop();await h.step(70);
+ const after=row.slice();[after[j],after[to]]=[after[to],after[j]];
+ assert.deepEqual(h.row().map(u=>u.data.looks),after,key);
+ assert.deepEqual(h.st.bad,[],key);assert.deepEqual(h.errors,[]);
+ assert(!h.st.opponent,key+' still hidden');
+}
+async function tryOrder(entry){
+ const key=entry.key, index=entry.switch, row=entry.before.team;
+ const h=await open(b,{page,seed:entry.seed,hash:'&try='+key});
+ try{
+  await h.step(65);
+  assert(index>0&&row[index].trigger==='asummon'&&row[index+1].trigger==='asummon');
+  await exchange(h,key,index,row.map(u=>u.names));
+  if(capture)await h.shot(path.join(capture,key+'-moved.png'));
+  await h.click(h.st.start);
+  for(let i=0;i<60&&!h.st.playing;i++)await h.step(2);
+  assert(h.st.fighting && h.st.playing,key);
+  await h.click(h.st.skip);
+  for(let i=0;i<8&&!h.st.done;i++)await h.step(20);
+  assert(h.st.done,key+' reordered team fights');
+  assert.deepEqual(h.st.bad,[],key+' reordered team');
+  assert.deepEqual(h.errors,[]);
+  console.log('ok played',key,'in the other order');
+ }finally{await h.p.close()}
+}
 async function trySeals(key){
  const {choice:q}=load(path.join(root,'seals/selected.json')).picks.find(item=>item.key===key);
  for(let swap=0;swap<2;swap++){
@@ -74,19 +109,7 @@ async function trySeals(key){
    await h.click(h.st.seal);await h.step(70);
    assert(!h.st.open,key);assert.deepEqual(teams(),q.team,key);checkChoice();
    if(capture)await h.shot(path.join(capture,key+'-kept-'+swap+'.png'));
-   const j=q.swap,to=j+1,unit=h.place(j),rest=h.row().filter(u=>u.id!==unit.id);
-   const x=to===rest.length?rest.at(-1).at[0]-95:(rest[to-1].at[0]+rest[to].at[0])/2;
-   const y=h.st.start[1]-8, slot='Slot('+to+')';
-   await h.drag(unit.at,[Math.max(58,x),y]);
-   for(let i=0;i<40&&h.st.aim!==slot;i++){
-    const current=+(/Slot\((\d+)\)/.exec(h.st.aim)?.[1]??to);
-    const step=current<to?-16:current>to?16:(i%2?1:-1)*7*(i+1);
-    await h.run(h.path([Math.max(40,Math.min(h.st.start[0],h.at[0]+step)),y],3,1));
-   }
-   assert.equal(h.st.aim,slot,key);await h.drop();await h.step(70);
-   const after=q.team.slice();[after[j],after[to]]=[after[to],after[j]];
-   assert.deepEqual(teams(),after,key);checkChoice();
-   assert.deepEqual(h.st.bad,[],key);assert.deepEqual(h.errors,[]);
+   await exchange(h,key,q.swap,q.team);checkChoice();
    if(capture)await h.shot(path.join(capture,key+'-moved-'+swap+'.png'));
    console.log('ok played',key,q.triggers[swap],'in both layouts');
   }finally{await h.p.close()}
@@ -132,6 +155,7 @@ try{
     assert.deepEqual(h.errors,[]);
     console.log('ok',key,'floor',r.floor,'gold',r.gold);
     if(key.startsWith('seal-'))await trySeals(key);
+    if(key.startsWith('order-'))await tryOrder(entry);
    }finally{await h.p.close()}
  }
  if(args.includes('--isolated'))await isolated();

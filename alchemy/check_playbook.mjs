@@ -53,10 +53,14 @@ try {
        if(root.querySelector('.sb-res')?.innerText)problems.push('answer revealed too early');
        root.querySelector('.sb-names').open=true;check(key);
        const opts=root.querySelectorAll('[data-choice]');
+       if(item.switch!=null&&Array.from(opts,b=>b.dataset.choice).join(',')!=='keep,swap')
+         problems.push([key,'missing order choice']);
        for(const btn of opts){
          btn.click();
          const r=root.querySelector('.sb-res');
          if(btn.ariaPressed!=='true'||!r.innerText.includes('★'))problems.push(key);
+         if(item.switch!=null&&(!r.innerText.includes('Keep order')||!r.innerText.includes('Swap them')||
+                                 !r.innerText.includes('starting sides')))problems.push([key,'incomplete order result']);
          for(const d of r.querySelectorAll('details'))d.open=true;
          check(key);attempts++;
        }
