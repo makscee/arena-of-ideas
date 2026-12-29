@@ -173,7 +173,7 @@ set `PROPOSAL` to a validated overlay and use the intake stage directly.
 
 ```sh
 Z=crates/arena_alchemy/theory/expansion
-bash "$Z/reproduce.sh" "$D" "$O" 3 build tune screen refine solos
+bash "$Z/reproduce.sh" "$D" "$O" 3 build tune screen refine carry inherited solos
 bash "$Z/reproduce.sh" "$D" "$O" 3 intake audit foresight continuity
 bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance bookmarks play
 ```
@@ -183,6 +183,10 @@ bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance bookmarks play
   proposal gets full confirmation. Interpret differences across solos as
   exploratory. For full individual trials use `assess.py --mode full
   --separate` as described in [DECISIONS.md](../DECISIONS.md).
+- **[Carry and inherited](INHERITED.md)** test whether two identical
+  first activations have different effects after fusion. The carry
+  screen grows its own opponents. The inherited stage needs all three
+  screens with completed comparison fields.
 - **[Continuity](CONTINUITY.md)** replays buying decisions for the original
   37 against the selected roster and four equally large pools of familiar
   offers. It checks access separately from the value of making a decision.

@@ -48,6 +48,32 @@ class Screen(unittest.TestCase):
                 self.assertIn("Saboteur", names)
                 self.assertIn("Rogue_Bat", names)
 
+    def test_level_plateau_preserves_both_directions(self):
+        from expansion.inherited import totals
+
+        trial = {
+            "wins": 4,
+            "tests": 10,
+            "active": 7,
+            "traceDiff": 7,
+            "better": 2,
+            "worse": 1,
+            "drawChanges": 1,
+            "unit": 0,
+            "names": ["Scavenger"],
+            "nodes": [],
+            "group": "child",
+            "rescued": {"opponent": 3},
+            "spoiled": {"opponent": 8},
+        }
+        groups, examples = totals([{"seed": 7, "trials": [trial]}])
+        self.assertEqual(groups["child"]["changed"], 30)
+        self.assertEqual(groups["child"]["gain"], 10)
+        self.assertEqual(examples["spoiled"]["opponent"], 8)
+        self.assertEqual(examples["rescued"]["opponent"], 3)
+        with self.assertRaises(AssertionError):
+            totals([{"seed": 8, "trials": [dict(trial, group="leaf")]}])
+
     def test_no_hidden_native_modification(self):
         for key in ["thorns", "rob", "blessing", "siphon"]:
             d = deepcopy(DRAFT)

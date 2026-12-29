@@ -126,8 +126,42 @@ def refinements(root):
     return cases
 
 
+def carry(root):
+    """Same first activation, different contribution to a child's value."""
+    original = {"Scavenger": proposals(root)["Scavenger"], **refinements(root)}
+    cases = {}
+    for key in ("Scavenger", "health", "bats", "late"):
+        sub = original[key]
+        owner = next(h for h in sub["heroes"] if h["name"] == "Scavenger")
+        assert sub["abilities"]["grow"]["worth"] == [1, 3]
+        assert owner["level"] == 9 and owner["trigger"] == "anydeath"
+        # ceil(7/3) and ceil(9/3) both give +3/+3 on a zero input.
+        cases[key + "7"] = {
+            **sub,
+            "heroes": [dict(h, level=7) if h is owner else h for h in sub["heroes"]],
+        }
+        expand(BASE, cases[key + "7"])
+    # The midpoint between the original 1/1 and 1/3 conversions. Use
+    # the identical House and shop tiers as health and quarter. Allow
+    # both printed bodies and levels to be selected by the original grid.
+    choices = select(root)
+    with (root / "ranks.csv").open() as f:
+        for record in csv.DictReader(f):
+            name = record["hero"]
+            if name in DRAGONS and (int(record["tier"]), int(record["den"])) == (
+                TARGETS[name][0],
+                2,
+            ):
+                choices.setdefault(name + "_half", int(record["variant"]))
+    control = [h["name"] for h in original["health"]["heroes"]]
+    cases["half"] = assemble(root, [choices[h + "_half" if h in DRAGONS else h] for h in control])
+    assert [h["name"] for h in cases["half"]["heroes"]] == control
+    return cases
+
+
 def screen(args):
-    inputs = refinements(args.calibration) if args.refine else proposals(args.calibration)
+    build = carry if args.carry else refinements if args.refine else proposals
+    inputs = build(args.calibration)
     root = args.out
     pool = root / "pool"
     cases = {"current": BASE}
@@ -151,7 +185,7 @@ def screen(args):
         "starters",
         *TARGETS,
     ]
-    if args.refine:
+    if args.refine or args.carry:
         ordered = list(cases)
     assert set(ordered) == cases.keys()
     cfg = {
@@ -228,7 +262,9 @@ if __name__ == "__main__":
     p.add_argument("stage", choices=["screen", "compare"])
     p.add_argument("out", type=Path)
     p.add_argument("--calibration", type=Path)
-    p.add_argument("--refine", action="store_true")
+    variants = p.add_mutually_exclusive_group()
+    variants.add_argument("--refine", action="store_true")
+    variants.add_argument("--carry", action="store_true")
     p.add_argument("--fields", type=Path)
     p.add_argument("--blocks", type=int, default=3)
     p.add_argument("--runs", type=int, default=256)

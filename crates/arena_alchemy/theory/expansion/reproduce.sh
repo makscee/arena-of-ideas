@@ -27,7 +27,7 @@ for stage in "$@"; do
  build)
   cargo build --locked --release -j "$J" -p arena_alchemy --bin alchemy --bin balance \
     --example choice --example coverage --example answers --example duels --example yardstick \
-    --example probe --example components --example context_swaps --example casebook --example calibrate
+    --example probe --example components --example context_swaps --example casebook --example calibrate --example inherited
   cargo test --locked -j "$J" -p arena_alchemy --all-targets
   python3 -m unittest discover -s "$T"
   python3 "$Z/provenance.py" | diff - "$Z/provenance.csv"
@@ -37,16 +37,20 @@ for stage in "$@"; do
   python3 "$Z/tune.py" run "$O/calibration" --fields "$D/fields" --blocks 0 1 2 3 --boards 24
   python3 "$Z/tune.py" summarize "$O/calibration"
   ;;
- screen|refine)
+ screen|refine|carry)
   variant=""
   folder=$O/selection
   if [ "$stage" = refine ]; then folder=$O/refinements; variant=--refine; fi
+  if [ "$stage" = carry ]; then folder=$O/carry; variant=--carry; fi
   python3 "$Z/trials.py" screen "$folder" $variant --calibration "$O/calibration" --jobs "$J"
   python3 "$Z/trials.py" compare "$folder" --fields "$D/fields" --jobs "$J"
   cases=$(python3 -c 'import json,sys; print(*(r["case"] for r in json.load(open(sys.argv[1]))["libraries"]))' "$folder/pool/index.json")
   python3 "$Z/routes.py" "$folder/pool" "$folder/compare" "$folder/routes" --cases $cases --blocks 0 1 2
   python3 "$Z/components.py" "$folder/pool" "$folder/compare" "$D/fields" "$folder/diagnosis" \
       --cases $cases --blocks 0 1 2 --compute
+  ;;
+ inherited)
+  python3 "$Z/inherited.py" "$O" "$D/fields"
   ;;
  solos)
   python3 "$T/assess.py" "$O/selection/inputs/tuned.json" "$O/solos" --mode smoke --separate --jobs "$J"
