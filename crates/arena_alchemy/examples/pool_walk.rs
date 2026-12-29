@@ -55,6 +55,23 @@ fn witness(c: &Content, t: &Tower, seed: u32) -> Option<Vec<Action>> {
         {
             continue;
         }
+        if c.rules_version >= 3 {
+            // The release walk demonstrates Same on a specific, readable
+            // recipient. Inspect the newly placed child, not an unrelated
+            // socket that happened to fire during this fight.
+            let MoveAbility { key, .. } = a else {
+                unreachable!()
+            };
+            let Some(child) = view.nodes.iter().find(|n| n.node.key == key) else {
+                continue;
+            };
+            if !child.reach.same
+                || !matches!(child.reach.who, Target::Me | Target::Enemy | Target::Front)
+                || !c.abilities[&child.node.ability].line.contains("{}")
+            {
+                continue;
+            }
+        }
         next.act(c, t, Seal).unwrap();
         let f = next.act(c, t, StartFight).unwrap().unwrap();
         if f.events.iter().any(|e|matches!(&e.kind,EventKind::Node{unit,parent,targets,fizzle:false,..} if unit=="A1" && *parent>=0 && !targets.is_empty())) {
@@ -80,7 +97,11 @@ fn main() {
     for a in actions {
         assert!(r.legal_actions(&c).contains(&a));
         let fight = r.act(&c, &t, a.clone()).unwrap();
-        steps.push(json!({"action":a,"after":r,"fight":fight}));
+        let mut step = json!({"action":a,"after":r,"fight":fight});
+        if c.rules_version >= 3 && a == Seal {
+            step["view"] = json!(r.team[0].view(&c));
+        }
+        steps.push(step);
     }
     assert!(r.over);
     println!(
