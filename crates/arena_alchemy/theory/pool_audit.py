@@ -52,6 +52,7 @@ def fixed(part, target, panel, compute):
     for r in played:
         tally.update(r)
     return {
+        "reach": pct(len(played), len(data)),
         "fixed": pct(tally["wins"], n * len(data)),
         "conditional": pct(tally["wins"], n * len(played)),
         "fixedFights": tally["tests"],
@@ -103,7 +104,11 @@ def one(a, part):
     assert more["clears"] == row["wins"]
     row.update(more)
     row.update(activities(part))
+    # The earlier survey calls the mean number of battles "reach".
+    # This study needs the percentage arriving at the common ninth floor.
+    row["meanFloors"] = row.pop("reach")
     row.update(fixed(part, a.out / name / part.name, a.fields / str(i) / "check.json", a.compute))
+    assert row["reach"] == pct(row["n9"], row["runs"])
     if not a.no_duels:
         if row["n9"] < 140:
             raise ValueError(f"{name} block {i} has too few ninth-floor teams for equal cohorts")

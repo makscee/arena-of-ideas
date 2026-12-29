@@ -56,6 +56,13 @@ def read(path):
         for x in csv.DictReader(f):
             i = int(x.get("block") or 0)
             case = x["case"]
+            if "n9" in x and "runs" in x:
+                arrival = round(100 * int(x["n9"]) / int(x["runs"]), 2)
+                if "meanFloors" not in x:
+                    x["meanFloors"] = x.get("reach", "")
+                    x["reach"] = str(arrival)
+                elif float(x["reach"]) != arrival:
+                    raise ValueError(f"{case} field {i} has inconsistent ninth-floor reach")
             if case in blocks[i]:
                 raise ValueError(f"{case} repeated in field {i}")
             blocks[i][case] = x

@@ -628,3 +628,17 @@ class DirectSignals(unittest.TestCase):
         self.assertAlmostEqual(got["vsPass"], 0.075)
         self.assertAlmostEqual(got["vsBuy"], -0.0625)
         self.assertEqual(compare(rows, "stack", "pass")["all"], 0)
+
+
+class NinthFloor(unittest.TestCase):
+    def test_arrival_is_distinct_from_length(self):
+        from pool_effects import read
+
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "study.csv"
+            f.write_text("case,block,runs,n9,reach\ncurrent,1,256,209,9.18\n")
+            r = read(f)[1]["current"]
+            self.assertEqual((r["meanFloors"], float(r["reach"])), ("9.18", 81.64))
+            f.write_text("case,block,runs,n9,reach,meanFloors\ncurrent,1,256,209,9.18,9.18\n")
+            with self.assertRaises(ValueError):
+                read(f)
