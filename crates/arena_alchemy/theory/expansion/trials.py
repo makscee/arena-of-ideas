@@ -159,8 +159,32 @@ def carry(root):
     return cases
 
 
+def without_rob(sub):
+    """Remove just the thief and Rob, preserving the order of the other offers."""
+    rest = [h for h in sub["heroes"] if h["name"] != "Rogue_Bat"]
+    if len(rest) + 1 != len(sub["heroes"]) or any(h["ability"] == "rob" for h in rest):
+        raise ValueError("the comparison requires exactly one Rogue Bat and no other Rob")
+    return {
+        **sub,
+        "heroes": rest,
+        "abilities": {k: v for k, v in sub["abilities"].items() if k != "rob"},
+    }
+
+
+def trim(root):
+    """Marginal shop slot check specified after the first two development fields."""
+    other = carry(root)
+    return {
+        "thin": without_rob(refinements(root)["health"]),
+        "thin7": without_rob(other["health7"]),
+        "thinHalf": without_rob(other["half"]),
+    }
+
+
 def screen(args):
-    build = carry if args.carry else refinements if args.refine else proposals
+    build = (
+        trim if args.trim else carry if args.carry else refinements if args.refine else proposals
+    )
     inputs = build(args.calibration)
     root = args.out
     pool = root / "pool"
@@ -185,7 +209,7 @@ def screen(args):
         "starters",
         *TARGETS,
     ]
-    if args.refine or args.carry:
+    if args.refine or args.carry or args.trim:
         ordered = list(cases)
     assert set(ordered) == cases.keys()
     cfg = {
@@ -265,6 +289,7 @@ if __name__ == "__main__":
     variants = p.add_mutually_exclusive_group()
     variants.add_argument("--refine", action="store_true")
     variants.add_argument("--carry", action="store_true")
+    variants.add_argument("--trim", action="store_true")
     p.add_argument("--fields", type=Path)
     p.add_argument("--blocks", type=int, default=3)
     p.add_argument("--runs", type=int, default=256)

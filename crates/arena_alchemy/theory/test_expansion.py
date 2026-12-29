@@ -48,6 +48,20 @@ class Screen(unittest.TestCase):
                 self.assertIn("Saboteur", names)
                 self.assertIn("Rogue_Bat", names)
 
+    def test_removing_thief_preserves_the_other_offers(self):
+        names = ["Rose", "Rogue_Bat", "Bat", "Folla"]
+        heroes = {h["name"]: h for h in DRAFT["heroes"]}
+        selection = {**DRAFT, "heroes": [heroes[k] for k in names]}
+        result = trials.without_rob(selection)
+        self.assertEqual(result["heroes"], [heroes[k] for k in ("Rose", "Bat", "Folla")])
+        self.assertNotIn("rob", result["abilities"])
+        self.assertIn("rob", DRAFT["abilities"])
+        self.assertEqual(len(selection["heroes"]), 4)
+        with self.assertRaises(ValueError):
+            trials.without_rob(DRAFT)
+        with self.assertRaises(ValueError):
+            trials.without_rob(result)
+
     def test_level_plateau_preserves_both_directions(self):
         from expansion.inherited import totals
 

@@ -38,11 +38,12 @@ for stage in "$@"; do
   python3 "$Z/tune.py" run "$O/calibration" --fields "$D/fields" --blocks 0 1 2 3 --boards 24
   python3 "$Z/tune.py" summarize "$O/calibration"
   ;;
- screen|refine|carry)
+ screen|refine|carry|trim)
   variant=""
   folder=$O/selection
   if [ "$stage" = refine ]; then folder=$O/refinements; variant=--refine; fi
   if [ "$stage" = carry ]; then folder=$O/carry; variant=--carry; fi
+  if [ "$stage" = trim ]; then folder=$O/trim; variant=--trim; fi
   python3 "$Z/trials.py" screen "$folder" $variant --calibration "$O/calibration" --jobs "$J"
   python3 "$Z/trials.py" compare "$folder" --fields "$D/fields" --jobs "$J"
   cases=$(python3 -c 'import json,sys; print(*(r["case"] for r in json.load(open(sys.argv[1]))["libraries"]))' "$folder/pool/index.json")

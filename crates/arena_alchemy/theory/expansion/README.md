@@ -162,6 +162,16 @@ See [SWAPS.md](SWAPS.md) for what makes a change of fusion preference count.
 The comparison with sales and a retained body belongs in the shopping
 assay. Neither rematch scores how much fun a person has discovering it.
 
+After two development fields the theft component of Rob showed little
+net gain over always hitting. The optional `trim` stage removes the
+Rogue Bat offer from `health`, `health7` and `half`. Their seven remaining
+offers, in the same order, are `thin`, `thin7` and `thinHalf`. These
+measure the cost of spending a shop slot on that piece. The bodies,
+opponents, tiers available in each draw and resulting purchases can
+change. Only the controlled replay isolates the effect of taking a
+resource. These three retrospective comparisons are exploratory.
+Run `bash "$Z/reproduce.sh" "$D" "$O" 2 trim`.
+
 [THEFT.md](THEFT.md) asks if the theft component of Rob helps against
 a particular sort of opponent or in a particular setup.
 [STACKS.md](STACKS.md) tests where to put the same upgrade by comparing
