@@ -56,3 +56,24 @@ single battle can differ from either average.
 Run the `bookmarks` stage of [reproduce.sh](reproduce.sh) after preparing the
 playable tower and proposal panels. Test the links with [trial.mjs](../../../../alchemy/trial.mjs)
 to check that the visible client produces all four exact teams.
+
+## Explain a confirmed reversal
+
+After confirmation, `seal_effects` replays each saved shop and all four
+boards on the same panels. It must reproduce every win count separately
+by initiative, board and panel. On each board count the battles in which
+the chosen listener fires, the logged cause of its first action, and how
+often it first acted on the event that brought it back to life.
+
+A second replay keeps the fused unit but turns off its listener. A third
+keeps it intact and bypasses each individual allied ability in turn. The
+number and target can still pass to children. In each comparison `saved`
+means only the live version won, and `lost` means only the altered one
+won. A skipped effect can change targeting, initiative within the queue,
+survival or later random draws. Always show the live counts first.
+
+The playbook can use this file to explain a return or a neighbouring
+killer. It reports a killer only when its share of first activations per
+fight changes by at least 25 percentage points across layouts. These
+are post-selection explanations of particular games. They are separate
+from the original test of whether the direction reversed.

@@ -95,6 +95,84 @@ def comparison(arms, sample):
     return result
 
 
+def explain(entry, checked, summary):
+    """Describe the first activation. Keep all views of opponents out of the page."""
+    if checked["seed"] != entry["seed"] or len(entry["panels"]) != summary["fields"]:
+        raise ValueError("wrong example or field set")
+    trials = summary["n"]
+    for states, panel in zip(entry["panels"], checked["panels"], strict=True):
+        if len(states) != 4 or panel["n"] <= 0:
+            raise ValueError("expected four choices per tower")
+        for state, wins in zip(states, panel["wins"], strict=True):
+            raw = state["normal"]
+            if (
+                raw["n"] != [panel["n"]] * 2
+                or raw["wins"] != wins
+                or sum(raw["first_from"].values()) != raw["fired"]
+            ):
+                raise ValueError("live activation audit did not reproduce")
+    if 2 * sum(g["n"] for g in checked["panels"]) != trials:
+        raise ValueError("missing battles")
+    by_choice = list(zip(*entry["panels"], strict=True))
+    for k, t in enumerate(checked["triggers"]):
+        start, after = by_choice[k], by_choice[k + 2]
+        fired = [sum(g["normal"]["fired"] for g in layout) for layout in [start, after]]
+        if t == "asummon" and min(fired) > 0:
+            own = [sum(g["normal"]["own_return"] for g in layout) for layout in [start, after]]
+            if fired == own:
+                # A return can be the summon the returning listener hears.
+                nodes = [q for q in start[0]["without"] if q["ability"] == "reanimate"]
+                if len(nodes) != 1:
+                    continue
+                node = nodes[0]
+
+                def disabled(g, key=node["key"]):
+                    (row,) = [x for x in g["without"] if x["key"] == key]
+                    return sum(row["result"]["wins"])
+
+                label = " + ".join(node["unit"]).replace("_", " ")
+                return (
+                    f"The fused hero heard its own return. {label} brought it back with Reanimate. "
+                    f"That very event started Ally Summon in {fired[0]} fights before the swap and {fired[1]} afterwards. "
+                    f"In the original order, turning off just Reanimate changed Ally Summon wins from {sum(sum(g['normal']['wins']) for g in start)} to {sum(disabled(g) for g in start)} out of {trials}."
+                )
+        if t == "edeath":
+            # Only name allies which the saved shop already shows.
+            sources = []
+            for units in checked["team"]:
+                name = "+".join(units) + " · kill"
+                counts = [
+                    sum(g["normal"]["first_from"].get(name, 0) for g in layout)
+                    for layout in [start, after]
+                ]
+                sources.append(
+                    (abs(counts[0] - counts[1]), counts, " + ".join(units).replace("_", " "))
+                )
+            gap, counts, label = max(sources)
+            if gap >= trials / 4:
+                return (
+                    "Enemy Death listens for kills by this unit or a neighbour. "
+                    f"Kills by {label} supplied its first activation in {counts[0]} fights before the swap and {counts[1]} afterwards, out of {trials} in each order."
+                )
+    return None
+
+
+def explanations(path, scores):
+    if not (path / "ablation.jsonl").exists():
+        return {}
+    result = {}
+    for entry, checked in zip(
+        stream(path / "ablation.jsonl"), stream(path / "check.jsonl"), strict=True
+    ):
+        key = entry["key"]
+        if key in result:
+            raise ValueError("repeated example")
+        result[key] = explain(entry, checked, scores[key])
+    if result.keys() != scores.keys():
+        raise ValueError("incomplete set of examples")
+    return result
+
+
 def entries(root, play, shots=True):
     parsed = urlsplit(play)
     if parsed.scheme not in ("", "https", "file") or not parsed.path or parsed.fragment:
@@ -120,6 +198,7 @@ def entries(root, play, shots=True):
     )
     scores = read(seals / "scores.json")["scores"] if choices else {}
     assert choices.keys() == scores.keys()
+    mechanisms = explanations(seals, scores)
     orders = read(root / "orders/scores.json") if any("switch" in s for s in index) else {}
     book = []
     for s in index:
@@ -147,6 +226,7 @@ def entries(root, play, shots=True):
                 assert all(sel[n] == i for n, i in action.items()) and s["seed"] == sel["seed"]
                 entry["choice"] = {k: sel[k] for k in ("owner", "swap", "triggers", "team")}
                 entry["scores"] = scores[key]
+                entry["explanation"] = mechanisms.get(key)
             else:
                 entry["triggers"] = [b["team"][action[k]]["trigger"] for k in ("into", "from")]
         else:

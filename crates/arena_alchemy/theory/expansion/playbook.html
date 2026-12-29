@@ -138,6 +138,7 @@ function reversal(q,pick){
   for(const i of (a>=b?[0,1]:[1,0]))html+=bar(trig(c.triggers[i]),[a,b][i],a!==b&&i===(a>b?0:1),+pick===i);
  }
  html+='<p class="sb-key">'+(v.confirmed?'The stronger trigger switched after the swap. Both margins cleared five points, and the direction held for either starting side.':'This example missed the check. The original prediction needed a reversal of at least five points each way, with both starting sides favouring the same choices.')+'</p>';
+ if(q.explanation)html+='<p>'+e(q.explanation)+'</p>';
  return html+'<p class="sb-info">We deliberately searched two practice towers for a reversal. These scores use '+v.n+' fights per option on '+v.fields+' other towers. They show this position only. ★ Higher rate. ✓ Your original pick.</p>';
 }
 function listeners(q){

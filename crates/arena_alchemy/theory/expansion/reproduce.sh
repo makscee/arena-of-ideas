@@ -29,7 +29,7 @@ for stage in "$@"; do
     --example choice --example coverage --example answers --example duels --example yardstick \
     --example probe --example components --example context_swaps --example casebook --example calibrate --example inherited --example seals \
     --example death_sources --example avoid --example final_teams --example stack_targets --example theft \
-    --example reply_parts --example openers --example last_slot --example row_order --example first_rows
+    --example reply_parts --example openers --example last_slot --example row_order --example first_rows --example seal_effects
   cargo test --locked -j "$J" -p arena_alchemy --all-targets
   python3 -m unittest discover -s "$T"
   python3 "$Z/provenance.py" | diff - "$Z/provenance.csv"
@@ -170,6 +170,9 @@ for stage in "$@"; do
   casebook trace "$P/content.json" "$P/tower.json" 93187601 192 "$P/discovery.jsonl"
   python3 "$Z/seals.py" pick "$P" "$O/intake/proposal/fields"
   python3 "$Z/seals.py" verify "$P" "$O/intake/proposal/fields"
+  seal_effects "$P/content.json" "$P/seals/chosen.jsonl" "$P/seals/check.jsonl" \
+    "$O"/intake/proposal/fields/{0..9}/check.json > "$P/seals/ablation.part"
+  mv "$P/seals/ablation.part" "$P/seals/ablation.jsonl"
   python3 "$Z/book.py" pick "$P"
   python3 "$Z/order.py" "$O" --play
   python3 "$Z/book.py" score "$P" --field "$O/intake/proposal/fields/0" --reps 24 --jobs "$J"
