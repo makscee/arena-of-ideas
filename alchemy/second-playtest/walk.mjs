@@ -101,7 +101,12 @@ async function menus(){
   assert.deepEqual(await frame.evaluate(()=>gallery.now),content);
   const shelf=await frame.locator('#shelf').elementHandle().then(e=>e.contentFrame());
   await shelf.waitForFunction(()=>globalThis.game?.frames>0,null,{timeout:120000,polling:100});
-  await shot('gallery');await press('back');await step(4);
+  await shot('gallery');await press('back');
+  await page.locator('#book iframe').waitFor({state:'detached'});
+  // game.step drives the engine only. Give Chromium a paint after the
+  // nested gallery frame disappears before dispatching another touch.
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+  await step(4);
   assert.deepEqual(await saved(),before);
 }
 function reconcile(trace){

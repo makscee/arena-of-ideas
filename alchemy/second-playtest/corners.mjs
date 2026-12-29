@@ -152,9 +152,12 @@ async function walk(mobile){
   await press('#settings-button');
   const fight=await step(2);
   assert(fight.playing);
+  const pausedFrame=await page.evaluateHandle(()=>game.state());
   await page.keyboard.press('r');
   await page.keyboard.press('ArrowRight');
   assert.equal((await step(24)).tau,fight.tau);
+  assert(await page.evaluate(frame=>frame!==game.state(),pausedFrame),'the open menu must report fresh frames');
+  await pausedFrame.dispose();
   await press('#dismiss');
   const resumed=await step(1);
   assert(resumed.tau>=fight.tau&&resumed.tau-fight.tau<.25,'resume the same moment in battle');

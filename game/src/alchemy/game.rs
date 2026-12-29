@@ -96,6 +96,9 @@ impl Game {
                 (self.said, self.bad) = draw_table(&self.table, s);
             }
             (self.hand.at, self.table.hand.at) = (hand, table_hand);
+            if page::gameAsked() {
+                self.report();
+            }
             return;
         }
         let (events, keys) = if restart { (&[][..], "") } else { (events, keys) };
