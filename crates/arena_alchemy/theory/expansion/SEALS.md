@@ -77,3 +77,33 @@ killer. It reports a killer only when its share of first activations per
 fight changes by at least 25 percentage points across layouts. These
 are post-selection explanations of particular games. They are separate
 from the original test of whether the direction reversed.
+
+## Check the player's actual fight separately
+
+The saved shop has **one** enemy, while a panel contains many enemies.
+Run this check only after confirming the examples. The play stage does
+this automatically. To check the saved choices without rebuilding the game,
+use the same release executables, study directory and browser dependencies
+as [the reproduction script](reproduce.sh).
+
+```bash
+P="$O/playtest"
+seal_effects --saved "$P/content.json" "$P/seals/chosen.jsonl" \
+  "$P/seals/check.jsonl" "$P/tower.json" > "$O/saved-seals.jsonl"
+ALCHEMY_TRIAL="$P" node alchemy/trial.mjs --verify-seals="$O/saved-seals.jsonl" \
+  seal-original seal-new seal-ally
+```
+
+The native check reconstructs the hidden encounter by playing the purchases
+from the seed. It verifies the masked shop, the two identical teams apart
+from their trigger, the reorder and the effect that first activated the
+fused unit. `ownReturn` means the first activation followed that very unit's
+own revival. The private page must form the same units through pointer input
+and reach the same floor, lives and end state for every combination. Keep
+the answer file outside the game.
+
+In the 29 December build only Ally Summon with Sexton second wins the saved
+floor-five fight. Spore fires three times, first on its own return. With
+Coach second that trigger stays silent. The other two examples each have
+a layout where both choices win the saved encounter. One fight cannot
+measure how often the better choice changes across hidden opponents.

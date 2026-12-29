@@ -242,7 +242,9 @@ for stage in "$@"; do
   bash alchemy/build.sh play
   node alchemy/gallery/check.mjs --page="$P/out/play.html"
   node alchemy/check.mjs "$P/out/play.html"
-  node alchemy/trial.mjs --shots="$P/shots" --gallery --isolated
+  seal_effects --saved "$P/content.json" "$P/seals/chosen.jsonl" "$P/seals/check.jsonl" "$P/tower.json" > "$O/saved-seals.part"
+  mv "$O/saved-seals.part" "$O/saved-seals.jsonl"
+  node alchemy/trial.mjs --shots="$P/shots" --gallery --isolated --verify-seals="$O/saved-seals.jsonl"
   python3 "$Z/playbook.py" "$P" "$P/out/decisions.html"
   node alchemy/check_playbook.mjs
   unset ALCHEMY_TRIAL

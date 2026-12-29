@@ -144,11 +144,16 @@ fn measure(c: &Content, team: &[Unit], owner: usize, opponents: &[Opponent], see
         "unit":team[*i].looks,"key":node.key,"ability":node.ability,"result":s})).collect::<Vec<_>>()})
 }
 
-fn study(c: &Content, panels: &[Tower], entry: Value, checked: Value) -> Value {
-    let r: Run = serde_json::from_value(entry["run"].clone()).unwrap();
+fn layouts(
+    c: &Content,
+    tower: &Tower,
+    r: &Run,
+    entry: &Value,
+    checked: &Value,
+) -> (usize, Vec<Run>) {
     let pick = &entry["choice"];
     assert_eq!(r.seed, checked["seed"].as_u64().unwrap() as u32);
-    assert!(r.opponent.team.is_empty() && r.fusion.is_none());
+    assert!(r.fusion.is_none());
     let index = |k: &str| {
         assert_eq!(pick[k], checked[k]);
         pick[k].as_u64().unwrap() as usize
@@ -162,11 +167,11 @@ fn study(c: &Content, panels: &[Tower], entry: Value, checked: Value) -> Value {
         let mut group = vec![];
         for trigger in [0, 1] {
             let mut run = r.clone();
-            run.act(c, &panels[0], Action::Fuse { from, into }).unwrap();
+            run.act(c, tower, Action::Fuse { from, into }).unwrap();
             if trigger == 1 {
-                run.act(c, &panels[0], Action::SwapTrigger).unwrap();
+                run.act(c, tower, Action::SwapTrigger).unwrap();
             }
-            run.act(c, &panels[0], Action::Seal).unwrap();
+            run.act(c, tower, Action::Seal).unwrap();
             assert_eq!(json!(run.team[owner].trigger), checked["triggers"][trigger]);
             assert_eq!(json!(run.team[owner].nodes), checked["nodes"]);
             assert_eq!(
@@ -174,16 +179,49 @@ fn study(c: &Content, panels: &[Tower], entry: Value, checked: Value) -> Value {
                 checked["team"]
             );
             if swap {
-                run.act(c, &panels[0], Action::Reorder { from: j, to: j + 1 })
+                run.act(c, tower, Action::Reorder { from: j, to: j + 1 })
                     .unwrap();
             }
-            group.push(run.team);
+            group.push(run);
         }
         let mut identical = group[0].clone();
-        identical[owner].trigger = group[1][owner].trigger;
+        identical.team[owner].trigger = group[1].team[owner].trigger;
         assert_eq!(identical, group[1]);
         rows.extend(group);
     }
+    (owner, rows)
+}
+
+/// Only after selecting and confirming the examples. Restore the exact
+/// hidden fight from the path, without adding the result to the game.
+fn saved(c: &Content, tower: &Tower, entry: Value, checked: Value) -> Value {
+    let hidden: Run = serde_json::from_value(entry["run"].clone()).unwrap();
+    assert!(hidden.opponent.team.is_empty());
+    let actions: Vec<Action> = serde_json::from_value(entry["actions"].clone()).unwrap();
+    let r = Run::replay(c, tower, hidden.seed, &actions).unwrap();
+    let mut masked = r.clone();
+    masked.opponent = hidden.opponent.clone();
+    assert_eq!(masked, hidden);
+    assert!(!r.opponent.team.is_empty());
+    let (owner, rows) = layouts(c, tower, &r, &entry, &checked);
+    let mut cases = Vec::new();
+    for (i, mut run) in rows.into_iter().enumerate() {
+        let f = run.act(c, tower, Action::StartFight).unwrap().unwrap();
+        let mut cause = Full::default();
+        update(&f, owner, &mut cause);
+        cases.push(
+            json!({"moved":i>=2,"trigger":run.team[owner].trigger,"winner":f.winner,
+            "turns":f.turns,"floor":run.floor,"lives":run.lives,"over":run.over,
+            "activations":f.stats[owner].triggers,"ownReturn":cause.own_return>0}),
+        );
+    }
+    json!({"key":entry["key"],"seed":r.seed,"cases":cases})
+}
+
+fn study(c: &Content, panels: &[Tower], entry: Value, checked: Value) -> Value {
+    let r: Run = serde_json::from_value(entry["run"].clone()).unwrap();
+    assert!(r.opponent.team.is_empty());
+    let (owner, rows) = layouts(c, &panels[0], &r, &entry, &checked);
     assert_eq!(checked["panels"].as_array().unwrap().len(), panels.len());
     let mut results = vec![];
     for (i, p) in panels.iter().enumerate() {
@@ -191,8 +229,8 @@ fn study(c: &Content, panels: &[Tower], entry: Value, checked: Value) -> Value {
             ^ (i as u32 + 2).wrapping_mul(0x31415927)
             ^ (r.floor as u32 * 157);
         let mut cases = vec![];
-        for (k, team) in rows.iter().enumerate() {
-            let v = measure(c, team, owner, &p.floors[r.floor - 1], seed);
+        for (k, row) in rows.iter().enumerate() {
+            let v = measure(c, &row.team, owner, &p.floors[r.floor - 1], seed);
             assert_eq!(v["normal"]["n"][0], checked["panels"][i]["n"]);
             assert_eq!(v["normal"]["wins"], checked["panels"][i]["wins"][k]);
             if k % 2 == 1 {
@@ -212,10 +250,12 @@ fn records(path: &str) -> Vec<Value> {
         .collect()
 }
 fn main() {
-    let a: Vec<_> = env::args().skip(1).collect();
+    let args: Vec<_> = env::args().skip(1).collect();
+    let exact = args.first().is_some_and(|s| s == "--saved");
+    let a = &args[usize::from(exact)..];
     assert!(
-        a.len() >= 4,
-        "seal_effects CONTENT CHOSEN VERIFIED PANELS..."
+        if exact { a.len() == 4 } else { a.len() >= 4 },
+        "seal_effects CONTENT CHOSEN VERIFIED PANELS... or seal_effects --saved CONTENT CHOSEN VERIFIED TOWER"
     );
     let c = Content::load(&fs::read_to_string(&a[0]).unwrap()).unwrap();
     let panels: Vec<Tower> = a[3..]
@@ -226,7 +266,12 @@ fn main() {
     let a2 = records(&a[2]);
     assert_eq!(a1.len(), a2.len());
     for (entry, checked) in a1.into_iter().zip(a2) {
-        println!("{}", study(&c, &panels, entry, checked))
+        let result = if exact {
+            saved(&c, &panels[0], entry, checked)
+        } else {
+            study(&c, &panels, entry, checked)
+        };
+        println!("{result}")
     }
 }
 

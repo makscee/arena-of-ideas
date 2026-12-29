@@ -1,5 +1,5 @@
 // End-to-end checks for the optional, isolated expansion build.
-// ALCHEMY_TRIAL=... node alchemy/trial.mjs [--gallery] [--shots=directory] [key...]
+// ALCHEMY_TRIAL=... node alchemy/trial.mjs [--gallery] [--shots=directory] [--verify-seals=file] [key...]
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -20,6 +20,9 @@ assert(fs.readFileSync(page,'utf8').includes("KEY='arena-alchemy-trial'"));
 const args=process.argv.slice(2),keys=args.filter(x=>!x.startsWith('--'));
 const capture=args.find(s=>s.startsWith('--shots='))?.slice(8);
 if(capture)fs.mkdirSync(capture,{recursive:true});
+// Optional native reference. These outcomes never enter the playable file.
+const reference=args.find(s=>s.startsWith('--verify-seals='))?.split('=').slice(1).join('=');
+const expected=reference?fs.readFileSync(reference,'utf8').trim().split(/\r?\n/).map(s=>JSON.parse(s)):null;
 const b=await launch();
 // Same storage restrictions as the private file viewer. The response is
 // fulfilled from disk so the test cannot send a run or contact the network.
@@ -84,9 +87,26 @@ async function tryOrder(entry){
   console.log('ok played',key,'in the other order');
  }finally{await h.p.close()}
 }
+async function finishSeal(h,key,test){
+ const label=[key,test.trigger,test.moved?'moved':'original'].join(' ');
+ await h.click(h.st.start);
+ for(let i=0;i<60&&!h.st.playing;i++)await h.step(2);
+ assert(h.st.fighting && h.st.playing,label);
+ await h.click(h.st.skip);
+ for(let i=0;i<12&&!h.st.done;i++)await h.step(20);
+ assert(h.st.done,label+' tally');await h.step(45);
+ await h.click(h.st.onward);await h.step(115);
+ assert(!h.st.fighting,label);
+ for(const k of ['lives','floor','over'])assert.equal(h.st[k],test[k],label+' '+k);
+ assert.deepEqual(h.st.bad,[],label);assert.deepEqual(h.errors,[],label);
+ assert.equal(await h.p.evaluate(()=>localStorage.getItem('arena-alchemy-trial')),null,label);
+ console.log('ok native and playable',label,'floor',h.st.floor,'lives',h.st.lives);
+}
 async function trySeals(key){
  const {choice:q}=load(path.join(root,'seals/selected.json')).picks.find(item=>item.key===key);
- for(let swap=0;swap<2;swap++){
+ const locked=expected?.filter(item=>item.key===key&&item.seed===q.seed);
+ if(expected){assert.equal(locked.length,1,key);assert.equal(locked[0].cases.length,4,key)}
+ for(let swap=0;swap<2;swap++)for(const moved of expected?[false,true]:[true]){
   const h=await open(b,{page,seed:q.seed,hash:'&try='+key});
   const teams=()=>h.row().map(u=>u.data.looks);
   const checkChoice=()=>{
@@ -105,13 +125,19 @@ async function trySeals(key){
    for(let i=0;i<15&&!h.st.open;i++)await h.step(8);
    assert(h.st.open,key);
    if(swap){await h.click(h.unit(h.st.merge).tiles.find(t=>t.key==='r').at);await h.step(48)}
-   if(capture)await h.shot(path.join(capture,key+'-option-'+swap+'.png'));
+   if(capture&&moved)await h.shot(path.join(capture,key+'-option-'+swap+'.png'));
    await h.click(h.st.seal);await h.step(70);
    assert(!h.st.open,key);assert.deepEqual(teams(),q.team,key);checkChoice();
-   if(capture)await h.shot(path.join(capture,key+'-kept-'+swap+'.png'));
-   await exchange(h,key,q.swap,q.team);checkChoice();
-   if(capture)await h.shot(path.join(capture,key+'-moved-'+swap+'.png'));
-   console.log('ok played',key,q.triggers[swap],'in both layouts');
+   if(moved){
+    if(capture)await h.shot(path.join(capture,key+'-kept-'+swap+'.png'));
+    await exchange(h,key,q.swap,q.team);checkChoice();
+    if(capture)await h.shot(path.join(capture,key+'-moved-'+swap+'.png'));
+   }
+   if(expected){
+    const choices=locked[0].cases.filter(c=>c.trigger===q.triggers[swap]&&c.moved===moved);
+    assert.equal(choices.length,1,key);
+    await finishSeal(h,key,choices[0]);
+   }else console.log('ok played',key,q.triggers[swap],'in both layouts');
   }finally{await h.p.close()}
  }
 }
