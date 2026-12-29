@@ -162,6 +162,10 @@ See [SWAPS.md](SWAPS.md) for what makes a change of fusion preference count.
 The comparison with sales and a retained body belongs in the shopping
 assay. Neither rematch scores how much fun a person has discovering it.
 
+[STACKS.md](STACKS.md) tests where to put the same upgrade by comparing
+two legal destinations in one shop. [CONTINUITY.md](CONTINUITY.md)
+also describes a re-training check for familiar offers.
+
 ## Run the whole study
 
 [reproduce.sh](reproduce.sh) accepts the original study directory, a new
@@ -174,7 +178,7 @@ set `PROPOSAL` to a validated overlay and use the intake stage directly.
 ```sh
 Z=crates/arena_alchemy/theory/expansion
 bash "$Z/reproduce.sh" "$D" "$O" 3 build tune screen refine carry inherited sources solos
-bash "$Z/reproduce.sh" "$D" "$O" 3 intake audit limits alternatives foresight continuity refresh
+bash "$Z/reproduce.sh" "$D" "$O" 3 intake audit limits alternatives foresight continuity refresh stacks
 bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance simple bookmarks play
 ```
 

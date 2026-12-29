@@ -28,7 +28,7 @@ for stage in "$@"; do
   cargo build --locked --release -j "$J" -p arena_alchemy --bin alchemy --bin balance \
     --example choice --example coverage --example answers --example duels --example yardstick \
     --example probe --example components --example context_swaps --example casebook --example calibrate --example inherited --example seals \
-    --example death_sources --example avoid --example final_teams
+    --example death_sources --example avoid --example final_teams --example stack_targets
   cargo test --locked -j "$J" -p arena_alchemy --all-targets
   python3 -m unittest discover -s "$T"
   python3 "$Z/provenance.py" | diff - "$Z/provenance.csv"
@@ -83,6 +83,10 @@ for stage in "$@"; do
   for step in replay generate score; do
     python3 "$Z/continuity.py" "$D" "$O/intake" "$O/continuity" "$step" --jobs "$J"
   done
+  ;;
+ stacks)
+  python3 "$Z/stacks.py" "$D" "$O/stacks/current"
+  python3 "$Z/stacks.py" "$O/intake/proposal" "$O/stacks/expanded" --content "$O/intake/trial.json"
   ;;
  refresh)
   for step in current expanded score; do
