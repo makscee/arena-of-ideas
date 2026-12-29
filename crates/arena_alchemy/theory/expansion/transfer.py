@@ -202,6 +202,32 @@ def compare(rows):
     }
 
 
+def sensitivity(heroes, held):
+    """Leave a hero out of the average, never out of these actual battles."""
+    board = {(r["case"], r["block"], r["hero"]): r for r in heroes}
+    expected = {(c, b, h) for c in CASES for b in range(BLOCKS) for h in held}
+    if set(board) != expected or len(board) != len(heroes) or len(set(held)) < 2:
+        raise ValueError("the sensitivity check needs every candidate in all fields")
+
+    def gap(c, b, h, anchor):
+        r = board[c, b, h]
+        centre = board[anchor or c, b, h]["target"]
+        return abs(r["present"] - centre)
+
+    for skip in ["", *held]:
+        for anchor in ["", *CASES]:
+            for control in CASES[:2]:
+                d = stats(
+                    fmean(
+                        gap(control, b, h, anchor) - gap("fit", b, h, anchor)
+                        for h in held
+                        if h != skip
+                    )
+                    for b in range(BLOCKS)
+                )
+                yield {"skip": skip, "reference": anchor or "own", "against": control, **d}
+
+
 def score(root):
     held = read(root / "source.json")["held"]
     fields = []
@@ -214,6 +240,7 @@ def score(root):
             print(b, case, len(hh), flush=True)
     save(root / "fields.csv", fields)
     save(root / "heroes.csv", heroes)
+    save(root / "sensitivity.csv", list(sensitivity(heroes, held)))
     aggregate = compare(fields)
     gains = {h: compare([r for r in heroes if r["hero"] == h]) for h in held}
     count = sum(

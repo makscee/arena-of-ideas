@@ -51,3 +51,13 @@ leave different mechanics and human submissions untested.
 Run `bash "$Z/reproduce.sh" "$D" "$O" 2 transfer` from the repository root
 after building. The results are in `$O/transfer`. None of its three
 libraries is an input to a playable build.
+
+## Sensitivity check after observing the result
+
+An improvement in the six-hero average could come from a single hero.
+Repeat the calculation excluding each hero from the average in turn. Keep
+the other five heroes and all six field weights unchanged. As a second
+check, replace the moving comparison value by the **same** unaffected
+tier median for all three settings within each field. Try each reference
+in turn. See `sensitivity.csv`. None of these calculations drops a hero
+from a game, retunes it, or revises the original four-of-six decision.

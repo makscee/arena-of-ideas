@@ -16,6 +16,31 @@ class Fit(unittest.TestCase):
         self.study = copy.deepcopy(self.base)
         self.study["heroes"] += [h for h in self.full["heroes"] if h["name"] in self.hidden]
 
+    def test_leverage_and_moving_target(self):
+        # Only A improves on the original. B has identical use and a moving target.
+        raw = [
+            {
+                "case": c,
+                "block": b,
+                "hero": h,
+                "target": 20 if c == "fit" else 10,
+                "present": (20 if c == "fit" else 28) if h == "A" else 10,
+            }
+            for h in ["A", "B"]
+            for b in range(transfer.BLOCKS)
+            for c in transfer.CASES
+        ]
+        rows = list(transfer.sensitivity(raw, ["A", "B"]))
+        nums = {(r["reference"], r["skip"]): r["mean"] for r in rows if r["against"] == "printed"}
+        self.assertEqual(nums["own", ""], 4)
+        self.assertEqual(nums["own", "A"], -10)
+        self.assertEqual(nums["printed", "A"], 0)
+        self.assertEqual(nums["printed", "B"], 8)
+        self.assertTrue(all(r["n"] == transfer.BLOCKS for r in rows))
+        for bad in (raw[1:], raw + [raw[-1]]):
+            with self.assertRaises(ValueError):
+                list(transfer.sensitivity(bad, ["A", "B"]))
+
     def test_returning_heroes_never_set_the_reference(self):
         self.assertEqual(self.hidden, ["Passer", "Caster", "Spore", "Pit", "Henchman", "Famine"])
         trial = variants(self.base, self.study)
