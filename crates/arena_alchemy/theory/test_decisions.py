@@ -746,3 +746,39 @@ class ShopForecast(unittest.TestCase):
             reliability({"a": [a(0.1, 0.2), a(0.2, 0.1)], "b": [a(0.8, 0.9), a(0.9, 0.8)]}, "pass"),
             -1,
         )
+
+
+class OrderedOffers(unittest.TestCase):
+    def test_strict_order_excludes_the_same_row(self):
+        from shop_access import opportunity
+
+        self.assertEqual(list(opportunity([1.0, 0.0], [1.0, 0.0])), [0.0, 0.0])
+        self.assertEqual(list(opportunity([0.0, 1.0], [1.0, 0.0])), [0.0, 0.0])
+        self.assertEqual(list(opportunity([1.0, 0.0], [0.0, 1.0])), [0.0, 1.0])
+        self.assertEqual(list(opportunity([0.5] * 3, [0.5] * 3)), [0.0, 0.25, 0.5])
+
+    def test_upgrades_are_more_available_than_a_specific_offer(self):
+        from pool import clone_offers
+        from shop_access import fresh
+
+        cards, links = fresh(BASE)
+        self.assertAlmostEqual(cards["Keeper"]["opening"], 1 - 0.9**7)
+        self.assertGreater(
+            links["Ganger", "ability", "strength"]["bySecond"],
+            links["Ganger", "name", "Coach"]["bySecond"],
+        )
+        extra, _ = fresh(clone_offers(BASE, [4] * 4, 1337))
+        self.assertEqual(extra["Keeper"], cards["Keeper"])
+        self.assertLess(extra["Ganger"]["opening"], cards["Ganger"]["opening"])
+
+    def test_fusion_retains_two_names_but_one_listener(self):
+        from shop_access import held
+
+        u = board("Keeper", 5)
+        u["looks"].append("Planter")
+        u["nodes"].extend(board("Planter", 1)["nodes"])
+        s = held({"team": [u], "bench": [None]})
+        self.assertIn(("name", "Planter"), s)
+        self.assertIn(("trigger", "start"), s)
+        self.assertIn(("ability", "treant"), s)
+        self.assertNotIn(("trigger", "strike"), s)

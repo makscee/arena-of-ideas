@@ -602,3 +602,36 @@ is predicted purchase-only choices against the single-question rules,
 using equal weights by hero then field. The independent units are the
 six fields. Test both shoppers on their own offer samples. No individual
 hero can pass the original screen from this analysis.
+
+## Can the pieces arrive in order?
+
+`shop_access.py` measures every earlier hero, ability and trigger
+against a later named offer. It prescribes no combinations. Read
+`availability/expanded/routes.csv` alongside the measured partner rows.
+A candidate is *available* when one could buy it in the initial row
+before any action. Seeing two pieces does not guarantee room to use both.
+
+- `bySecond` is the chance to see the first ingredient on an earlier
+  floor, then the named offer by the second floor it can appear on.
+  `byNine` uses floor nine as the cutoff. The order is strict. Two new
+  pieces in the same row do not count as a sequence.
+- These two figures use fresh slots, independent uniform draws with
+  replacement and survival through the relevant floors. The model
+  follows the tier pool and opening row size. The next floor can add
+  a route only if a previous row supplied the ingredient. `nextTwo`
+  reverses the order. After taking the named offer on its first floor,
+  how likely is any specified ingredient in the next two fresh rows?
+  `change.csv` gives the differences in these theoretical opportunities
+  against the original and the immediate previous library.
+- `ordered` and `orderedEarly` count actual runs where the two offers
+  were affordable in the starting rows of different floors. The same
+  floor-nine and second-eligible-floor limits apply. `held` and
+  `heldEarly` require the earlier ingredient on the board or bench when
+  the new offer appears. Prior rerolls, purchases and freezes affect what
+  is still there. A fused hero remains a portrait, a discarded trigger
+  no longer counts, and a stack adds only levels. A missing shop counts
+  zero and each run counts once per pair. Held pieces can come from
+  rerolls, so the two measures are not nested.
+- The per-hero `offers.csv` gives the first two floors of access by tier.
+  As an example, a tier-one card uses floors one and two here but five
+  and six in the middle-game decisions.

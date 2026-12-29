@@ -31,6 +31,8 @@ for stage in "$@"; do
         python3 "$T/shop_fields.py" "$D/fields" --jobs "$J" --keep 48 --scale .5 --blocks 10
         python3 "$T/shop_test.py" "$D" shops --jobs "$J" --seed 75000000
         python3 "$T/shop_test.py" "$D" shops --jobs "$J" --neutral --seed 85000100
+        python3 "$T/shop_access.py" "$C" "$D" "$D/access"
+        python3 "$T/shop_access.py" "$C" "$D" "$D/access-neutral" --neutral
         ;;
     controls)
         python3 "$T/shop_test.py" "$D" checked --blocks 0 1 --seed 76000100 --quick --floors 5 6 --count 60 --panel 20 --only Guardian Ritualist Keeper Planter Henchman Injector --arms buy pass blank peer matched twin stat stat_blank no_trigger no_ability stack free --jobs "$J"

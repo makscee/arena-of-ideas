@@ -425,6 +425,25 @@ def check_one(a, base, submitted, out):
     build_fields(post, cf, a.jobs, p)
     captures(post, cf, a.jobs, p)
     captures(post, cf, a.jobs, p, neutral=True)
+    for who, used in (("base", pre), ("expanded", post)):
+        run(
+            "shop_access.py",
+            reference if who == "base" else cf,
+            used,
+            out / "availability" / who,
+            "--blocks",
+            *range(p["blocks"]),
+            *(
+                [
+                    "--anchor",
+                    out / "original.json" if original == base else out / "anchor.json",
+                    "--previous",
+                    reference,
+                ]
+                if who == "expanded"
+                else []
+            ),
+        )
     branches(post, cf, reference, a.jobs, p, labels)
     counters = rosters(out, p, a.jobs, reference, cf, anchor_fields)
     if counters or p["quick"]:

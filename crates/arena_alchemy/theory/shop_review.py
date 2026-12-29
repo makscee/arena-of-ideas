@@ -44,6 +44,7 @@ def report(out, commit, counters):
     rules = owners(post / "middle-rules.csv")
     repeat = owners(post / "unbiased-rules.csv")
     position = owners(post / "links/position.csv")
+    availability = owners(out / "availability/expanded/offers.csv")
     replies = owners(out / "replies/expanded-heroes.csv") if counters else {}
     cover = out / "coverage/expanded"
     carriers = {(r["hero"], r["kind"]): r for r in table(cover / "carriers.csv")}
@@ -161,6 +162,15 @@ def report(out, commit, counters):
                 f"Testing a swap chosen on practice enemies adds {spread(position.get(h, {}), 'gain')}."
             ),
         ]
+        if h in availability:
+            odds = availability[h]
+            notes.append(
+                f"- **First chance.** Available to buy on {odds['seen']}% of all starts in the first "
+                f"two rows from floor {odds['unlock']}. With entirely fresh slots at both floors, "
+                f"the offer chance would be {odds['opening']}%. If bought on its first available floor, "
+                f"the chance of seeing a stack in the next two fresh rows is {odds['nextStack']}%. "
+                "These fresh-row odds assume survival and ignore rerolls and freezes."
+            )
         if h in commitment:
             x = commitment[h]
             notes.append(
@@ -267,6 +277,7 @@ def report(out, commit, counters):
         notes += [
             (
                 "See trend.csv and access.csv for changes since both the last and first library. "
+                "The availability tables track a particular ingredient before a later offer. "
                 "Keep history.json with proposal.json. Smoke histories are incompatible with full trials."
             ),
             "",
