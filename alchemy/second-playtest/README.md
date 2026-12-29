@@ -2,6 +2,10 @@
 
 The [live playtest roster](frozen/second-90.json) includes the approved Bolla change, keeps hearts on draws and gives Bat Enemy Gains HP. The [debuff update](DEBUFFS.md) applies the approved roster and adds Ally Gains Debuff and Enemy Gains Debuff. The [earlier pairing audit](PAIRINGS.md) tested all 90 heroes before this revision. The [opening checks](OPENINGS.md) compare the preceding build with the [reserve roster](frozen/reserve-90.json) used in the [independent review](REVIEW.md). The [frozen manifest](frozen/study.json) identifies that earlier roster. The [mission](MISSION.md) gives the requirements, including those a public release still needs to meet. The single-file game includes its own matching gallery.
 
+## Saboteur on floor three
+
+[Play seed 230](https://arena.makscee.ru/#seed=230). Buy only Bolla on the first floor. Fight through floor two without another purchase. Buy Saboteur behind Bolla on floor three. On turn two Bolla kills the front enemy with 4 damage. Saboteur uses 4 + 6 to hit two survivors for 5 each. [Adjacent Ally Deals Damage](../GAME.md#adjacent-ally-deals-damage-m-2026-12-30) now rolls a random enemy even when the previous enemy survives.
+
 ## Build and check
 
 From the repository root, use the toolchain and Playwright installation in [the game instructions](../README.md). Provide paths to both archived sites for the same-origin v1, v2 and v3 storage test. The browser check also accepts a directory containing a site subdirectory for the v1 backup.

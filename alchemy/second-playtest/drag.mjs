@@ -33,6 +33,7 @@ async function fresh({width=1280,height=720,frames=60,save,mobile=false,show=fal
   if(p)await p.close();
   p=await browser.newPage({viewport:{width,height},hasTouch:true,deviceScaleFactor:mobile?3:1,isMobile:mobile});
   p.on('pageerror',e=>{errors.push(e.message);console.error(e.message)});
+  if(mobile)await p.addInitScript(()=>{globalThis.testPaint=requestAnimationFrame.bind(window)});
   cdp=await p.context().newCDPSession(p);
   const hash='#seed='+seed+'&hold'+(show?'&show':'')+(save?'&save='+encodeURIComponent(JSON.stringify(save)):'');
   await p.goto(page+hash);
@@ -164,6 +165,12 @@ async function phoneView(name){
   assert.equal(hits.dpr,3);
   assert(hits.heart>4&&hits.reroll>4&&hits.purse>4,'DPR 3 render clipped or misaligned');
 }
+// #hold advances game frames synchronously. Give the browser a layout and
+// paint after rotation so the resize reaches the canvas before advancing.
+async function rotate(width,height){
+  await p.setViewportSize({width,height});
+  await p.evaluate(()=>new Promise(resolve=>testPaint(()=>testPaint(()=>resolve()))));
+}
 async function fingers(){
   await fresh({width:390,height:844,mobile:true});
   await phoneView('portrait');
@@ -182,11 +189,11 @@ async function fingers(){
   assert.equal(st.price,0,'no preview outside the stage');
   await touch('touchEnd');await step(65);
   assert.equal(st.gold,5);assert(!st.held);assert.equal(st.log,0);
-  await p.setViewportSize({width:844,height:390});await step(18);
+  await rotate(844,390);await step(18);
   await phoneView('landscape');
   await touch('touchStart',offer(0).tiles[0].at);await touch('touchMove',here);await touch('touchEnd');await step();
   assertBought(unit.id,5);
-  await p.setViewportSize({width:390,height:844});await step(45);
+  await rotate(390,844);await step(45);
   await phoneView('return');assertBought(unit.id,5);
   console.log('Touch inspect, canceled and first completed drags on the narrow stage');
 }

@@ -1202,7 +1202,7 @@
       "name": "Adjacent Ally Deals Damage",
       "sides": {
         "L": "source",
-        "U": "same"
+        "U": "enemy"
       },
       "source": "damage",
       "where": "near"

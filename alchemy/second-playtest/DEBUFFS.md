@@ -1,12 +1,12 @@
 # The first debuff reactions
 
-30 December 2026 · [Game decisions](../GAME.md#roster-and-debuffs-m-2026-12-30) · [90 heroes](frozen/second-90.json) · [Matched fights](debuffs.csv)
+30 December 2026 · [Game decisions](../GAME.md#roster-and-debuffs-m-2026-12-30) · [90 heroes at the time](https://github.com/makscee/arena-of-ideas/blob/b42e90e0169b5b2e8ad31d2d56f8e190e4535464/alchemy/second-playtest/frozen/second-90.json) · [Matched fights](debuffs.csv)
 
 This build keeps all 90 identities, 11 Houses and 18 abilities. The two new triggers bring the count to 15. Of 59 offers that changed since the [Bat update](PAIRINGS.md), 27 changed their trigger, target or ability, 10 others changed tiers and 22 changed only their numbers. Keeper and Harvest can appear on floor one. All eleven Houses now have a tier four offer. King still hears an adjacent ally gain Shield. He uses Break +5 on himself and needs a follow-up ability to spend the value.
 
 ## Try it in three shops
 
-[Play seed 4954](https://arena.makscee.ru/#seed=4954). Buy only Bolla from the first slot, fight, put Keeper behind Bolla on floor two, fight, then take Nurse from the second slot on floor three. Keep that order and start the fight. On the first turn Bolla gets 7 Plague. Nurse uses 7 + 3 and clears all 7. A seeded game leaves your regular run alone.
+[Play seed 4954](https://arena.makscee.ru/#seed=4954). Buy only Bolla from the first slot, fight, put Keeper behind Bolla on floor two, fight, then take Nurse from the second slot on floor three. Keep that order and start the fight. On the first turn of the rebuilt tower Bolla gets 10 Plague. Nurse uses 10 + 3 and clears all 10. The original debuff release had 7 Plague in this fight. A seeded game leaves your regular run alone.
 
 ## What happens when Virus gives King 6 Plague?
 
@@ -43,7 +43,7 @@ set -e
 d=alchemy/second-playtest
 r=target/debuff-replay
 mkdir -p "$r"
-cp "$d/frozen/second-90.json" "$r/content.json"
+git show b42e90e01:"$d/frozen/second-90.json" > "$r/content.json"
 cargo test --locked -p arena_alchemy --test debuffs
 cargo build --locked --release -p arena_alchemy --example pool_eval --example pool_printed
 bin="${CARGO_TARGET_DIR:-target}/release/examples"

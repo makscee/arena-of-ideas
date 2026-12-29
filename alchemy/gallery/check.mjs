@@ -23,7 +23,7 @@ if(v2){
  assert.deepEqual(startingArrows(base,'start','reanimate'),[]);
  assert.deepEqual(startingArrows(base,'edeath','plague'),[]);
  assert.deepEqual(startingArrows(base,'adeath','plague'),[['R','source']]);
- assert.deepEqual(startingArrows(base,'dealt','shot'),[['U','same']]);
+ assert.deepEqual(startingArrows(base,'dealt','shot'),[['U',base.rules_version===3?'enemy':'same']]);
  assert.deepEqual(startingArrows(base,'dealt','vitality'),[['L','source']]);
  if(base.triggers.adebuff){
   assert.deepEqual(startingArrows(base,'adebuff','cleanse'),[['U','same']]);

@@ -20,6 +20,105 @@ fn veteran(c: &Content, name: &str, id: u32) -> Unit {
 }
 
 #[test]
+fn saboteur_rolls_a_random_foe_even_when_the_last_hit_kills() {
+    let c = Content::load_trial(include_str!(
+        "../../../alchemy/second-playtest/frozen/second-90.json"
+    ))
+    .unwrap();
+    let hero = |id, name| make(&c, id, c.hero(name).unwrap());
+    let team = [hero(1, "Bolla"), hero(2, "Saboteur")];
+    let foes = [hero(3, "Fighter"), hero(4, "Fighter")];
+    let mut rolled = std::collections::BTreeSet::new();
+    for seed in 0..32 {
+        // Bolla strikes B1 for 4. Both foes live, so either can be first.
+        // On turn two the next strike kills B1, leaving only B2.
+        let f = fight(&c, &team, &foes, seed, Log::Full);
+        for turn in [1, 2] {
+            let targets = f
+                .events
+                .iter()
+                .find_map(|e| match &e.kind {
+                    E::Node {
+                        unit,
+                        ability: Ability::Split,
+                        from,
+                        a,
+                        targets,
+                        fizzle,
+                        ..
+                    } if unit == "A2" && e.turn == turn => {
+                        assert!(!fizzle, "turn {turn}, seed {seed}");
+                        assert_eq!((from.a, *a), (4, 10));
+                        Some(targets)
+                    }
+                    _ => None,
+                })
+                .expect("Saboteur fired");
+            if turn == 1 {
+                assert_eq!(targets.len(), 2);
+                assert_ne!(targets[0].unit, targets[1].unit);
+                rolled.insert(targets[0].unit.clone());
+            } else {
+                assert_eq!(targets.len(), 1);
+                assert_eq!(targets[0].unit, "B2");
+                assert!(matches!(
+                    targets[0].effect,
+                    Change::Damage { damage: 5, .. }
+                ));
+            }
+        }
+    }
+    assert_eq!(rolled.len(), 2);
+}
+
+#[test]
+fn dealt_uses_the_random_enemy_for_children_and_keeps_the_allied_source() {
+    let c = Content::load_trial(include_str!(
+        "../../../alchemy/second-playtest/frozen/second-90.json"
+    ))
+    .unwrap();
+    // Saboteur → Split Shot → Magic Missile. Strength hangs off Source.
+    let mut unit = veteran(&c, "Saboteur", 2);
+    for (name, id, parent, dir) in [("Caster", 3, 0, Side::Up), ("Fodder", 4, -1, Side::Left)] {
+        let donor = veteran(&c, name, id);
+        unit.looks.extend(donor.looks);
+        unit.nodes.push(Node {
+            parent,
+            dir,
+            ..donor.nodes[0]
+        });
+    }
+    unit.validate(&c).unwrap();
+    let first = unit.reach(&c, -1, Side::Up);
+    let next = unit.reach(&c, 0, Side::Up);
+    assert_eq!((first.who, first.same), (Target::Enemy, false));
+    assert_eq!((next.who, next.same), (Target::Enemy, true));
+    let team = [veteran(&c, "Bolla", 1), unit];
+    let foes = [veteran(&c, "Fighter", 5), veteran(&c, "Fighter", 6)];
+    for seed in 0..8 {
+        let f = fight(&c, &team, &foes, seed, Log::Full);
+        let target = |skill| {
+            f.events
+                .iter()
+                .find_map(|e| match &e.kind {
+                    E::Node {
+                        unit,
+                        ability,
+                        targets,
+                        ..
+                    } if e.turn == 1 && unit == "A2" && *ability == skill => {
+                        Some(targets[0].unit.as_str())
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert_eq!(target(Ability::Shot), target(Ability::Split));
+        assert_eq!(target(Ability::Strength), "A1");
+    }
+}
+
+#[test]
 fn bat_follows_the_enemy_that_gained_hp_and_ignores_fresh_bodies() {
     let c = Content::load_trial(include_str!(
         "../../../alchemy/second-playtest/frozen/second-90.json"
@@ -225,6 +324,8 @@ fn separate_tables_and_towers_for_the_same_heroes() {
     for trigger in [Trigger::Ehp, Trigger::Adebuff, Trigger::Edebuff] {
         control.triggers.insert(trigger, new.triggers[&trigger].clone());
     }
+    let dealt = control.triggers.get_mut(&Trigger::Dealt).unwrap();
+    dealt.sides.insert(Side::Up, Target::Enemy);
     control.gold = vec![5, 6, 7, 8, 9, 10];
     let death = control.triggers.get_mut(&Trigger::Adeath).unwrap();
     death.r#where = Where::Any;

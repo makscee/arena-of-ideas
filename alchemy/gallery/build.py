@@ -30,6 +30,7 @@ if v2:
     for section, words in overrides.items():
         about[section].update(words)
     if version == 3:
+        about['triggers']['dealt'] = 'Adds up the damage neighbours deal at once. The upward arrow picks a random living enemy. Source is the last allied attacker.'
         about['triggers']['adeath'] = 'Another ally anywhere on the team dies. Starts with its max HP at death, including modifiers. Source is the killer.'
         about['rules']['gold'][1] = 'Resets each floor. From floor 6 you get 10.'
         about['rules']['bench'][1] = 'The first waiting hero fills a vacancy at the rear.'

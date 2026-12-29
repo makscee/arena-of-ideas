@@ -25,7 +25,7 @@
   "triggers": {
     "start": {"where":"any","name":"Battle Start","line":"The fight begins","source":null,"sides":{"U":"self","R":"enemy","L":"ally"}},
     "strike": {"where":"any","name":"Strike","line":"I strike","source":"power","sides":{"U":"self","R":"same"}},
-    "dealt": {"where":"near","name":"Adjacent Ally Deals Damage","line":"A neighbour deals damage","source":"damage","sides":{"U":"same","L":"source"}},
+    "dealt": {"where":"near","name":"Adjacent Ally Deals Damage","line":"A neighbour deals damage","source":"damage","sides":{"U":"enemy","L":"source"}},
     "taken": {"where":"any","name":"Damage Taken","line":"I survive a hit","source":"damage","sides":{"U":"self","R":"source"}},
     "asummon": {"where":"any","name":"Ally Summoned","line":"An ally arrives","source":"hp","sides":{"U":"same","R":"source"}},
     "esummon": {"where":"any","name":"Enemy Summoned","line":"An enemy arrives","source":"hp","sides":{"U":"same","R":"source"}},

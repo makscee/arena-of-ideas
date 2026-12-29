@@ -37,6 +37,12 @@ Maks, via T3, “I feel like it should trigger by enemy getting hp, otherwise it
 
 An enemy goes from 8/10 to 14/14. Bat hears 6, adds 5 and drains the 4 available above starting HP. The next ability receives 15. A heal from 4/10 to 10/10 also gives the trigger 6 but leaves no overheal to drain.
 
+### Adjacent Ally Deals Damage (M, 2026-12-30)
+
+Maks, via T3, “it shouldn't fail because the allies did do damage” and “Always hit a random enemy.” This replaces the earlier Same Target arrow on this trigger. Up chooses a random living enemy when the ability resolves, even if the last enemy hit survived. Left remains Source, the last allied attacker. Keep the full damage from adjacent allies in the batch, including killing blows. Only the first arrow changes. A child on Same Target still follows its parent’s first target.
+
+If Bolla strikes for 4 and kills the front enemy, Saboteur still has 4 + 6 to use. Split Shot hits a random survivor for 5 and a second distinct survivor for 5 if available. The same arrow applies to Caster, Lightning, Whistleblower, Cursed, Rot, Harbinger and custom fusions.
+
 ### Roster and debuffs (M, 2026-12-30)
 
 Maks, via T3, approved the [revised 90](second-playtest/frozen/second-90.json). “I think it's ok to have a "bad" hero to allow otherwise impossible combinations” and “variety is good and we will balance it from actual play eventually between seasons”. Keep King's Adjacent Ally Gains Shield → Break pairing. Only Paladins have this trigger and they cannot fuse with one another. King can spend his own protection, and needs another ability to use the value.
@@ -166,7 +172,7 @@ These are the agreed outputs for the next build. An output is an available place
 
 Maks chose these worked examples via T3.
 
-- **Adjacent Ally Deals Damage.** Two neighbours hit X for 7 and Y for 2 at once. “Once for 9. Source is the last attacker and Same Target is Y. If Y died, that branch stops.”
+- **Adjacent Ally Deals Damage.** Two neighbours hit X for 7 and Y for 2 at once. “Once for 9. Source is the last attacker and Same Target is Y. If Y died, that branch stops.” The [30 December decision](#adjacent-ally-deals-damage-m-2026-12-30) replaces the upward arrow only.
 - **Adjacent gains.** A distant unit gives a neighbour Shield or power. “Yes, offer Self, Source and Same Target for both adjacent triggers.”
 - **Bone Cannon.** The incoming arrow aims the shot. A unit alone with 5 incoming, level 3 Bone Cannon and level 2 Missile has nobody to give up. “Keep the sacrifice required. Neither shot fires.”
 - **Odd values.** “Give Grow’s odd point to HP. Ricochet hits 8, 4, 2, 1, stopping after 1.” Thus Grow 1 gives 1 HP and no power. Ricochet 15 rounds each half up and visits each enemy at most once.

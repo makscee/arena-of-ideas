@@ -89,6 +89,14 @@ impl Content {
                 rules.triggers.insert(trigger, table.triggers[&trigger].clone());
             }
         }
+        // Archived v3 fights aimed this socket at the last victim. Compare
+        // using today's table without changing the saved rule or fingerprint.
+        if self.rules_version == 3
+            && let Some(dealt) = rules.triggers.get_mut(&Trigger::Dealt)
+            && dealt.sides.get(&Side::Up) == Some(&Target::Same)
+        {
+            dealt.sides.insert(Side::Up, Target::Enemy);
+        }
         if rules.triggers != table.triggers {
             return Err("invalid trial triggers, reach, sides or restrictions".into());
         }
