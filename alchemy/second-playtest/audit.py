@@ -121,8 +121,17 @@ if __name__ == "__main__":
         ],
     )
     parser.add_argument("--jobs", type=int, default=5)
-    parser.add_argument("--phase", choices=["confirm", "reserve"], default="confirm")
+    parser.add_argument(
+        "--phase",
+        choices=["confirm", "reserve"],
+        default=load(HERE / "frozen/study.json")["phase"],
+    )
     args = parser.parse_args()
+    phase = load(HERE / "frozen/study.json")["phase"]
+    if args.stage in ("confirm", "reserve") and args.stage != phase:
+        parser.error(f"This roster is frozen for {phase}")
+    if args.stage == "diagnose" and args.phase != phase:
+        parser.error(f"Use --phase {phase} with this roster")
     with ThreadPoolExecutor(args.jobs) as executor:
         if args.stage == "prepare":
             from study import control
