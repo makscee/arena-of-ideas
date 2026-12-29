@@ -48,6 +48,7 @@ addEventListener('keydown',e=>{const k={Space:'p',KeyR:'r',KeyS:'s',ArrowLeft:'b
 // `game.state()` is the last frame's state. It is only written down while somebody asks.
 let clock=0,state=null,asked=-1e9;game.state=()=>{asked=performance.now();return state};globalThis.gameAsked=()=>hold||performance.now()-asked<3000;
 globalThis.gameState=s=>{state=JSON.parse(s)};
+globalThis.gameTrace=s=>{if(hold)game.trace=JSON.parse(s)};
 // Sound. A browser only lets a page speak after the first click or key. M mutes, and that is remembered.
 const {mixer,decode,render,wav}=await import('SOUND_JS');
 let heard=null;const noise=()=>heard||=(async()=>{const n=JSON.parse(document.getElementById('noise').textContent);return n.from?(await unzip(n.from)).json():n})();

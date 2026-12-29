@@ -44,6 +44,7 @@ pub mod page {
         pub fn gameAsked() -> bool;
         pub fn gameState(s: &str);
         pub fn gameSave(s: &str);
+        pub fn gameTrace(s: &str);
         /// What starts to sound on this frame, as JSON.
         pub fn gameSound(s: &str);
         /// The gallery: what it wants to see since the last frame as JSON or nothing, how far it has scrolled, and what it hears back.
@@ -73,6 +74,7 @@ pub mod page {
     }
     pub fn gameState(_: &str) {}
     pub fn gameSave(_: &str) {}
+    pub fn gameTrace(_: &str) {}
     pub fn gameSound(_: &str) {}
     pub fn gameShelf() -> String {
         String::new()
