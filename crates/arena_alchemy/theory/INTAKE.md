@@ -32,6 +32,10 @@ See [supported inputs and limits](DECISIONS.md#run-the-intake-check).
 New engine verbs need a worked example and a tested implementation.
 Never accept executable code with a submission.
 
+To compare two or three legal bodies at one tier, use the optional
+[printed-number search](FIT.md) on the validated proposal. It cannot
+edit the submission. Keep the author's version for comparison.
+
 Choose the [provisional comparison margins](LIMITS.md) before the full
 run. The first run defaults to [the December study](expansion/limits.json).
 Pass `--settings file.json` for different margins. The following example

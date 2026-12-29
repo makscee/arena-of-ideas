@@ -84,6 +84,7 @@ fn trial(
     seats: &[Seat],
     practice: &[Opponent],
     held: &[Opponent],
+    quiet: Trigger,
 ) -> Tally {
     let mut out = Tally::default();
     let unit = make(c, 1_000_000, hero);
@@ -110,7 +111,7 @@ fn trial(
         }
         lineup.insert(pos, unit.clone());
         let mut blank = lineup.clone();
-        blank[pos].trigger = Trigger::X23;
+        blank[pos].trigger = quiet;
         for &(i, seed) in &seat.held {
             for s in [seed, seed | 1] {
                 let f = fight(c, &lineup, &held[i].team, s, Log::Result);
@@ -135,16 +136,21 @@ fn trial(
 
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
-    assert_eq!(
-        args.len(),
-        5,
-        "calibrate CONTENT VARIANTS FIELD SEED BOARDS"
+    let fixed = args.len() == 6 && args[5] == "--fixed";
+    assert!(
+        args.len() == 5 || fixed,
+        "calibrate CONTENT VARIANTS FIELD SEED BOARDS [--fixed]"
     );
     let mut c = Content::load(&fs::read_to_string(&args[0]).unwrap()).unwrap();
     c.law.probe.count_nodes = true;
-    assert!(!c.triggers.contains_key(&Trigger::X23));
+    let quiet = Trigger::ALL
+        .iter()
+        .rev()
+        .copied()
+        .find(|t| *t >= Trigger::X0 && !c.triggers.contains_key(t))
+        .expect("need spare quiet listener");
     c.triggers
-        .insert(Trigger::X23, c.triggers[&Trigger::Start].clone());
+        .insert(quiet, c.triggers[&Trigger::Start].clone());
     let variants: Vec<Variant> = serde_json::from_slice(&fs::read(&args[1]).unwrap()).unwrap();
     let read = |key| -> Tower {
         serde_json::from_slice(&fs::read(Path::new(&args[2]).join(format!("{key}.json"))).unwrap())
@@ -179,13 +185,24 @@ fn main() {
                 );
                 assert!(h.hp > 0 && h.p > 0 && h.level > 0 && (1..=4).contains(&v.den));
                 assert!(v.den == 1 || matches!(h.ability, Ability::Blessing | Ability::Grow));
-                assert!(!h.name.contains([',', '\n']));
-                c.abilities.get_mut(&h.ability).unwrap().worth = [1, v.den];
-                let t = trial(&c, h, &seats, &practice.floors[j], &held.floors[j]);
+                if fixed {
+                    // This mode changes only the proposed body's printed numbers.
+                    // Keep the author's shared conversion on every ability.
+                    assert_eq!(v.den, 1);
+                    assert_eq!(h.tier, original.tier);
+                } else {
+                    c.abilities.get_mut(&h.ability).unwrap().worth = [1, v.den];
+                }
+                let t = trial(&c, h, &seats, &practice.floors[j], &held.floors[j], quiet);
+                let label = if h.name.contains([',', '"', '\n', '\r']) {
+                    format!("\"{}\"", h.name.replace('"', "\"\""))
+                } else {
+                    h.name.clone()
+                };
                 writeln!(
                     w,
                     "{id},{},{},{},{},{},{},{floor},{},{},{},{},{},{},{},{},{},{},{}",
-                    h.name,
+                    label,
                     h.tier,
                     h.p,
                     h.hp,

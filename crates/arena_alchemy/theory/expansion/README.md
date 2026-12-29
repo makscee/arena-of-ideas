@@ -185,6 +185,10 @@ verifies the chosen overlay and saves its digest. For a different
 submission, run `intake` directly. The generic assessment does not
 require a particular development screen.
 
+The [independent calibration check](TRANSFER.md) asks how often a fixed-tier
+search transfers to real shops with opponents grown from scratch. Use the
+optional `transfer` stage with its own training and shopping fields.
+
 The [counter rematches](../REPLIES.md) separate a team's active listener
 from the actions originally sold on those heroes. The comparison keeps
 all nominees, even if they failed their original confirmation.

@@ -35,6 +35,14 @@ for stage in "$@"; do
   python3 "$Z/provenance.py" | diff - "$Z/provenance.csv"
   python3 "$T/assess.py" "$Z/screen.json" "$O/validate" --mode validate --separate
   ;;
+ transfer)
+  W=$O/transfer
+  python3 "$Z/transfer.py" "$W" prepare
+  python3 "$T/shop_fields.py" "$W/fields" --content "$W/base.json" --jobs "$J" --blocks 4 --keep 48 --scale .5
+  for step in fit play score; do
+    python3 "$Z/transfer.py" "$W" "$step" --jobs "$J"
+  done
+  ;;
  tune)
   python3 "$Z/tune.py" run "$O/calibration" --fields "$D/fields" --blocks 0 1 2 3 --boards 24
   python3 "$Z/tune.py" summarize "$O/calibration"
