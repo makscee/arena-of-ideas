@@ -439,8 +439,8 @@ impl Content {
 
     fn load_for(json: &str, trial: bool) -> RulesResult<Self> {
         let c: Self = serde_json::from_str(json).map_err(|e| format!("content: {e}"))?;
-        if trial && c.rules_version != 2 {
-            return Err("trial requires explicit rules_version 2".into());
+        if trial && !matches!(c.rules_version, 2 | 3) {
+            return Err("trial requires explicit rules_version 2 or 3".into());
         }
         c.check_fields(json)?;
         c.validate()?;
@@ -464,7 +464,7 @@ impl Content {
     pub fn validate(&self) -> RulesResult<()> {
         match self.rules_version {
             1 => {}
-            2 => return self.validate_trial(),
+            2 | 3 => return self.validate_trial(),
             v => return Err(format!("unsupported rules_version {v}")),
         }
         if self.law.probe.mixed_events && self.law.pipe {
@@ -621,7 +621,7 @@ impl Content {
                     .get(&h.trigger)
                     .is_some_and(|t| t.sides.contains_key(&h.side))
                 || !self.abilities.contains_key(&h.ability)
-                || (self.rules_version == 2 && (h.name.trim().is_empty() || !self.legal_starter(h)))
+                || (self.rules_version >= 2 && (h.name.trim().is_empty() || !self.legal_starter(h)))
                 || [h.hp, h.level, h.p].iter().any(|n| !(1..=CAP).contains(n))
             {
                 return Err(format!("invalid or duplicate hero {}", h.name));

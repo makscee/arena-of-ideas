@@ -1,0 +1,323 @@
+//! Playtest two changes the shop and Ally Death while retaining v2 recordings.
+use arena_alchemy::{Action::*, EventKind as E, *};
+use serde_json::Value;
+
+const RELEASE: &str = include_str!("../../../alchemy/first-pool/frozen/weave-90.json");
+
+fn second() -> Content {
+    let mut next: Value =
+        serde_json::from_str(include_str!("../../../alchemy/second-playtest/rules.json")).unwrap();
+    let mut old: Value = serde_json::from_str(RELEASE).unwrap();
+    next["heroes"] = old["heroes"].take();
+    Content::load_trial(&next.to_string()).unwrap()
+}
+
+fn veteran(c: &Content, name: &str, id: u32) -> Unit {
+    Unit {
+        battles: 1,
+        ..make(c, id, c.hero(name).unwrap())
+    }
+}
+
+fn full(c: &Content, t: &Tower) -> Run {
+    let mut r = Run::new(c, t, 3);
+    r.team = ["Battle_Mage", "Fighter", "Fighter", "Injector", "Keeper"]
+        .iter()
+        .enumerate()
+        .map(|(i, n)| veteran(c, n, 200 + i as u32))
+        .collect();
+    r.bench = vec![
+        Some(veteran(c, "Coach", 205)),
+        Some(veteran(c, "Physician", 206)),
+    ];
+    r.validate(c).unwrap();
+    r
+}
+
+#[test]
+fn separate_tables_and_towers_for_the_same_heroes() {
+    let old = Content::load_trial(RELEASE).unwrap();
+    assert_eq!(old.fingerprint(), "b466ccaca3042598");
+    let new = second();
+    let mut control = old.clone();
+    control.rules_version = 3;
+    control.gold = vec![5, 6, 7, 8, 9, 10];
+    let death = control.triggers.get_mut(&Trigger::Adeath).unwrap();
+    death.r#where = Where::Any;
+    death.name = "Ally Death".into();
+    death.line = "An ally dies".into();
+    assert_eq!(new, control);
+    let tower = Tower::placeholder(&new);
+    let encoded = tower.trial_json(&new);
+    assert_eq!(tower, Tower::load(&new, &encoded).unwrap());
+    assert!(Tower::load(&old, &encoded).is_err());
+    let mut swapped = new.clone();
+    swapped.rules_version = 2;
+    assert!(Content::load_trial(&serde_json::to_string(&swapped).unwrap()).is_err());
+    swapped.rules_version = 3;
+    swapped.gold = old.gold;
+    assert!(swapped.validate().is_err());
+}
+
+#[test]
+fn reset_including_sales_and_keep_the_frozen_offer() {
+    for c in [Content::load_trial(RELEASE).unwrap(), second()] {
+        let t = Tower::placeholder(&c);
+        let mut r = Run::new(&c, &t, 3);
+        let new = c.rules_version == 3;
+        assert_eq!(r.gold, if new { 5 } else { 4 });
+        r.act(&c, &t, Buy { offer: 0, place: 0 }).unwrap();
+        r.act(&c, &t, Sell { unit: 0 }).unwrap();
+        assert_eq!(r.gold, if new { 3 } else { 2 });
+        r.act(&c, &t, Freeze { offer: 1 }).unwrap();
+        let frozen = r.offers[1].as_ref().unwrap().unit.clone();
+        r.act(&c, &t, StartFight).unwrap();
+        assert_eq!(r.gold, if new { 6 } else { 8 });
+        assert_eq!(
+            r.offers[1],
+            Some(Offer {
+                unit: frozen,
+                frozen: false
+            })
+        );
+        r.validate(&c).unwrap();
+    }
+    let c = second();
+    let mut t = Tower::placeholder(&c);
+    // Keep the walk deterministic all the way through the last shop.
+    for floor in &mut t.floors {
+        floor[0].team.clear();
+    }
+    let mut r = Run::new(&c, &t, 3);
+    for expected in [5, 6, 7, 8, 9, 10, 10, 10, 10, 10] {
+        assert_eq!(r.gold, expected);
+        if r.floor == 1 {
+            r.act(&c, &t, Buy { offer: 0, place: 0 }).unwrap();
+        }
+        r.act(&c, &t, StartFight).unwrap();
+        r.validate(&c).unwrap();
+    }
+    assert!(r.won);
+}
+
+#[test]
+fn fuse_fills_the_gap_immediately_and_cancel_restores_the_exact_bench() {
+    let c = second();
+    let t = Tower::placeholder(&c);
+    let r = full(&c, &t);
+    for (from, into, slot) in [
+        (0, 1, 0),
+        (0, BENCH, 4),
+        (0, BENCH + 1, BENCH),
+        (BENCH, BENCH + 1, BENCH),
+        (BENCH, 0, 0),
+    ] {
+        let mut open = r.clone();
+        open.act(&c, &t, Fuse { from, into }).unwrap();
+        assert_eq!(open.team.len(), 5);
+        assert!(open.bench[0].is_some() && open.bench[1].is_none());
+        assert_eq!(open.fusion.as_ref().unwrap().unit, slot);
+        assert_eq!(open.at(slot).unwrap().id, r.at(into).unwrap().id);
+        if from < BENCH {
+            assert_eq!(open.team.last().unwrap().id, 205)
+        }
+        open.validate(&c).unwrap();
+        let mut restored: Run =
+            serde_json::from_str(&serde_json::to_string(&open).unwrap()).unwrap();
+        if restored.legal_actions(&c).contains(&SwapTrigger) {
+            restored.act(&c, &t, SwapTrigger).unwrap();
+            restored.validate(&c).unwrap();
+        }
+        restored.act(&c, &t, Cancel).unwrap();
+        assert_eq!(r, restored);
+        open.act(&c, &t, Seal).unwrap();
+        open.validate(&c).unwrap();
+    }
+}
+
+#[test]
+fn no_gaps_from_buy_or_drag_and_no_stale_saves() {
+    let c = second();
+    let t = Tower::placeholder(&c);
+    let mut r = full(&c, &t);
+    r.bench.fill(None);
+    let rejected = |r: &Run, a: Action| {
+        assert!(!r.legal_actions(&c).contains(&a));
+        let mut copy = r.clone();
+        assert!(copy.act(&c, &t, a).is_err());
+        assert_eq!(&copy, r);
+    };
+    rejected(
+        &r,
+        Buy {
+            offer: 0,
+            place: BENCH + 1,
+        },
+    );
+    rejected(&r, Reorder { from: 0, to: BENCH });
+    let mut less = r.clone();
+    less.team.pop();
+    rejected(
+        &less,
+        Buy {
+            offer: 0,
+            place: BENCH,
+        },
+    );
+    rejected(&less, Reorder { from: 0, to: BENCH });
+    r.act(
+        &c,
+        &t,
+        Buy {
+            offer: 0,
+            place: BENCH,
+        },
+    )
+    .unwrap();
+    let bought = r.at(BENCH).unwrap().id;
+    assert_eq!(r.gold, 2);
+    rejected(
+        &r,
+        Reorder {
+            from: BENCH,
+            to: BENCH + 1,
+        },
+    );
+    rejected(
+        &r,
+        Fuse {
+            from: BENCH,
+            into: 0,
+        },
+    );
+    r.act(&c, &t, Reorder { from: BENCH, to: 3 }).unwrap();
+    assert_eq!(r.team[3].id, bought);
+    assert_eq!(r.at(BENCH).unwrap().id, 203);
+    r.validate(&c).unwrap();
+    let mut bad = r.clone();
+    bad.bench.swap(0, 1);
+    assert!(bad.validate(&c).is_err());
+    r.team.pop();
+    assert!(r.validate(&c).is_err());
+}
+
+#[test]
+fn stack_and_sale_promote_in_order_only_fielded_units_learn() {
+    let c = second();
+    let t = Tower::placeholder(&c);
+    let mut r = full(&c, &t);
+    for u in r.bench.iter_mut().flatten() {
+        u.battles = 0;
+    }
+    let mut target = r.team[1].clone();
+    target.nodes[0].level += r.team[2].nodes[0].level;
+    r.act(&c, &t, Stack { from: 2, into: 1 }).unwrap();
+    assert_eq!(r.team[1], target);
+    assert_eq!(r.team[4].id, 205);
+    assert_eq!(r.at(BENCH).unwrap().id, 206);
+    assert!(!r.legal_actions(&c).contains(&Fuse { from: 4, into: 0 }));
+    r.act(&c, &t, StartFight).unwrap();
+    assert_eq!(r.team[4].battles, 1);
+    assert_eq!(r.at(BENCH).unwrap().battles, 0);
+    r.act(&c, &t, Sell { unit: 3 }).unwrap();
+    assert_eq!(r.team[4].id, 206);
+    assert!(r.bench.iter().all(Option::is_none));
+    r.validate(&c).unwrap();
+}
+
+#[test]
+fn all_legal_actions_keep_the_queue_compact() {
+    let c = second();
+    let t = Tower::placeholder(&c);
+    let mut r = full(&c, &t);
+    for waiting in (0..=c.bench).rev() {
+        r.bench[waiting..].fill(None);
+        for a in r.legal_actions(&c) {
+            let mut next = r.clone();
+            next.act(&c, &t, a.clone())
+                .unwrap_or_else(|e| panic!("{a:?}: {e}"));
+            next.validate(&c).unwrap_or_else(|e| panic!("{a:?}: {e}"));
+        }
+    }
+}
+
+#[test]
+fn ally_death_reaches_the_back_with_effective_hp_and_the_original_killer() {
+    for c in [Content::load_trial(RELEASE).unwrap(), second()] {
+        // The front unit starts at 7 and gains 4 vitality. Its killer
+        // survives, so both near and far shots should be able to target it.
+        let mut front = veteran(&c, "Physician", 1);
+        front.hp = 7;
+        let team = [front, veteran(&c, "Gaffer", 2), veteran(&c, "Gaffer", 3)];
+        let mut killer = veteran(&c, "Fighter", 4);
+        killer.hp = 100;
+        killer.p = 20;
+        let f = fight(&c, &team, &[killer], 0, Log::Full);
+        let shots: Vec<_> = f
+            .events
+            .iter()
+            .filter_map(|e| match &e.kind {
+                E::Node {
+                    unit,
+                    ability: Ability::Shot,
+                    from,
+                    targets,
+                    ..
+                } if e.turn == 1 => {
+                    assert_eq!(from.a, 11);
+                    assert_eq!(targets[0].unit, "B1");
+                    Some(unit.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        if c.rules_version == 2 {
+            assert_eq!(shots, ["A2"]);
+        } else {
+            assert_eq!(shots, ["A2", "A3"]);
+        }
+    }
+}
+
+#[test]
+fn bone_cannon_links_to_the_distant_listener_but_never_wakes_itself() {
+    let c = second();
+    let mut cannon = veteran(&c, "Pit", 2);
+    cannon.trigger = Trigger::Adeath;
+    let team = [
+        veteran(&c, "Gaffer", 1),
+        cannon,
+        veteran(&c, "Bolla", 3),
+        veteran(&c, "Bolla", 4),
+    ];
+    let link = links(&c, &team);
+    assert!(
+        link.iter()
+            .any(|l| l.trigger == Trigger::Adeath && l.from == 2 && l.to == 1)
+    );
+    let old = Content::load_trial(RELEASE).unwrap();
+    assert!(
+        !links(&old, &team)
+            .iter()
+            .any(|l| l.trigger == Trigger::Adeath && l.from == 2 && l.to == 1)
+    );
+    // Give the cannon a real activation via a front ally's death.
+    let mut killer = veteran(&c, "Fighter", 10);
+    killer.hp = 100;
+    killer.p = 50;
+    let f = fight(&c, &team, &[killer], 0, Log::Full);
+    let sacrifices: Vec<_> = f
+        .events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            E::Node {
+                unit,
+                ability: Ability::Bone,
+                sacrifice: Some(victim),
+                ..
+            } if e.turn == 1 && unit == "A2" => Some(victim.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sacrifices, ["A4"]);
+}

@@ -4,7 +4,7 @@ use Action::*;
 use Trigger::*;
 use arena_alchemy::{
     Ability, Action, Affinity, BENCH, Content, Log, Offer, Place, Target, Trigger, Unit, Winner,
-    can_fuse, fight, fuse, stack,
+    can_fuse, fight, fuse, sell_and_recruit, stack,
 };
 
 pub const NAMES: &[&str] = &[
@@ -37,6 +37,8 @@ pub const NAMES: &[&str] = &[
     "death_trigger",
     "death_support",
     "roll_first",
+    // Second playtest stress policy. Preserve the order of the v2 schedule.
+    "ally_death",
 ];
 
 pub struct Visible<'a> {
@@ -74,6 +76,7 @@ fn priority(policy: &str, t: Trigger, a: Ability) -> i32 {
             matches!(a, Shield | Strength | Grow | Vitality | Treant),
         ),
         "death" => (t == Edeath, matches!(a, Bomb | Plague | Bone)),
+        "ally_death" => (t == Adeath, matches!(a, Treant | Plague | Reanimate | Bone)),
         "death_trigger" => (t == Edeath, false),
         "death_support" => (false, matches!(a, Bomb | Plague | Bone)),
         "roll_first" => (false, false),
@@ -89,7 +92,12 @@ fn priority(policy: &str, t: Trigger, a: Ability) -> i32 {
     21 * i32::from(main) + 14 * i32::from(support)
 }
 
-fn feeds(a: Ability, t: Trigger) -> bool {
+fn feeds(c: &Content, a: Ability, t: Trigger) -> bool {
+    // A summoned or returning body can later die anywhere on the team.
+    // This is a shopping hint only, never evidence of a wake.
+    if c.rules_version == 3 && t == Adeath && matches!(a, Treant | Reanimate | Plague) {
+        return true;
+    }
     matches!(
         (a, t),
         (Shield | Rob, Ashield)
@@ -211,6 +219,7 @@ impl Shopper<'_> {
                 }
             }
             Start => 6,
+            Adeath if self.c.rules_version == 3 && team.iter().any(|v| v.id != u.id) => 6,
             Edeath | Adeath => {
                 if team.len() > 1 && pos > 0 {
                     6
@@ -226,7 +235,7 @@ impl Shopper<'_> {
                 continue;
             }
             for (i, n) in other.nodes.iter().enumerate() {
-                if feeds(n.ability, t) {
+                if feeds(self.c, n.ability, t) {
                     // The recipient must be close. Only a self gift has a known position.
                     let bonus = if matches!(t, Ashield | Apower) {
                         let dest = target(self.c, other, i);
@@ -320,7 +329,9 @@ impl Shopper<'_> {
                     let donor = team.remove(from);
                     // Include the best visible replacement on a full board. The actual
                     // purchase remains a separate legal decision after sealing.
-                    let fill = if s.team.len() == self.c.team_size && self.policy != "simple" {
+                    let fill = if self.c.rules_version == 3 && self.policy == "simple" {
+                        s.bench.iter().flatten().next()
+                    } else if s.team.len() == self.c.team_size && self.policy != "simple" {
                         s.bench.iter().flatten().next().or_else(|| {
                             s.offers
                                 .iter()
@@ -374,8 +385,8 @@ impl Shopper<'_> {
     fn offer_score(&self, u: &Unit, team: &[Unit]) -> i32 {
         let mut score = self.unit(u, team, team.len());
         for v in team {
-            let linked = feeds(u.nodes[0].ability, v.trigger)
-                || v.nodes.iter().any(|n| feeds(n.ability, u.trigger));
+            let linked = feeds(self.c, u.nodes[0].ability, v.trigger)
+                || v.nodes.iter().any(|n| feeds(self.c, n.ability, u.trigger));
             if self.policy == "simple" && linked {
                 return 1;
             }
@@ -390,12 +401,16 @@ impl Shopper<'_> {
     // until the real action has been paid for. A batch ends with Reroll or StartFight.
     pub fn next(&mut self, s: Visible) -> Vec<Action> {
         let c = self.c;
+        let reset = c.rules_version == 3;
         let simple = self.policy == "simple";
         let giant = self.policy == "giant";
         let full = s.team.len() == c.team_size;
         let reserve = s.bench.iter().position(Option::is_some);
         let room = !full && (!giant || s.team.len() < 2);
-        if room && let Some(i) = reserve {
+        if !reset
+            && room
+            && let Some(i) = reserve
+        {
             return vec![Reorder {
                 from: BENCH + i,
                 to: s.team.len(),
@@ -413,6 +428,7 @@ impl Shopper<'_> {
 
         let mut choices = Candidates::default();
         let mut freeze = None;
+        let mut carry = None;
         let mut top = i32::MIN;
         let mut team = s.team.to_vec();
         for (offer, o) in s.offers.iter().enumerate() {
@@ -430,6 +446,25 @@ impl Shopper<'_> {
                     && s.team[0].nodes.iter().all(|n| {
                         c.abilities[&n.ability].colour != c.abilities[&u.nodes[0].ability].colour
                     }));
+            if reset && s.floor < c.floors {
+                let upgrade = !matches!(self.policy, "stats" | "no_stack")
+                    && s.team.iter().enumerate().any(|(i, v)| {
+                        (!giant || i == 0)
+                            && v.nodes.iter().any(|n| n.ability == u.nodes[0].ability)
+                    });
+                let wanted = priority(self.policy, u.trigger, u.nodes[0].ability) > 0;
+                let useful = if simple {
+                    value > 0
+                } else {
+                    value >= 18 || wanted
+                };
+                if upgrade || giant_donor && useful {
+                    let rank = (wanted, upgrade, value);
+                    if carry.is_none_or(|(best, _)| rank > best) {
+                        carry = Some((rank, offer));
+                    }
+                }
+            }
             if room && giant_donor && s.gold >= c.cost {
                 team.push(u.clone());
                 choices.add(
@@ -519,7 +554,7 @@ impl Shopper<'_> {
                 && top > weak + 8
                 && s.gold + c.sell >= c.cost
             {
-                return vec![Sell { unit }, Buy { offer, place: unit }];
+                return sell_and_recruit(c, s.bench, unit, offer, unit);
             }
             if s.gold >= c.cost
                 && s.floor < c.floors
@@ -532,12 +567,34 @@ impl Shopper<'_> {
                 }];
             }
         }
-        if can_roll && (full || s.gold >= c.reroll + c.cost || s.gold == c.stack + c.reroll) {
+        if !reset
+            && can_roll
+            && (full || s.gold >= c.reroll + c.cost || s.gold == c.stack + c.reroll)
+        {
             self.rolls += 1;
             return vec![Reroll];
         }
         let mut finish = vec![];
-        if !simple
+        if reset {
+            // Nothing worth buying on this row. Keep one useful offer through
+            // paid rolls. Spare gold can still find a stack or next floor's buy.
+            let frozen = s.offers.iter().flatten().any(|o| o.frozen);
+            if !frozen && let Some((_, offer)) = carry {
+                finish.push(Freeze { offer });
+            }
+            let price = if matches!(self.policy, "stats" | "no_stack") || s.team.is_empty() {
+                c.cost
+            } else {
+                c.stack
+            };
+            let can_shop = s.gold >= c.reroll + price;
+            let seek_freeze = s.floor < c.floors && !frozen && carry.is_none();
+            if s.gold >= c.reroll && (can_shop || seek_freeze) {
+                self.rolls += 1;
+                finish.push(Reroll);
+                return finish;
+            }
+        } else if !simple
             && s.floor < c.floors
             && top >= 18
             && let Some(offer) = freeze

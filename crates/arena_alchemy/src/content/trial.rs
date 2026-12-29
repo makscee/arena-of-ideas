@@ -1,10 +1,11 @@
-//! V2 has a fixed rules table and a generated roster. Keep the v1 wire format
+//! Each trial version has a fixed rules table and a generated roster. Keep the v1 wire format
 //! intact, including its required multipliers and optional experimental laws.
 use super::*;
 use serde_json::Value;
 use std::sync::OnceLock;
 
-const RULES: &str = include_str!("../../../../alchemy/first-pool/rules.json");
+const V2: &str = include_str!("../../../../alchemy/first-pool/rules.json");
+const V3: &str = include_str!("../../../../alchemy/second-playtest/rules.json");
 
 pub(super) fn legacy() -> u32 {
     1
@@ -20,7 +21,7 @@ impl<'de> Deserialize<'de> for Content {
 }
 impl Serialize for Content {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if self.rules_version != 2 {
+        if self.rules_version == 1 {
             return Content::serialize(self, serializer);
         }
         // Strip the v1-only defaults supplied by the shared Rust types.
@@ -60,25 +61,31 @@ impl Content {
                     return Err(format!("missing mult for {name} in v1"));
                 }
             }
-        } else if self.rules_version == 2 && raw != serde_json::to_value(self).unwrap() {
-            return Err("invalid v2 fields (check mult, law, hear, acts and worth)".into());
+        } else if self.rules_version >= 2 && raw != serde_json::to_value(self).unwrap() {
+            return Err("invalid trial fields (check mult, law, hear, acts and worth)".into());
         }
         Ok(())
     }
 
     pub(super) fn validate_trial(&self) -> RulesResult<()> {
-        static TABLE: OnceLock<Content> = OnceLock::new();
-        let table = TABLE.get_or_init(|| serde_json::from_str(RULES).expect("v2 rules table"));
+        static FIRST: OnceLock<Content> = OnceLock::new();
+        static SECOND: OnceLock<Content> = OnceLock::new();
+        let (table, rules) = match self.rules_version {
+            2 => (&FIRST, V2),
+            3 => (&SECOND, V3),
+            _ => unreachable!("checked by validate"),
+        };
+        let table = table.get_or_init(|| serde_json::from_str(rules).expect("trial rules table"));
         if self.triggers != table.triggers {
-            return Err("invalid v2 triggers, reach, sides or restrictions".into());
+            return Err("invalid trial triggers, reach, sides or restrictions".into());
         }
         if self.abilities != table.abilities {
-            return Err("invalid v2 abilities, colours or sides".into());
+            return Err("invalid trial abilities, colours or sides".into());
         }
         let mut rules = self.clone();
         rules.heroes.clear();
         if rules != *table {
-            return Err("invalid v2 words, economy or combat rules".into());
+            return Err("invalid trial words, economy or combat rules".into());
         }
         self.validate_heroes()
     }
@@ -99,7 +106,7 @@ impl Content {
         if t.colour.is_some_and(|house| house != a.colour) {
             return false;
         }
-        if self.rules_version == 2 && h.ability == Ability::Reanimate && h.trigger == Trigger::Start
+        if self.rules_version >= 2 && h.ability == Ability::Reanimate && h.trigger == Trigger::Start
         {
             return false;
         }

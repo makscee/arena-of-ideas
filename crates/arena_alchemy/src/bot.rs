@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod replay;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod second_playtest;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -889,12 +891,15 @@ fn plan_floor_careless(
                         continue;
                     }
                 }
-                break;
-            }
-            let act = choices[rng.index(choices.len())].clone();
-            if run.act_with_log(c, tower, act.clone(), Log::Result).is_ok() {
-                out.push((act, "careless buy".into()));
-                continue;
+                if c.rules_version != 3 {
+                    break;
+                }
+            } else {
+                let act = choices[rng.index(choices.len())].clone();
+                if run.act_with_log(c, tower, act.clone(), Log::Result).is_ok() {
+                    out.push((act, "careless buy".into()));
+                    continue;
+                }
             }
         }
 
@@ -930,7 +935,11 @@ fn plan_floor_careless(
             }
         }
 
-        if run.gold >= c.reroll && rerolls < 1 && rng.index(5) == 0 {
+        if c.rules_version == 3 {
+            if browse_for_upgrade(c, tower, &mut run, &mut out, None, SkilledOpts::default()) {
+                continue;
+            }
+        } else if run.gold >= c.reroll && rerolls < 1 && rng.index(5) == 0 {
             if run
                 .act_with_log(c, tower, Action::Reroll, Log::Result)
                 .is_ok()
@@ -1017,6 +1026,103 @@ fn min_purchase_price(c: &Content, run: &Run, opts: SkilledOpts) -> u32 {
         c.cost
     }
 }
+
+// On v3 a pass has no cash value. Protect one useful offer, then reveal
+// another row only if it can still lead to a purchase or a first freeze.
+// Commit each roll before the caller can see the new offers.
+fn browse<K: Ord>(
+    c: &Content,
+    tower: &Tower,
+    run: &mut Run,
+    price: u32,
+    rank: impl Fn(&Run, &Unit) -> Option<K>,
+    mut emit: impl FnMut(Action),
+) -> bool {
+    if c.rules_version != 3 {
+        return false;
+    }
+    let mut seek = run.floor < tower.floors.len() && !run.offers.iter().flatten().any(|o| o.frozen);
+    if seek
+        && let Some((_, offer)) = run
+            .offers
+            .iter()
+            .enumerate()
+            .filter_map(|(i, o)| Some((rank(run, &o.as_ref()?.unit)?, i)))
+            .max()
+    {
+        let freeze = Action::Freeze { offer };
+        run.act_with_log(c, tower, freeze.clone(), Log::Result)
+            .unwrap();
+        emit(freeze);
+        seek = false;
+    }
+    if run.gold >= c.reroll && (seek || run.gold >= c.reroll + price) {
+        run.act_with_log(c, tower, Action::Reroll, Log::Result)
+            .unwrap();
+        emit(Action::Reroll);
+        return true;
+    }
+    false
+}
+
+fn browse_for_upgrade(
+    c: &Content,
+    tower: &Tower,
+    run: &mut Run,
+    out: &mut Vec<(Action, String)>,
+    way: Option<Way>,
+    opts: SkilledOpts,
+) -> bool {
+    let price = min_purchase_price(c, run, opts);
+    browse(
+        c,
+        tower,
+        run,
+        price,
+        |r, u| {
+            let pair = opts.force_pair.is_some_and(|(a, b)| {
+                u.looks[0] == c.heroes[a].name || u.looks[0] == c.heroes[b].name
+            });
+            let core = way.is_some_and(|w| w.unit_is_on_way(u));
+            let upgrade = opts.allow_stack && r.team.iter().any(|v| stack(v, u).is_ok());
+            (pair || core || upgrade).then_some((pair, core, upgrade, u.nodes[0].level))
+        },
+        |a| {
+            let reason = match a {
+                Action::Freeze { .. } => "reserve an upgrade for next floor",
+                _ => "spend spare gold looking for an upgrade",
+            };
+            out.push((a, reason.into()));
+        },
+    )
+}
+
+/// Replace a fielded unit using only visible shop information. In v3 a
+/// waiting reserve takes the rear immediately. Swap it back onto the bench
+/// through the newly opened slot so the recruit gets its first battle.
+pub fn sell_and_recruit(
+    c: &Content,
+    bench: &[Option<Unit>],
+    unit: usize,
+    offer: usize,
+    place: usize,
+) -> Vec<Action> {
+    use Action::*;
+    if c.rules_version == 3 && bench.first().is_some_and(Option::is_some) {
+        let place = BENCH + bench.iter().flatten().count() - 1;
+        vec![
+            Sell { unit },
+            Buy { offer, place },
+            Reorder {
+                from: place,
+                to: c.team_size - 1,
+            },
+        ]
+    } else {
+        vec![Sell { unit }, Buy { offer, place }]
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn generate_macro_candidates(
     c: &Content,
@@ -1270,15 +1376,11 @@ fn generate_macro_candidates(
                                 }
                             }
                         }
-                        let buy = Action::Buy {
-                            offer,
-                            place: after_sell.team.len(),
-                        };
-                        if let Some(after_buy) =
-                            apply_seq(c, tower, &after_sell, std::slice::from_ref(&buy))
-                        {
+                        let seq =
+                            sell_and_recruit(c, &run.bench, sell_idx, offer, after_sell.team.len());
+                        if let Some(after_buy) = apply_seq(c, tower, &after_sell, &seq[1..]) {
                             push_eval!(
-                                vec![sell_act.clone(), buy],
+                                seq,
                                 after_buy,
                                 format!(
                                     "Sell {} to Buy {}",
@@ -1318,7 +1420,12 @@ fn plan_floor_careful(
     let (m_cur, m_fut) = (4, 4);
 
     let mut rerolls = 0;
-    for _step in 0..8 {
+    let steps = if c.rules_version == 3 {
+        8 + run.gold
+    } else {
+        8
+    };
+    for _step in 0..steps {
         let (base_sc, base_cw, base_fw) = eval_board(
             c,
             &run.team,
@@ -1348,7 +1455,9 @@ fn plan_floor_careful(
         let best = cands.into_iter().max_by(|a, b| a.score.total_cmp(&b.score));
 
         if let Some(b) = best
-            && (b.score > base_sc + 0.01 || (run.team.len() < 2 && run.gold >= c.cost))
+            && (b.score > base_sc + 0.01
+                || c.rules_version == 3 && b.score > base_sc
+                || (run.team.len() < 2 && run.gold >= c.cost))
         {
             // Should Careful reroll instead if gain is tiny and it has spare gold?
             if b.score < base_sc + 0.035
@@ -1401,7 +1510,12 @@ fn plan_floor_careful(
             continue;
         }
 
-        if run.gold >= min_purchase_price(c, &run, SkilledOpts::default()) + c.reroll && rerolls < 2
+        if c.rules_version == 3 {
+            if browse_for_upgrade(c, tower, &mut run, &mut out, way, SkilledOpts::default()) {
+                continue;
+            }
+        } else if run.gold >= min_purchase_price(c, &run, SkilledOpts::default()) + c.reroll
+            && rerolls < 2
         {
             if let Some(next) = apply_seq(c, tower, &run, &[Action::Reroll]) {
                 run = next;
@@ -1576,8 +1690,8 @@ fn estimate_reroll_ev(
         let best_sc = cands.into_iter().map(|x| x.score).fold(base_sc, f64::max);
         sum += best_sc;
     }
-    // Small gold-cost penalty for spending 1 gold on reroll.
-    sum / samples as f64 - 0.015
+    // The sample already pays the reroll. Only older shops can bank that coin.
+    sum / samples as f64 - if c.rules_version == 3 { 0.0 } else { 0.015 }
 }
 
 /// Skilled bot: 2-ply beam search over shop gold, honest reroll EV, freezing, full building & positioning.
@@ -1670,13 +1784,8 @@ fn plan_floor_skilled(
                         .iter()
                         .position(|u| !u.looks.iter().any(|l| l == na || l == nb))
                     {
-                        let seq = vec![
-                            Action::Sell { unit: sell_i },
-                            Action::Buy {
-                                offer,
-                                place: run.team.len() - 1,
-                            },
-                        ];
+                        let seq =
+                            sell_and_recruit(c, &run.bench, sell_i, offer, run.team.len() - 1);
                         if let Some(after) = apply_seq(c, tower, &run, &seq) {
                             let sc = eval_team(&after.team);
                             best_take = Some((seq, after, sc));
@@ -1707,7 +1816,12 @@ fn plan_floor_skilled(
         }
     }
 
-    for _step in 0..12 {
+    let steps = if c.rules_version == 3 {
+        12 + run.gold
+    } else {
+        12
+    };
+    for _step in 0..steps {
         let (base_sc, base_cw, base_fw) = eval_board(
             c,
             &run.team,
@@ -1822,7 +1936,9 @@ fn plan_floor_skilled(
         }
 
         if let Some(b) = best_cand
-            && (b.score > base_sc + 0.005 || (run.team.len() < 2 && run.gold >= c.cost))
+            && (b.score > base_sc + 0.005
+                || c.rules_version == 3 && b.score > base_sc
+                || (run.team.len() < 2 && run.gold >= c.cost))
         {
             let reason = if explain {
                 format!(
@@ -1853,12 +1969,15 @@ fn plan_floor_skilled(
             run = b.after;
             continue;
         }
+        if browse_for_upgrade(c, tower, &mut run, &mut out, way, opts) {
+            continue;
+        }
         break;
     }
 
     // Keep at most one upgrade. Re-freezing every duplicate crowds out
     // newly unlocked tiers, especially when an early ability is already high.
-    if run.floor < tower.floors.len() {
+    if c.rules_version != 3 && run.floor < tower.floors.len() {
         let reserve = run
             .offers
             .iter()
@@ -2615,7 +2734,7 @@ fn plan_floor_giant(
             }
 
             if run.gold >= min_purchase_price(c, &run, SkilledOpts::default()) + c.reroll
-                && rerolls < 5
+                && (rerolls < 5 || c.rules_version == 3)
             {
                 if step_act(c, tower, &mut run, &mut out, Action::Reroll) {
                     rerolls += 1;
@@ -2638,10 +2757,20 @@ fn plan_floor_giant(
                 }
             }
         }
+        if browse(
+            c,
+            tower,
+            &mut run,
+            c.stack,
+            |r, u| stack(&r.team[0], u).is_ok().then_some(u.nodes[0].level),
+            |a| out.push(a),
+        ) {
+            continue;
+        }
         break;
     }
 
-    if !run.team.is_empty() {
+    if c.rules_version != 3 && !run.team.is_empty() {
         for (offer, slot) in run.offers.clone().iter().enumerate() {
             if let Some(o) = slot
                 && !o.frozen
@@ -2706,7 +2835,12 @@ fn plan_floor_stats_only(c: &Content, tower: &Tower, start: &Run) -> Vec<Action>
         let cur = total_stats(&run.team);
         let mut best: Option<(Vec<Action>, Run, u32)> = None;
 
-        if run.gold >= c.cost {
+        let price = if c.rules_version == 3 && run.team.len() == c.team_size {
+            c.cost - c.sell
+        } else {
+            c.cost
+        };
+        if run.gold >= price {
             for (offer, slot) in run.offers.iter().enumerate() {
                 let Some(_) = slot else { continue };
                 if run.team.len() < c.team_size {
@@ -2724,13 +2858,7 @@ fn plan_floor_stats_only(c: &Content, tower: &Tower, start: &Run) -> Vec<Action>
                     let weakest = (0..run.team.len())
                         .min_by_key(|&i| run.team[i].p + run.team[i].hp)
                         .unwrap();
-                    let seq = vec![
-                        Action::Sell { unit: weakest },
-                        Action::Buy {
-                            offer,
-                            place: run.team.len() - 1,
-                        },
-                    ];
+                    let seq = sell_and_recruit(c, &run.bench, weakest, offer, run.team.len() - 1);
                     if let Some(after) = apply_seq(c, tower, &run, &seq) {
                         let st = total_stats(&after.team);
                         if st > cur && best.as_ref().is_none_or(|b| st > b.2) {
@@ -2765,7 +2893,21 @@ fn plan_floor_stats_only(c: &Content, tower: &Tower, start: &Run) -> Vec<Action>
                 continue;
             }
         }
-        if run.gold >= c.cost + c.reroll && rerolls < 2 {
+        if c.rules_version == 3 {
+            if browse(
+                c,
+                tower,
+                &mut run,
+                price,
+                |r, u| {
+                    (r.team.len() < c.team_size || r.team.iter().any(|v| u.p + u.hp > v.p + v.hp))
+                        .then_some(u.p + u.hp)
+                },
+                |a| out.push(a),
+            ) {
+                continue;
+            }
+        } else if run.gold >= c.cost + c.reroll && rerolls < 2 {
             if step_act(c, tower, &mut run, &mut out, Action::Reroll) {
                 rerolls += 1;
                 continue;
@@ -2802,7 +2944,7 @@ fn plan_floor_start_spam(c: &Content, tower: &Tower, start: &Run) -> Vec<Action>
     let mut out = Vec::new();
     let mut rerolls = 0;
     for _ in 0..12 {
-        if run.gold < c.cost.min(c.stack) {
+        if c.rules_version != 3 && run.gold < c.cost.min(c.stack) {
             break;
         }
         let start_o = run
@@ -2854,6 +2996,20 @@ fn plan_floor_start_spam(c: &Content, tower: &Tower, start: &Run) -> Vec<Action>
                 step_act(c, tower, &mut run, &mut out, Action::Buy { offer, place });
                 continue;
             }
+        }
+        if browse(
+            c,
+            tower,
+            &mut run,
+            c.stack,
+            |r, u| {
+                let upgrade = r.team.iter().any(|v| stack(v, u).is_ok());
+                (u.trigger == Trigger::Start && (upgrade || r.team.len() < c.team_size))
+                    .then_some((upgrade, u.nodes[0].level))
+            },
+            |a| out.push(a),
+        ) {
+            continue;
         }
         break;
     }

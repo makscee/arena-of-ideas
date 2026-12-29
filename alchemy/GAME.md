@@ -5,6 +5,18 @@ The whole game in one page: shop, fight, run, content, bots. Maks asked for a co
 ## What it should feel like (M)
 You are an alchemist. You see a part, imagine the chain it could join, and build towards it. In the fight one number runs through your chain and grows. Breaking the game is allowed, and any broken build can be beaten. Simple to do, deep to think about. Few words, icons and numbers.
 
+## Second playtest (M, 2026-12-29)
+
+Maks, via T3, after playing the released 90. These changes supersede the corresponding earlier rules for this build.
+
+- “Gold should not be preserver between rounds, and it should be 5-6-7-...-10”. Floor 1 starts at 5. Reset to 6, 7, 8, 9 and then 10 every shop. Selling gives one for this visit. Frozen offers still carry over. Mark the coins that a successful drop will spend during the drag.
+- “it should not be possible to leave anyone on bench if there are free slots”. **A** · The first waiting unit joins the rear immediately, even during fusion. Cancel restores the original order on both rows. Only the units entering a fight earn battle credit.
+- “change adjacent ally death to just ally death”. Listen for another ally dying anywhere. Keep Self, Source (killer) and Random Ally. The full effective max HP, the fixed Source and the ban on self-wake still apply.
+- “we should show the final target on hover”. Distinguish allied and enemy targets, including inherited ones, and the incoming value from the trigger name. Separate a known unit from a random or conditional outcome.
+- “sound and music sliders” in a slide-out at top right. “Unit gallery” and “restart run” in a slide-out at top left. “clicks on the empty field send a wave to the dots” using the existing sound library. Use Game-icons.net for missing icons.
+
+[Second playtest mission](second-playtest/MISSION.md) · **A** · Candidate assignments, balance and presentation remain subject to testing.
+
 ## Foundation for the next playable build (M, 2026-12-29)
 
 Maks approved the first ten pillars together (via T3, “sounds good, I agree”) and answered “yes” to the eleventh on removable modifiers and effective max HP at death. He wants to invite players to break the game “not only by playing but with their ideas as well”. These decisions take precedence over the earlier experiments and the current build where they differ.

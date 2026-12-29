@@ -394,7 +394,7 @@ pub fn fight(c: &Content, a: &[Unit], b: &[Unit], seed: u32, log: Log) -> Fight 
 }
 impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
     fn pool(&self) -> bool {
-        !OLD && self.content.rules_version == 2
+        !OLD && self.content.rules_version >= 2
     }
 
     fn play(c: &'a Content, teams: [&'a [Unit]; 2], seed: u32) -> Fight {
