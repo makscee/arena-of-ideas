@@ -464,6 +464,42 @@ pub fn links(c: &Content, team: &[Unit]) -> Vec<Link> {
                     || a.resolved(c, x.parent, x.dir).side == Affinity::Us;
                 for (j, b) in team.iter().enumerate().filter(|(_, b)| b.id != a.id) {
                     let Some(h) = c.triggers[&b.trigger].hear else {
+                        // Only the offline mixed-roster experiment advertises a
+                        // possible connection between the two representations.
+                        if c.law.probe.mixed_events {
+                            let damage = matches!(act.verb, Verb::Hit | Verb::Lean | Verb::Late)
+                                || act.verb == Verb::Adapt && !us;
+                            let wakes = if damage {
+                                let in_range = c.triggers[&b.trigger].r#where == Where::Any
+                                    || i.abs_diff(j) == 1;
+                                !us && (b.trigger == Ehurt
+                                    || in_range && matches!(b.trigger, Dealt | Edeath))
+                            } else if matches!(act.verb, Verb::Give | Verb::GiveHalf | Verb::Adapt)
+                            {
+                                match act.thing {
+                                    Some(Thing::Shield) => {
+                                        b.trigger == if us { Ashield } else { Eshield }
+                                    }
+                                    Some(Thing::Power) => us && b.trigger == Apower,
+                                    Some(Thing::Hp) => us && b.trigger == Ahp,
+                                    Some(Thing::Body) => b.trigger == Asummon,
+                                    Some(Thing::Plague) => !us && b.trigger == Asummon,
+                                    _ => false,
+                                }
+                            } else {
+                                false
+                            };
+                            if wakes && !out.iter().any(|e: &Link| e.node == x.key && e.to == b.id)
+                            {
+                                out.push(Link {
+                                    from: a.id,
+                                    node: x.key,
+                                    to: b.id,
+                                    trigger: b.trigger,
+                                    maybe: true,
+                                });
+                            }
+                        }
                         continue;
                     };
                     let on = match (act.verb, act.thing) {
@@ -498,6 +534,44 @@ pub fn links(c: &Content, team: &[Unit]) -> Vec<Link> {
             let Resolved { who, side, .. } = a.resolved(c, x.parent, x.dir);
             let foe = side == Affinity::Foe;
             for (j, b) in team.iter().enumerate().filter(|(_, b)| b.id != a.id) {
+                if c.law.probe.mixed_events
+                    && let Some(h) = c.triggers[&b.trigger].hear
+                {
+                    // This is a planning hint only. Actual listeners are tested
+                    // by fighting, even for pairs with no predicted link.
+                    let source = match h.on {
+                        On::Shield => x.ability == Shield,
+                        On::Power => x.ability == Strength,
+                        On::Hp => x.ability == Vitality,
+                        On::Mend => x.ability == Heal,
+                        On::Body => {
+                            matches!(x.ability, Treant | Reanimate) || x.ability == Plague && foe
+                        }
+                        On::Marks => x.ability == Expose,
+                        On::Plague => x.ability == Plague,
+                        On::Hurt | On::Block | On::Wound => {
+                            matches!(x.ability, Shot | Split | Ricochet | Bone | Bomb)
+                        }
+                        _ => false,
+                    };
+                    let enemy = h.on != On::Body && (foe || x.ability == Bone);
+                    let self_only = h.on != On::Body && who == Target::Me && !enemy;
+                    if source
+                        && h.whose != if enemy { Whose::Ours } else { Whose::Theirs }
+                        && !(self_only && h.who == Who::Me)
+                        && !(h.who == Who::Near && self_only && i.abs_diff(j) != 1)
+                        && !(h.who == Who::Me && h.on == On::Body)
+                    {
+                        out.push(Link {
+                            from: a.id,
+                            node: x.key,
+                            to: b.id,
+                            trigger: b.trigger,
+                            maybe: true,
+                        });
+                    }
+                    continue;
+                }
                 let position = c.triggers[&b.trigger].r#where;
                 if (position == Where::Kill
                     || (position == Where::Near

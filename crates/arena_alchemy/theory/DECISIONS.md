@@ -345,3 +345,50 @@ needs a rerun of the comparisons on the new engine. The history keeps
 one row per independent field for each parent. It reports both the
 last increment and the cumulative change from the original field.
 No command promotes content, rewrites a deployment or changes a save.
+
+## Secondary question on the value of knowing one's team
+
+This check was specified after reading development fields 0 and 1
+and before the middle-shop holdout. It does not change the primary
+per-hero rule screen. Neon proposed separating ordinary substitution
+from a possible positive link. The ordinary planner now also recognizes
+potential links in mixed trials. The second shopper still gets no such
+bonus, and partner trials test all possibilities regardless of hints.
+
+Use the same 0–3 / 4–9 division as above. Predict the gain from
+recruiting and, only where legal, upgrading over passing. The higher
+positive prediction wins. Otherwise pass. Learn by regularized least
+squares on binary features, with fixed penalties and training sample.
+Each model has the earlier model's questions too.
+
+1. **Name** knows the offer and whether a level upgrade is legal.
+2. **Shop** adds visible alternatives, time, free space, stats, levels,
+   trigger counts, how many fusions and stacks are possible and the
+   strength of the upgrade target.
+3. **Overlap** adds duplicate abilities, trigger and colour redundancy
+   with the held pieces.
+4. **Links** adds possible connections between the recruit and other
+   fielded units. Direction, number of sources and whether they have a
+   different colour matter. Conditions are potential connections only.
+   Enemy-dependent listeners never see an opponent.
+5. **Roster** adds visible ally names and the broader visible team
+   vocabulary. It can pick up correlations unrelated to direct links.
+
+The secondary contrast is Links minus Overlap in three-floor wins.
+Score the exact same choices after substituting the blank and the
+stat-matched rival only when the policy calls for a body. Stack and
+pass outcomes stay as they were. To attribute an advantage to new
+mechanics look for a positive increment *and* attenuation with each
+substitution. Also compare with unrestricted planning in the same
+saved state. This is another heuristic, never an oracle. Report all
+directions for both shopper policies with no retraining. A nil
+difference need not mean that links are useless. A player can value
+the right partner without learning an easily transferable rule.
+
+Average paired comparisons per hero, then equally across heroes within
+each field. The unit of inference remains a field. No inner fight,
+alternative or reroll adds a new observation. For the six held-out
+fields give paired Student intervals and show how often the policies
+actually disagree. The roster, legal actions and features are frozen
+before using the test scores. Keep this study separate from the
+37 original primary screens.

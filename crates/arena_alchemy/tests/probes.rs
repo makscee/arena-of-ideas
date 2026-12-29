@@ -1073,3 +1073,33 @@ fn mixed_event_propagation_is_inert_on_all_native_heroes() {
         }
     }
 }
+
+#[test]
+fn predicted_mixed_connections_are_visible_to_the_planner_only_in_the_trial() {
+    let mut c = mixed();
+    for (a, t) in [
+        (Y0, Ashield),
+        (Shield, X0),
+        (Y3, Asummon),
+        (Treant, X1),
+        (Strength, X2),
+        (Y4, Apower),
+        (Vitality, X3),
+        (Y1, Ahp),
+    ] {
+        let donor = piece(Start, a, Up, 3);
+        let mut receiver = piece(t, Shot, Right, 1);
+        receiver.id = 2;
+        receiver.nodes[0].key = 2;
+        let team = [donor, receiver];
+        c.law.probe.mixed_events = false;
+        assert!(links(&c, &team).is_empty());
+        c.law.probe.mixed_events = true;
+        let visible = links(&c, &team);
+        assert_eq!(visible.len(), 1, "{a:?} -> {t:?}");
+        assert_eq!(
+            (visible[0].node, visible[0].to, visible[0].trigger),
+            (1, 2, t)
+        );
+    }
+}
