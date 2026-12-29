@@ -12,7 +12,7 @@ W="$(mktemp -d)"
 bash "$T/reproduce_decisions.sh" "$W" 6
 ```
 
-The optional stage list after the worker count is `build fields controls learn choices free links shelf pool reference stories`. The control run needs build and fields. The learning stage freezes the visible rules before the test stage. Use the same checkout and toolchain across all stages. Running the control stage again rechecks cached trials. Use fresh scratch space when changing any simulation or scoring code.
+The optional stage list after the worker count is `build fields controls learn choices free links shelf pool reference stories forecast`. The control run needs build and fields. The learning stage freezes the visible rules before the test stage. Use the same checkout and toolchain across all stages. Running the control stage again rechecks cached trials. Use fresh scratch space when changing any simulation or scoring code.
 
 ## Reproduce the comparison
 

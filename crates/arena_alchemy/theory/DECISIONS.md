@@ -554,3 +554,51 @@ For a single full submission substitute `$W/trial/pool`, `$W/trial/duels`,
 `$W/trial/base/fields` and `$W/trial/coverage/expanded`. Descendants of
 a previous expansion use `$W/trial/anchor/fields` instead. Use the same
 engine for both simulation and replay.
+
+## Do good shops repeat on different futures?
+
+A follow-up specified before looking at middle-shop test outcomes. If a
+simple rule misses, we want to know whether a more informed choice could
+help or whether each apparently good opportunity was just a lucky draw.
+This experiment measures what a simulator can infer. A person cannot know
+these scores at the shop.
+
+Take the first 40 sampled opportunities in the original seeded random
+order within every hero and test field. Each of the two shoppers has
+40 × 37 × 6 = 8,880. Do not select by results. Before reading the held-out
+continuation, give an independent simulator only the starting formation,
+economy, reserves and offers. Remove the opponent, all original seeds,
+strategy, random state and previous planner's purchases. It receives
+no known-strategy or link bonuses. Give it four new continuations,
+including four fresh planner seeds. The first and second pair each use
+their own new practice, hidden and scoring panels, separate from the
+original field and from one another. Evaluate the next three fights
+only. Simulate buy, pass, blank, stat-matched rival and a legal upgrade
+with common draws in each continuation.
+
+- Pick the higher predicted value, ties in the order pass, recruit,
+  upgrade. Evaluate the prediction on the untouched original held-out
+  continuation. Report both purchase-only and three-action choices,
+  gains over the two constant actions, the frozen single question,
+  learned visible policies and the unrestricted planner. Compare the
+  same exact shops and report the keep-for-one-fight sensitivity.
+- Require the same number of recruits to isolate selection from merely
+  buying more or less. Within hero and field rank by predicted buy minus
+  pass. Buy the higher half. Compare with choosing the higher half by
+  blank minus pass and by matched rival minus pass. Everyone buys the
+  *real* recruit in the scored continuation. Break ties by the fixed
+  sampling order. Also rank by the predicted difference between the
+  recruit and the blank. Compare the observed signature advantage in
+  the two halves. These are selection tests across comparable shops.
+  The half-sample quota is not a playable decision rule.
+- As Neon suggested, report agreement of the two independent pairs of
+  predictions for buy minus pass and buy minus blank. Center within
+  hero and field, then calculate one pooled Pearson correlation per
+  field. Low agreement makes a small benefit hard to interpret. Weak
+  transfer can also reflect different planning habits.
+
+This is a supplementary pooled experiment. The primary contrast here
+is predicted purchase-only choices against the single-question rules,
+using equal weights by hero then field. The independent units are the
+six fields. Test both shoppers on their own offer samples. No individual
+hero can pass the original screen from this analysis.

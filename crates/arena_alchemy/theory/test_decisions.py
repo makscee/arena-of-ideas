@@ -692,3 +692,57 @@ class LatePresence(unittest.TestCase):
         verify({"seed": 1, "live": "WWDW"}, fixed, 4)
         with self.assertRaises(ValueError):
             verify({"seed": 1, "live": "WWLW"}, fixed, 4)
+
+
+class ShopForecast(unittest.TestCase):
+    def test_scrub_erases_private_state_and_preserves_every_offer(self):
+        from shop_forecast import scrub
+
+        src = shop(5)
+        r = src["run"]
+        r.update(wins=3, losses=1, spare=0, over=False, won=False, fusion=None, next_id=400)
+        got = scrub(src, 1, 123)
+        src["bot"] = None
+        src["bought"] = []
+        src["run"].update(seed=999, rng=9, opponent=None, next_id=900)
+        self.assertEqual(scrub(src, 1, 123), got)
+        self.assertEqual(got["bot"]["rng"], 123)
+        self.assertTrue(got["bot"]["neutral"])
+        self.assertEqual(got["run"]["next_id"], 6)
+        self.assertEqual(observe(got["run"], 0), observe(r, 0))
+
+    def test_forecast_does_not_invent_an_upgrade_or_use_future_for_ties(self):
+        from shop_forecast import action, rank
+
+        self.assertEqual(action({"buy": 0.6, "pass": 0.5}, True), "buy")
+        self.assertEqual(action({"buy": 0.6, "pass": 0.6, "stack": 0.6}, True), "pass")
+        self.assertEqual(action({"buy": 0.6, "pass": 0.5, "stack": 0.7}, False), "buy")
+        rows = [{"pred": {"buy": 0.5, "pass": 0.5}, "y": x} for x in range(10)]
+        self.assertEqual(rank(rows, "buy", "pass"), set(range(5)))
+
+    def test_ranking_compares_equal_numbers_of_real_buys_and_disjoint_halves(self):
+        from shop_forecast import rank_contrast, reliability
+
+        def row(on):
+            m = {"buy": float(on), "pass": 0.5, "blank": float(not on), "matched": float(on)}
+            return {"pred": m, "y": {k: {"three": y} for k, y in m.items()}, "halves": (m, m)}
+
+        rows = [row(True), row(False)] * 8
+        self.assertAlmostEqual(reliability({"hero": rows}, "pass"), 1.0)
+        s = rank_contrast(rows)
+        self.assertAlmostEqual(s["overBody"], 0.5)
+        self.assertAlmostEqual(s["overPeer"], 0)
+        self.assertAlmostEqual(s["signature"], 2)
+        self.assertAlmostEqual(s["topMinusBottom"], 1)
+        self.assertIsNone(reliability({"hero": [row(True), row(True)]}, "pass"))
+
+    def test_between_hero_differences_do_not_inflate_agreement(self):
+        from shop_forecast import reliability
+
+        def a(x, y):
+            return {"halves": ({"buy": x, "pass": 0.5}, {"buy": y, "pass": 0.5})}
+
+        self.assertAlmostEqual(
+            reliability({"a": [a(0.1, 0.2), a(0.2, 0.1)], "b": [a(0.8, 0.9), a(0.9, 0.8)]}, "pass"),
+            -1,
+        )

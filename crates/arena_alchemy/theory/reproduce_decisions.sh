@@ -15,7 +15,7 @@ export CARGO_TARGET_DIR="$D/target" PYTHONDONTWRITEBYTECODE=1
 export PATH="$CARGO_TARGET_DIR/release:$CARGO_TARGET_DIR/release/examples:$PATH"
 unset ALCHEMY_QUICK PYTHONOPTIMIZE
 if [ "$#" -eq 0 ]; then
-    set -- build fields controls learn choices free links shelf pool reference stories
+    set -- build fields controls learn choices free links shelf pool reference stories forecast
 fi
 train=(0 1 2 3)
 fresh=(4 5 6 7 8 9)
@@ -66,6 +66,13 @@ for stage in "$@"; do
         python3 "$T/shop_free.py" "$D" unbiased --results "$D/secFree.csv"
         python3 "$T/shop_context.py" "$D" test middle "$D/context.json" --free --out "$D/policies.csv"
         python3 "$T/shop_context.py" "$D" test unbiased "$D/context.json" --free --out "$D/second-policies.csv"
+        ;;
+    forecast)
+        python3 "$T/shop_forecast.py" "$D" grow --jobs "$J"
+        for study in middle unbiased; do
+            python3 "$T/shop_forecast.py" "$D" predict --study "$study" --jobs "$J"
+            python3 "$T/shop_forecast.py" "$D" score --study "$study"
+        done
         ;;
     links)
         python3 "$T/shop_pairs.py" "$D" middle "$D/partners" --compute --jobs "$J"
