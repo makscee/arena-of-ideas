@@ -134,8 +134,11 @@ No folder or script can authorize a change to the live game.
 
 Keep each complete directory. The tool checks both historical records,
 inherits the previous tolerances unless explicitly changed and replays
-the parent. A change to mechanics, scoring panels or the historical result
-may require a new benchmark study. Explicitly document such a break.
+the parent. Before growing the proposed roster, it checks that the original
+scoring opponents and the parent's offer availability reproduce. It verifies
+the full historical result again after the climbs. A change to mechanics,
+scoring panels or the historical result may require a new benchmark study.
+Explicitly document such a break.
 Two small losses in a row can exceed a limit against the first roster.
 
 The command builds with the lockfile and saves its own copies of the

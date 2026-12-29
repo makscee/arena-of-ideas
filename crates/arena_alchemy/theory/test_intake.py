@@ -36,6 +36,30 @@ class Intake(unittest.TestCase):
         keep(self.root / "proposal.json", self.latest)
         keep(self.root / "history.json", {**self.archive, "anchor": self.first})
 
+    def test_detect_changed_opponents_or_supply_before_testing_the_additions(self):
+        from shop_history import comparison_inputs
+        from shop_test import hashfile
+
+        path = self.root / "fields/0/check.json"
+        path.parent.mkdir(parents=True)
+        path.write_text("original")
+        access = {"Wizard": {"0": 0.19}}
+        benchmark = {"panels": [hashfile(path)], "series": [{"access": access}]}
+        args = (benchmark, self.root / "fields", self.root, self.first, range(1))
+        with patch("shop_history.opportunity", return_value=access) as capture:
+            self.assertEqual(comparison_inputs(*args), (benchmark["panels"], access))
+            capture.assert_called_once_with(self.root, self.first, [0])
+        with (
+            patch("shop_history.opportunity", return_value={"Wizard": {"0": 0.18}}),
+            self.assertRaisesRegex(ValueError, "offer availability"),
+        ):
+            comparison_inputs(*args)
+        path.write_text("different")
+        with patch("shop_history.opportunity") as capture:
+            with self.assertRaisesRegex(ValueError, "scoring opponents"):
+                comparison_inputs(*args)
+            capture.assert_not_called()
+
     def test_refuse_a_history_from_a_different_parent(self):
         keep(
             self.root / "limits/archive.json", {**self.archive, "series": [self.after, self.before]}

@@ -80,14 +80,24 @@ def arrivals(series):
             yield {"span": span, "hero": hero, **delta(previous, after[hero])}
 
 
+def comparison_inputs(benchmark, anchor_fields, original, base, blocks):
+    """Stop before growing the proposed library if a parent no longer reproduces."""
+    ids = sorted(blocks)
+    panels = [hashfile(anchor_fields / str(i) / "check.json") for i in ids]
+    if benchmark and benchmark["panels"] != panels:
+        raise ValueError("anchor scoring opponents changed")
+    access = opportunity(original, base, ids)
+    if benchmark and benchmark["series"][-1]["access"] != access:
+        raise ValueError("previous offer availability did not reproduce on this engine")
+    return panels, access
+
+
 def archive(out, protocol, base, proposal, benchmark, anchor_fields, each, original, proposed):
     blocks = pool_effects.read(each)
-    panels = [hashfile(anchor_fields / str(i) / "check.json") for i in sorted(blocks)]
-    before = record(base, blocks, "current", opportunity(original, base, sorted(blocks)))
+    panels, access = comparison_inputs(benchmark, anchor_fields, original, base, blocks)
+    before = record(base, blocks, "current", access)
     after = record(proposal, blocks, "expanded", opportunity(proposed, proposal, sorted(blocks)))
     if benchmark:
-        if benchmark["panels"] != panels:
-            raise ValueError("anchor scoring opponents changed")
         if benchmark["series"][-1] != before:
             raise ValueError("previous benchmark did not reproduce on this engine")
         series = benchmark["series"] + [after]

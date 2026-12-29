@@ -424,6 +424,8 @@ def check_one(a, base, submitted, out):
         anchor_fields = pre / "fields"
     build_fields(pre, reference, a.jobs, p)
     captures(pre, reference, a.jobs, p)
+    if history:
+        shop_history.comparison_inputs(history, anchor_fields, pre, base, range(p["blocks"]))
     build_fields(post, cf, a.jobs, p)
     captures(post, cf, a.jobs, p)
     captures(post, cf, a.jobs, p, neutral=True)
