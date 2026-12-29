@@ -390,7 +390,7 @@ impl Floor {
                                     Source::Shield => 0,
                                     Source::Power => 1,
                                     Source::Hp => 2,
-                                    Source::Damage => continue,
+                                    Source::Damage | Source::Debuff => continue,
                                 };
                                 link.stolen[slot] += u64::from(rob);
                             }

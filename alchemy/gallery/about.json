@@ -50,6 +50,8 @@
    "adeath": "A neighbour dies. Starts with its max HP at death, including modifiers. Source is the killer.",
    "edeath": "Any enemy dies. Starts with its max HP at death, including modifiers. Source is the killer.",
    "ashield": "A neighbour gains Shield. Starts with the gain. Source is the giver and Same Target is the neighbour.",
+   "adebuff": "Any ally, including this unit, gains Plague, Bomb, Expose or Siphoned Out. Starts with the amount added. Same Target is the ally. Source applied the debuff.",
+   "edebuff": "An enemy gains Plague, Bomb, Expose or Siphoned Out. Starts with the amount added. Same Target is the enemy. Source applied the debuff.",
    "ehp": "An enemy gains HP, including healing and overheal. Starts with the gain. Source is the giver and Same Target is the recipient.",
    "ahp": "An ally gains HP, including HP restored by Cleanse. Starts with the gain. Source is the giver and Same Target is the recipient.",
    "apower": "A neighbour gains power. Starts with the gain. Source is the giver and Same Target is the neighbour.",

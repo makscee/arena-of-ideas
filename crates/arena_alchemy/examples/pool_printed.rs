@@ -148,8 +148,25 @@ fn main() {
         "hero,tier,trigger,side,ability,level,fights,fired,changed,follow,wrong_side,fizzle,casts,empty_casts,friendly_break,queued_hits,had_bonus,spent_bonus"
     );
     let arrows = std::env::args().any(|arg| arg == "--arrows");
+    let debuffs = std::env::args().any(|arg| arg == "--debuffs");
+    assert!(!(debuffs && arrows), "choose one comparison");
     let mut list = Vec::new();
-    if arrows {
+    if debuffs {
+        // Compare with the pre-debuff proposal in identical teammates and fights.
+        for (name, trigger, side) in [
+            ("Nurse", Trigger::Ahp, Side::Right),
+            ("Director", Trigger::Ehp, Side::Right),
+            ("Equalizer", Trigger::Ehp, Side::Up),
+        ] {
+            let hero = c.hero(name).unwrap();
+            let mut before = hero.clone();
+            before.trigger = trigger;
+            before.side = side;
+            assert!(c.legal_starter(&before));
+            list.push(hero.clone());
+            list.push(before);
+        }
+    } else if arrows {
         for hero in &c.heroes {
             for &side in c.triggers[&hero.trigger].sides.keys() {
                 let mut h = hero.clone();
@@ -190,7 +207,7 @@ fn main() {
                 }
             }
         }
-        let name = if !arrows && i == c.heroes.len() {
+        let name = if !arrows && !debuffs && i == c.heroes.len() {
             "Bat_before"
         } else {
             &h.name

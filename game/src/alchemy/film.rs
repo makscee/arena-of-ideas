@@ -2210,7 +2210,7 @@ pub fn dots(pen: &Pen, g: &Geo, t: f32, dim: f32, waves: &[Ripple], warp: &dyn F
 }
 /// Woken by what the other side does: such a trigger stands on its corner, in every place it shows.
 pub fn of_theirs(trigger: &str) -> bool {
-    matches!(trigger, "eshield" | "ehp" | "esummon" | "edeath" | "ehurt")
+    matches!(trigger, "eshield" | "ehp" | "edebuff" | "esummon" | "edeath" | "ehurt")
 }
 /// One step of a unit. `level` is what an ability adds to the number that passes, and how clearly it is written.
 #[allow(clippy::too_many_arguments)]

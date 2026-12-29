@@ -15,8 +15,8 @@ export function label(c,ui,part,who){
 
 /** Ordinary events for shop offers (Trigger::target_side). In battle the actual giver can be on either side. */
 export function enemyTarget(trigger,who){
- if(who==='same')return ['strike','dealt','esummon','eshield','ehp'].includes(trigger);
- if(who==='source')return ['taken','adeath','esummon','eshield','ehp'].includes(trigger);
+ if(who==='same')return ['strike','dealt','esummon','eshield','ehp','edebuff'].includes(trigger);
+ if(who==='source')return ['taken','adeath','esummon','eshield','ehp','adebuff'].includes(trigger);
  return foe(who)}
 export function startingArrows(c,trigger,ability){
  const t=c.triggers[trigger],a=c.abilities[ability];
@@ -32,7 +32,8 @@ export function sum(c,h){
   const extra={break:'Shield taken',siphon:'extra HP taken',bone:'HP sacrificed'}[h.ability];
   const source={start:'0',strike:'power ('+h.p+')',dealt:'damage dealt',taken:'damage taken',
    asummon:'new ally HP',esummon:'new enemy HP',adeath:'max HP at death',edeath:'max HP at death',
-   ashield:'Shield gained',eshield:'Shield gained',apower:'power gained',ahp:'HP gained',ehp:'HP gained'}[h.trigger];
+   ashield:'Shield gained',eshield:'Shield gained',apower:'power gained',ahp:'HP gained',ehp:'HP gained',
+   adebuff:'debuff added',edebuff:'debuff added'}[h.trigger];
   const known=h.trigger==='strike'?h.p:h.trigger==='start'?0:null;
   return source+' + '+h.level+(extra?' + '+extra:'')+(known!==null&&!extra?' = '+Math.min(1e9,known+h.level):'')}
  const [a,b]=d.mult,by=a===b?'':' '+times(d.mult);
@@ -47,6 +48,8 @@ function trialSets(ability,who,trigger){
  const sure=[],maybe=[],enemy=enemyTarget(trigger,who);
  const nearby=!(who==='same'&&['asummon','ashield','apower'].includes(trigger)||who==='source'&&trigger==='dealt');
  const gain=who==='self'?sure:maybe;
+ if(['plague','bomb','expose','siphon'].includes(ability))
+  (ability==='siphon'?maybe:sure).push(enemy?'edebuff':'adebuff');
  switch(ability){
   case 'treant':sure.push('asummon');break;
   case 'reanimate':maybe.push('asummon');break;

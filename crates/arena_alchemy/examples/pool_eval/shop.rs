@@ -104,6 +104,7 @@ fn feeds(c: &Content, a: Ability, t: Trigger) -> bool {
             | (Strength | Grow | Rob, Apower)
             | (Vitality | Grow | Rob | Cleanse, Ahp)
             | (Treant | Reanimate | Plague, Asummon)
+            | (Plague | Bomb | Expose | Siphon, Edebuff)
             | (Bone, Adeath)
             | (Shot | Split | Ricochet | Bone, Dealt)
     )
@@ -128,8 +129,8 @@ fn target(c: &Content, unit: &Unit, node: usize) -> Target {
 
 fn hostile(t: Trigger, x: Target) -> bool {
     match x {
-        Target::Source => matches!(t, Taken | Adeath | Esummon | Eshield | Ehp),
-        Target::Same => matches!(t, Strike | Dealt | Esummon | Eshield | Ehp),
+        Target::Source => matches!(t, Taken | Adeath | Esummon | Eshield | Ehp | Adebuff),
+        Target::Same => matches!(t, Strike | Dealt | Esummon | Eshield | Ehp | Edebuff),
         _ => x.foe(),
     }
 }
@@ -227,7 +228,7 @@ impl Shopper<'_> {
                     1
                 }
             }
-            Esummon | Eshield | Ehp => 2,
+            Esummon | Eshield | Ehp | Adebuff => 2,
             _ => 0,
         };
         for (j, other) in team.iter().enumerate() {
@@ -237,7 +238,9 @@ impl Shopper<'_> {
             for (i, n) in other.nodes.iter().enumerate() {
                 if feeds(self.c, n.ability, t) {
                     // The recipient must be close. Only a self gift has a known position.
-                    let bonus = if matches!(t, Ashield | Apower) {
+                    let bonus = if t == Edebuff {
+                        if hostile(other.trigger, target(self.c, other, i)) { 6 } else { 0 }
+                    } else if matches!(t, Ashield | Apower) {
                         let dest = target(self.c, other, i);
                         if n.ability == Rob || dest == Target::Me {
                             if j.abs_diff(pos) == 1 { 6 } else { 0 }

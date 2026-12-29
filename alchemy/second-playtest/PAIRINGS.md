@@ -1,6 +1,6 @@
 # Does each hero work straight from the shop?
 
-30 December 2026 · [Live roster](frozen/second-90.json) · `e15f325906632cd3` · [All 90 results and the old Bat](pairings.csv) · [48 other legal starting arrows](arrows.csv)
+30 December 2026 · [Bat update at 80171ccd6](https://github.com/makscee/arena-of-ideas/blob/80171ccd6001a9b7ac8a82f9f234eeac252cb0ec/alchemy/second-playtest/frozen/second-90.json) · `e15f325906632cd3` · [All 90 results and the old Bat](pairings.csv) · [48 other legal starting arrows](arrows.csv)
 
 **Only Bat changed.** The previous Bat heard Enemy Summoned and targeted the arrival. A fresh Treant starts at its own base HP. Returning units and units buffed before the reaction resolves can have extra HP. In 2,304 matched fights the old Bat activated in 1,191 and drained something in 294. Enemy Gains HP activated in 1,634 and drained something in 1,596. Pointing at the giver instead only worked in 1,405.
 
@@ -48,7 +48,7 @@ set -e
 d=alchemy/second-playtest
 r=target/printed
 mkdir -p "$r"
-cp "$d/frozen/second-90.json" "$r/content.json"
+git show 80171ccd6:"$d/frozen/second-90.json" > "$r/content.json"
 cargo build --locked --release -p arena_alchemy --example pool_eval --example pool_printed
 bin="${CARGO_TARGET_DIR:-target}/release/examples"
 for i in 0 1 2 3 4 5; do

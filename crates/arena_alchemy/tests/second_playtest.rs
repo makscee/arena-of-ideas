@@ -67,7 +67,8 @@ fn bat_hears_all_healing_but_drains_only_living_overheal() {
     for (power, extra) in [(2, 2), (4, 0)] {
         let mut bat = make(&c, 1, c.hero("Bat").unwrap());
         bat.p = power;
-        let doctor = make(&c, 2, c.hero("Doctor").unwrap());
+        let mut doctor = make(&c, 2, c.hero("Doctor").unwrap());
+        doctor.p = 3; // Keep the 4-point Strike fixture independent of roster tuning.
         let f = fight(&c, &[bat], &[doctor], 7, Log::Full);
         let drains = f
             .events
@@ -221,9 +222,9 @@ fn separate_tables_and_towers_for_the_same_heroes() {
     let mut control = old.clone();
     control.rules_version = 3;
     control.keep_life_on_draw = true;
-    control
-        .triggers
-        .insert(Trigger::Ehp, new.triggers[&Trigger::Ehp].clone());
+    for trigger in [Trigger::Ehp, Trigger::Adebuff, Trigger::Edebuff] {
+        control.triggers.insert(trigger, new.triggers[&trigger].clone());
+    }
     control.gold = vec![5, 6, 7, 8, 9, 10];
     let death = control.triggers.get_mut(&Trigger::Adeath).unwrap();
     death.r#where = Where::Any;

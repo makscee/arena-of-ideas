@@ -76,11 +76,18 @@ impl Content {
             _ => unreachable!("checked by validate"),
         };
         let table = table.get_or_init(|| serde_json::from_str(rules).expect("trial rules table"));
-        // Preserve the two previous v3 rosters without adding an observer
+        // Preserve archived v3 rosters without adding an observer
         // to their serialized rules or changing their tower fingerprints.
         let mut rules = self.clone();
         if self.rules_version == 3 && !rules.triggers.contains_key(&Trigger::Ehp) {
             rules.triggers.insert(Trigger::Ehp, table.triggers[&Trigger::Ehp].clone());
+        }
+        if self.rules_version == 3 && !rules.triggers.contains_key(&Trigger::Adebuff)
+            && !rules.triggers.contains_key(&Trigger::Edebuff)
+        {
+            for trigger in [Trigger::Adebuff, Trigger::Edebuff] {
+                rules.triggers.insert(trigger, table.triggers[&trigger].clone());
+            }
         }
         if rules.triggers != table.triggers {
             return Err("invalid trial triggers, reach, sides or restrictions".into());
@@ -142,8 +149,8 @@ impl Trigger {
     pub(crate) fn target_side(self, target: Target) -> Affinity {
         use Trigger::*;
         let enemy = match target {
-            Target::Same => matches!(self, Strike | Dealt | Esummon | Eshield | Ehp),
-            Target::Source => matches!(self, Taken | Adeath | Esummon | Eshield | Ehp),
+            Target::Same => matches!(self, Strike | Dealt | Esummon | Eshield | Ehp | Edebuff),
+            Target::Source => matches!(self, Taken | Adeath | Esummon | Eshield | Ehp | Adebuff),
             _ => target.foe(),
         };
         if enemy { Affinity::Foe } else { Affinity::Us }

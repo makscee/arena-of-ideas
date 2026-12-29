@@ -1565,7 +1565,8 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     let (rob, what) = if ability == Break {
                         (std::mem::take(&mut self.all[t].s.sh), Source::Shield)
                     } else {
-                        (self.all[t].siphon(), Source::Hp)
+                        gain = self.all[t].siphon();
+                        (gain, Source::Hp)
                     };
                     n = Number::one(add(a, rob));
                     effect!(t, Change::Rob { rob, what });
@@ -1745,9 +1746,10 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                             gain = increase(&mut s.plague);
                             Change::Plague { plague: gain }
                         }
-                        Bomb => Change::Bomb {
-                            bomb: increase(&mut s.bomb),
-                        },
+                        Bomb => {
+                            gain = increase(&mut s.bomb);
+                            Change::Bomb { bomb: gain }
+                        }
                         Expose => {
                             let before = s.expose;
                             s.expose = add(
@@ -1860,6 +1862,14 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 Plague if !pool => self.gift(t, Some(w), cause, None, Some(T::Eplague)),
                 Plague if gain > 0 => self.all[t].plague_by = Some(w),
                 _ => (),
+            }
+            // Publish the applied increment after the node. Cleanse, ticks and
+            // spent marks never enter here. Siphon contributes only the HP taken.
+            if pool && matches!(ability, Plague | Bomb | Expose | Siphon)
+                && gain > 0 && self.content.triggers.contains_key(&T::Adebuff)
+            {
+                self.wake(s, T::Adebuff, gain, Some(w), cause, Some(t));
+                self.wake(1 - s, T::Edebuff, gain, Some(w), cause, Some(t));
             }
             // The original effects above see their normal queue and values.
             // A mixed-pool trial also publishes exactly the amount that landed

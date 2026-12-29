@@ -37,6 +37,18 @@ Maks, via T3, “I feel like it should trigger by enemy getting hp, otherwise it
 
 An enemy goes from 8/10 to 14/14. Bat hears 6, adds 5 and drains the 4 available above starting HP. The next ability receives 15. A heal from 4/10 to 10/10 also gives the trigger 6 but leaves no overheal to drain.
 
+### Roster and debuffs (M, 2026-12-30)
+
+Maks, via T3, approved the [revised 90](second-playtest/frozen/second-90.json). “I think it's ok to have a "bad" hero to allow otherwise impossible combinations” and “variety is good and we will balance it from actual play eventually between seasons”. Keep King's Adjacent Ally Gains Shield → Break pairing. Only Paladins have this trigger and they cannot fuse with one another. King can spend his own protection, and needs another ability to use the value.
+
+Maks chose “Both an ally and an enemy version, like HP” and “Nurse cleanses the recipient. Give a second House a retaliation against Source too.”
+
+- **Ally Gains Debuff** hears the entire friendly row including the listener. **Enemy Gains Debuff** hears the other row. A unit's own ability still cannot wake it directly.
+- Each fresh addition of Plague, Bomb, Expose or Siphoned Out supplies its full actual increase once. Applying 6 Plague to a unit with 4 gives each listener 6. A tick, detonation, consumed mark, removal or zero drain adds nothing. Siphon contributes only the living excess HP suppressed. Removing Siphoned Out still counts as gaining HP.
+- Same Target is the unit that got the debuff. Source is the unit that applied it. Listeners keep the amount even if Cleanse resolves first. If Virus gives King 6 Plague, Nurse's +3 Cleanse uses 9 on King. A +6 missile aimed at Source uses 12 on Virus.
+
+**A · Carriers.** Nurse is available on floor three. Director carries the return shot and Equalizer starts Ricochet +6 on a newly debuffed enemy from floor seven. Keep their existing levels, stats and Houses. The other 87 offers match the approved proposal. [Examples and checks](second-playtest/DEBUFFS.md)
+
 ### Playtest delivery (M, 2026-12-30)
 
 Maks, via T3, “you can deploy the game, not just run it locally, at this stage you should always deploy it right away”. Deploy playable updates to the Arena site as part of the change and check the game and gallery there.

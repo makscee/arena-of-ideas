@@ -92,7 +92,7 @@ const links=(l,none)=>l.length?`<div class="links">${l.map(l=>`<button data-hero
 const sides=(part,s,placed)=>`<div class="sides">${arrows(s,placed).map(([d,t])=>`<span>${WAY[d]}</span><b>${esc(side(part,t))}</b>`).join('')}</div>`;
 const opts=(o,v)=>Object.entries(o).map(([k,n])=>`<option value="${k}"${String(v)===k?' selected':''}>${esc(n)}</option>`).join('');
 function incoming(h,from){
- const event=V2&&({ehp:'An enemy gains HP',eshield:'An enemy gains Shield',esummon:'An enemy is summoned',edeath:'An enemy dies',adeath:BASE.rules_version===3?'Another ally dies':'A neighbouring ally dies',taken:'This unit takes damage',strike:'Its own strikes',start:'The battle begins'})[h.trigger];
+ const event=V2&&({adebuff:'An ally gains a debuff',edebuff:'An enemy gains a debuff',ehp:'An enemy gains HP',eshield:'An enemy gains Shield',esummon:'An enemy is summoned',edeath:'An enemy dies',adeath:BASE.rules_version===3?'Another ally dies':'A neighbouring ally dies',taken:'This unit takes damage',strike:'Its own strikes',start:'The battle begins'})[h.trigger];
  if(!event)return '<h3>Woken by '+from.length+'</h3>'+links(from,'Nobody yet');
  return '<h3>Woken by</h3><p class="t">'+event+'</p>'+(from.length?links(from):'');
 }

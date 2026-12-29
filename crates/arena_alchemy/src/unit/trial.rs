@@ -81,6 +81,8 @@ pub(super) fn links(c: &Content, team: &[Unit]) -> Vec<Link> {
                     (Shield, Ashield) | (Strength | Grow, Apower) if !foe && recipient() => {
                         to.who != Target::Me
                     }
+                    (Plague | Expose | Bomb | Siphon, Adebuff) if !foe => x.ability == Siphon,
+                    (Plague | Expose | Bomb | Siphon, Edebuff) if foe => x.ability == Siphon,
                     (Vitality | Grow, Ahp) if !foe => false,
                     (Cleanse, Ahp) if !foe => true,
                     (Vitality | Grow, Ehp) if foe => false,

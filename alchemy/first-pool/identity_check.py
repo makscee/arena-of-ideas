@@ -69,6 +69,8 @@ def check_ui(pool):
     triggers = set(expected["triggers"])
     if rules.get("rules_version") == 3 and "ehp" in rules["triggers"]:
         triggers.add("ehp")
+        if "adebuff" in rules["triggers"]:
+            triggers.update(("adebuff", "edebuff"))
     assert set(rules["abilities"]) == set(expected["abilities"])
     assert set(rules["triggers"]) == triggers
     table = (HERE.parent / "GAME.md").read_text().split("**Working roster.**")[1].split("\n\n")[1]

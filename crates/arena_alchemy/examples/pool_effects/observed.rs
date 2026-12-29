@@ -436,7 +436,7 @@ pub fn inspect(
                                 flags.rob_shield = true;
                                 "rob_shield"
                             }
-                            Source::Damage => unreachable!(),
+                            Source::Damage | Source::Debuff => unreachable!(),
                         };
                         add(name, *rob);
                     }

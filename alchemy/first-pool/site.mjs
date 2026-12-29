@@ -11,7 +11,7 @@ const second=process.argv.includes('--second');
 const version=second?3:2;
 const roster=second?'alchemy/second-playtest/frozen/second-90.json':'alchemy/first-pool/frozen/weave-90.json';
 const expected=fs.readFileSync(roster,'utf8');
-const fingerprint=second?'e15f325906632cd3':'b466ccaca3042598';
+const fingerprint=second?'7f1d0819859b14d7':'b466ccaca3042598';
 const read=f=>fs.readFileSync(root+'/'+f,'utf8');
 const home=read('index.html'), gallery=read('heroes.html');
 const file=home.match(/\.\/assets\/data\.[a-f0-9]+\.gz/)[0];
@@ -80,6 +80,16 @@ try{
     const bat=await page.locator('aside').textContent();
     assert.match(bat,/An enemy gains HP/);
     assert.match(bat,/Siphon/);
+    for(const [name,event,ability] of [
+      ['Nurse','An ally gains a debuff','Cleanse'],
+      ['Director','An ally gains a debuff','Magic Missile'],
+      ['Equalizer','An enemy gains a debuff','Ricochet']
+    ]){
+      await page.goto(url+'heroes#'+name);
+      await page.waitForFunction(hero=>document.querySelector('aside')?.textContent.includes(hero),name);
+      const card=await page.locator('aside').textContent();
+      assert(card.includes(event)&&card.includes(ability)&&card.includes('debuff added'),name);
+    }
     await page.goto(url+'heroes#rules');
     await page.waitForFunction(()=>globalThis.gallery?.now);
     const rules=await page.locator('#rules').textContent();

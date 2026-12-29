@@ -25,6 +25,13 @@ if(v2){
  assert.deepEqual(startingArrows(base,'adeath','plague'),[['R','source']]);
  assert.deepEqual(startingArrows(base,'dealt','shot'),[['U','same']]);
  assert.deepEqual(startingArrows(base,'dealt','vitality'),[['L','source']]);
+ if(base.triggers.adebuff){
+  assert.deepEqual(startingArrows(base,'adebuff','cleanse'),[['U','same']]);
+  assert.deepEqual(startingArrows(base,'adebuff','shot'),[['R','source']]);
+  assert.deepEqual(startingArrows(base,'edebuff','ricochet'),[['U','same']]);
+  assert.deepEqual(startingArrows(base,'edebuff','shield'),[['R','source']]);
+  assert.equal(sum(base,{trigger:'adebuff',ability:'cleanse',level:3}),'debuff added + 3');
+ }
  if(base.triggers.ehp){
   assert.deepEqual(startingArrows(base,'ehp','siphon'),[['U','same'],['R','source']]);
   assert.equal(sum(base,{trigger:'ehp',ability:'siphon',level:5}),'HP gained + 5 + extra HP taken');
