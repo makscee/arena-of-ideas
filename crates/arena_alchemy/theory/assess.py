@@ -407,6 +407,8 @@ def check_one(a, base, submitted, out):
         keep(f, doc)
     validate(reference)
     validate(cf)
+    if a.starters:
+        run("shop_starters.py", out)
     print(json.dumps(labels, indent=2, ensure_ascii=False), flush=True)
     if a.mode == "validate":
         return trial
@@ -467,6 +469,7 @@ def main():
     parser.add_argument(
         "--separate", action="store_true", help="also try each new offer individually"
     )
+    parser.add_argument("--starters", action="store_true", help="also test tier-one matchups")
     parser.add_argument("--history", type=Path, help="previous history.json ending with --base")
     args = parser.parse_args()
     if args.jobs < 1:

@@ -39,7 +39,7 @@ def lineage(folder):
 
 
 def targets(mode):
-    names = ["examples/choice"]
+    names = ["examples/choice", "examples/openers"]
     if mode != "validate":
         names += [
             "balance",
@@ -162,11 +162,12 @@ def check(a):
         a.mode,
         "--jobs",
         str(a.jobs),
+        "--starters",
         *(["--separate"] if a.separate else []),
         *(["--history", a.parent / "history.json"] if a.parent and a.mode == "full" else []),
     )
     if a.mode == "validate":
-        print("Input accepted by the simulator. No gameplay assessment yet.")
+        print("Input accepted by the simulator. No climb assessment yet.")
         return
     finish(a.out, a)
     if a.separate and len(read(a.out / "request.json")["offers"]) > 1:

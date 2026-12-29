@@ -11,6 +11,7 @@ from pathlib import Path
 
 from proposals import digest, read
 from shop_review import owners, table
+from shop_starters import panel as starter_panel
 from shop_stories import hook, name, roster
 from shop_test import DEFAULT
 
@@ -283,6 +284,7 @@ h1{font-size:1.52rem;margin:.5rem 0}p{margin:.5rem 0}
 <body><main><h1>What changes when you buy this hero?</h1><p>"""
         + escape(info["status"])
         + "</p>"
+        + starter_panel(root)
         + library_panel(root)
         + fragment(cards)
         + "</main></body></html>\n"

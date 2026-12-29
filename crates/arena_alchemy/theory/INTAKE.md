@@ -20,7 +20,19 @@ python3 "$T/intake.py" "$W/fixtures/listener.json" "$W/first" --mode smoke
 
 Open `$W/first/choices.html`. The two-field smoke trial exercises the
 simulator and report. It deliberately omits the large counter sample.
-To check only the input, omit `--mode smoke` and choose another folder.
+For a quick input and first-fight check, omit `--mode smoke` and choose
+another folder.
+
+Every mode writes `starters.json` before running any climbs. Each ordered
+pair of tier-one offers fights at printed values across 32 seeds with both
+starting sides. A draw costs a life. Check for changes to old matchups, a
+recruit that beats every existing starter or one that never saves a life.
+The summary separates mirrors and the other additions, so two overpowered
+starters cannot conceal each other. These are sample warnings. The shop
+can favour a different opening once later upgrades are available. Follow
+up with real purchases, early one-turn finishes and later outcomes.
+Smoke and full reports include this check under **What can beat the new
+starters?** when the first tier changes.
 
 Replace the fixture with the author's proposal. Supply additions under
 `heroes`, `triggers` and `abilities` in the same format as

@@ -67,16 +67,17 @@ class Intake(unittest.TestCase):
         self.assertIn("Previous · -3.00 (-3.00 to -3.00) · inside", later)
 
     def test_full_build_records_the_additional_kernels(self):
-        self.assertEqual(targets("validate"), ["examples/choice"])
+        self.assertEqual(targets("validate"), ["examples/choice", "examples/openers"])
         self.assertEqual(
             set(targets("full")) - set(targets("smoke")),
             {"examples/final_teams", "examples/coverage"},
         )
         dest = self.root / "programs"
-        keep(dest / "checksums.json", {"examples/choice": "abc"})
+        keep(dest / "checksums.json", dict.fromkeys(targets("validate"), "abc"))
         path = dest / "release/examples/choice"
         path.parent.mkdir(parents=True)
         path.write_text("changed")
+        path.with_name("openers").write_text("unchanged")
         with self.assertRaisesRegex(ValueError, "programs changed"):
             programs(Namespace(out=self.root, mode="validate"))
 
