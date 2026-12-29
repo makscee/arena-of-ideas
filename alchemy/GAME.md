@@ -74,7 +74,7 @@ These are the agreed outputs for the next build. An output is an available place
 - **Youngest** means the last ally to enter the fight who is still alive, excluding the cannon’s owner. Maks chose “Surgeon. The team enters front to back, so I can choose by dragging.” In the opening order Fighter, cannon, Surgeon, the cannon takes Surgeon even if Fighter was bought last. Each summon or returning ally becomes youngest on entry, wherever it lands. If it dies, use the most recent other survivor.
 - **Vitality.** “overheal is good but there must be a way to stack hp”. Maks replied “okay agree” to combining Heal and Vitality and “yes” to naming the single Medic ability Vitality. Restore missing HP first. Excess becomes overheal, a removable bonus to max HP. At 6/10, gaining 8 leaves the unit at 14/14. Another 8 brings it to 22/22.
 - **Rob.** On Shield alone, “it can't depend on other house being in the game”. Maks answered “yes” to the original Rob stealing several bonuses simultaneously. Steal up to the ability's value from each bonus and give the stolen bonuses to the caster. At 8 against 12 Shield, 5 extra power and 20 unspent extra HP, take 8 Shield, 5 power and 8 HP. The chain passes 8 onward.
-- **Siphon.** “it can't depend on summons only, it is the job of trigger”. Maks answered “agree” to taking the full remaining extra HP and “ok agree” to taking zero from a unit that started at 10 HP, grew to 30/30 and is now at 5/30. Only current HP above starting HP is available. Add the amount taken to the chain. At 22/30 with 10 starting HP, Siphon takes 12. With 8 arriving including its level, it passes 20.
+- **Siphon.** “it can't depend on summons only, it is the job of trigger”. Maks answered “agree” to taking the full remaining extra HP and “ok agree” to taking zero from a unit that started at 10 HP, grew to 30/30 and is now at 5/30. Only current HP above starting HP is available. At 22/30 with 10 starting HP, Siphon takes 12. With 8 arriving including its level, Maks chose “Pass 20 and let the player attach Vitality”. Siphon grants no automatic HP to its caster.
 - **Removable HP debuff.** Maks said “it should take it via a debuff as well, just like additional hp works, so you can possibly remove that debuff to get more hp”. Siphon leaves the original HP bonus in place and applies a negative HP modifier. Removing that modifier gives the HP back.
 - **Ally Gains HP.** Maks answered “yes” to removing Siphon's debuff activating Ally Gains HP. Each eligible listener gets the HP actually restored. If A removes the debuff from B, Source points to A and Same Target to B. The usual rule against waking yourself through your own abilities applies.
 
@@ -84,7 +84,33 @@ These are the agreed outputs for the next build. An output is an available place
 
 **Order matters.** Rob can only take bonuses still available after losses and debuffs. Rob and Siphon both count only current HP above starting HP. Against a unit with 10 starting HP now at 30/30, Rob 8 followed by Siphon transfers 8 HP and adds 12 to the chain. In reverse order Siphon adds 20 and Rob finds 0 HP to steal.
 
-**Still under discussion.** Adding the drained HP to the caster as well as the chain was suggested earlier and remains open. The earlier Shield conversion example illustrates how to add a resource to the chain. Maks suggested Plague's House “should be called Death and have the reanimate ability”. Reanimate stays in the pool. Its House is open. Grow, Rob and Siphon are private trial abilities.
+### Houses for the first playtest (2026-12-29)
+
+**M · Death.** Maks chose “Death, with Plague, as you suggested”. Death replaces the Death Knights name for this build. Reanimate moves from Paladins to Death. A unit can now use Reanimate followed by Shield on the returning ally. Plague and Reanimate need separate units.
+
+**M · Paladins.** Maks chose “Yes, give Paladins both abilities”. One gives Shield. The other takes all Shield from the target and adds it to the chain. They need separate units. Both Shield triggers remain exclusive to Paladins. If an enemy with 20 Shield shields itself for 8, Enemy Shielded gets 8 and both Source and Same Target point to that enemy. The second ability at level 2 removes all 28 and passes 38. Its name is open.
+
+**M · Druids.** Maks chose “Keep Thorns in Druids and let players assemble the pair”. Summon Treant and Thorns share a colour. A second unit can hear Ally Summoned and put Thorns on the new Treant through Same Target.
+
+**M · Medics.** On removing debuffs, Maks chose “Give Medics that second role in the first playtest”. A Medic can carry Vitality or the debuff removal ability. This gives players a way to remove Siphon's modifier from a living ally. The name and how its value affects one or more debuffs remain open.
+
+**Working roster.** 11 Houses and 18 abilities, including two with names still open. The final column illustrates choices a player can make with the rules above. It adds no trigger restrictions or hero assignments.
+
+| House | Abilities | What a player can build |
+|---|---|---|
+| Mages | Magic Missile | Concentrate a whole chain on one target. |
+| Rogues | Expose, Rob, Split Shot | Choose between setting up a hit, stealing bonuses and hitting two targets. |
+| Robots | Ricochet | Pick off several fragile enemies with the same shot. |
+| Paladins | Shield, convert Shield to value (unnamed) | Leave protection in place or spend it on another effect. Strip an enemy's Shield before the next hit. |
+| Warriors | Strength | Give power to the front unit so each Strike starts bigger. |
+| Medics | Vitality, remove debuffs (unnamed) | Heal wounds and build up HP, or remove Siphon to restore suppressed HP. Both can wake Ally Gains HP. |
+| Dragons | Grow | Let one recipient wake both HP and power listeners. |
+| Vampires | Siphon | Convert extra HP into damage, healing or both through a fork. |
+| Druids | Summon Treant, Thorns | Grow a front line and punish enemies for attacking it. |
+| Warlocks | Bone Cannon, Bomb | Choose who dies for an immediate shot or put a delayed explosion on an enemy. |
+| Death | Plague, Reanimate | Turn an infected enemy into a Skeleton or bring back a fallen ally. |
+
+**A · Before assigning heroes.** The old offers need a target check. Enemy Death now points to Self or the killer. When an ally kills an enemy, the old Rat and Director would have to aim Plague or Split Shot at their own side. Protector's old Shield would help the enemy in the example above. Nurse and Detective use the removed Enemy Hurt trigger. No hero changes are implied by this review.
 
 ### Content experiments, 2026-12-28
 
