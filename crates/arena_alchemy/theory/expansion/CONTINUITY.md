@@ -86,3 +86,44 @@ copies3` after the input files exist. Run `generate --only expanded`
 when both captures finish. Finally run `score`. Reproducing the learner
 requires the original development rows, frozen questions and context
 coefficients. The intake itself remains usable without that prior study.
+
+## Does learning the new pool help?
+
+A weak transfer could reflect unfamiliarity. The supplementary `refresh`
+stage asks whether learning on the expanded pool recovers any benefit
+from understanding the original offers. This test was specified after
+the development screens started and before choosing the private roster.
+Neon suggested re-training as a check on the frozen policy. It never
+changes the original test, the acceptance checks or the content.
+
+Use the same 40 starts per returning offer and field as above. Learn both
+the overlap policy and the links policy on **ordinary shops only**, in
+fields 0 through 3. Keep the 37 names and equal training counts in both
+libraries (5,920 observations each). Training includes buy, pass and legal
+upgrade. Use the same feature definitions, penalties and 30 ridge sweeps
+as the original study. Test both pairs of policies in both libraries,
+on exactly the same offers within each library. Evaluation covers
+4 through 9, separately for ordinary and no-preference shopping.
+No training on copies. No offer training on the new names.
+
+- `score` is the next-three-fight result with links. `links` is how
+  much that policy adds over looking at duplicates, the rest of the
+  shop and the economy. `matchedSpecific` subtracts the same gain after
+  replacing a recruit with the equal-stat rival. `relearnChoices` counts
+  how often moving training to a different roster changes a decision.
+- For each held-out field, `expanded / local-minus-other` compares the
+  two ways of learning in the *same* expanded shops. `both /
+  local-minus-other` averages the two home advantages. A stronger fit
+  that wins equally on both rosters earns zero on this second comparison.
+  `expanded-minus-current / local` compares the locally trained policies
+  in their own environments. The shops and enemies differ in that row.
+- Rates in `refresh-fields.csv` are fractions. `refresh.csv` gives
+  averages and 95% Student intervals in percentage points over the six
+  paired fields. They condition on these four training fields and these
+  bot features. A wide interval leaves the question open. A different
+  strategy might need different features or more training.
+
+After continuity, run `bash "$Z/reproduce.sh" "$D" "$O" 2 refresh`.
+The original training can run early. Expanded training requires the
+proposal's four ordinary development captures and three panels each.
+Only scoring reads the held-out evaluations.

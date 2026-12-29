@@ -174,7 +174,7 @@ set `PROPOSAL` to a validated overlay and use the intake stage directly.
 ```sh
 Z=crates/arena_alchemy/theory/expansion
 bash "$Z/reproduce.sh" "$D" "$O" 3 build tune screen refine carry inherited sources solos
-bash "$Z/reproduce.sh" "$D" "$O" 3 intake audit limits alternatives foresight continuity
+bash "$Z/reproduce.sh" "$D" "$O" 3 intake audit limits alternatives foresight continuity refresh
 bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance simple bookmarks play
 ```
 

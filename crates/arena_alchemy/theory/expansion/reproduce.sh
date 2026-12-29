@@ -84,6 +84,11 @@ for stage in "$@"; do
     python3 "$Z/continuity.py" "$D" "$O/intake" "$O/continuity" "$step" --jobs "$J"
   done
   ;;
+ refresh)
+  for step in current expanded score; do
+    python3 "$Z/refresh.py" "$D" "$O/intake" "$O/refresh" "$step" --jobs "$J"
+  done
+  ;;
  foresight)
   python3 "$T/shop_forecast.py" "$O/intake" grow --intake --jobs "$J"
   for study in middle unbiased; do
