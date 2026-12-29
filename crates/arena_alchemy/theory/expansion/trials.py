@@ -1,0 +1,199 @@
+"""Prespecified screening rosters. Real purchases, independently regrown towers.
+
+These development runs are used to choose the private playtest, never for
+confirmatory statements. Keep them out of the historical benchmark.
+"""
+
+import argparse
+import csv
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import field
+from proposals import digest, expand
+from shop_test import hashfile
+from tune import BASE, DRAFT, HERE, assemble, keep, read
+
+# Compare numbers at a fixed tier. Do not repair a dependency by adding stats.
+# The shared +n/+n conversion must be the same on every member of that House.
+TARGETS = {
+    "Rose": (1, 1),
+    "Pleader": (2, 3),
+    "Almsgiver": (3, 3),
+    "Folla": (2, 3),
+    "Scavenger": (3, 3),
+    "Whistleblower": (2, 1),
+    "Custodian": (2, 1),
+    "Pediatrician": (3, 1),
+    "Bat": (3, 1),
+    "Saboteur": (2, 1),
+    "Rogue_Bat": (3, 1),
+    "Distractor": (3, 1),
+    "Zombie_Bat": (4, 1),
+}
+# Compare bridges with responses, two different ways to deliver growth,
+# a second summon listener and a listener tied to an exact ability.
+CORE = ["Rose", "Saboteur", "Rogue_Bat", "Bat", "Whistleblower", "Custodian"]
+HOLY = ["Pleader", "Almsgiver"]
+DRAGONS = ["Folla", "Scavenger"]
+GROUPS = {
+    "holy": CORE + HOLY,
+    "dragons": CORE + DRAGONS,
+    "medic": CORE + HOLY + ["Pediatrician"],
+    "plague": CORE + HOLY + ["Zombie_Bat"],
+    "thieves": CORE + HOLY + ["Distractor"],
+    "wide": CORE + HOLY + ["Pediatrician", "Zombie_Bat", "Distractor"],
+    "starters": ["Rose", "Pleader", "Folla", "Scavenger"],
+    "summons": ["Custodian", "Pediatrician", "Almsgiver"],
+    "answers": ["Saboteur", "Rogue_Bat", "Whistleblower", "Bat"],
+    "both": CORE + HOLY + DRAGONS,
+}
+
+
+def select(root):
+    choices = {}
+    with (root / "ranks.csv").open() as f:
+        for record in csv.DictReader(f):
+            name = record["hero"]
+            if name in TARGETS and TARGETS[name] == (int(record["tier"]), int(record["den"])):
+                choices.setdefault(name, int(record["variant"]))
+    if choices.keys() != TARGETS.keys():
+        raise ValueError("incomplete calibration table")
+    # No Rob on a stock board. That trigger never activates alone.
+    # Preserve the authored draft body for the dependency test.
+    candidates = read(root / "variants.json")
+    d = next(h for h in DRAFT["heroes"] if h["name"] == "Distractor")
+    choices["Distractor"] = next(i for i, v in enumerate(candidates) if v["hero"] == d)
+    return choices
+
+
+def proposals(root):
+    picked = select(root)
+
+    def items(names):
+        return assemble(root, [picked[n] for n in names])
+
+    cases = {key: items(members) for key, members in GROUPS.items()}
+    for key in TARGETS:
+        cases[key] = items([key])
+    cases["raw"] = DRAFT
+    cases["tuned"] = items(TARGETS)
+    return cases
+
+
+def screen(args):
+    inputs = proposals(args.calibration)
+    root = args.out
+    pool = root / "pool"
+    cases = {"current": BASE}
+    for key, submission in inputs.items():
+        keep(root / "inputs" / f"{key}.json", submission)
+        c, _ = expand(BASE, submission)
+        cases[key] = c
+    ordered = [
+        "current",
+        "raw",
+        "tuned",
+        "holy",
+        "dragons",
+        "medic",
+        "plague",
+        "thieves",
+        "wide",
+        "both",
+        "answers",
+        "summons",
+        "starters",
+        *TARGETS,
+    ]
+    assert set(ordered) == cases.keys()
+    cfg = {
+        "blocks": args.blocks,
+        "seed": 8623100,
+        "tower": 792161,
+        "runs": args.runs,
+        "grow": args.grow,
+        "quick": False,
+        "libraries": [
+            {
+                "kind": "pool",
+                "label": name,
+                "case": name,
+                "members": [h["name"] for h in cases[name]["heroes"][len(BASE["heroes"]) :]],
+                "hash": digest(cases[name]),
+            }
+            for name in ordered
+        ],
+        "executables": {
+            p.name: hashfile(p) for p in (field.ROOT / "balance", field.ROOT / "examples/probe")
+        },
+        "calibration": hashfile(args.calibration / "ranks.csv"),
+    }
+    keep(pool / "index.json", cfg)
+    field.batch(
+        pool,
+        {k: cases[k] for k in ordered},
+        SimpleNamespace(
+            seed=cfg["seed"],
+            tower_seed=cfg["tower"],
+            runs=args.runs,
+            blocks=args.blocks,
+            grow=args.grow,
+            skill="skilled",
+            threads=1,
+            full=True,
+            redo=False,
+            jobs=args.jobs,
+            only=args.only,
+        ),
+    )
+
+
+def compare(args):
+    root = args.out
+    active = read(root / "pool/index.json")
+    blocks = args.consider or list(range(active["blocks"]))
+    out = root / ("comparison-" + "-".join(map(str, blocks)))
+    out.mkdir(exist_ok=True, parents=True)
+    for extra, path in [([], out / "averages.csv"), (["--each"], out / "fields.csv")]:
+        with path.open("w") as f:
+            cmd = [
+                sys.executable,
+                HERE.parent / "pool_audit.py",
+                root / "pool",
+                root / "compare",
+                args.fields,
+                "--blocks",
+                *blocks,
+                "--compute",
+                "--jobs",
+                args.jobs,
+                *extra,
+            ]
+            if args.only:
+                cmd += ["--only", *args.only]
+            subprocess.run(list(map(str, cmd)), stdout=f, check=True)
+    print(out)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("stage", choices=["screen", "compare"])
+    p.add_argument("out", type=Path)
+    p.add_argument("--calibration", type=Path)
+    p.add_argument("--fields", type=Path)
+    p.add_argument("--blocks", type=int, default=3)
+    p.add_argument("--runs", type=int, default=256)
+    p.add_argument("--grow", type=float, default=0.3)
+    p.add_argument("--only", nargs="+")
+    p.add_argument("--consider", type=int, nargs="+")
+    p.add_argument("--jobs", type=int, default=2)
+    a = p.parse_args()
+    if a.stage == "screen":
+        screen(a)
+    if a.stage == "compare":
+        compare(a)

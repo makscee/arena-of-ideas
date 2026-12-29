@@ -1,0 +1,28 @@
+{
+  "triggers": {
+    "anydeath": {"where":"any","mult":[1,1],"name":"Any Death","line":"Another unit dies","source":null,"sides":{"U":"self","R":"enemy","L":"ally"}},
+    "arob": {"where":"any","mult":[1,1],"name":"Ally Uses Rob","line":"An ally uses Rob","source":null,"colour":"yellow","sides":{"U":"self","R":"enemy","L":"ally"}}
+  },
+  "abilities": {
+    "thorns": {"name":"Thorns","colour":"orange","line":"Give {} Thorns","sides":{"U":"same","R":"front","L":"ally"},"likes":"us"},
+    "blessing": {"name":"Blessing","colour":"holy","line":"Give {} power and HP","sides":{"U":"same","R":"front","L":"ally"},"likes":"us"},
+    "grow": {"name":"Grow","colour":"dragon","line":"Give {} power and HP","sides":{"U":"same","R":"front","L":"ally"},"likes":"us"},
+    "siphon": {"name":"Siphon","colour":"red","line":"Hit {}, heal self, overheal","sides":{"U":"same","R":"enemy","L":"self"},"likes":"foe"},
+    "rob": {"name":"Rob","colour":"yellow","line":"Steal bonus or hit {}","sides":{"U":"same","R":"enemy","L":"self"},"likes":"foe"}
+  },
+  "heroes": [
+    {"name":"Rose","tier":1,"p":1,"hp":5,"trigger":"strike","side":"U","ability":"thorns","level":2},
+    {"name":"Pleader","tier":2,"p":2,"hp":4,"trigger":"strike","side":"U","ability":"blessing","level":1},
+    {"name":"Almsgiver","tier":3,"p":3,"hp":7,"trigger":"asummon","side":"L","ability":"blessing","level":4},
+    {"name":"Folla","tier":2,"p":2,"hp":4,"trigger":"strike","side":"U","ability":"grow","level":1},
+    {"name":"Scavenger","tier":3,"p":3,"hp":7,"trigger":"anydeath","side":"U","ability":"grow","level":3},
+    {"name":"Whistleblower","tier":2,"p":3,"hp":7,"trigger":"adeath","side":"R","ability":"expose","level":2},
+    {"name":"Zombie_Bat","tier":3,"p":3,"hp":7,"trigger":"adeath","side":"R","ability":"plague","level":2},
+    {"name":"Pediatrician","tier":2,"p":3,"hp":7,"trigger":"asummon","side":"L","ability":"vitality","level":4},
+    {"name":"Custodian","tier":2,"p":3,"hp":7,"trigger":"asummon","side":"L","ability":"shield","level":4},
+    {"name":"Bat","tier":3,"p":3,"hp":7,"trigger":"adeath","side":"R","ability":"siphon","level":3},
+    {"name":"Saboteur","tier":2,"p":2,"hp":5,"trigger":"start","side":"R","ability":"rob","level":3},
+    {"name":"Rogue_Bat","tier":3,"p":3,"hp":8,"trigger":"adeath","side":"R","ability":"rob","level":4},
+    {"name":"Distractor","tier":3,"p":4,"hp":9,"trigger":"arob","side":"R","ability":"expose","level":3}
+  ]
+}

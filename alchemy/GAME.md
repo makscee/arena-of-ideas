@@ -15,7 +15,9 @@ You are an alchemist. You see a part, imagine the chain it could join, and build
 
 **Research brief, 2026-12-28 (Maks, via T3)** — “test weird ideas for houses abilities and triggers as well, find what rules and limitations allow for bigger variety and deeper strategy possibilities”. Consult Neon. These are instructions for offline experiments. None of their outcomes is a new rule or an approved card.
 
-**Next study, 2026-12-29 (Maks, via T3)** — “create a process that would test any potential new house/trigger/ability before entering it into the game so that the pool stays interesting and doesn't degrade over time”. “good, go” on testing this process and measuring the existing 37 heroes first. Only the simulator changes.
+**Next study, 2026-12-29 (Maks, via T3)** — “create a process that would test any potential new house/trigger/ability before entering it into the game so that the pool stays interesting and doesn't degrade over time”. “good, go” on testing this process and measuring the existing 37 heroes first. Only the simulator changes in those two phases.
+
+**Expanded study, 2026-12-29 (Maks, via T3)** — “run the experiment overnight through all the phases”. Extend the research through candidate screening, tuning, the comparison with extra ordinary offers and a separate playable build. The current 37 remain the default. The private test pool and its numbers are proposals. No roster selection or rule change has been approved for release.
 
 ## A unit (M)
 One **trigger**, then **abilities** hanging off it and off each other. Power and HP. A colour per ability, so per hero.

@@ -133,9 +133,22 @@ def expand(base, submission):
             raise ValueError(f"choose a carrier for each new definition: {sorted(unused)}")
     if all(f"x{i}" in c["triggers"] for i in range(24)):
         raise ValueError("reserve one diagnostic trigger slot for matched replays")
+    native = read(Path(__file__).with_name("expansion") / "screen.json")
     for group, prefix, field in (("triggers", "x", "hear"), ("abilities", "y", "acts")):
         for key in c[group].keys() - base[group].keys():
             spec = c[group][key]
+            if key in native[group]:
+                # Only reviewed, implemented definitions. Never pass an X/Y
+                # action off as a native ability. The two printed +n/+n
+                # effects can independently be discounted in the trial.
+                stripped = dict(spec)
+                if group == "abilities" and key in ("blessing", "grow"):
+                    ratio = stripped.pop("worth", [1, 1])
+                    if ratio not in ([1, 1], [1, 2], [1, 3], [1, 4]):
+                        raise ValueError(f"{key} needs a supported conversion")
+                if stripped != native[group][key]:
+                    raise ValueError(f"{key} differs from its reviewed native definition")
+                continue
             if key not in {f"{prefix}{i}" for i in range(24)} or not spec.get(field):
                 raise ValueError(f"{key} must supply {field} in a free {prefix} slot")
             if field == "hear":

@@ -10,9 +10,9 @@ macro_rules! names {
         impl $name { pub const ALL: &'static [Self] = &[$(Self::$v),+]; }
     }
 }
-names!(Ability: Shot,Ricochet,Split,Shield,Reanimate,Treant,Expose,Heal,Vitality,Bone,Bomb,Plague,Strength,Siphon,Rob,Thorns,
+names!(Ability: Shot,Ricochet,Split,Shield,Reanimate,Treant,Expose,Heal,Vitality,Bone,Bomb,Plague,Strength,Siphon,Rob,Thorns,Blessing,Grow,
     Y0,Y1,Y2,Y3,Y4,Y5,Y6,Y7,Y8,Y9,Y10,Y11,Y12,Y13,Y14,Y15,Y16,Y17,Y18,Y19,Y20,Y21,Y22,Y23);
-names!(Trigger: Start,Strike,Dealt,Taken,Asummon,Esummon,Adeath,Edeath,Ashield,Ahp,Apower,Eshield,Ehurt,Emark,Eplague,Drink,
+names!(Trigger: Start,Strike,Dealt,Taken,Asummon,Esummon,Adeath,Edeath,Ashield,Ahp,Apower,Eshield,Ehurt,Emark,Eplague,Drink,Anydeath,Arob,
     X0,X1,X2,X3,X4,X5,X6,X7,X8,X9,X10,X11,X12,X13,X14,X15,X16,X17,X18,X19,X20,X21,X22,X23);
 names!(Where: Any,Near,Front,Kill);
 // Triggers and abilities made of data, for content nobody wrote code for (X and Y above).
@@ -61,7 +61,7 @@ pub struct Act {
 fn whole() -> [u32; 2] {
     [1, 1]
 }
-names!(Colour: Blue,Pink,Orange,Yellow,Teal,Purple,Green,Brown,Red,Grey);
+names!(Colour: Blue,Pink,Orange,Yellow,Teal,Purple,Green,Brown,Red,Grey,Holy,Dragon);
 names!(Affinity: Us,Foe,Any);
 /// Counterfactuals for the balance harness. Normal preserves shared, unit-cost play.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

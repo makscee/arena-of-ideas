@@ -541,8 +541,8 @@ pub fn links(c: &Content, team: &[Unit]) -> Vec<Link> {
                     // by fighting, even for pairs with no predicted link.
                     let source = match h.on {
                         On::Shield => x.ability == Shield,
-                        On::Power => x.ability == Strength,
-                        On::Hp => x.ability == Vitality,
+                        On::Power => matches!(x.ability, Strength | Blessing | Grow),
+                        On::Hp => matches!(x.ability, Vitality | Blessing | Grow),
                         On::Mend => x.ability == Heal,
                         On::Body => {
                             matches!(x.ability, Treant | Reanimate) || x.ability == Plague && foe
@@ -587,44 +587,62 @@ pub fn links(c: &Content, team: &[Unit]) -> Vec<Link> {
                     .iter()
                     .enumerate()
                     .any(|(k, _)| k != i && k.abs_diff(j) == 1);
-                let wakes = match x.ability {
-                    Bone => {
-                        matches!(b.trigger, Dealt | Edeath | Ehurt)
-                            || (b.trigger == Adeath
-                                && (position == Where::Any && team.len() > 2 || can_lose_neighbour))
-                    }
-                    Shot | Split | Ricochet | Plague => match b.trigger {
-                        Dealt | Ehurt => foe && x.ability != Plague,
-                        Adeath => {
-                            !foe && (position == Where::Any
-                                || (who == Target::Me && i.abs_diff(j) == 1)
-                                || ((who != Target::Me || x.ability == Split)
-                                    && can_lose_neighbour))
+                let wakes = if b.trigger == Anydeath {
+                    matches!(
+                        x.ability,
+                        Shot | Split | Ricochet | Bone | Bomb | Plague | Siphon | Thorns | Rob
+                    )
+                } else {
+                    match x.ability {
+                        Bone => {
+                            matches!(b.trigger, Dealt | Edeath | Ehurt)
+                                || (b.trigger == Adeath
+                                    && (position == Where::Any && team.len() > 2
+                                        || can_lose_neighbour))
                         }
-                        Edeath => foe && (position != Where::Kill || x.ability != Plague),
-                        Taken => {
-                            x.ability != Plague && !foe && (who != Target::Me || x.ability == Split)
+                        Shot | Split | Ricochet | Plague => match b.trigger {
+                            Dealt | Ehurt => foe && x.ability != Plague,
+                            Adeath => {
+                                !foe && (position == Where::Any
+                                    || (who == Target::Me && i.abs_diff(j) == 1)
+                                    || ((who != Target::Me || x.ability == Split)
+                                        && can_lose_neighbour))
+                            }
+                            Edeath => foe && (position != Where::Kill || x.ability != Plague),
+                            Taken => {
+                                x.ability != Plague
+                                    && !foe
+                                    && (who != Target::Me || x.ability == Split)
+                            }
+                            Asummon | Drink => foe && x.ability == Plague,
+                            Eplague => foe && x.ability == Plague,
+                            _ => false,
+                        },
+                        Bomb => {
+                            if foe {
+                                b.trigger == Ehurt
+                                    || (b.trigger == Edeath && position != Where::Kill)
+                            } else {
+                                matches!(b.trigger, Taken | Adeath)
+                            }
                         }
-                        Asummon | Drink => foe && x.ability == Plague,
-                        Eplague => foe && x.ability == Plague,
+                        Treant | Reanimate => matches!(b.trigger, Asummon | Drink),
+                        Shield => b.trigger == if foe { Eshield } else { Ashield },
+                        Heal | Vitality => !foe && b.trigger == Ahp,
+                        Strength => !foe && b.trigger == Apower,
+                        Blessing | Grow => !foe && matches!(b.trigger, Ahp | Apower),
+                        Expose => foe && b.trigger == Emark,
+                        Siphon => {
+                            b.trigger == Ahp || foe && matches!(b.trigger, Dealt | Ehurt | Edeath)
+                        }
+                        Rob => {
+                            b.trigger == Arob
+                                || matches!(b.trigger, Ashield | Apower | Ahp)
+                                || foe && matches!(b.trigger, Dealt | Ehurt | Edeath)
+                        }
+                        Thorns => !foe && matches!(b.trigger, Dealt | Ehurt | Edeath),
                         _ => false,
-                    },
-                    Bomb => {
-                        if foe {
-                            b.trigger == Ehurt || (b.trigger == Edeath && position != Where::Kill)
-                        } else {
-                            matches!(b.trigger, Taken | Adeath)
-                        }
                     }
-                    Treant | Reanimate => matches!(b.trigger, Asummon | Drink),
-                    Shield => b.trigger == if foe { Eshield } else { Ashield },
-                    Heal | Vitality => !foe && b.trigger == Ahp,
-                    Strength => !foe && b.trigger == Apower,
-                    Expose => foe && b.trigger == Emark,
-                    Siphon => b.trigger == Ahp || foe && matches!(b.trigger, Dealt | Ehurt | Edeath),
-                    Rob => matches!(b.trigger, Ashield | Apower | Ahp),
-                    Thorns => false,
-                    _ => false,
                 };
                 if wakes {
                     out.push(Link {
@@ -632,8 +650,10 @@ pub fn links(c: &Content, team: &[Unit]) -> Vec<Link> {
                         node: x.key,
                         to: b.id,
                         trigger: b.trigger,
-                        maybe: matches!(b.trigger, Edeath | Adeath | Taken | Ehurt)
-                            || matches!(x.ability, Bomb | Plague | Reanimate),
+                        maybe: matches!(b.trigger, Edeath | Adeath | Taken | Ehurt | Anydeath)
+                            || matches!(x.ability, Bomb | Plague | Reanimate | Thorns)
+                            || (x.ability == Siphon && b.trigger == Ahp)
+                            || (x.ability == Rob && b.trigger != Arob),
                     })
                 }
             }

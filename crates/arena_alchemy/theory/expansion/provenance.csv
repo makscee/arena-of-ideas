@@ -1,0 +1,14 @@
+name,house,originalHex,event,target,ability,originalOffset,trigger,arrow,key,portrait,source
+Rose,Druids,ef6c00,AfterStrike,Owner,Thorns,2,strike,U,thorns,rose.expr,heroes/rose.unit.ron
+Pleader,Holy,fff176,AfterStrike,Owner,Blessing,0,strike,U,blessing,pleader.expr,heroes/pleader.unit.ron
+Almsgiver,Holy,fff176,AllySummon,Target,Blessing,2,asummon,L,blessing,almsgiver.expr,heroes/almsgiver.unit.ron
+Folla,Dragons,dc4405,AfterStrike,Owner,Grow,1,strike,U,grow,folla.expr,heroes/folla.unit.ron
+Scavenger,Dragons,dc4405,AnyDeath,Owner,Grow,0,anydeath,U,grow,scavenger.expr,heroes/scavenger.unit.ron
+Whistleblower,Rogues,ffd600,AllyDeath,TargetStateLast(LastAttacker),Expose,1,adeath,R,expose,whistleblower.expr,heroes/whistleblower.unit.ron
+Zombie_Bat,Death Knights,658d1b,AllyDeath,TargetStateLast(LastAttacker),Plague,0,adeath,R,plague,zombie_bat.expr,heroes/zombie_bat.unit.ron
+Pediatrician,Medics,42a5f5,AllySummon,Target,Vitality,2,asummon,L,vitality,pediatrician.expr,heroes/pediatrician.unit.ron
+Custodian,Paladins,f06292,AllySummon,Target,Shield,2,asummon,L,shield,custodian.expr,heroes/custodian.unit.ron
+Bat,Vampires,ba002f,AllyDeath,TargetStateLast(LastAttacker),Siphon,0,adeath,R,siphon,bat.expr,heroes/bat.unit.ron
+Saboteur,Rogues,ffd600,BattleStart,"WithVar(Faction, OppositeFaction, SlotUnit(I(0)))",Rob,0,start,R,rob,saboteur.expr,heroes/saboteur.unit.ron
+Rogue_Bat,Rogues,ffd600,AllyDeath,TargetStateLast(LastAttacker),Rob,0,adeath,R,rob,rogue_bat.expr,heroes/rogue_bat.unit.ron
+Distractor,Rogues,ffd600,"AllyUsedAbility(""Rob"")",RandomUnit(AllEnemyUnits),Expose,1,arob,R,expose,distractor.expr,heroes/distractor.unit.ron

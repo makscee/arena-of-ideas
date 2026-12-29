@@ -314,6 +314,8 @@ struct Actor<'a> {
     unit: Option<&'a Unit>,
     side: usize,
     s: State,
+    /// Rob can only take additions. Summons, too, have innate stats.
+    innate: (u32, u32),
     revived: bool,
     joined: usize,
     used: u32,
@@ -363,6 +365,7 @@ struct Battle<'a, const FULL: bool, const OLD: bool> {
     side_left: [u32; 2],
     fired: u32,
     previous_side: Option<usize>,
+    all_deaths: bool,
     /// Which events anybody here could hear, a bit each.
     ears: u32,
     out: Fight,
@@ -402,6 +405,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             fired: 0,
             previous_side: None,
             ears: 0,
+            all_deaths: false,
             out: Fight {
                 name: if FULL { "shop".into() } else { String::new() },
                 seed,
@@ -420,6 +424,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         for (s, team) in teams.iter().enumerate() {
             assert!(team.len() <= c.max_side && team.len() <= 7);
             for (i, u) in team.iter().enumerate() {
+                b.all_deaths |= u.trigger == T::Anydeath;
                 b.enter(s, i, Some(u), u.hp, "")
             }
         }
@@ -453,7 +458,9 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         if unit.is_none() {
             self.joins += 1;
         }
+        let power = unit.map_or(if OLD { 1 } else { hp.div_ceil(2) }, |u| u.p);
         self.all.push(Actor {
+            innate: (power, hp),
             unit,
             side,
             revived: false,
@@ -465,7 +472,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             hear: unit.and_then(|u| self.content.triggers[&u.trigger].hear),
             s: State {
                 alive: true,
-                p: unit.map_or(if OLD { 1 } else { hp.div_ceil(2) }, |u| u.p),
+                p: power,
                 hp: hp as i32,
                 max: hp,
                 ..State::default()
@@ -808,6 +815,17 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         } else {
             None
         };
+        // Scavenger's 2024 AnyDeath is an event only, not a transfer
+        // of the victim's HP. Only its survivors are eligible.
+        if self.all_deaths {
+            for side in self.order {
+                for w in survivors[side].iter() {
+                    if self.trigger(w) == Some(T::Anydeath) {
+                        self.push(w, 0, at, None);
+                    }
+                }
+            }
+        }
         self.happens(On::Dies, id, killer, exclude, state.max, at, before);
         if self.ears & ((1 << On::Inherit as u32) | (1 << On::Lead as u32)) != 0
             && before[s].iter().next() == Some(id)
@@ -1313,6 +1331,22 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                         effect!(v, self.hit(Some(w), OriginNode::Index(i), v, n))
                     }
                 }
+                Blessing | Grow => {
+                    // The two old Houses share +n/+n. Apply the increases
+                    // together, preserve wounds, publish HP then power once.
+                    // Converting the effect must not scale the chain below.
+                    let [num, den] = self.content.abilities[&ability].worth;
+                    let amount = (u64::from(n.a) * u64::from(num))
+                        .div_ceil(u64::from(den)).min(u64::from(CAP)) as u32;
+                    let add_each = mul(amount, n.c);
+                    let s = &mut self.all[t].s;
+                    let p = add_each.min(CAP - s.p);
+                    let h = add_each.min(CAP - s.max);
+                    s.p += p;
+                    s.max += h;
+                    s.hp += h as i32;
+                    growth = Some((t, p, h));
+                }
                 Siphon => {
                     effect!(t, self.hit(Some(w), OriginNode::Index(i), t, n));
                     let s = &mut self.all[w].s;
@@ -1328,7 +1362,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     }
                 }
                 Rob => {
-                    let own = self.all[t].unit.map_or((0, self.all[t].s.max), |u| (u.p, u.hp));
+                    let own = self.all[t].innate;
                     let x = &mut self.all[t].s;
                     let more = [x.sh, x.p.saturating_sub(own.0), x.max.saturating_sub(own.1)];
                     let best = (0..3).rev().max_by_key(|&k| more[k]).unwrap();
@@ -1542,6 +1576,14 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 Rob => {
                     if let Some(k) = robbed {
                         self.wake(side, k, gain, Some(w), cause, Some(w))
+                    }
+                    // Distractor listens for using Rob, including the hit
+                    // when the victim has no added resource.
+                    let listeners = self.rows[side];
+                    for id in listeners.iter() {
+                        if self.trigger(id) == Some(T::Arob) {
+                            self.push(id, 0, cause, None);
+                        }
                     }
                 }
                 Expose => self.gift(t, Some(w), cause, None, Some(T::Emark)),
