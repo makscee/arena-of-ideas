@@ -1,0 +1,151 @@
+{
+  "abilities": {
+    "grow": {
+      "colour": "dragon",
+      "likes": "us",
+      "line": "Give {} power and HP",
+      "name": "Grow",
+      "sides": {
+        "L": "ally",
+        "R": "front",
+        "U": "same"
+      },
+      "worth": [
+        1,
+        3
+      ]
+    },
+    "rob": {
+      "colour": "yellow",
+      "likes": "foe",
+      "line": "Steal bonus or hit {}",
+      "name": "Rob",
+      "sides": {
+        "L": "self",
+        "R": "enemy",
+        "U": "same"
+      }
+    },
+    "siphon": {
+      "colour": "red",
+      "likes": "foe",
+      "line": "Hit {}, heal self, overheal",
+      "name": "Siphon",
+      "sides": {
+        "L": "self",
+        "R": "enemy",
+        "U": "same"
+      }
+    },
+    "thorns": {
+      "colour": "orange",
+      "likes": "us",
+      "line": "Give {} Thorns",
+      "name": "Thorns",
+      "sides": {
+        "L": "ally",
+        "R": "front",
+        "U": "same"
+      }
+    }
+  },
+  "heroes": [
+    {
+      "ability": "thorns",
+      "hp": 5,
+      "level": 1,
+      "name": "Rose",
+      "p": 1,
+      "side": "U",
+      "tier": 1,
+      "trigger": "strike"
+    },
+    {
+      "ability": "rob",
+      "hp": 11,
+      "level": 9,
+      "name": "Rogue_Bat",
+      "p": 5,
+      "side": "R",
+      "tier": 3,
+      "trigger": "adeath"
+    },
+    {
+      "ability": "siphon",
+      "hp": 8,
+      "level": 9,
+      "name": "Bat",
+      "p": 4,
+      "side": "R",
+      "tier": 3,
+      "trigger": "adeath"
+    },
+    {
+      "ability": "expose",
+      "hp": 9,
+      "level": 3,
+      "name": "Whistleblower",
+      "p": 4,
+      "side": "R",
+      "tier": 2,
+      "trigger": "adeath"
+    },
+    {
+      "ability": "shield",
+      "hp": 9,
+      "level": 6,
+      "name": "Custodian",
+      "p": 4,
+      "side": "L",
+      "tier": 2,
+      "trigger": "asummon"
+    },
+    {
+      "ability": "grow",
+      "hp": 6,
+      "level": 1,
+      "name": "Folla",
+      "p": 2,
+      "side": "U",
+      "tier": 2,
+      "trigger": "strike"
+    },
+    {
+      "ability": "grow",
+      "hp": 8,
+      "level": 9,
+      "name": "Scavenger",
+      "p": 3,
+      "side": "U",
+      "tier": 3,
+      "trigger": "anydeath"
+    },
+    {
+      "ability": "vitality",
+      "hp": 8,
+      "level": 9,
+      "name": "Pediatrician",
+      "p": 3,
+      "side": "L",
+      "tier": 3,
+      "trigger": "asummon"
+    }
+  ],
+  "triggers": {
+    "anydeath": {
+      "line": "Another unit dies",
+      "mult": [
+        1,
+        1
+      ],
+      "name": "Any Death",
+      "sides": {
+        "L": "ally",
+        "R": "enemy",
+        "U": "self"
+      },
+      "source": null,
+      "where": "any"
+    }
+  }
+}

@@ -62,3 +62,73 @@ prefix. It cannot change a choice. The selected overlay must match
 one of the evaluated conditions exactly. Only compare results for
 the same named metrics. The forced purchasing, retention and field
 results come later and should be reported even if adverse.
+
+## One locked playtest, 29 December 2026
+
+I chose `health` for the private build after the three development
+fields. This is a research choice. The default library stays at 37. The
+eight additional offers use these printed values.
+
+| Hero | Tier | Power / HP | Level | What the trial asks |
+|---|---:|---|---:|---|
+| Rose | 1 | 1 / 5 | 1 | Can a striker win by answering hits? |
+| Whistleblower | 2 | 4 / 9 | 3 | Can a death open up the attacker for the next ally? |
+| Custodian | 2 | 4 / 9 | 6 | Can Shield protect a new body for long enough to act? |
+| Folla | 2 | 2 / 6 | 1 | Can Grow start with a single ordinary strike? |
+| Scavenger | 3 | 3 / 8 | 9 | Can ordinary deaths fuel a second route through the tower? |
+| Bat | 3 | 4 / 8 | 9 | Does returning the hit as HP help the buyer? |
+| Pediatrician | 3 | 3 / 8 | 9 | Does the next new body need HP or Shield? |
+| Rogue Bat | 3 | 5 / 11 | 9 | When does taking a bonus beat hitting? |
+
+Four screens covered 41 proposals and one shared control. Each had
+three independently grown towers and 768 starts. Samples, towers and
+reference scores for the original matched byte for byte between screens.
+Reproduce the following field means with `shortlist.py`.
+
+| Development set | Other finishes per start | Top pair | Two replies | Draws | Late hit ≥ 1M |
+|---|---:|---:|---:|---:|---:|
+| Original | 1.82% | 36.72% | 56.94% | 4.34% | 1.62% |
+| Initial 13 | 6.12% | 41.35% | 52.78% | 4.39% | 1.91% |
+| Calibrated 13 | 4.43% | 40.18% | 79.16% | 5.32% | 1.03% |
+| Eight with Holy | 2.73% | 39.21% | 68.06% | 5.60% | 1.54% |
+| Eight at half | 4.04% | 35.75% | 63.89% | 5.02% | 0.94% |
+| Eight at a quarter | 3.39% | 36.46% | 58.33% | 5.34% | 0.76% |
+| Scavenger 7 | 3.12% | 36.49% | 70.83% | 5.59% | 0.30% |
+| Without Rogue Bat | 4.17% | 41.44% | 63.89% | 4.82% | 0.99% |
+| Chosen eight | 4.43% | 32.31% | 61.11% | 5.25% | 0.75% |
+
+Other finishes are clears with no Summon Treant or Plague resolving
+and no Ally Summon firing over the final three floors. Top pair counts
+the most frequent trigger family and ability on the same actor among
+winners. The reply score uses the strict criterion for two kinds of counters.
+Draws cover all fights. Extreme hits cover floor seven onwards.
+
+Why these eight? The first thirteen expanded alternative routes most,
+but piled winners onto the same pair. Even after tuning, adding them all
+repeated a pair too often for my liking. In the chosen set that pair
+share was lower and other routes accounted for 11.02% of winners.
+Scavenger 7 had more counters and fewer huge hits. The choice of 9
+gave more other finishes on all three fields, while keeping +3/+3 on
+the first node. The alternative at half is close. Folla drops to 1 / 3
+and Scavenger to level 6 there, so it tests a different package.
+
+The main objections are real. The effective count of top trigger
+families dropped from 5.60 to 5.14. The draw goal is missed even
+before adding Rose. See [the opening study](OPENING.md). Across
+7,968 paired battles with Rob, actually stealing instead of always
+hitting rescued 78 and cost 67. Keep the eighth slot for the question
+above. Apply the earlier half-point judgment to the fresh comparison.
+
+These data earned a private playtest only. All three fields informed
+selection. Keep the original eight and their numbers fixed even if the
+supplementary Rose trials or final assessment favour another set.
+
+In the separate three-field replay with both summoning offers always
+passed, the fixed ninth-floor score per start was 23.30% in the original,
+29.28% in the chosen set and 29.40%, 29.65% and 30.11% at level 7,
+half and a quarter respectively. I see no useful separation among
+those four. This supports investigating independent routes and leaves
+the natural shop evidence above decisive for a private test. Keeping
+the new shop but muting Any Death in the same refusal exercise yielded
+28.54%. A large effect on finished Scavenger teams does not explain the
+whole improvement over the original.
