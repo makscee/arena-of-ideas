@@ -24,10 +24,10 @@ Maks approved the first ten pillars together (via T3, “sounds good, I agree”
 ### Targeting and seasons (M, 2026-12-29)
 
 - **Targets.** “front and random should be kept, as well as self, same target, and source”. Maks answered “yes” to directly targeting the summoner, healer or Shield giver through Source. When A shields B, Source points to A and Same Target to B. When A summons a Treant, Source points to A and Same Target to the Treant.
-- **HP and Split Shot.** Maks said “definitely remove this one” about Most Hurt Ally and “agree” to both changes. The Medic ability keeps Same Target and Random Ally, the outputs agreed for both Heal and Vitality before combining them. Split Shot still hits two units. Remove its Second Target output. Same Target continues on the first unit.
+- **HP and Split Shot.** Maks said “definitely remove this one” about Most Hurt Ally and “agree” to both changes. Vitality keeps Same Target and Random Ally, the outputs agreed for both Heal and Vitality before combining them. Split Shot still hits two units. Remove its Second Target output. Same Target continues on the first unit.
 - **Predictable triggers.** “we can't make every trigger unique in that sense, because they would be harder to intuitively plan with”. Triggers should share a few familiar arrangements of targets. Maks is comfortable with a few exceptions (“2-3 exceptions should be fine”).
 - **Ability outputs.** “we should make them mostly similar but weaker abilities could have way better outputs, this would give reasons to take any ability”. A useful choice of targets for the next ability can be a reason to take a piece.
-- **Shield.** For the ability Maks described that “takes all the shield from target and turns into value”, he chose “add for sure”. Add the Shield actually taken to the incoming value along with the ability's level. If a target goes from 20 to 30 Shield, the trigger sees 10. A level 2 ability taking all 30 would pass 42 to the next ability. The trigger alone takes nothing.
+- **Break.** For the ability Maks described that “takes all the shield from target and turns into value”, he chose “add for sure”. Add the Shield actually taken to the incoming value along with the ability's level. If a target goes from 20 to 30 Shield, the trigger sees 10. Level 2 Break takes all 30 and passes 42 to the next ability. The trigger alone takes nothing.
 - **Seasons.** Leave room to answer a dominant strategy with new content. Maks gave the example of “punishing any summons heavily if summons become best current strategy” and recalled that seasons “kept it alive”.
 
 ### Following a target through a chain (M, 2026-12-29)
@@ -72,7 +72,7 @@ These are the agreed outputs for the next build. An output is an available place
 - **Ricochet (Robots).** Maks answered “yes” to starting at half damage, having suggested it “could lose half dmg on each jump”. At 16 the hits are 8, 4, 2 and 1 on four different enemies. Each following branch receives 16 once.
 - **Bone Cannon (Warlocks).** Sacrifice the youngest other living ally. Maks said “bone cannon should target the youngest ally, so player doesn't have to think what "weakest" means”. Add that ally's remaining HP to the value, fire one shot for the total and pass that total on once. At 15 including the cannon's level, sacrificing an ally at 20/50 gives a 35 damage shot. A level 4 Magic Missile attached to it fires once for 39. Separately, an eligible death trigger gets 50, the fallen ally's effective max HP.
 - **Youngest** means the last ally to enter the fight who is still alive, excluding the cannon’s owner. Maks chose “Surgeon. The team enters front to back, so I can choose by dragging.” In the opening order Fighter, cannon, Surgeon, the cannon takes Surgeon even if Fighter was bought last. Each summon or returning ally becomes youngest on entry, wherever it lands. If it dies, use the most recent other survivor.
-- **Vitality.** “overheal is good but there must be a way to stack hp”. Maks replied “okay agree” to combining Heal and Vitality and “yes” to naming the single Medic ability Vitality. Restore missing HP first. Excess becomes overheal, a removable bonus to max HP. At 6/10, gaining 8 leaves the unit at 14/14. Another 8 brings it to 22/22.
+- **Vitality.** “overheal is good but there must be a way to stack hp”. Maks replied “okay agree” to combining Heal and Vitality and “yes” to naming the combined ability Vitality. Restore missing HP first. Excess becomes overheal, a removable bonus to max HP. At 6/10, gaining 8 leaves the unit at 14/14. Another 8 brings it to 22/22.
 - **Rob.** On Shield alone, “it can't depend on other house being in the game”. Maks answered “yes” to the original Rob stealing several bonuses simultaneously. Steal up to the ability's value from each bonus and give the stolen bonuses to the caster. At 8 against 12 Shield, 5 extra power and 20 unspent extra HP, take 8 Shield, 5 power and 8 HP. The chain passes 8 onward.
 - **Siphon.** “it can't depend on summons only, it is the job of trigger”. Maks answered “agree” to taking the full remaining extra HP and “ok agree” to taking zero from a unit that started at 10 HP, grew to 30/30 and is now at 5/30. Only current HP above starting HP is available. At 22/30 with 10 starting HP, Siphon takes 12. With 8 arriving including its level, Maks chose “Pass 20 and let the player attach Vitality”. Siphon grants no automatic HP to its caster.
 - **Removable HP debuff.** Maks said “it should take it via a debuff as well, just like additional hp works, so you can possibly remove that debuff to get more hp”. Siphon leaves the original HP bonus in place and applies a negative HP modifier. Removing that modifier gives the HP back.
@@ -88,22 +88,24 @@ These are the agreed outputs for the next build. An output is an available place
 
 **M · Death.** Maks chose “Death, with Plague, as you suggested”. Death replaces the Death Knights name for this build. Reanimate moves from Paladins to Death. A unit can now use Reanimate followed by Shield on the returning ally. Plague and Reanimate need separate units.
 
-**M · Paladins.** Maks chose “Yes, give Paladins both abilities”. One gives Shield. The other takes all Shield from the target and adds it to the chain. They need separate units. Both Shield triggers remain exclusive to Paladins. If an enemy with 20 Shield shields itself for 8, Enemy Shielded gets 8 and both Source and Same Target point to that enemy. The second ability at level 2 removes all 28 and passes 38. Its name is open.
+**M · Names.** Maks said “call new abilities Cleanse and Break”.
+
+**M · Paladins.** Maks chose “Yes, give Paladins both abilities”. Shield gives protection. Break takes all Shield from the target and adds it to the chain. They need separate units. Both Shield triggers remain exclusive to Paladins. If an enemy with 20 Shield shields itself for 8, Enemy Shielded gets 8 and both Source and Same Target point to that enemy. Level 2 Break removes all 28 and passes 38.
 
 **M · Druids.** Maks chose “Keep Thorns in Druids and let players assemble the pair”. Summon Treant and Thorns share a colour. A second unit can hear Ally Summoned and put Thorns on the new Treant through Same Target.
 
-**M · Medics.** On removing debuffs, Maks chose “Give Medics that second role in the first playtest”. A Medic can carry Vitality or the debuff removal ability. This gives players a way to remove Siphon's modifier from a living ally. The name and how its value affects one or more debuffs remain open.
+**M · Medics.** Maks chose “Give Medics that second role in the first playtest” and answered “yes” to removing up to the ability's value from each debuff independently. A Medic can carry Vitality or Cleanse. At 8, Cleanse reduces Plague from 12 to 4, clears Bomb 5 and Expose 2, and reduces Siphoned Out from 20 to 12. The ally regains 8 HP, so each eligible Ally Gains HP listener gets 8. Cleanse passes 8 onward.
 
-**Working roster.** 11 Houses and 18 abilities, including two with names still open. The final column illustrates choices a player can make with the rules above. It adds no trigger restrictions or hero assignments.
+**Working roster.** 11 Houses and 18 abilities. The final column illustrates choices a player can make with the rules above. It adds no trigger restrictions or hero assignments.
 
 | House | Abilities | What a player can build |
 |---|---|---|
 | Mages | Magic Missile | Concentrate a whole chain on one target. |
 | Rogues | Expose, Rob, Split Shot | Choose between setting up a hit, stealing bonuses and hitting two targets. |
 | Robots | Ricochet | Pick off several fragile enemies with the same shot. |
-| Paladins | Shield, convert Shield to value (unnamed) | Leave protection in place or spend it on another effect. Strip an enemy's Shield before the next hit. |
+| Paladins | Shield, Break | Leave protection in place or spend it on another effect. Strip an enemy's Shield before the next hit. |
 | Warriors | Strength | Give power to the front unit so each Strike starts bigger. |
-| Medics | Vitality, remove debuffs (unnamed) | Heal wounds and build up HP, or remove Siphon to restore suppressed HP. Both can wake Ally Gains HP. |
+| Medics | Vitality, Cleanse | Heal wounds and build up HP, or remove Siphon to restore suppressed HP. Both can wake Ally Gains HP. |
 | Dragons | Grow | Let one recipient wake both HP and power listeners. |
 | Vampires | Siphon | Convert extra HP into damage, healing or both through a fork. |
 | Druids | Summon Treant, Thorns | Grow a front line and punish enemies for attacking it. |
