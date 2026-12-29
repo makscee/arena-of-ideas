@@ -113,6 +113,25 @@ the **next** additions.
 python3 "$T/intake.py" "$W/next.json" "$W/next-full" --mode full --parent "$W/full" --jobs 3
 ```
 
+### Keep testing against the current game without accepting a change
+
+A full test can find a problem in the very first expansion. Keep the two
+histories for the **previous** game and leave the last proposal out.
+
+```sh
+python3 "$T/shop_reference.py" "$W/full" "$W/reference"
+python3 "$T/intake.py" "$W/alternative.json" "$W/alternative" --mode full --parent "$W/reference" --jobs 3
+```
+
+This saves the exact roster before the addition, the comparison settings
+and both measurement histories up to that roster. The reference folder
+must be outside the trial. It needs no game binaries or individual battle
+logs to reproduce the parent. The next comparison regrows that roster and
+checks the results against the saved measurements. The original study
+remains available to inspect why the proposal failed. Leave it intact.
+For a first comparison of 37 and 45, only the 37 become a reference.
+No folder or script can authorize a change to the live game.
+
 Keep each complete directory. The tool checks both historical records,
 inherits the previous tolerances unless explicitly changed and replays
 the parent. A change to mechanics, scoring panels or the historical result

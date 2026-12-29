@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 from assess import profile
 from intake import check, lineage, programs, targets
-from proposals import digest, keep
+from proposals import digest, keep, read
+from shop_reference import preserve
 from shop_view import library_panel, panel
 from test_limits import series
 
@@ -65,6 +66,60 @@ class Intake(unittest.TestCase):
         )
         self.assertIn("First library · -6.00 (-6.00 to -6.00) · warning", later)
         self.assertIn("Previous · -3.00 (-3.00 to -3.00) · inside", later)
+
+    def make_source(self, source):
+        def row(roster):
+            fields = {str(i): 1 for i in range(10)}
+            return {
+                "id": digest(roster),
+                "offers": len(roster["heroes"]),
+                "results": fields,
+                "access": {name: fields for name in roster["heroes"]},
+            }
+
+        keep(source / "original.json", self.first)
+        keep(source / "proposal.json", self.latest)
+        keep(
+            source / "request.json",
+            {"mode": "full", "base": self.before["id"], "trial": self.after["id"]},
+        )
+        keep(
+            source / "history.json",
+            {**self.archive, "anchor": self.first, "series": [row(self.first), row(self.latest)]},
+        )
+        keep(source / "limits/archive.json", self.archive)
+        keep(source / "limits/settings.json", self.spec)
+
+    def test_freeze_comparison_without_accepting_any_offer(self):
+        src = self.root / "trial"
+        dst = self.root / "reference"
+        self.make_source(src)
+        for _ in range(2):
+            self.assertEqual(preserve(src, dst), 1)
+            base, _ = lineage(dst)
+            self.assertEqual(read(base), self.first)
+            for name in ("history.json", "limits/archive.json"):
+                self.assertEqual(
+                    [r["id"] for r in read(dst / name)["series"]], [digest(self.first)]
+                )
+                self.assertEqual(len(read(src / name)["series"]), 2)
+        (dst / "limits/settings.json").write_text("{}")
+        with self.assertRaisesRegex(ValueError, "reference folder"):
+            lineage(dst)
+
+    def test_reference_needs_full_history(self):
+        src = self.root / "trial"
+        dst = self.root / "reference"
+        self.make_source(src)
+        with self.assertRaisesRegex(ValueError, "outside"):
+            preserve(src, src / "reference")
+        hist = read(src / "history.json")
+        del hist["series"][0]["results"]["9"]
+        (src / "history.json").unlink()
+        keep(src / "history.json", hist)
+        with self.assertRaisesRegex(ValueError, "incomplete benchmark"):
+            preserve(src, dst)
+        self.assertFalse(dst.exists())
 
     def test_full_build_records_the_additional_kernels(self):
         self.assertEqual(targets("validate"), ["examples/choice", "examples/openers"])

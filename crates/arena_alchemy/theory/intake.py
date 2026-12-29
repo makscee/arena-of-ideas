@@ -31,11 +31,21 @@ def lineage(folder):
     if (
         prev.get("format") != 1
         or any(h[k] != prev[k] for k in ("panels", "protocol"))
-        or len(ids) < 2
+        or not ids
+        or (len(ids) == 1 and h.get("status") != "reference measurements only")
         or ids != [r["id"] for r in prev["series"]]
     ):
         raise ValueError("use the same complete parent in both archives")
-    return base, [digest(h), digest(prev)]
+    hashes = [digest(h), digest(prev)]
+    if h.get("status") == "reference measurements only":
+        receipt = read(folder / "reference-only.json")
+        if receipt != {
+            "parent": ids[-1],
+            "archives": hashes,
+            "settings": digest(read(folder / "limits/settings.json")),
+        }:
+            raise ValueError("the reference folder has changed")
+    return base, hashes
 
 
 def targets(mode):
@@ -183,7 +193,11 @@ if __name__ == "__main__":
     p.add_argument("out", type=Path)
     p.add_argument("--mode", choices=("validate", "smoke", "full"), default="validate")
     p.add_argument("--jobs", type=int, default=2)
-    p.add_argument("--parent", type=Path, help="directory of the last accepted full trial")
+    p.add_argument(
+        "--parent",
+        type=Path,
+        help="directory of the last accepted full trial or its saved reference",
+    )
     p.add_argument("--separate", action="store_true", help="also try each new offer by itself")
     p.add_argument("--settings", type=Path, help="full comparison margins, set before the run")
     args = p.parse_args()
