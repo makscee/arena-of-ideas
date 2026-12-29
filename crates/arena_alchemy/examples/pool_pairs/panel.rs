@@ -92,7 +92,7 @@ impl<'a> Bank<'a> {
 
 pub struct Duel<'a> {
     pub team: &'a [Unit],
-    seed: u32,
+    pub seed: u32,
 }
 
 impl Duel<'_> {

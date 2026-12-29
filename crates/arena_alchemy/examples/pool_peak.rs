@@ -52,7 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut path = vec![];
         for action in actions {
             if run.floor == 10 && action == Action::StartFight {
-                let case = json!({"peak":{"run":run,"path":path,"best":{"hit":0,"unit":""},"top":[],"fingerprint":c.fingerprint(),"rules_version":2}});
+                let case = json!({"peak":{"run":run,"path":path,"best":{"hit":0,"unit":""},"top":[],"fingerprint":c.fingerprint(),"rules_version":c.rules_version}});
                 let f = run.act(&c, &chosen, action)?.unwrap();
                 assert_eq!(f.seed, seed);
                 assert_eq!(run.team, a);

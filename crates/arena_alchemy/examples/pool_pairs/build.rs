@@ -17,6 +17,11 @@ pub struct Building {
     aligned_edits: usize,
     aligned_swing10: usize,
     aligned_swing10_pct: Margin,
+    aligned_verified_swing10: usize,
+    aligned_verified_swing10_pct: Margin,
+    aligned_rejected_wrong_side: usize,
+    aligned_rejected_inactive: usize,
+    pub sensible: sensible::Summary,
     context_pairs: usize,
     context_ties: usize,
     context_flips: usize,
@@ -27,7 +32,7 @@ pub struct Building {
 // Sensitivity check for a trivial way to get large differences (for example
 // aiming a shot at an ally). Affinity describes ordinary targets, so even
 // aligned branches may fail, hit friends or have no target in a given fight.
-fn aligned(c: &Content, unit: &Unit) -> bool {
+pub(super) fn aligned(c: &Content, unit: &Unit) -> bool {
     unit.nodes.iter().all(|n| {
         let likes = c.abilities[&n.ability].likes;
         likes == Affinity::Any || unit.reach(c, n.parent, n.dir).side == likes
@@ -37,7 +42,7 @@ fn aligned(c: &Content, unit: &Unit) -> bool {
 #[derive(Default)]
 pub struct History {
     owner: BTreeMap<u32, String>,
-    seals: BTreeMap<u32, (Trigger, usize)>,
+    seals: BTreeMap<u32, (Unit, usize)>,
     deployed: BTreeSet<Vec<u32>>,
 }
 
@@ -118,7 +123,7 @@ fn peer(c: &Content, u: &Unit) -> Option<Unit> {
 }
 
 impl History {
-    pub fn before(&mut self, r: &Run, action: &Action, index: usize) {
+    pub fn before(&mut self, c: &Content, r: &Run, action: &Action, index: usize) {
         match *action {
             Action::Buy { offer, .. } => {
                 if let Some(o) = r.offers.get(offer).and_then(Option::as_ref) {
@@ -127,7 +132,14 @@ impl History {
             }
             Action::Seal => {
                 if let Some(f) = &r.fusion {
-                    self.seals.insert(f.other.id, (f.other.trigger, index));
+                    let u = r.at(f.unit).unwrap();
+                    let alt = if u.trigger != f.other.trigger {
+                        u.swap(c, &f.other, &f.moved)
+                            .expect("legal historical trigger swap")
+                    } else {
+                        u.clone()
+                    };
+                    self.seals.insert(u.id, (alt, index));
                 }
             }
             _ => {}
@@ -216,7 +228,8 @@ impl History {
             let mut trigger_edit = None;
             // A seal is irrevocable. The alternative is historical, not a
             // trigger the player can pick now or from a discarded ancestor.
-            let (other, seal) = self.seals[&u.id];
+            let (swapped, seal) = &self.seals[&u.id];
+            let other = swapped.trigger;
             if other != u.trigger {
                 a.building.distinct_trigger += 1;
                 let mut v = u.clone();
@@ -229,11 +242,14 @@ impl History {
                         unit: v,
                         screen: screen.score(c, &team) - base[0],
                         check: 0,
-                        seal_index: Some(seal),
+                        seal_index: Some(*seal),
                     });
                 }
             }
+            team[i] = u.clone();
+            sensible::audit(c, &mut team, i, (swapped, *seal), panels, base, at, a);
             let mut aligned_swing = false;
+            let mut verified = false;
             if aligned(c, u)
                 && let Some(e) = wires
                     .iter()
@@ -245,7 +261,21 @@ impl History {
                 team[i] = e.unit.clone();
                 let delta = check.score(c, &team) - base[1];
                 aligned_swing = check.pp(delta).abs() >= 10. && delta.signum() == e.screen.signum();
+                if aligned_swing {
+                    // Preserve the frozen count. Independently validate the
+                    // same winner, without selecting another if it fails.
+                    team[i] = u.clone();
+                    let (pp, wrong, inactive) = sensible::pair(c, &mut team, i, &e.unit, check);
+                    assert_eq!(pp, check.pp(delta));
+                    a.building.aligned_rejected_wrong_side += usize::from(wrong);
+                    a.building.aligned_rejected_inactive += usize::from(inactive);
+                    verified = !wrong && !inactive;
+                }
             }
+            a.building.aligned_verified_swing10 += usize::from(verified);
+            a.building
+                .aligned_verified_swing10_pct
+                .add(at.start, if verified { 100. } else { 0. });
             a.building.aligned_swing10 += usize::from(aligned_swing);
             a.building
                 .aligned_swing10_pct

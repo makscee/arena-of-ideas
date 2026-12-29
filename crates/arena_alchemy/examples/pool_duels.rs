@@ -30,7 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for line in BufReader::new(fs::File::open(dir.join("runs.jsonl"))?).lines() {
             let r: Entry = serde_json::from_str(&line?)?;
             assert_eq!(r.fingerprint, fingerprint);
-            assert_eq!(r.rules_version, 2);
+            assert_eq!(r.rules_version, c.rules_version);
             assert_eq!(r.field, 755800 + f);
             *starts.entry(r.policy.clone()).or_default() += 1;
             if r.floor == c.floors {
