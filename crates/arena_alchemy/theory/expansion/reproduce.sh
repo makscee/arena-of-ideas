@@ -61,6 +61,13 @@ for stage in "$@"; do
   python3 "$Z/components.py" "$folder/pool" "$folder/compare" "$D/fields" "$folder/diagnosis" \
       --cases $cases --blocks 0 1 2 --compute
   ;;
+ spend)
+  for case_name in current expanded; do
+   for step in train learn test score; do
+    python3 "$Z/spend.py" "$D" "$O" "$case_name" "$step" --jobs "$J"
+   done
+  done
+  ;;
  first-rows)
   python3 "$Z/first_rows.py" "$O/intake" replay --jobs "$J"
   python3 "$Z/first_rows.py" "$O/intake" score

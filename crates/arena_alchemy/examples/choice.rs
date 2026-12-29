@@ -14,6 +14,8 @@ mod partners;
 mod record;
 #[path = "choice/shelf.rs"]
 mod shelf;
+#[path = "choice/spend.rs"]
+mod spend;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Snapshot {
@@ -189,6 +191,17 @@ fn at_seal(r: &Run, key: u32, owner: Option<Trigger>) -> Option<Trigger> {
 
 impl Study<'_> {
     fn play(&self, s: &Snapshot, j: &Job, arm: Arm, draws: &[Draws]) -> Option<record::Outcome> {
+        self.continue_shop(s, j, arm, draws, true)
+    }
+
+    fn continue_shop(
+        &self,
+        s: &Snapshot,
+        j: &Job,
+        arm: Arm,
+        draws: &[Draws],
+        untouched: bool,
+    ) -> Option<record::Outcome> {
         use Arm::*;
         let mut r = s.run.clone();
         let mut shopper = s.bot;
@@ -239,7 +252,9 @@ impl Study<'_> {
             // pool AND the replay panel. Rerolls can spend different amounts
             // of gold. Resynchronise the streams at each shop and battle.
             r.rng = Rng(d.roll);
-            shopper.see(&c, &r);
+            if i > 0 || untouched {
+                shopper.see(&c, &r);
+            }
             let mut notes = record::Turn::default();
             let mut actions = vec![];
             if i == 0 {
@@ -406,6 +421,26 @@ fn main() {
             let mut w = BufWriter::new(fs::File::create(&a[5]).unwrap());
             shelf::sample(&lab, &colours, n(6) as u32, n(7), n(8), &mut w);
         }
+        "spend" => {
+            assert_eq!(
+                a.len(),
+                9,
+                "spend CONTENT PRACTICE TEST CHECK SNAP OUT SEED THREADS"
+            );
+            let test = tower(&a[3]);
+            let check = tower(&a[4]);
+            let lab = Study {
+                content: &c,
+                practice: &practice,
+                test: &test,
+                check: &check,
+                quiet: quiet_slot(&c),
+            };
+            let rows = read_lines::<Snapshot>(&a[5]);
+            let mut out = BufWriter::new(fs::File::create(&a[6]).unwrap());
+            spend::sample(&lab, &rows, n(7) as u32, n(8), &mut out);
+            out.flush().unwrap();
+        }
         "branch" | "partners" => {
             assert_eq!(
                 a.len(),
@@ -438,7 +473,7 @@ fn main() {
                 w.flush().unwrap();
             }
         }
-        _ => panic!("expected shops, branch, partners or shelf"),
+        _ => panic!("expected shops, branch, partners, spend or shelf"),
     }
 }
 
