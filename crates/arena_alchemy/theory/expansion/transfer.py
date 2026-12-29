@@ -233,7 +233,18 @@ def final_roles(c, teams):
     heroes = {h["name"]: h for h in c["heroes"]}
     counters = {
         name: dict.fromkeys(
-            ("present", "active", "own", "different", "donor", "donorOnly", "source"), 0
+            (
+                "present",
+                "active",
+                "own",
+                "different",
+                "donor",
+                "donorOnly",
+                "source",
+                "named",
+                "possible",
+            ),
+            0,
         )
         for name in heroes
     }
@@ -243,8 +254,12 @@ def final_roles(c, teams):
         origin = team["origins"]
         roles, _ = explain(c, origin)
         # Multiple copies can be on the same board. Record each job once per climb.
-        original, changed = set(), set()
+        original, changed, named = set(), set(), set()
         for u in origin["last"][-1]:
+            if u["fired"]:
+                owners = {origin["purchases"][str(k)] for k in u["listeners"]}
+                if len(owners) == 1:
+                    named.update(owners)
             for n in u["nodes"]:
                 if not n["active"]:
                     continue
@@ -255,6 +270,7 @@ def final_roles(c, teams):
         donors = roles["final", "activeStack"]
         assert {k for unit in team["looks"] for k in unit} == present
         assert active == original | changed
+        assert roles["final", "heard"] <= named <= roles["final", "possible"] <= present
         for key, names in (
             ("present", present),
             ("active", active),
@@ -263,6 +279,8 @@ def final_roles(c, teams):
             ("donor", donors),
             ("donorOnly", donors - present),
             ("source", roles["final", "heard"]),
+            ("named", named),
+            ("possible", roles["final", "possible"]),
         ):
             for h in names:
                 counters[h][key] += 1

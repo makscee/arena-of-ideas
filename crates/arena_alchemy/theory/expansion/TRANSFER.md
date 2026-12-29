@@ -75,3 +75,10 @@ without any corresponding portrait. Count each role once per climb.
 A team can use several copies. A different trigger means the ability
 survived a fusion with another listener. Its presence does not establish
 which component made the difference between a win and a loss.
+
+A retained trigger can have two identical sources after fusion.
+Report three counts to avoid treating uncertain ownership as a discarded
+trigger. `source` requires a single purchase. `named` credits any firing
+whose possible sources all have that hero's name. `possible` credits all
+plausible names. The last two bound how often the hero supplied a firing
+trigger. These are bounds from attribution, separate from sampling error.

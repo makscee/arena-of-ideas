@@ -49,6 +49,20 @@ class Fit(unittest.TestCase):
         self.assertEqual(roles["Keeper"]["active"], 0.0)
         self.assertEqual(roles["Caster"]["donorOnly"], 100.0)
         self.assertEqual(roles["Caster"]["present"], 0.0)
+        ambiguous = win("taken", 1)
+        ambiguous["origins"]["last"][-1][0]["listeners"] = [1, 2]
+        bounds = transfer.final_roles(self.full, [ambiguous])
+        self.assertEqual(bounds["Passer"]["source"], 0)
+        self.assertEqual(bounds["Passer"]["named"], 0)
+        self.assertEqual(bounds["Passer"]["possible"], 100)
+        # When both possible donors have the same name the purchase remains
+        # ambiguous but the hero is known.
+        ambiguous["origins"]["purchases"]["2"] = "Passer"
+        ambiguous["looks"] = [["Passer", "Passer"]]
+        bounds = transfer.final_roles(self.full, [ambiguous])
+        self.assertEqual(bounds["Passer"]["source"], 0)
+        self.assertEqual(bounds["Passer"]["named"], 100)
+        self.assertEqual(bounds["Passer"]["possible"], 100)
         with self.assertRaises(ValueError):
             transfer.final_roles(self.full, [])
 
