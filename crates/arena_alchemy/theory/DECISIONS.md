@@ -313,8 +313,11 @@ python3 "$T/shop_view.py" "$W/trial" "$W/choices.html"
 ```
 
 Open the file locally. Choose a hero and switch between purchases,
-battle effects, a visible rule and partners. The same code also reads
-short trials, with estimates labelled as preliminary. The page uses
+battle effects, a visible rule, partners and example shops. The Shops
+tab gives the first eligible saved shop for each side of the rule. It
+keeps the mean across continuations separate from the actual moves and
+first activation in one draw. The same code also reads short trials,
+with estimates labelled as preliminary. The page uses
 only data inside that file. It cannot change a roster or a save.
 The raw measurements and the reasons for holding a proposal remain in
 `review.json`, `REVIEW.md` and the tables alongside them.

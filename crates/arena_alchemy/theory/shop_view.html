@@ -8,7 +8,7 @@
 #offer-view button{padding:5px;border-radius:7px}
 #offer-view button:focus-visible,#offer-view select:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 #offer-view button:hover{border-color:var(--acc)}
-#offer-view nav{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;margin:12px 0}
+#offer-view nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px;margin:12px 0}
 #offer-view nav button{border:0;border-bottom:3px solid transparent;border-radius:0;color:var(--dim);font-size:.93rem;font-weight:500}
 #offer-view nav button[aria-pressed=true]{color:var(--acc);border-color:var(--acc);background:var(--box)}
 #offer-view .ov-name{font-size:1.2rem;font-weight:600;margin:1.1rem 0 .25rem}
@@ -28,6 +28,16 @@
 #offer-view .ov-stat span{display:block}
 #offer-view .ov-number{font-variant-numeric:tabular-nums;font-weight:600;font-size:1.07rem}
 #offer-view ul{padding-left:20px}
+#offer-view .ov-event{border-left:3px solid var(--acc);padding-left:10px;font-size:.95rem}
+#offer-view .ov-story{padding:.8rem 0;border-top:1px solid var(--line);margin-top:1rem}
+#offer-view .ov-options{display:flex;flex-wrap:wrap;gap:.45rem;margin:.75rem 0}
+#offer-view .ov-options span{background:var(--box);border-radius:5px;padding:4px 8px;font-size:.9rem}
+#offer-view .ov-options span[data-pick]{color:var(--acc);outline:1.5px solid currentColor}
+#offer-view .ov-result{display:grid;grid-template-columns:1.3fr repeat(3,1fr);gap:4px;border-bottom:1px solid var(--line);padding:.5rem 0;font-size:.95rem;font-variant-numeric:tabular-nums}
+#offer-view .ov-result span:not(:first-child){text-align:right}
+#offer-view .ov-details{border:1px solid var(--line);padding:.65rem .75rem;margin:.75rem 0;border-radius:8px;font-size:.92rem}
+#offer-view .ov-details summary{cursor:pointer}
+@media(max-width:420px){#offer-view .ov-result{font-size:.83rem}}
 @media(max-width:580px){
 #offer-view .ov-row{grid-template-columns:minmax(0,1fr) auto;gap:2px 6px}
 #offer-view .ov-metric{grid-column:1;grid-row:2}
@@ -51,6 +61,7 @@
 <button type="button" aria-pressed="false">Fight</button>
 <button type="button" aria-pressed="false">Decide</button>
 <button type="button" aria-pressed="false">Team</button>
+<button type="button" aria-pressed="false">Shops</button>
 </nav>
 <div class="ov-body" aria-live="polite"></div>
 <noscript>Turn on JavaScript for the individual choices. All data is in this file.</noscript>
@@ -74,7 +85,8 @@ const note=s=>make(body,'p',s,'ov-note');
 const summary=s=>make(body,'p',s,'ov-callout');
 const p=s=>make(body,'p',s);
 let section=0;
-offers.sort((a,b)=>a.type.localeCompare(b.type)||a.id.localeCompare(b.id));
+const byHero=new Map(offers.map(h=>[h.id,h]));
+offers.sort((a,b)=>a.id.localeCompare(b.id));
 for(const [id,label] of [['expanded','Proposed additions'],['current','Original library']]){
  const members=offers.filter(o=>o.type===id);
  if(!members.length)continue;
@@ -111,14 +123,44 @@ function chart(rows,smoke){
  note(smoke?'Points in fight win rate. These estimates are too early to judge.':
  'Each dot is a change in percentage points. The middle line is zero. Ranges show 95% intervals across enemy fields. Treat individual ranges as estimates.');
 }
+function examples(h){
+ const cases=h.examples||[];
+ if(!cases.length){summary('No saved shop for this offer.');return}
+ summary('The first eligible shops in the sample for each answer to the rule. See Decide for the test across many shops.');
+ const label={buy:'Recruit',pass:'Pass',stack:'Stack'};
+ for(const q of cases){
+  const area=make(body,'div','','ov-story');
+  make(area,'div','Floor '+q.floor+' · '+q.gold+' gold · '+q.lives+(q.lives===1?' life':' lives'));
+  make(area,'p','Team · '+q.team);
+  make(area,'p','Bench · '+q.bench,'ov-note');
+  const offers=make(area,'div','','ov-options');
+  for(const [i,o] of q.offers.entries()){
+   const n=make(offers,'span',o); if(i===q.slot)n.dataset.pick='yes';
+  }
+  const action=q.side==='recruit'?'recruit':q.side==='pass'?'pass':null;
+  make(area,'p',(action?'The rule says '+action+'. ':'')+'Scores average '+q.reps+(q.reps===1?' hidden continuation.':' matched hidden continuations.'),'ov-note');
+  const row=items=>{const el=make(area,'div','','ov-result');for(const t of items)make(el,'span',t)};
+  row(['Action','Now','Three','Clear']);
+  for(const arm of q.choices)row([label[arm.action],pc(arm.first),pc(arm.three),pc(arm.clear)]);
+  make(area,'p','Now and Three show wins in the next fight and across the next three. Clear means finishing the tower.','ov-note');
+  const card=make(area,'details','','ov-details');
+  make(card,'summary','What happened in the first draw');
+  for(const arm of q.choices){
+   make(card,'p',label[arm.action]+' · '+(arm.moves.map(clean).join(' → ')||'No further moves'));
+  }
+  make(card,'p','Team after recruiting · '+q.after);
+  make(card,'p',q.event,'ov-event');
+ }
+}
 function draw(){
- const h=offers[chooser.selectedIndex]; if(!h)return;
+ const h=byHero.get(chooser.value); if(!h)return;
  const c=h.card,hold=h.hold,r=h.rule,other=h.again,early=h.early,opp=h.reply;
  title.replaceChildren();body.replaceChildren();
  make(title,'div',clean(h.id)+' · '+h.trigger+' '+h.side+' '+h.ability,'ov-name');
  make(title,'div',(h.type==='current'?'Original':'Proposed')+' · Tier '+c.tier+' · '+c.p+' power · '+c.hp+' HP · Level '+c.level,'ov-note');
  for(const [i,b] of buttons.entries())b.setAttribute('aria-pressed',String(section===i));
  if(h.smoke&&section===2)summary('This example only checks the tools. The rule has too few observations to judge.');
+ if(section===4){examples(h);return}
  if(section===0){
   summary(c.shops+' offers on floors '+c.window+'. Pass skips this hero in the current row. Both choices let the bot keep shopping.');
   stats([['Starts with an offer',pc(c.available)],['Bought and fielded',pc(c.field)],['Legal upgrades',c.stackN+' / '+c.shops]]);
@@ -190,9 +232,8 @@ prev.onclick=()=>{chooser.selectedIndex=(chooser.selectedIndex+offers.length-1)%
 next.onclick=()=>{chooser.selectedIndex=(chooser.selectedIndex+1)%offers.length;draw()};
 buttons.forEach((b,i)=>b.onclick=()=>{section=i;draw()});
 function find(hero,tab){
- const target=offers.findIndex(o=>o.id===hero);
- if(target<0)return;
- chooser.selectedIndex=target;section=tab||0;
+ if(!byHero.has(hero))return;
+ chooser.value=hero;section=tab||0;
  let parent=view.closest('details');
  while(parent){parent.open=true;parent=parent.parentElement?.closest('details')}
  draw();view.scrollIntoView({block:'start'});chooser.focus({preventScroll:true});

@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from proposals import digest, keep
-from shop_view import fragment, select, study
+from shop_view import examples, fragment, select, study
 
 
 class ViewTests(unittest.TestCase):
@@ -25,6 +25,42 @@ class ViewTests(unittest.TestCase):
         embedded = re.search(r'<script type="application/json">(.*?)</script>', text)
         self.assertEqual(json.loads(embedded[1]), rows)
         self.assertNotIn("innerHTML", text)
+
+    def test_attach_visible_shops_to_the_right_offer(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "examples.json"
+            self.assertEqual(examples(path, {}, ["Fighter"]), {"Fighter": []})
+            arm = {
+                "three": 52.3,
+                "first": 61.2,
+                "clear": 8.3,
+                "moves": ["Buy Fighter"],
+                "battle": {"chain": [], "units": {"B0": ["unseen enemy"]}},
+                "firstTeam": [{"names": ["Fighter"]}],
+            }
+            story = {
+                "before": {
+                    "floor": 5,
+                    "gold": 6,
+                    "lives": 2,
+                    "team": [],
+                    "bench": [],
+                    "offers": [{"names": ["Fighter"], "frozen": False}],
+                },
+                "hero": "Fighter",
+                "side": "recruit",
+                "slot": 0,
+                "reps": 12,
+                "arms": {"pass": arm, "buy": arm},
+            }
+            keep(path, [story])
+            shown = examples(path, {}, ["Fighter"])["Fighter"][0]
+            self.assertNotIn("unseen enemy", str(shown))
+            self.assertEqual([k["action"] for k in shown["choices"]], ["buy", "pass"])
+            self.assertEqual(shown["choices"][0]["three"], 52.3)
+            self.assertEqual(shown["after"], "Fighter")
+            with self.assertRaisesRegex(ValueError, "do not belong"):
+                examples(path, {}, ["Keeper"])
 
     def test_refuse_missing_or_replaced_results(self):
         with tempfile.TemporaryDirectory() as temp:

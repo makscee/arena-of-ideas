@@ -10,6 +10,7 @@ from pathlib import Path
 
 from proposals import digest, read
 from shop_review import owners, table
+from shop_stories import hook, name, roster
 from shop_test import DEFAULT
 
 HERE = Path(__file__).resolve().parent
@@ -22,6 +23,46 @@ def select(row, fields, metrics=""):
     for k in metrics.split():
         cols += [k, k + "Lo", k + "Hi"]
     return {k: row[k] for k in cols if row.get(k) not in (None, "")}
+
+
+def examples(path, content, names):
+    """Retain the visible decision and labels. Do not copy the hidden team."""
+    result = {h: [] for h in names}
+    if not path.exists():
+        return result
+    for r in read(path):
+        h = r["hero"]
+        s = r["before"]
+        if h not in result or s["offers"][r["slot"]]["names"] != [h]:
+            raise ValueError("shop examples do not belong to these offers")
+        picks = []
+        for action in ("buy", "pass", "stack"):
+            if action not in r["arms"]:
+                continue
+            arm = r["arms"][action]
+            picks.append({"action": action, **select(arm, "first three clear moves")})
+        battle = r["arms"]["buy"]["battle"]
+        chain = hook(content, battle)
+        result[h].append(
+            {
+                **select(r, "side slot reps"),
+                **select(s, "gold lives floor"),
+                "team": roster(s["team"]),
+                "bench": roster(s["bench"]),
+                "offers": [
+                    name(u) + (" (frozen)" if u["frozen"] else "") if u else "Empty"
+                    for u in s["offers"]
+                ],
+                "choices": picks,
+                "after": roster(r["arms"]["buy"]["firstTeam"]),
+                "event": (
+                    f"Floor {battle['floor']}, turn {battle['chain'][-1]['turn']}. {chain}."
+                    if chain
+                    else "The recruit’s ability had no visible effect in the first three fights of this draw."
+                ),
+            }
+        )
+    return result
 
 
 def study(root, original=False):
@@ -58,6 +99,7 @@ def study(root, original=False):
         changes = {}
     if set(cards) != set(added):
         raise ValueError(f"{name} has missing or extra assessment rows")
+    stories = examples(post / ("realShops" if original else "examples") / "examples.json", c, added)
     by_name = {h["name"]: h for h in c["heroes"]}
     position = owners(links / "position.csv")
     relations = table(links / "links.csv")
@@ -85,6 +127,7 @@ def study(root, original=False):
             "id": h,
             "type": name,
             "smoke": smoke,
+            "examples": stories[h],
             "trigger": c["triggers"][u["trigger"]]["name"],
             "ability": c["abilities"][original_key]["name"],
             "side": {"U": "↑", "R": "→", "L": "←"}[u["side"]],
