@@ -243,3 +243,105 @@ first sampled floor 5–8 shop for each of the 37 names in field zero on
 both purchase paths produced byte-identical logs for all 341 fights,
 comparing the preceding binary against the mixed simulation. The console
 and public roster do not set the flag.
+
+## Run the intake check
+
+From the repository root, with Python 3.11+ and Rust installed, use a
+separate output directory for each submission and each mode.
+
+```sh
+T=crates/arena_alchemy/theory
+W="$HOME/drafts/arena-trials"
+export CARGO_TARGET_DIR="$W/build"
+export PYTHONDONTWRITEBYTECODE=1
+cargo build --locked --release -p arena_alchemy --bin balance \
+  --example probe --example choice --example duels --example answers --example yardstick
+python3 "$T/proposals.py" "$W/controls"
+python3 "$T/assess.py" "$W/controls/twins.json" "$W/input-check" --mode validate
+python3 "$T/assess.py" "$W/controls/twins.json" "$W/dry-run" --mode smoke
+python3 "$T/assess.py" "$W/controls/batch.json" "$W/trial" --mode full --jobs 3 --separate
+```
+
+The first command after the build writes already-existing test cases.
+`twins` clones Keeper and Ritualist. `listener` takes the existing
+`native.py` reaction to a nearby hurt ally. `gift` uses an existing
+`visitors.py` shield action. `batch` uses four numbered slots from
+`visitors.py`'s ordinary control. They are test fixtures. For real
+proposals substitute a file with the author's material.
+
+Use a full library with new entries appended, or an overlay using the
+same `heroes`, `triggers` and `abilities` keys as content.json. Include
+only the additions in an overlay. A trigger or ability must have at
+least one carrier. An optional `assays` array in an overlay places a
+supplied change on a specified existing carrier. Each entry supplies
+`on` (the exact existing name) and any subset of `trigger`, `ability`
+and `side`. Unchanged properties, including stats, come from that
+carrier. The temporary label keeps the old offer distinct. A locked
+trigger requires the carrier's ability to have its colour. An input
+can use a free colour supported by this engine and spare slots from
+x0–x23 and y0–y23. Leave one x slot unused for muted rematches.
+
+An identical starting signature is a warning, including inside the
+batch. Different tiers and stats may still justify a second offer.
+Duplicate detection checks exact native identifiers or structurally
+identical data definitions ignoring display text. A different program
+that happens to do the same thing still needs human review. Keep the
+base untouched. Unsupported verbs or engine extensions need a worked
+battle and parity tests before admission. Do not silently reinterpret
+a submission to make it score.
+
+**Read REVIEW.md first.** Validation runs the real content and unit
+checks. Smoke exercises the pipeline cheaply and omits the large
+counter cohorts. It cannot certify balance. Full runs use the same
+ten fields, two shoppers, purchase comparisons, learned rules and
+counter criteria as this study. The generic shopping rule learns
+on up to eight sampled offers per incumbent per training field.
+New names can never be one another's economic controls or matched
+rivals. An incomplete counter sample holds the recommendation and
+prevents inheritance of the scores. `--separate` also runs each
+offer alone, retaining only the definitions that offer needs.
+This can take hours. The same command resumes finished blocks with
+matching inputs. A receipt locks the candidate, parent, study profile
+and simulation binaries. Use a fresh directory after changing the
+measurement scripts.
+
+### Read across tests
+
+- Compare **buy minus pass** with **upgrade minus pass** and with the
+  opening window. Positive mechanical value can still cost more than
+  the alternatives. Check whether it is an opener or an upgrade.
+- Compare **buy minus blank**, **buy minus matched rival**, and the
+  muted node and listener on the actual formation. Muting can also
+  change later targets and queue order. The effects need not add.
+- Read `proposal/links/` for candidate suppliers, repeated effects on
+  other units, alternative positions and opponent tendencies. A failed
+  high-specificity test of a partnership does not prove independence.
+- Use `replies/` for top boards, confirmed replies and actual seal
+  alternatives. A board can appear for several heroes. These figures
+  associate heroes with builds. They do not assign a win to every
+  passenger on the team. The `trigger` comparison replays the other
+  legal seal with today's levels. `wire` tests one legal move. High
+  and low alternatives were chosen on separate practice opponents.
+- Check `scores/effect-detail.csv`, `access.csv` and `trend.csv`.
+  Even if every new offer has a use, look for fewer existing routes,
+  narrower replies, extra starvation, and disappearing ingredients.
+  A candidate with a novel action outside the current vocabulary of
+  leading triggers also requires updating the vocabulary first.
+
+### Keep the original comparison
+
+For the next approved parent pass both its original proposal file and
+the associated measurements. The first fixed field stays in use for
+the whole chain. For example, after a separate acceptance decision,
+
+```sh
+python3 "$T/assess.py" "$W/next.json" "$W/next-study" --mode full \
+  --base "$W/trial/proposal.json" --history "$W/trial/history.json"
+```
+
+The script verifies fingerprints for the scoring panels and replays
+the prior parent. Its scores and offer access must reproduce. A mismatch
+needs a rerun of the comparisons on the new engine. The history keeps
+one row per independent field for each parent. It reports both the
+last increment and the cumulative change from the original field.
+No command promotes content, rewrites a deployment or changes a save.

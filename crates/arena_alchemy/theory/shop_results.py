@@ -189,7 +189,9 @@ def summary(label, data):
 
 def write(rows):
     rows = list(rows)
-    writer = csv.DictWriter(sys.stdout, dict.fromkeys(k for r in rows for k in r))
+    writer = csv.DictWriter(
+        sys.stdout, dict.fromkeys(k for r in rows for k in r), lineterminator="\n"
+    )
     writer.writeheader()
     writer.writerows(rows)
 

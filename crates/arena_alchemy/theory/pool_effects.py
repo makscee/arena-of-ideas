@@ -197,7 +197,7 @@ def overview(cfg, rows):
         yield {**entry, "members": " ".join(entry["members"]), **values[entry["case"]]}
 
 
-def benchmark(cfg, blocks):
+def benchmark(cfg, blocks, *, no_duels=False):
     names = next(iter(blocks.values())).keys()
     distributions = {
         "original": references(blocks),
@@ -209,6 +209,8 @@ def benchmark(cfg, blocks):
         if not cases:
             continue
         for metric in CORE + MORE:
+            if no_duels and (metric.startswith("strict_") or metric == "anyTwo"):
+                continue
             try:
                 xs = samples(blocks, cases, metric)
             except (KeyError, ValueError, TypeError):
@@ -230,12 +232,12 @@ def benchmark(cfg, blocks):
             }
 
 
-def analyze(index, path, out):
+def analyze(index, path, out, *, no_duels=False):
     config = json.loads(index.read_text())
     blocks = read(path)
     rows = list(effects(config, blocks))
     out.mkdir(parents=True, exist_ok=True)
-    save(out / "benchmark.csv", list(benchmark(config, blocks)))
+    save(out / "benchmark.csv", list(benchmark(config, blocks, no_duels=no_duels)))
     save(out / "effect-detail.csv", rows)
     summary = list(overview(config, rows))
     if summary:

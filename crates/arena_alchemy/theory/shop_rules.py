@@ -200,13 +200,25 @@ def main():
     p.add_argument("frozen", type=Path)
     p.add_argument("--content", type=Path, default=DEFAULT)
     p.add_argument("--blocks", nargs="+", type=int)
+    p.add_argument("--economy", help="study of existing offers for the two pooled buying rules")
     a = p.parse_args()
     blocks = a.blocks or (list(range(4)) if a.mode == "learn" else list(range(4, 10)))
     if len(blocks) != len(set(blocks)):
         raise ValueError("repeated block")
     if a.mode == "learn":
         data, fields = load(a.root, a.study, blocks, a.content)
-        freeze(a.frozen, fit(data, fields, blocks, a.content, a.study))
+        doc = fit(data, fields, blocks, a.content, a.study)
+        if a.economy:
+            reference, seen = load(a.root, a.economy, blocks, a.content)
+            if seen != fields or set(reference).intersection(data):
+                raise ValueError("use the same training blocks with distinct reference offers")
+            doc.update(
+                generic=pooled(reference, "buy"),
+                inert=pooled(reference, "blank"),
+                economy=a.economy,
+                referenceOffers=sorted(reference),
+            )
+        freeze(a.frozen, doc)
         return
     doc = json.loads(a.frozen.read_text())
     if doc["content"] != hashfile(a.content) or doc["features"] != hashfile(

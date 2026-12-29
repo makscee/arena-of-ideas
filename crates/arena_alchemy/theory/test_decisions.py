@@ -333,3 +333,111 @@ class MeasurementChecks(unittest.TestCase):
         self.assertEqual((s["fixed"], s["conditional"], s["reach"]), (0.25, 0.5, 0.5))
         self.assertEqual(s["summonHigh"], 0.25)
         self.assertNotIn("summonLow", s)
+
+
+class Intake(unittest.TestCase):
+    def test_expanded_inputs_and_exact_twins(self):
+        from proposals import control_inputs, expand, experiment, individual
+
+        original = deepcopy(BASE)
+        for k, overlay in control_inputs().items():
+            c, labels = expand(BASE, overlay)
+            self.assertEqual(expand(BASE, c), (c, labels))
+            for info, h in zip(labels, c["heroes"][37:], strict=True):
+                alone, _ = expand(BASE, individual(BASE, c, h))
+                self.assertEqual(alone["heroes"][37:], [h])
+                self.assertIn(info["peer"], [x["name"] for x in BASE["heroes"]])
+            if k == "twins":
+                self.assertEqual([r["sameMechanicAs"] for r in labels], ["Keeper", "Ritualist"])
+            self.assertTrue(experiment(c)["law"]["probe"]["mixed_events"])
+            self.assertNotIn("law", c)
+        self.assertEqual(BASE, original)
+
+    def test_input_fails_closed(self):
+        from proposals import control_inputs, expand
+        from visitors import listen
+
+        invalid = [
+            {},
+            {"assays": [{"on": "Keeper", "power": 3}]},
+            {"assays": [{"on": "Wizard", "trigger": "ashield", "side": "U"}]},
+            {"assays": [{"on": "Wizard"}], "triggers": {"x13": listen("hurt")}},
+            {"assays": [{"on": "Wizard"}], "abilities": {"shield": BASE["abilities"]["shield"]}},
+            {"assays": [{"on": "Keeper", "side": "D"}]},
+            {"heroes": [{**BASE["heroes"][0], "tier": 0, "name": "bad"}]},
+            {
+                "assays": [{"on": "Wizard", "trigger": "x0"}],
+                "triggers": {"x0": BASE["triggers"]["start"]},
+            },
+            {
+                "assays": [{"on": "Wizard", "ability": "y0"}],
+                "abilities": {"y0": BASE["abilities"]["shield"]},
+            },
+        ]
+        for data in invalid:
+            with self.assertRaises(ValueError):
+                expand(BASE, data)
+        for change in ({"on": "shield"}, {"take": "shield"}, {"who": "near", "whose": "theirs"}):
+            token = control_inputs()["listener"]
+            token["triggers"]["x20"]["hear"].update(change)
+            with self.assertRaises(ValueError):
+                expand(BASE, token)
+        for verb in ({"verb": "take"}, {"verb": "give", "thing": "hp"}):
+            token = control_inputs()["gift"]
+            token["abilities"]["y20"]["acts"] = [verb]
+            with self.assertRaises(ValueError):
+                expand(BASE, token)
+
+    def test_history_rejects_different_roster_and_profile(self):
+        from assess import profile
+        from proposals import digest, keep, read
+        from shop_history import parent
+
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "input.json"
+            p.write_text('{"triggers":{},"triggers":{}}')
+            with self.assertRaises(ValueError):
+                read(p)
+            p.unlink()
+            c = {
+                "format": 1,
+                "protocol": profile(True),
+                "anchor": BASE,
+                "series": [{"id": digest(BASE)}],
+            }
+            keep(p, c)
+            self.assertEqual(parent(p, BASE, profile(True)), c)
+            for h, b, protocol in [
+                (p, BASE, profile(False)),
+                (p, {**BASE, "cost": 2}, profile(True)),
+            ]:
+                with self.assertRaises(ValueError):
+                    parent(h, b, protocol)
+            with self.assertRaises(ValueError):
+                keep(p, {})
+            self.assertEqual(read(p), c)
+
+    def test_history_shows_long_term_drift(self):
+        from shop_history import arrivals, changes
+
+        values = [
+            {
+                "results": {"0": {"fixed": a}, "1": {"fixed": a + 2}},
+                "access": {"one": {"0": a, "1": a}},
+            }
+            for a in [50, 45, 43]
+        ]
+        for op in [changes, arrivals]:
+            x = {r["span"]: r["mean"] for r in op(values)}
+            self.assertEqual(x, {"previous": -2, "first": -7})
+            self.assertEqual(next(iter(op(values)))["fields"], 2)
+
+    def test_hero_coverage_counts_unique_boards(self):
+        from collections import Counter
+
+        from shop_counters import summarize
+
+        r = {"kind": "wire", "names": ["hero", "hero"], "block": 0, "gain": 0.25, "improve": 0.125}
+        x = next(iter(summarize({"hero": Counter(top=2, one=2, two=1)}, [r])))
+        self.assertEqual((x["wireN"], x["wireGain"], x["wireImprove"]), (1, 25, 12.5))
+        self.assertIsNone(x["triggerGain"])
