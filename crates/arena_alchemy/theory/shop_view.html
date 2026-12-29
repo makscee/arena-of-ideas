@@ -196,6 +196,12 @@ function draw(){
    p('On floor nine, '+v.teams+' teams carried this ability from the named hero. Enabling it gave '+pc(v.live)+' wins against '+pc(v.muted)+' with it bypassed.');
    note('Those teams account for '+pc(v.access)+' of starts. The gain across all starts was '+fmt(v.perStart,true)+' points.');
   }
+  if(h.jobs){
+   const j=h.jobs;
+   p('In the last three battles of '+j.clears+' winning climbs with the '+(h.type==='expanded'?'trial':'original')+' roster, how many used '+clean(h.id)+'?');
+   stats([['Its ability worked',String(j.active)],['Its trigger fired',String(j.heard)],['Only as levels',String(j.onlyActiveStack)]]);
+   note('These are ordinary climbs. A trigger counts only if it can be traced to one purchase. Counting ties gives '+j.possible+'. Levels count here when no portrait remained and the upgraded ability worked.');
+  }
  }
 
  if(section===2){

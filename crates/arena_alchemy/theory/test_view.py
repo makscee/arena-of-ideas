@@ -7,10 +7,48 @@ import unittest
 from pathlib import Path
 
 from proposals import digest, keep
-from shop_view import examples, fragment, select, study
+from shop_view import examples, fragment, jobs, select, study
 
 
 class ViewTests(unittest.TestCase):
+    def test_origins_match_the_roster_and_count_each_clear_once(self):
+        names = {"current": {"Keeper"}, "expanded": {"Keeper", "Rose"}}
+        ids = {"current": "old", "expanded": "new"}
+        receipt = {"mode": "full", "base": "old", "trial": "new"}
+        data = [
+            {
+                "block": str(block),
+                "case": case,
+                "hero": hero,
+                "window": window,
+                "library": ids[case],
+                "clears": "15",
+                "present": "10",
+                "active": "6",
+                "heard": "2",
+                "possible": "7",
+                "onlyActiveStack": "1",
+                "activeStack": "3",
+            }
+            for case in names
+            for hero in names[case]
+            for window in ("late", "final")
+            for block in range(10)
+        ]
+        self.assertEqual(jobs([], receipt, names), {})
+        got = jobs(data, receipt, names)
+        self.assertEqual(got["current", "Keeper"]["active"], 60)
+        self.assertEqual(got["expanded", "Rose"]["onlyActiveStack"], 10)
+        self.assertEqual(got["expanded", "Keeper"]["clears"], 150)
+        for bad in [
+            data[1:],
+            data + [data[0]],
+            [{**data[0], "library": "new"}, *data[1:]],
+            [{**data[0], "active": "110"}, *data[1:]],
+        ]:
+            with self.assertRaises(ValueError):
+                jobs(bad, receipt, names)
+
     def test_incomplete_measurement_is_not_zero(self):
         data = {"a": "0", "b": "", "q": "2.2", "qLo": "-0.1", "qHi": "3.1", "else": "15"}
         self.assertEqual(

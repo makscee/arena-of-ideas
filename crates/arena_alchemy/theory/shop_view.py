@@ -260,11 +260,68 @@ def panel(series, copies, spec):
     return "".join(html)
 
 
-def page(root, baseline=None):
-    info = read(root / "review.json")
+def jobs(data, receipt, names):
+    """Late supplier counts describe a different sample from each forced buy."""
+    if not data:
+        return {}
+    if receipt["mode"] != "full":
+        raise ValueError("purchase origins require a full assessment")
+    seen = set()
+    counts = {}
+    clears = {}
+    metrics = ("clears", "present", "active", "heard", "possible", "onlyActiveStack", "activeStack")
+    for row in data:
+        case, hero, block, window = row["case"], row["hero"], int(row["block"]), row["window"]
+        key = case, hero, block, window
+        if (
+            key in seen
+            or case not in names
+            or hero not in names[case]
+            or window not in ("final", "late")
+            or block not in range(10)
+        ):
+            raise ValueError("invalid or duplicate purchase origin")
+        seen.add(key)
+        if row["library"] != receipt["base" if case == "current" else "trial"]:
+            raise ValueError("purchase origins are for a different library")
+        n = int(row["clears"])
+        if n <= 0 or clears.setdefault((case, block), n) != n:
+            raise ValueError("inconsistent clears")
+        if window != "late":
+            continue
+        r = counts.setdefault((case, hero), dict.fromkeys(metrics, 0))
+        for k in metrics:
+            x = int(row[k])
+            if not 0 <= x <= n:
+                raise ValueError("invalid purchase count")
+            r[k] += x
+    if len(seen) != 20 * sum(map(len, names.values())):
+        raise ValueError("missing purchase origins")
+    return counts
+
+
+def entries(root, baseline=None):
     cards = list(study(root))
     if baseline:
         cards += list(study(baseline, original=True))
+    data = table(root / "limits/jobs.csv")
+    if data:
+        names = {
+            case: {h["name"] for h in read(root / fn)["heroes"]}
+            for case, fn in [("current", "original.json"), ("expanded", "proposal.json")]
+        }
+        receipt = read(root / "request.json")
+        if baseline and digest(read(DEFAULT)) != receipt["base"]:
+            raise ValueError("original studies do not belong to this parent")
+        roles = jobs(data, receipt, names)
+        for card in cards:
+            card["jobs"] = roles[card["type"], card["id"]]
+    return cards
+
+
+def page(root, baseline=None):
+    info = read(root / "review.json")
+    cards = entries(root, baseline)
 
     return (
         """<!doctype html>

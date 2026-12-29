@@ -72,7 +72,10 @@ Only the combined trial describes the proposed game.
 2. **Does it do its job?** In **Buy** compare with passing, a silent
    body and a comparable existing recruit on equal stats. In **Fight**
    inspect the same board with each contribution muted. A popular purchase
-   may become a level, a fusion donor or a quick sale.
+   may become a level, a fusion donor or a quick sale. Full reports also
+   trace the ability, trigger and donated levels in ordinary winning
+   climbs. See [purchase origins](LIMITS.md#find-the-purchases-behind-a-pair)
+   for the exact counts and how to identify what feeds a repeated pairing.
 3. **When do I want it?** In **Decide** check the learned question on
    later, unseen runs with both shoppers. See `proposal/middle-recruit.csv`
    for the gain from choosing better shops at the same buying rate and the

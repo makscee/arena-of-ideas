@@ -10,7 +10,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from paths import family
-from proposals import read
+from proposals import digest, read
 from shop_limits import final_teams
 from shop_pairs import save
 from shop_test import stream
@@ -130,7 +130,14 @@ def field(out, case, b, additions):
     if not teams or pairs != direct:
         raise ValueError(f"{case} {b}: replay changed the active pairs")
     heroes = [h["name"] for h in c["heroes"]]
-    info = {"case": case, "block": b, "clears": len(teams)}
+    base = case == "current"
+    if c != read(out / ("reference.json" if base else "trial.json")):
+        raise ValueError(f"{case} {b}: replay was for a different library")
+    library = digest(read(out / ("original.json" if base else "proposal.json")))
+    req = read(out / "request.json")
+    if req["mode"] != "full" or library != req["base" if base else "trial"]:
+        raise ValueError("the proposal or its parent changed")
+    info = {"case": case, "block": b, "library": library, "clears": len(teams)}
     cards = [
         {**info, "window": window, "hero": h, **{j: records[window, j, h] for j in JOBS}}
         for window in ("late", "final")

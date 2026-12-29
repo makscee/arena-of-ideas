@@ -108,6 +108,7 @@ def finish(folder, a):
                 str(a.jobs),
                 *(["--previous", a.parent / "limits/archive.json"] if a.parent else []),
             )
+            run("shop_origins.py", folder)
         else:
             print("Incomplete counters. Hold this roster. No benchmark was created.")
     output = folder / "choices.html"
