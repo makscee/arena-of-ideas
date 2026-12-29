@@ -84,6 +84,11 @@ impl Content {
         }
         let mut rules = self.clone();
         rules.heroes.clear();
+        // The archived v3 reserve predates free draws. Keep its original
+        // fingerprint and simulation while checking every other rule.
+        if self.rules_version == 3 {
+            rules.keep_life_on_draw = table.keep_life_on_draw;
+        }
         if rules != *table {
             return Err("invalid trial words, economy or combat rules".into());
         }

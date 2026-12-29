@@ -1,6 +1,7 @@
 //! The shop as a physical thing: springs, weight, where a hand is pulling and what would happen if it let go.
 //! Knows nothing about whose hand it is: feed `step` a script or a mouse. Under it lies a run of the real rules:
 //! whatever the hand does becomes one action there, and `sync` puts on the table what the run says.
+use super::kit::Outcome;
 use super::pen::*;
 use super::ropes::{Rope, Scene, route};
 use super::content::rules as data;
@@ -339,11 +340,11 @@ pub struct Table {
     /// The last thing that could not be paid for, and what was asked.
     pub short: f32,
     /// How the last fight went, and when it was over.
-    pub result: Option<(bool, f32)>,
+    pub result: Option<(Outcome, f32)>,
     /// Until then the shop waits: the end of a fight has the stage.
     pub hold: f32,
     /// How each fight went.
-    pub path: Vec<bool>,
+    pub path: Vec<Outcome>,
     pub best: Best,
     /// Floors under the winners on the last step.
     pub risen: f32,
@@ -1735,24 +1736,24 @@ impl Table {
             "units": units,
         })
     }
-    fn ends(&mut self, won: bool) {
-        self.result = Some((won, self.t));
-        self.path.push(won);
+    fn ends(&mut self, outcome: Outcome) {
+        self.result = Some((outcome, self.t));
+        self.path.push(outcome);
         self.risen = 0.;
-        self.hold = self.t + Self::pause(won);
+        self.hold = self.t + Self::pause(outcome == Outcome::Win);
         if self.run.lives > self.face.lives {
             self.healed = self.t;
         }
     }
     /// There was no fight to see.
-    pub fn back(&mut self, won: bool) {
-        self.ends(won);
+    pub fn back(&mut self, outcome: Outcome) {
+        self.ends(outcome);
         self.fight = None;
         self.sync();
     }
     /// Back from the fight: everyone walks home from where it left them.
-    pub fn leave(&mut self, show: &Show, tau: f32, won: bool) {
-        self.ends(won);
+    pub fn leave(&mut self, show: &Show, tau: f32, outcome: Outcome) {
+        self.ends(outcome);
         let over = self.run.over;
         self.units.retain(|u| u.row() || u.benched() && !over);
         self.fight = None;
@@ -1774,7 +1775,7 @@ impl Table {
             u.lum = if up { 1. } else { 0. };
             if !up {
                 // First the moment, then they come back, one after another.
-                u.born = self.t + if won { 0.5 } else { 0.8 } + 0.07 * i as f32;
+                u.born = self.t + if outcome == Outcome::Win { 0.5 } else { 0.8 } + 0.07 * i as f32;
             }
             for x in b.goals(&u.data, &u.data) {
                 if let Some(o) = u.tiles.iter_mut().find(|o| o.key == x.key) {

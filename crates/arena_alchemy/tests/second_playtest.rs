@@ -20,6 +20,82 @@ fn veteran(c: &Content, name: &str, id: u32) -> Unit {
 }
 
 #[test]
+fn drawn_floors_keep_the_last_heart_and_bank_until_a_win() {
+    let c = Content::load_trial(include_str!(
+        "../../../alchemy/second-playtest/frozen/second-90.json"
+    ))
+    .unwrap();
+    assert!(c.keep_life_on_draw);
+    let mut t = Tower::placeholder(&c);
+    let mut r = Run::new(&c, &t, 3);
+    let mirror = make(&c, 100, c.hero("Bolla").unwrap());
+    // Drop to one life, then draw through both banking floors.
+    for _ in 0..3 {
+        assert_eq!(
+            r.act(&c, &t, StartFight).unwrap().unwrap().winner,
+            Winner::B
+        );
+    }
+    r.team.push(mirror.clone());
+    for floor in 4..=10 {
+        r.opponent.team = vec![mirror.clone()];
+        assert_eq!(r.floor, floor);
+        assert_eq!(
+            r.act(&c, &t, StartFight).unwrap().unwrap().winner,
+            Winner::Draw
+        );
+        assert_eq!((r.wins, r.losses, r.draws), (0, 3, floor as u32 - 3));
+        assert_eq!((r.lives, r.spare), (1, c.lives_banked(r.floor)));
+        assert_eq!(r.team[0].battles, r.draws);
+        assert_eq!((r.over, r.won), (floor == 10, false));
+        r = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+        r.validate(&c).unwrap();
+        if floor == 5 {
+            let mut next = r.clone();
+            next.opponent.team.clear();
+            next.act(&c, &t, StartFight).unwrap();
+            assert_eq!((next.lives, next.spare, next.wins), (2, 0, 1));
+            next.validate(&c).unwrap();
+        }
+    }
+    assert!(t.promote(&c, &r, "player").is_err());
+    assert!(r.act(&c, &t, StartFight).is_err());
+}
+
+#[test]
+fn only_the_new_playtest_advances_on_a_free_opening_draw() {
+    for (json, free) in [
+        (RELEASE, false),
+        (
+            include_str!("../../../alchemy/second-playtest/frozen/reserve-90.json"),
+            false,
+        ),
+        (
+            include_str!("../../../alchemy/second-playtest/frozen/second-90.json"),
+            true,
+        ),
+    ] {
+        let c = Content::load_trial(json).unwrap();
+        let t = Tower::placeholder(&c);
+        let mut r = Run::new(&c, &t, 1);
+        r.team = vec![make(&c, 100, c.hero("Bolla").unwrap())];
+        r.opponent.team = r.team.clone();
+        assert_eq!(
+            r.act(&c, &t, StartFight).unwrap().unwrap().winner,
+            Winner::Draw
+        );
+        assert_eq!((r.floor, r.wins, r.draws), (2, 0, u32::from(free)));
+        assert_eq!(
+            (r.losses, r.lives),
+            (u32::from(!free), c.lives - u32::from(!free))
+        );
+        r.validate(&c).unwrap();
+        r.draws += 1;
+        assert!(r.validate(&c).is_err());
+    }
+}
+
+#[test]
 fn bolla_opens_at_four_twelve_and_donates_only_four_levels() {
     let c = Content::load_trial(include_str!(
         "../../../alchemy/second-playtest/frozen/second-90.json"
@@ -70,6 +146,7 @@ fn separate_tables_and_towers_for_the_same_heroes() {
     let new = second();
     let mut control = old.clone();
     control.rules_version = 3;
+    control.keep_life_on_draw = true;
     control.gold = vec![5, 6, 7, 8, 9, 10];
     let death = control.triggers.get_mut(&Trigger::Adeath).unwrap();
     death.r#where = Where::Any;

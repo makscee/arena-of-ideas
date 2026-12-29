@@ -1,4 +1,5 @@
 //! What is to be heard: every event of a fight becomes a sound at the moment it is seen. `alchemy/sound.js` plays them.
+use super::kit::Outcome;
 use super::pen::*;
 use super::score::*;
 use super::yard::Cry;
@@ -80,10 +81,11 @@ impl Track {
                 "death" => say(c.at, "death", 1., if ours { -2. } else { 2. }, x),
                 "summon" => say(c.at, "born", 1., 0., x),
                 "bomb" => say(c.arrive, "bomb", 1., 0., x),
-                "end" => {
-                    let won = s.lives.iter().any(|(id, l)| s.b.unit(id).side == "A" && l.at(c.at).dead.is_none());
-                    say(c.at, if won { "win" } else { "loss" }, 1., 0., W * 0.5);
-                }
+                "end" => match s.b.outcome() {
+                    Outcome::Win => say(c.at, "win", 1., 0., W * 0.5),
+                    Outcome::Loss => say(c.at, "loss", 1., 0., W * 0.5),
+                    Outcome::Draw => {}
+                },
                 _ => {}
             }
             // From the fifth of ten on it is felt.

@@ -112,7 +112,39 @@ impl Unit {
         if self.looks.is_empty() { vec![self.look.clone()] } else { self.looks.clone() }
     }
 }
+/// Keep the previous save format for wins and losses. A neutral floor is null.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(from = "Option<bool>", into = "Option<bool>")]
+pub enum Outcome { Win, Loss, Draw }
+impl From<Option<bool>> for Outcome {
+    fn from(value: Option<bool>) -> Self {
+        match value { Some(true) => Self::Win, Some(false) => Self::Loss, None => Self::Draw }
+    }
+}
+impl From<Outcome> for Option<bool> {
+    fn from(value: Outcome) -> Self {
+        match value { Outcome::Win => Some(true), Outcome::Loss => Some(false), Outcome::Draw => None }
+    }
+}
+impl From<arena_alchemy::Winner> for Outcome {
+    fn from(winner: arena_alchemy::Winner) -> Self {
+        use arena_alchemy::Winner;
+        match winner {
+            Winner::A => Self::Win,
+            Winner::Draw if super::content::rules().keep_life_on_draw => Self::Draw,
+            _ => Self::Loss,
+        }
+    }
+}
 impl Battle {
+    pub fn outcome(&self) -> Outcome {
+        use arena_alchemy::Winner;
+        match self.events.last().and_then(|e| e.more.get("winner")?.as_str()) {
+            Some("A") => Winner::A,
+            Some("draw") => Winner::Draw,
+            _ => Winner::B,
+        }.into()
+    }
     pub fn unit(&self, id: &str) -> &Unit {
         self.units.iter().find(|u| u.id == id).expect("unit")
     }

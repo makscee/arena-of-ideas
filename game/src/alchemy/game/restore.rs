@@ -1,6 +1,6 @@
-use super::{Action, Best, MAX_CHAMPIONS, Run, Save, Tower, rules};
+use super::{Action, Best, MAX_CHAMPIONS, Outcome, Run, Save, Tower, rules};
 
-pub(super) fn load(tower: &mut Tower, data: &str, json: &str) -> Option<(Run, Best, Vec<bool>)> {
+pub(super) fn load(tower: &mut Tower, data: &str, json: &str) -> Option<(Run, Best, Vec<Outcome>)> {
     let Save {
         data: saved,
         mut run,

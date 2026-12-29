@@ -1,5 +1,6 @@
 //! What stands around the table and has a weight of its own: coins, hearts, the tower, and how a run ends.
 use super::content::rules as data;
+use super::kit::Outcome;
 use super::pen::*;
 use super::score::*;
 use super::sound::scale;
@@ -91,13 +92,14 @@ impl Table {
         self.run.over && self.fight.is_none()
     }
     /// Seconds since the end of the last fight, and how it went, while it still matters.
-    pub fn moment(&self) -> Option<(f32, bool)> {
-        let (won, at) = self.result.filter(|_| self.fight.is_none())?;
-        (self.t - at < Self::pause(won) && !(won && self.run.over)).then_some((self.t - at, won))
+    pub fn moment(&self) -> Option<(f32, Outcome)> {
+        let (outcome, at) = self.result.filter(|_| self.fight.is_none())?;
+        let won = outcome == Outcome::Win;
+        (self.t - at < Self::pause(won) && !(won && self.run.over)).then_some((self.t - at, outcome))
     }
     pub fn finale(&self) -> Option<Finale> {
-        let (won, at) = self.result.filter(|_| self.over())?;
-        Some(if won {
+        let (outcome, at) = self.result.filter(|_| self.over())?;
+        Some(if outcome == Outcome::Win {
             let lit = at + 0.5;
             let ride = lit + EACH * self.run.team.len() as f32 + 0.35;
             Finale { lit, ride, top: ride + RIDE }
@@ -181,11 +183,12 @@ impl Table {
     }
     /// The beats of the end of a fight and of a run.
     pub fn beats(&mut self) {
-        let Some((won, at)) = self.result.filter(|_| self.fight.is_none()) else { return };
+        let Some((outcome, at)) = self.result.filter(|_| self.fight.is_none()) else { return };
+        let won = outcome == Outcome::Win;
         let (t, was) = (self.t, self.t - DT);
         let now = |x: f32| was < x && t >= x;
         let mid = W * 0.5;
-        if !won && now(at + BREAK) {
+        if outcome == Outcome::Loss && now(at + BREAK) {
             self.wave(pos2(mid, 300.), 7.);
             self.say("heart", 1., 0., mid);
             self.say("crack", 1., 0., mid);
@@ -229,7 +232,7 @@ impl Table {
                 self.thump(mid, 500.);
                 self.say("won", 1., 0., mid);
             }
-        } else if now(at + BREAK + 0.3) {
+        } else if outcome == Outcome::Loss && now(at + BREAK + 0.3) {
             self.say("lost", 1., 0., mid);
         }
     }

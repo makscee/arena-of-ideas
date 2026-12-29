@@ -134,11 +134,11 @@ if __name__ == "__main__":
         parser.error(f"Use --phase {phase} with this roster")
     with ThreadPoolExecutor(args.jobs) as executor:
         if args.stage == "prepare":
-            from study import control
+            from study import control, study_rules
 
             prepare("control", control())
             data = load(HERE / "frozen/reserve-90.json")
-            assert dict(data, heroes=[]) == load(HERE / "rules.json")
+            assert dict(data, heroes=[]) == study_rules()
             prepare("selected", data)
         elif args.stage == "control":
             evaluate(["control"], "dev", args.jobs)

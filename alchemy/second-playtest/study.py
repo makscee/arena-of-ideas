@@ -39,8 +39,15 @@ def save(path, d):
     path.write_text(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
 
 
-def control():
+def study_rules():
     c = load(HERE / "rules.json")
+    # The frozen reserve and its control both charged a heart for a tie.
+    del c["keep_life_on_draw"]
+    return c
+
+
+def control():
+    c = study_rules()
     c["heroes"] = load(OLD / "frozen/weave-90.json")["heroes"]
     return c
 

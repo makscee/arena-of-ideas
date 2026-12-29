@@ -85,7 +85,7 @@ fn coins(pen: &Pen, tb: &Table) {
 }
 /// Small at the edge. When one breaks they come to the middle for it.
 fn hearts(pen: &Pen, tb: &Table) {
-    let lost = tb.moment().filter(|m| !m.1).map(|m| m.0);
+    let lost = tb.moment().filter(|m| m.1 == Outcome::Loss).map(|m| m.0);
     let long = Table::pause(false);
     let q = lost.map_or(0., |m| smooth(ramp(m, 0., 0.3)) * (1. - smooth(ramp(m, long - 0.36, 0.36))));
     let n = tb.lives();
@@ -166,17 +166,18 @@ fn broken(pen: &Pen, at: Pos2, r: f32, age: f32) {
         pen.s.paint.add(Shape::mesh(m));
     }
 }
-/// What a floor looks like: won, lost, here, or not reached yet.
+/// What a floor looks like: won, lost, drawn, here, or not reached yet.
 fn slab(pen: &Pen, r: Rect, floor: usize, tb: &Table, here: f32, k: f32) {
     let was = tb.path.get(floor).copied();
     let c = match was {
-        Some(true) => LEFT,
-        Some(false) => LIFE,
-        None => ICE,
+        Some(Outcome::Win) => LEFT,
+        Some(Outcome::Loss) => LIFE,
+        Some(Outcome::Draw) | None => ICE,
     };
     let (fill, edge): (f32, f32) = match was {
-        Some(true) => (0.42, 0.7),
-        Some(false) => (0.1, 0.5),
+        Some(Outcome::Win) => (0.42, 0.7),
+        Some(Outcome::Loss) => (0.1, 0.5),
+        Some(Outcome::Draw) => (0.26, 0.64),
         None => (0.06, 0.32),
     };
     pen.plate(r, (r.height() * 0.26).min(6.), fade(tint(c, GOLD, here), mix(fill, 0.92, here) * k), fade(tint(c, GOLD, here), mix(edge, 1., here) * k), mix(1., 1.6, ramp(r.height(), 9., 12.)));
@@ -193,13 +194,13 @@ fn tower(pen: &Pen, tb: &Table) {
     let over = tb.over();
     let m = tb.moment();
     let q = match m {
-        Some((m, true)) => smooth(ramp(m, 0., 0.28)) * (1. - smooth(ramp(m, Table::pause(true) - 0.3, 0.3))),
+        Some((m, Outcome::Win)) => smooth(ramp(m, 0., 0.28)) * (1. - smooth(ramp(m, Table::pause(true) - 0.3, 0.3))),
         _ => 0.,
     };
     let big = tb.finale().map_or(0., |f| smooth(ramp(t, f.lit - 0.3, 0.6)));
     // When the light arrives on the next floor.
     let hop = match (tb.result, over, tb.fight) {
-        (Some((won, at)), false, None) => Some(at + if won { HOP } else { Table::pause(false) - 0.1 }),
+        (Some((outcome, at)), false, None) => Some(at + if outcome == Outcome::Win { HOP } else { Table::pause(false) - 0.1 }),
         _ => None,
     };
     let u = hop.map_or(1., |h| ramp(t, h - 0.1, 0.2));

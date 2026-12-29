@@ -6,6 +6,7 @@
   "reroll": 1,
   "sell": 1,
   "lives": 4,
+  "keep_life_on_draw": true,
   "life_every": 5,
   "floors": 10,
   "offers": [3,4,4,5],

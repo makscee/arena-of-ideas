@@ -1109,6 +1109,7 @@
     }
   ],
   "life_every": 5,
+  "keep_life_on_draw": true,
   "lives": 4,
   "max_abilities": 3,
   "max_side": 7,

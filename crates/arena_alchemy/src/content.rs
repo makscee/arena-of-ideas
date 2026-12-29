@@ -400,6 +400,9 @@ pub struct Content {
     pub reroll: u32,
     pub sell: u32,
     pub lives: u32,
+    /// Omitted by the original towers, where a tie still cost a heart.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_life_on_draw: bool,
     /// Reaching a floor this divides banks a life.
     pub life_every: usize,
     pub floors: usize,
@@ -462,6 +465,9 @@ impl Content {
         self.offers[(floor - 1).min(self.offers.len() - 1)]
     }
     pub fn validate(&self) -> RulesResult<()> {
+        if self.keep_life_on_draw && self.rules_version < 3 {
+            return Err("older towers charge a life for a draw".into());
+        }
         match self.rules_version {
             1 => {}
             2 | 3 => return self.validate_trial(),

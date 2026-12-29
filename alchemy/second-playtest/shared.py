@@ -25,7 +25,7 @@ from pathlib import Path
 from statistics import mean, stdev
 from math import sqrt
 
-from study import ROOT, HERE, OLD, load, save
+from study import ROOT, HERE, OLD, load, save, control
 
 POOLS = ('control', 'selected')
 CHECKS = (5, 8, 10)
@@ -47,7 +47,7 @@ def load_pool(name, scores, rows):
     if previous:
         assert data == frozen
     elif name == 'control':
-        assert data == dict(load(HERE / 'rules.json'), heroes=frozen['heroes'])
+        assert data == control()
     else:
         assert data == load(HERE / 'frozen/reserve-90.json')
     heroes = {h['name']: h for h in data['heroes']}

@@ -1,6 +1,6 @@
 # Second playtest
 
-The [current private roster](frozen/second-90.json) includes the approved Bolla change. The [opening checks](OPENINGS.md) compare it with the [reserve roster](frozen/reserve-90.json) used in the [independent review](REVIEW.md). The [frozen manifest](frozen/study.json) identifies that earlier roster. The [mission](MISSION.md) gives the requirements, including those a public release still needs to meet. The single-file game includes its own matching gallery.
+The [current private roster](frozen/second-90.json) includes the approved Bolla change and keeps hearts on draws. The [opening checks](OPENINGS.md) compare it with the [reserve roster](frozen/reserve-90.json) used in the [independent review](REVIEW.md). The [frozen manifest](frozen/study.json) identifies that earlier roster. The [mission](MISSION.md) gives the requirements, including those a public release still needs to meet. The single-file game includes its own matching gallery.
 
 ## Build and check
 
@@ -13,7 +13,7 @@ bash alchemy/second-playtest/check-release.sh /path/to/rollback-37 /path/to/weav
 
 Open `target/second-playtest/site/second-90/out/play.html` to play offline. The split site goes to `alchemy/out/host`. Both packages use the same validated content and the tower regrown at seed 853000. Normal play needs neither a query string nor a test fixture. Version 3 has its own save namespace. A restart keeps champions, gallery settings and audio levels.
 
-The [walk](WALK.md) buys offers, plays battles and compares a real fusion against the native engine. It intentionally finds a playable route. The drag test includes the former missed-release coordinates and a controlled saved board for exercising both bench slots. The icon test uses controlled displays to compare masks. Neither supplies frequency estimates. Narrow and landscape checks use Chromium touch emulation.
+The [walk](WALK.md) buys offers, plays battles and compares a real fusion against the native engine. It intentionally finds a playable route. The [draw check](draw.mjs) plays an ordinary opening at seed 7210367, reloads the save, then uses a separate floor 11 fixture to test a champion draw. The drag test includes the former missed-release coordinates and a controlled saved board for exercising both bench slots. The icon test uses controlled displays to compare masks. These checks do not supply frequency estimates. Narrow and landscape checks use Chromium touch emulation.
 
 ## Reproduce the comparisons
 

@@ -27,6 +27,10 @@ Maks, via T3, “there should be a button to cancel fusion, I just added plague 
 
 Maks, via T3, “2 power, 10 HP, Grow +4. Opens at 4/12. Smaller stack bonus.” Use these numbers in the private 90. Battle Start supplies zero and Grow adds two power and two HP. A second Bolla stacked onto the first adds four levels, keeping the first unit's base stats and trigger. Folla keeps Damage Taken and Grow +3.
 
+### Draws (M, 2026-12-30)
+
+Maks, via T3, “Yes, on every floor. Advance without healing. Still beat the champion to win.” A draw keeps every heart and leaves banked lives for the next win. It counts as a fight for each participant. A draw at the top ends the run without adding a champion. Earlier builds and their recorded studies still charge a life for a draw.
+
 ## Foundation for the next playable build (M, 2026-12-29)
 
 Maks approved the first ten pillars together (via T3, “sounds good, I agree”) and answered “yes” to the eleventh on removable modifiers and effective max HP at death. He wants to invite players to break the game “not only by playing but with their ideas as well”. These decisions take precedence over the earlier experiments and the current build where they differ.
@@ -247,8 +251,8 @@ For the next build, add the ability's level to the incoming value. Add any amoun
 - Exactly the event log of `crates/arena_alchemy/EVENTS.md`, plus `fatigue`.
 
 ## The run (M: tower, floors, lives; numbers are A until tuned)
-- Climb a tower of 10 floors. One shop, then one fight per floor against a team that a real run left on that floor. Go up after a win or a loss.
-- 4 lives. A loss or a draw costs one. At 0 the run is over. Reaching floor 5 and floor 10 banks a life. The next win gives a lost one back, never more than 4 (M).
+- Climb a tower of 10 floors. One shop, then one fight per floor against a team that a real run left on that floor. Advance after a win, draw or loss while lives and floors remain.
+- 4 lives. Only a defeat costs one. At 0 the run is over. Reaching floor 5 and floor 10 banks a life. The next win gives a lost one back, never more than 4 (M).
 - Floor 10 is the champion. Beat it and **your team becomes the champion of floor 11** for the next run (kept in the browser when it allows storage).
 - **Shop:** 4 gold on floor 1, enough for one hero (M), then 6, 6 and 7 a floor. Unspent gold stays. A hero costs 3, a stack straight from the shop 2 (M). Reroll 1. Sell 1. Freeze is free. 3 offers, 4 from floor 2, 5 from floor 4 (A). Five places in the team. **A bench** (M: "kinda want to have a couple bench slots") of two slots (**A**), there only while the team is full (M: "bench should appear next to regular slots only when team is filled") or while someone sits on it. The second slot opens when the first is taken (**A**): whoever waits there is ours, can be bought there, stacked, fused, rebuilt and sold, but does not fight, so it does not earn the fight it needs before it can fuse. The same offers stay after a purchase, the bought one leaves a gap.
 - Tiers open on floors 1, 3, 5 and 7 (M). Every open hero is equally likely.

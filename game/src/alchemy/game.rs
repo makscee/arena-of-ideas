@@ -11,7 +11,7 @@ use super::score::proudest;
 use super::sound::{Ear, Track};
 use super::table::*;
 use super::yard::Best;
-use arena_alchemy::{Action, Opponent, Run, Tower, Winner};
+use arena_alchemy::{Action, Opponent, Run, Tower};
 use bevy_egui::egui::*;
 use serde::{Deserialize, Serialize};
 
@@ -23,7 +23,7 @@ struct Fight {
     film: Film,
     player: Player,
     begins: f32,
-    won: bool,
+    outcome: Outcome,
     best: Best,
     track: Track,
 }
@@ -36,7 +36,7 @@ struct Save {
     /// The floors that runs in this browser have put on top.
     top: Vec<Vec<Opponent>>,
     best: Best,
-    path: Vec<bool>,
+    path: Vec<Outcome>,
 }
 pub struct Game {
     pub table: Table,
@@ -174,7 +174,7 @@ impl Game {
         let (mut best, mut path) = (self.table.best.clone(), self.table.path.clone());
         if let Some(f) = &self.fight {
             best = f.best.clone();
-            path.push(f.won);
+            path.push(f.outcome);
         }
         let s = Save { data: self.data.clone(), run: self.table.run.clone(), top: self.table.tower.floors[self.base..].to_vec(), best, path };
         if let Ok(s) = serde_json::to_string(&s) {
@@ -201,7 +201,7 @@ impl Game {
                 return;
             }
         };
-        let won = fought.winner == Winner::A;
+        let outcome = Outcome::from(fought.winner);
         if page::gameAsked() {
             page::gameTrace(&serde_json::to_string(&fought).expect("fight trace"));
         }
@@ -217,7 +217,7 @@ impl Game {
         self.kept = None;
         if team.is_empty() {
             // Nobody to send: the floor is lost where they stand.
-            return tb.back(won);
+            return tb.back(outcome);
         }
         let b = view::battle(&fought, [&team, &foes]);
         let mut best = tb.best.clone();
@@ -234,7 +234,7 @@ impl Game {
         show.base = begins;
         show.phases = team.iter().enumerate().map(|(i, u)| (format!("A{}", i + 1), clock_of(&u.id.to_string()) - tb.unit(&u.id.to_string()).map_or(0., |u| u.lag))).collect();
         tb.enter(show, &foes);
-        self.fight = Some(Fight { film, player: Player::new(self.twice), begins, won, best, track });
+        self.fight = Some(Fight { film, player: Player::new(self.twice), begins, outcome, best, track });
     }
     fn fight(&mut self, s: &mut Stage, dt: f32, click: bool, moved_or_lost: bool, keys: &str) {
         let f = self.fight.as_mut().unwrap();
@@ -254,7 +254,7 @@ impl Game {
             self.table.hand = self.hand;
             let f = self.fight.take().unwrap();
             self.table.best = f.best;
-            self.table.leave(&f.film.show, end, f.won);
+            self.table.leave(&f.film.show, end, f.outcome);
             self.debt = 0.;
             self.kept = None;
         }

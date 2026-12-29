@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 mod market;
 /// Unit places from here on are the bench: `BENCH + slot`. Below it they are the team, from the front.
 pub const BENCH: usize = 100;
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Action {
     Buy { offer: usize, place: usize },
@@ -40,6 +43,9 @@ pub struct Run {
     pub lives: u32,
     pub wins: u32,
     pub losses: u32,
+    /// Draws that cost no life. Earlier builds included ties in losses.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub draws: u32,
     /// Lives banked on the way up. A win spends one when a life is missing.
     pub spare: u32,
     pub team: Vec<Unit>,
@@ -66,6 +72,7 @@ impl Run {
             lives: c.lives,
             wins: 0,
             losses: 0,
+            draws: 0,
             spare: 0,
             team: vec![],
             bench: vec![None; c.bench],
@@ -138,8 +145,11 @@ impl Run {
             || self.lives > c.lives
             || self.gold > CAP
             || self.offers.len() != c.offer_count(self.floor)
-            || self.wins as u64 + self.losses as u64 != self.floor as u64 - u64::from(!self.over)
-            || self.lives + self.losses + self.spare != c.lives + c.lives_banked(self.floor)
+            || self.draws > 0 && !c.keep_life_on_draw
+            || self.wins as u64 + self.losses as u64 + self.draws as u64
+                != self.floor as u64 - u64::from(!self.over)
+            || self.lives as u64 + self.losses as u64 + self.spare as u64
+                != c.lives as u64 + c.lives_banked(self.floor) as u64
             || self.won && !self.over
             || self.lives == 0 && !self.over
         {
@@ -402,6 +412,8 @@ impl Run {
                         self.spare -= 1;
                         self.lives += 1
                     }
+                } else if result.winner == Winner::Draw && c.keep_life_on_draw {
+                    self.draws = add(self.draws, 1)
                 } else {
                     self.lives -= 1;
                     self.losses = add(self.losses, 1)
