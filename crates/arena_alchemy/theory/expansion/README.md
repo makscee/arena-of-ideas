@@ -210,6 +210,7 @@ bash "$Z/reproduce.sh" "$D" "$O" 1 roses opening first-rows contested order spen
 bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance simple bookmarks play
 ```
 
+- [Do different teams beat different enemies?](MATCHUPS.md) ignores ability names and tests the actual spread of matchups. The optional `matchups` stage needs NumPy and a complete intake.
 - [Three gold](SPEND.md) uses the first affordable choice between two distinct recruits partway through a real shop. It compares reading the team with knowing only the two names.
 - [Listener order](ORDER.md) checks whether swapping two listeners behind the front can improve a team against unknown opponents. The private examples include one plain pair and one fused pair.
 - [The tenth action](LAST_SLOT.md) replays two distinct actors already in line for the same final action, including opponents.

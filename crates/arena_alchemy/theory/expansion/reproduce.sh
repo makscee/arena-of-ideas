@@ -35,6 +35,13 @@ for stage in "$@"; do
   python3 "$Z/provenance.py" | diff - "$Z/provenance.csv"
   python3 "$T/assess.py" "$Z/screen.json" "$O/validate" --mode validate --separate
   ;;
+ matchups)
+  python3 -c 'import numpy'
+  export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+  cargo build --locked --release -j "$J" -p arena_alchemy --example matchups
+  python3 "$Z/matchups.py" "$O" run --jobs "$J"
+  python3 "$Z/matchups.py" "$O" score
+  ;;
  transfer)
   W=$O/transfer
   python3 "$Z/transfer.py" "$W" prepare
