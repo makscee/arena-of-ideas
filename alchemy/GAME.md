@@ -29,9 +29,25 @@ Maks approved the ten pillars below together (via T3, “sounds good, I agree”
 - **Shield.** For the ability Maks described that “takes all the shield from target and turns into value”, he chose “add for sure”. Add the Shield actually taken to the incoming value along with the ability's level. If a target goes from 20 to 30 Shield, the trigger sees 10. A level 2 ability taking all 30 would pass 42 to the next ability. The trigger alone takes nothing.
 - **Seasons.** Leave room to answer a dominant strategy with new content. Maks gave the example of “punishing any summons heavily if summons become best current strategy” and recalled that seasons “kept it alive”.
 
-**Open for discussion.** Maks suggested a separate colour for both teams and “anyone gains Shield” with only that unit as the target. The visual treatment, exact trigger layouts and seasonal roster are open. No new card was approved for release.
+### Following a target through a chain (M, 2026-12-29)
 
-**Possible exceptions, 2026-12-29.** Maks suggested that Death could “give only killer as the target” and Battle Start could “provide self, random ally and random enemy”. Which death triggers this covers, what happens without a living source and whether Reanimate belongs in the first pool (“maybe Revive shouldn't be in the initial game”) remain open.
+Maks replied “agree with all the above” and “yes” to each of the three questions about Source, missing targets and Reanimate.
+
+- **Source stays fixed** for the whole activation, across every fork. It points to whoever caused the event that woke this unit. Same Target follows the preceding action on that branch. If Spore shields a Treant and a listener puts Bomb on the Treant, the next ability can still reach Spore through Source. Each newly awakened unit has its own Source.
+- **An unavailable target stops only that branch.** Skip the ability and everything hanging from it. The other branches continue. Never silently substitute a different unit. A death without a living killer leaves the Source branch unavailable.
+- **Keep Reanimate** in the first pool in its current form. It brings the last fallen ally back at the rear, once per unit per fight. The revived ally can wake on its return because another unit brought it back. Dead units stay out of the general targeting vocabulary.
+
+These are the agreed outputs for the next build. An output is an available place to attach an ability. Source can also appear further down the chain.
+
+| Trigger | Outputs |
+|---|---|
+| Battle Start | Self, Random Ally, Random Enemy |
+| Summon, Shield, healing or power anywhere on one watched team | Source, Same Target |
+| Adjacent Ally Death | Self, Source (killer), Random Ally |
+| Enemy Death | Self, Source (killer) |
+| Any Death, if included | Source (killer) |
+
+**Open for discussion.** The remaining triggers, the value carried by a death, how simultaneous hits identify a Source, the visual treatment and seasonal roster are open. Maks suggested a separate colour for both teams and “anyone gains Shield” with only that unit as the target. Agreeing on outputs does not add a card to the roster.
 
 ### Content experiments, 2026-12-28
 
@@ -59,7 +75,7 @@ One **trigger**, then **abilities** hanging off it and off each other. Power and
 ## Sides (A, on Maks's "direction is mostly a suggestion")
 Same place, same idea, so it can be learnt: **up** stays (this unit, or the same target), **right** goes to them, **left** goes to ours. **Down is gone.** Three sides at most.
 
-**Current build only.** The trigger and ability tables below describe the playable 37. Trigger fractions, the special kill condition, cases where an ability can wake its own unit, Heal's Most Hurt Ally output and Split Shot's Second Target output predate the foundation above.
+**Current build only.** The tables below describe the playable 37. They preserve the old trigger values, outputs and targeting behaviour for reference. The foundation above governs the next build.
 
 | Trigger | When, and the number | Up | Right | Left |
 |---|---|---|---|---|
@@ -115,7 +131,7 @@ Plague's Skeleton is the real game's rule (2024), lost in the experiment. Bomb i
 6. End of turn: Plague lands. It wakes only death triggers, with what is left of the budget.
 - **A, fatigue:** from turn 7, every unit loses 5% of its max HP at the end of the turn, then 10%, 15% and so on. Shield does not help. It wakes nobody but death triggers. Every fight ends.
 - Up to 7 units on a side. A summon with no room makes the newest summoned ally bigger instead by the same power and HP.
-- "Random ally" is another ally, or this unit when it is alone.
+- In the current build, Random Ally selects another ally or this unit when it is alone.
 - For simulation only, off in the game: `unit_triggers_per_turn`. Maks wants loops, the shared budget is the one guardrail.
 - Exactly the event log of `crates/arena_alchemy/EVENTS.md`, plus `fatigue`.
 
