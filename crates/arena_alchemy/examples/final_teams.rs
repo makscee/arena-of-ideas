@@ -4,6 +4,7 @@
 use arena_alchemy::*;
 use serde::Deserialize;
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::{env, fs};
 
@@ -30,8 +31,137 @@ struct Recorded {
 struct Actor {
     trigger: Trigger,
     abilities: Vec<Ability>,
+    useful: Vec<Ability>,
     fires: u32,
     damage: u32,
+}
+
+// The portrait list deliberately excludes stacks. Keep each level's
+// original purchase key so a double stack and a subsequent fusion do not
+// erase the source. Never credit an earlier trigger after a later fusion
+// discarded it. If two retained triggers matched, preserve both candidates.
+#[derive(Default)]
+struct Ledger {
+    names: BTreeMap<u32, String>,
+    levels: BTreeMap<u32, Vec<u32>>,
+    listeners: BTreeMap<u32, Vec<u32>>,
+    joining: Option<[Unit; 2]>,
+}
+
+impl Ledger {
+    fn buy(&mut self, u: &Unit) {
+        assert_eq!(u.looks.len(), 1);
+        assert!(self.names.insert(u.id, u.looks[0].clone()).is_none());
+        self.levels.insert(u.id, vec![u.id]);
+        self.listeners.insert(u.id, vec![u.id]);
+    }
+
+    fn stack(&mut self, donor: &Unit, into: &Unit) {
+        assert_eq!(donor.nodes.len(), 1);
+        let source = donor.nodes[0];
+        let to = into
+            .nodes
+            .iter()
+            .find(|x| x.ability == source.ability)
+            .unwrap();
+        let levels = self.levels.remove(&source.key).unwrap();
+        self.levels.get_mut(&to.key).unwrap().extend(levels);
+        self.listeners.remove(&donor.id).unwrap();
+    }
+
+    fn seal(&mut self, merged: &Unit) {
+        let mut sources = Vec::new();
+        for u in self.joining.take().unwrap() {
+            let previous = self.listeners.remove(&u.id).unwrap();
+            if u.trigger == merged.trigger {
+                sources.extend(previous);
+            }
+        }
+        assert!(!sources.is_empty());
+        self.listeners.insert(merged.id, sources);
+    }
+
+    fn record(&self, c: &Content, u: &Unit, a: &Actor) -> serde_json::Value {
+        let owners = &self.listeners[&u.id];
+        assert!(!owners.is_empty());
+        for k in owners {
+            assert!(u.nodes.iter().any(|n| n.key == *k));
+            assert_eq!(c.hero(&self.names[k]).unwrap().trigger, u.trigger);
+        }
+        let nodes: Vec<_> = u
+            .nodes
+            .iter()
+            .map(|n| {
+                let ids = &self.levels[&n.key];
+                assert_eq!(ids[0], n.key);
+                assert!(u.looks.contains(&self.names[&n.key]));
+                let levels = ids
+                    .iter()
+                    .map(|k| {
+                        let h = c.hero(&self.names[k]).unwrap();
+                        assert_eq!(h.ability, n.ability);
+                        h.level
+                    })
+                    .sum::<u32>();
+                assert_eq!(levels, n.level);
+                json!({"ability":n.ability,"active":a.useful.contains(&n.ability),
+                "level":n.level,"sources":ids})
+            })
+            .collect();
+        json!({"trigger":u.trigger,"fired":a.fires>0,"listeners":owners,"nodes":nodes})
+    }
+}
+
+fn origins(c: &Content, t: &Tower, s: &Trace, tr: &RunTrace) -> serde_json::Value {
+    let mut r = Run::new(c, t, s.seed);
+    let mut ledger = Ledger::default();
+    let mut late = Vec::new();
+    for a in &tr.actions {
+        match *a {
+            Action::Buy { offer, .. } => ledger.buy(&r.offers[offer].as_ref().unwrap().unit),
+            Action::BuyAndStack { offer, into } => {
+                let u = &r.offers[offer].as_ref().unwrap().unit;
+                ledger.buy(u);
+                ledger.stack(u, r.at(into).unwrap());
+            }
+            Action::Stack { from, into } => ledger.stack(r.at(from).unwrap(), r.at(into).unwrap()),
+            Action::Fuse { from, into } => {
+                assert!(
+                    ledger
+                        .joining
+                        .replace([r.at(from).unwrap().clone(), r.at(into).unwrap().clone()])
+                        .is_none()
+                );
+            }
+            Action::Cancel => {
+                ledger.joining.take().unwrap();
+            }
+            Action::Seal => ledger.seal(r.at(r.fusion.as_ref().unwrap().unit).unwrap()),
+            Action::StartFight => {
+                let i = r.floor - 1;
+                let actors = &s.battles[i].actors;
+                assert_eq!(actors.len(), r.team.len());
+                let board: Vec<_> = r
+                    .team
+                    .iter()
+                    .zip(actors)
+                    .map(|(u, a)| ledger.record(c, u, a))
+                    .collect();
+                if r.floor + 2 >= c.floors {
+                    late.push(board);
+                }
+            }
+            _ => {}
+        }
+        let idx = r.floor - 1;
+        if let Some(f) = r.act_with_log(c, t, a.clone(), Log::Result).unwrap() {
+            assert_eq!(f.winner, s.battles[idx].won);
+            assert_eq!(r.team, tr.floors[idx].team);
+        }
+    }
+    assert_eq!(r, tr.run);
+    assert_eq!(late.len(), 3);
+    json!({"purchases":ledger.names,"last":late})
 }
 
 fn replay(c: &Content, t: &Tower, s: &Trace) -> serde_json::Value {
@@ -70,7 +200,7 @@ fn replay(c: &Content, t: &Tower, s: &Trace) -> serde_json::Value {
     }
     assert_eq!(tr.floors[8].team, expected);
     assert_eq!(tr.run.team, tr.floors.last().unwrap().team);
-    json!({"seed":s.seed,"looks":tr.run.team.iter().map(|u|&u.looks).collect::<Vec<_>>()})
+    json!({"seed":s.seed,"origins":origins(c,t,s,&tr),"looks":tr.run.team.iter().map(|u|&u.looks).collect::<Vec<_>>()})
 }
 
 fn main() {

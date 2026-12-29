@@ -238,6 +238,8 @@ bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance simple bookmarks play
   the game targets and keep track of changes since the original library.
   [limits.json](limits.json) fixes the provisional review margins for this
   trial. No margin is a game rule or an automatic acceptance decision.
+  [Purchase origins](../LIMITS.md#find-the-purchases-behind-a-pair)
+  separate a surviving ability from the trigger and levels it used.
 - **Foresight** uses the first 40 independent eligible shops per new hero
   from each frozen test field. Both shoppers provide initial rows. Each
   forecast sees only a sanitized copy, a fresh planner and opponents from

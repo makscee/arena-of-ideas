@@ -88,7 +88,7 @@ def settings(spec):
 
 
 def final_teams(folder, dest):
-    """Recover only the missing final portraits. Verify every earlier battle."""
+    """Recover final portraits and level suppliers. Verify every earlier battle."""
     files = [folder / f for f in ("library.json", "tower.json", "sample.jsonl")]
     config = read(folder / "settings.json")
     assert (

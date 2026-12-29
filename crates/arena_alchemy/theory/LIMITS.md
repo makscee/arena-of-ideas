@@ -117,3 +117,33 @@ strategy bots, forced simple strategies, early inactivity and whether
 wiring matters. The shop study checks decisions and partners. A new
 action or trigger outside the measured vocabulary needs a verified
 example before its contributions can be evaluated.
+
+## Find the purchases behind a pair
+
+After the limits check, run `python3 "$T/shop_origins.py" "$TRIAL"` with
+the same build of `final_teams`. It reuses the matched winners. The
+first run of a newer build will regenerate those files. Compare
+`limits/jobs.csv` with `limits/suppliers.csv`.
+
+- Each row counts **clears**, at most one per role per hero per clear.
+  `late` includes the last three battles. `final` uses only the last.
+- `active` requires the hero’s own ability to resolve at least once
+  without fizzling. `activeStack` counts a level from this purchase
+  on a resolving ability, including an earlier stack passed on through
+  another. `onlyActiveStack` further requires no portrait of that name
+  on the board during the same window.
+- `heard` requires a firing trigger tracked through every fusion back
+  to a single purchase. A matching trigger lost in an earlier fusion
+  cannot count. If both retained sources are plausible, both count in
+  `possible` and neither counts in `heard`. This refines the looser
+  trigger match in `heroes.csv` without rewriting earlier benchmarks.
+- In the supplier table, each pair uses the same trigger family and
+  resolved ability as the main study. `carrier` owns the ability,
+  `listener` provides a unique trigger, `ambiguous` lists alternatives
+  and `stack` supplies levels. The roles overlap. Use `any` for their
+  union, including possible triggers. `@new` takes the union over new
+  offers and `@all` includes both old and new. Absent named rows are
+  zero. Each condition has its own number of clears and pair uses.
+
+These exposures help explain concentration. They do not measure the
+cost of declining the purchase or how many wins depend on one level.

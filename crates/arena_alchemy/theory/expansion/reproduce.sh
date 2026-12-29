@@ -137,6 +137,7 @@ for stage in "$@"; do
   ;;
  limits)
   python3 "$T/shop_limits.py" "$O/intake" --settings "$Z/limits.json" --jobs "$J"
+  python3 "$T/shop_origins.py" "$O/intake"
   ;;
  audit)
   root=$O/intake
