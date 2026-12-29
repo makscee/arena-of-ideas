@@ -17,6 +17,7 @@ check() {
     fi
 }
 check identity python3 alchemy/first-pool/identity_check.py --pool "$d/frozen/second-90.json"
+check gallery-model env ALCHEMY_TRIAL="$PWD/target/second-playtest/site/second-90" node alchemy/gallery/check.mjs --model-only
 check site node alchemy/first-pool/site.mjs --second
 check desktop node "$d/walk.mjs" "$host" --gallery
 check touch node "$d/walk.mjs" "$local_game" --gallery --touch

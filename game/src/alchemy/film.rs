@@ -1747,7 +1747,15 @@ impl Scene<'_, '_, '_> {
         let c = bright(ability_rgb(&n.ability));
         let version = content::rules().rules_version;
         let event = fired.map(|i| &self.w.b.events[i]);
-        let mut to = reading::recipient(unit.trigger.as_deref().unwrap_or(""), &n.whom, n.side == "foe");
+        let trigger = unit.trigger.as_deref().unwrap_or("");
+        if version >= 2 && event.is_none() && reading::missing_source(trigger, &unit.nodes, n, |x| (x.whom.as_str(), x.parent as usize)) {
+            return Row {
+                icon: Some((false, n.ability.clone(), c)), name: Some(content::name(false, &n.ability)),
+                bits: vec![(content::ui("missing source").into(), ICE)],
+                end: Some((content::ui("stopped").into(), ICE)), ..Default::default()
+            };
+        }
+        let mut to = reading::recipient(trigger, &n.whom, n.side == "foe");
         if unit.nodes.get(n.parent as usize).is_some_and(|p| p.whom == n.whom) {
             to = to.inherited();
         }

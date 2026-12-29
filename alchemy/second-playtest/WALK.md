@@ -5,7 +5,7 @@ From the repository root, run these checks on the two artifacts being considered
 ```sh
 export PLAYWRIGHT=/tmp/a188/node_modules/playwright
 node alchemy/second-playtest/walk.mjs alchemy/out/host --gallery
-node alchemy/second-playtest/walk.mjs alchemy/out/play.html --gallery --touch
+node alchemy/second-playtest/walk.mjs target/second-playtest/site/second-90/out/play.html --gallery --touch
 ```
 
 The first command uses a desktop mouse. The second uses Chromium's touch emulation with an 844 × 390 viewport at device pixel ratio 3. Add `--short` to stop after the third fight. Omit `--gallery` only when testing an early build that lacks the embedded gallery. The v1/v2 entry point remains `alchemy/first-pool/walk.sh`.

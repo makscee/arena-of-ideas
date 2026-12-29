@@ -10,11 +10,11 @@ import {wakes,wokenBy,tuned,change,editHero,settle,pack,told,view,startingArrows
 
 const read=file=>JSON.parse(fs.readFileSync(file));
 const trial=process.env.ALCHEMY_TRIAL;
-const base=read((trial||'crates/arena_alchemy')+'/content.json'),v2=base.rules_version===2;
+const base=read((trial||'crates/arena_alchemy')+'/content.json'),v2=base.rules_version>=2;
 const about=read('alchemy/gallery/about.json'),ui=read('game/src/alchemy/ui.json');
 if(v2){
  for(const [k,v] of Object.entries(about.v2))Object.assign(about[k],v);
- assert.deepEqual({...base,heroes:[]},read('alchemy/first-pool/rules.json'));
+ assert.deepEqual({...base,heroes:[]},read(base.rules_version===3?'alchemy/second-playtest/rules.json':'alchemy/first-pool/rules.json'));
  assert.equal(about.houses.grey,'Robots');
  assert.equal(about.houses.green,'Death');
  assert.notEqual(ui.colours.grey,ui.colours.teal);

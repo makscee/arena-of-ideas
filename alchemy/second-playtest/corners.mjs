@@ -106,10 +106,17 @@ async function walk(mobile){
  await shot('gallery');console.log('gallery loaded');
  await frame.locator('#q').pressSequentially('rs');
  assert.notEqual(await frame.locator('#count').textContent(),'90 heroes');
+ // Embedded and local frames may reject a history update. The tabs must
+ // still work. Leave the desktop case on the browser's real history API.
+ if(mobile)await frame.evaluate(()=>{
+   window.deniedWrites=0;
+   history.replaceState=()=>{window.deniedWrites++;throw new DOMException('Opaque document','SecurityError')};
+ });
  await frame.locator('#tab-rules').click();
  assert(await frame.locator('#rules').isVisible());
  await frame.locator('#tab-heroes').click();
  assert(await frame.locator('#q').isVisible());
+ if(mobile)assert.equal(await frame.evaluate(()=>window.deniedWrites),2);
  assert.equal(await page.evaluate(()=>game.keys),'');
  await press('#back');
  assert(!await panel());

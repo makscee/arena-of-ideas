@@ -91,7 +91,9 @@ const caption=kind=>{
 async function menus(){
   const before=await saved();
   const press=id=>page.locator('#'+id)[touch?'tap':'click']();
-  await press('settings-button');await step(2);await shot('audio');
+  await press('settings-button');await step(2);
+  await page.evaluate(()=>Promise.all(document.getAnimations().map(anim=>anim.finished.catch(()=>{}))));
+  await shot('audio');
   await press('dismiss');await step();
   await press('menu-button');await press('browse');
   const frame=await page.locator('#book iframe').elementHandle({timeout:15000}).then(e=>e.contentFrame());

@@ -60,6 +60,30 @@ impl Recipient<'_> {
     }
 }
 
+/// A Source socket is unavailable at Battle Start. Switching target farther
+/// down that branch cannot revive it. Shop and fight store different node types.
+pub fn missing_source<'a, N>(trigger: &str, nodes: &'a [N], mut node: &'a N, edge: impl Fn(&'a N) -> (&'a str, usize)) -> bool {
+    if trigger != "start" { return false; }
+    for _ in 0..nodes.len() {
+        let (whom, parent) = edge(node);
+        if whom.rsplit(':').next() == Some("source") { return true; }
+        let Some(next) = nodes.get(parent) else { break };
+        node = next;
+    }
+    false
+}
+
+#[test]
+fn no_source_stops_only_its_branch_even_after_a_new_target() {
+    let path = [("start:enemy", usize::MAX), ("bomb:source", 0), ("self", 1), ("same-foe", 0)];
+    let check = |trigger, i: usize| missing_source(trigger, &path, &path[i], |n| *n);
+    assert!(!check("start", 0));
+    assert!(check("start", 1));
+    assert!(check("start", 2));
+    assert!(!check("start", 3));
+    assert!(!check("taken", 2));
+}
+
 pub fn recipient<'a>(trigger: &str, whom: &'a str, foe: bool) -> Recipient<'a> {
     use Team::*;
     let (whom, team) = match whom.rsplit(':').next().unwrap_or("") {

@@ -116,13 +116,8 @@ fn side_ink(foe: bool) -> Color32 {
     if foe { RIGHT } else { LEFT }
 }
 /// An unavailable Source also stops every descendant, including a new Self arrow.
-fn stopped<'a>(u: &'a ShopUnit, mut n: &'a ShopNode) -> bool {
-    if u.trigger != "start" { return false; }
-    loop {
-        if n.whom.ends_with(":source") { return true; }
-        let Some(parent) = u.nodes.get(n.parent as usize) else { return false };
-        n = parent;
-    }
+fn stopped(u: &ShopUnit, n: &ShopNode) -> bool {
+    reading::missing_source(&u.trigger, &u.nodes, n, |x| (x.whom.as_str(), x.parent as usize))
 }
 fn destination<'a>(u: &'a ShopUnit, n: &'a ShopNode) -> Recipient<'a> {
     if stopped(u, n) { return Recipient { whom: "no-source", team: Team::Missing }; }

@@ -155,7 +155,7 @@ function read(k,s){const v=s.trim().split(/[\s,]+/).map(Number);if(!s.trim()||v.
  if(!Array.isArray(BASE[k]))return v.length===1&&(v[0]>0||['reroll','sell','stack','cost'].includes(k))?v[0]:null;
  if(k==='offers'&&v.some(n=>n<1||n>5))return null;if(k==='tiers'&&(v.length!==4||v[0]!==1||v.some((n,i)=>n<1||i&&n<v[i-1])))return null;return v.length<=10?v:null}
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
- if(d.hero)return pickHero(d.hero);if(b.id==='tab-heroes'||b.id==='tab-rules'){tab=b.id.slice(4);history.replaceState(null,'',tab==='rules'?'#rules':me?'#'+me:'#');scrollTo(0,0);return show()}
+ if(d.hero)return pickHero(d.hero);if(b.id==='tab-heroes'||b.id==='tab-rules'){tab=b.id.slice(4);try{history.replaceState(null,'',tab==='rules'?'#rules':me?'#'+encodeURIComponent(me):'#')}catch{}scrollTo(0,0);return show()}
  if(d.set){const v=d.set==='tiers'?+d.v:d.v;f[d.set]=f[d.set].includes(v)?f[d.set].filter(o=>o!==v):[...f[d.set],v]}else if(b.id==='added'){f.added=!f.added;if(f.added&&!x.added.has(me))pickHero(D.added[0],false)}else if(b.id==='changed')f.changed=!f.changed;else if('clear'in d){f={...f,q:'',tiers:[],triggers:[],abilities:[],changed:false,added:false};$('#q').value=''}
  else if('reset'in d){const t=structuredClone(tune);delete t.heroes[me];tune=settle(BASE,t);return all()}
  else if(b.id==='undo'){tune={};f.changed=false;return all()}else if(b.id==='close')return $('aside').classList.remove('open');
