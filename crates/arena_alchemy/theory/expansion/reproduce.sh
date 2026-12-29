@@ -91,6 +91,14 @@ for stage in "$@"; do
   done
   python3 "$Z/without.py" "$O" "$D/fields" first
   ;;
+ shield)
+  W=$O/shield
+  python3 "$Z/shield.py" "$O" grow --jobs "$J"
+  python3 "$T/pool_audit.py" "$W/pool" "$W/duels" "$O/intake/base/fields" --compute --each \
+    --jobs "$J" > "$W/dials.csv"
+  python3 "$Z/shield.py" "$O" trace
+  python3 "$Z/shield.py" "$O" score
+  ;;
  spend)
   for case_name in current expanded; do
    for step in train learn test score; do

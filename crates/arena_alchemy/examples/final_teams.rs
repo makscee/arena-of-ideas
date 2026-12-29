@@ -1,6 +1,8 @@
 //! Recover exact hero membership of winning teams from a completed pool
 //! study. A ninth-floor team is not the final team. Do not count a stack,
 //! sold unit or unused reserve as a hero on the winning board.
+//! With --ninth, retain every climb with the requested trigger and
+//! ability on the same actor at entry to floor nine, including losses.
 use arena_alchemy::*;
 use serde::Deserialize;
 use serde_json::json;
@@ -160,7 +162,8 @@ fn origins(c: &Content, t: &Tower, s: &Trace, tr: &RunTrace) -> serde_json::Valu
         }
     }
     assert_eq!(r, tr.run);
-    assert_eq!(late.len(), 3);
+    assert_eq!(late.len(), tr.floors.len() + 3 - c.floors);
+    assert!((2..=3).contains(&late.len()));
     json!({"purchases":ledger.names,"last":late})
 }
 
@@ -171,8 +174,11 @@ fn replay(c: &Content, t: &Tower, s: &Trace) -> serde_json::Value {
         s.seed,
         BotConfig::new(Skill::Skilled, Strategy::FreePlay),
     );
-    assert!(s.cleared && tr.run.won);
-    assert_eq!(tr.floors.len(), c.floors);
+    assert_eq!(s.cleared, tr.run.won);
+    if s.cleared {
+        assert_eq!(tr.floors.len(), c.floors);
+    }
+    assert!(tr.floors.len() >= 9);
     assert_eq!(s.battles.len(), tr.floors.len());
     for (a, b) in s.battles.iter().zip(&tr.floors) {
         assert_eq!(
@@ -205,14 +211,34 @@ fn replay(c: &Content, t: &Tower, s: &Trace) -> serde_json::Value {
 
 fn main() {
     let a: Vec<_> = env::args().skip(1).collect();
-    assert_eq!(a.len(), 5, "final_teams CONTENT TOWER SAMPLE OUT THREADS");
+    assert!(
+        a.len() == 5 || (a.len() == 8 && a[5] == "--ninth"),
+        "final_teams CONTENT TOWER SAMPLE OUT THREADS [--ninth TRIGGER ABILITY]"
+    );
+    let pair: Option<(Trigger, Ability)> = (a.len() == 8).then(|| {
+        (
+            serde_json::from_value(json!(a[6])).unwrap(),
+            serde_json::from_value(json!(a[7])).unwrap(),
+        )
+    });
     assert!(env::var_os("ALCHEMY_QUICK").is_none(), "full probes only");
     let c = Content::load(&fs::read_to_string(&a[0]).unwrap()).unwrap();
     let t = Tower::load(&c, &fs::read_to_string(&a[1]).unwrap()).unwrap();
+    if let Some((tr, ab)) = pair {
+        assert_eq!(c.floors, 10);
+        assert!(c.triggers.contains_key(&tr) && c.abilities.contains_key(&ab));
+    }
     let rows: Vec<Trace> = BufReader::new(fs::File::open(&a[2]).unwrap())
         .lines()
         .map(|r| serde_json::from_str::<Trace>(&r.unwrap()).unwrap())
-        .filter(|s| s.cleared)
+        .filter(|s| match pair {
+            None => s.cleared,
+            Some((tr, ab)) => s.board.as_ref().is_some_and(|b| {
+                b.team
+                    .iter()
+                    .any(|u| u.trigger == tr && u.nodes.iter().any(|n| n.ability == ab))
+            }),
+        })
         .collect();
     let mut out = BufWriter::new(fs::File::create(&a[3]).unwrap());
     for row in parallel_map(&rows, a[4].parse().unwrap(), |s| replay(&c, &t, s)) {
