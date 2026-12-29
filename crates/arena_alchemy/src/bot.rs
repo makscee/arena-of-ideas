@@ -962,6 +962,8 @@ struct SkilledOpts {
     allow_fuse: bool,
     allow_stack: bool,
     force_pair: Option<(usize, usize)>,
+    // Offline sensitivity check only. Keep this node on the field for one fight.
+    keep_node: Option<u32>,
 }
 impl Default for SkilledOpts {
     fn default() -> Self {
@@ -969,6 +971,7 @@ impl Default for SkilledOpts {
             allow_fuse: true,
             allow_stack: true,
             force_pair: None,
+            keep_node: None,
         }
     }
 }
@@ -1290,6 +1293,11 @@ fn generate_macro_candidates(
         }
     }
 
+    if let Some(key) = opts.keep_node {
+        cands.retain(|candidate| {
+            candidate.after.team.iter().any(|u| u.nodes.iter().any(|n| n.key == key))
+        });
+    }
     cands
 }
 
@@ -2377,6 +2385,7 @@ pub fn play_degenerate_run(
                 let opts = SkilledOpts {
                     allow_fuse: kind != Degenerate::NeverFuse,
                     allow_stack: kind != Degenerate::NeverStack,
+                    keep_node: None,
                     force_pair: if let Degenerate::OnePair(a, b) = kind {
                         Some((a, b))
                     } else {

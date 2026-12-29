@@ -441,3 +441,64 @@ class Intake(unittest.TestCase):
         x = next(iter(summarize({"hero": Counter(top=2, one=2, two=1)}, [r])))
         self.assertEqual((x["wireN"], x["wireGain"], x["wireImprove"]), (1, 25, 12.5))
         self.assertIsNone(x["triggerGain"])
+
+
+class Context(unittest.TestCase):
+    def test_only_visible_context_reaches_regression(self):
+        from shop_context import facts
+
+        s = shop(5)["run"]
+        for u in s["team"] + [o["unit"] for o in s["offers"]]:
+            u["nodes"][0].update(parent=-1, dir=u["side"])
+        r = facts(BASE, s, 0)
+        s["opponent"] = {"unrelated": True}
+        s["rng"] = 777
+        s["seed"] = 912
+        self.assertEqual(facts(BASE, s, 0), r)
+        s["bench"][0] = deepcopy(s["offers"][0]["unit"])
+        self.assertTrue(facts(BASE, s, 0)[0])
+        self.assertTrue(any("body" in k for k in r[1][3]))
+
+    def test_a_learned_interaction_is_not_an_illegal_upgrade(self):
+        from shop_context import policy, ridge
+
+        training = []
+        for i in range(120):
+            on = i % 2 == 0
+            x = [["intercept", "which:h"], [], [], ["in:power"] if on else [], []]
+            data = {"buy": {"three": 1 if on else 0}, "pass": {"three": 0.5}}
+            if i >= 100:
+                data["stack"] = {"three": 0.99}
+            training.append({"legal": "stack" in data, "x": x, "data": data})
+        fits = {a: ridge(training, a, 3) for a in ("buy", "stack")}
+        self.assertEqual(policy(fits, training[0]), "buy")
+        self.assertEqual(policy(fits, training[1]), "pass")
+        self.assertEqual(policy(fits, training[-1]), "stack")
+
+    def test_equal_weight_per_hero_and_field(self):
+        from shop_context import STEPS, compare
+
+        rows = []
+        for b in range(3):
+            for h in ["common"] * 4 + ["rare"]:
+                d = 1 if h == "common" else 0
+
+                def scores(y):
+                    return dict.fromkeys(("first", "three", "later", "wins", "clear"), y)
+
+                data = {
+                    "buy": scores(d),
+                    "pass": scores(0),
+                    "blank": scores(0),
+                    "matched": scores(0.25),
+                }
+                pick = dict.fromkeys(STEPS, "pass")
+                pick["links"] = "buy"
+                rows.append({"block": b, "hero": h, "pick": pick, "data": data})
+        effect_row = next(
+            r for r in compare(rows, STEPS) if (r["policy"], r["versus"]) == ("links", "overlap")
+        )
+        self.assertEqual(
+            (effect_row["three"], effect_row["blankSpecific"], effect_row["matchedSpecific"]),
+            (50, 50, 25),
+        )

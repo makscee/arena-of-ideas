@@ -66,7 +66,14 @@ fn opposite_branches_share_the_hidden_draw_even_after_rerolls() {
     let pass = s.play(&snap, &work, Arm::Pass, &draws).unwrap();
     let blank = s.play(&snap, &work, Arm::Blank, &draws).unwrap();
     let muted = s.play(&snap, &work, Arm::NoAbility, &draws).unwrap();
-    for x in [&blank, &muted] {
+    let hold = s.play(&snap, &work, Arm::Hold, &draws).unwrap();
+    let shell = s.play(&snap, &work, Arm::HoldBlank, &draws).unwrap();
+    for x in [&hold, &shell] {
+        assert_eq!(serde_json::to_value(x).unwrap()["turns"][0]["field"], true);
+        assert_eq!(x.stories[0]["enemy"], pass.stories[0]["enemy"]);
+        assert_eq!(x.stories[0]["seed"], pass.stories[0]["seed"]);
+    }
+    for x in [&blank, &muted, &shell] {
         assert!(
             serde_json::to_value(x).unwrap()["turns"]
                 .as_array()

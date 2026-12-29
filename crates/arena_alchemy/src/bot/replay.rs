@@ -29,6 +29,16 @@ impl Shopper {
     }
 
     pub fn plan(&mut self, c: &Content, examples: &Tower, r: &Run) -> Vec<Action> {
+        self.plan_holding(c, examples, r, None)
+    }
+
+    pub fn plan_holding(
+        &mut self,
+        c: &Content,
+        examples: &Tower,
+        r: &Run,
+        keep_node: Option<u32>,
+    ) -> Vec<Action> {
         assert!(!self.neutral || (self.way.is_none() && c.law.probe.no_links));
         plan_floor_skilled(
             c,
@@ -38,7 +48,10 @@ impl Shopper {
             Strategy::FreePlay,
             &mut self.rng,
             false,
-            SkilledOpts::default(),
+            SkilledOpts {
+                keep_node,
+                ..SkilledOpts::default()
+            },
             self.quick,
         )
         .into_iter()

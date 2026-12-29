@@ -392,3 +392,23 @@ fields give paired Student intervals and show how often the policies
 actually disagree. The roster, legal actions and features are frozen
 before using the test scores. Keep this study separate from the
 37 original primary screens.
+
+### Buying and then selling in the same shop
+
+The original purchase was an intention to recruit. The planner can
+immediately reconsider. In one development replay it bought Keeper,
+sold it, then bought Prepper. To separate this loss of gold from the
+strength of the unit we add two sensitivity arms in the middle-shop
+holdout before reading it. Keep the recruit's node on the field for
+this first fight, with its normal signature or the blank one. Adapt
+freely afterward. Score all offers including those the planner would
+have kept anyway. Also run the fully unconstrained planner on both
+shoppers. Neither sensitivity changes the original buy/pass decision,
+tests, or withdrawal estimates.
+
+The nested regressions above use 30 ordered coordinate sweeps, with
+binary questions occurring at least 15 times. The intercept is free.
+Squared coefficient penalties are 24 for offer and stack eligibility,
+64 for shared conditions, 96 for per-offer interactions. Fit upgrade
+values only on legal shops. Ties favor pass, then recruit, then
+upgrade. The origin of each offer is held fixed across arms.

@@ -38,6 +38,7 @@ def report(out, commit, counters):
     smoke = commit["mode"] == "smoke"
     short = smoke or not counters
     primary = owners(post / "cards/heroes.csv")
+    commitment = owners(post / "middle-planner.csv")
     early = owners(post / "early/heroes.csv")
     plain = owners(post / "neutral-cards/heroes.csv")
     rules = owners(post / "middle-rules.csv")
@@ -111,6 +112,7 @@ def report(out, commit, counters):
                 why.append("No top team containing this offer in the counter sample.")
         cases = {
             "proposal": entry,
+            "commitment": commitment.get(h),
             "flags": why,
             "middle": card,
             "opening": early.get(h),
@@ -153,6 +155,14 @@ def report(out, commit, counters):
                 f"Testing a swap chosen on practice enemies adds {spread(position.get(h, {}), 'gain')}."
             ),
         ]
+        if h in commitment:
+            x = commitment[h]
+            notes.append(
+                f"- **One fight.** The bot kept the body for the first fight on {x['buyField']}% "
+                f"of held-out purchases. Requiring it to field that body for one fight gives "
+                f"{spread(x, 'trial')} over passing and {spread(x, 'mechanic')} over fielding the blank. "
+                f"Unrestricted planning gives {spread(x, 'ordinary')} over passing."
+            )
         if h in replies:
             r = replies[h]
             notes.append(

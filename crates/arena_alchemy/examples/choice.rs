@@ -70,6 +70,8 @@ enum Arm {
     Matched,
     Stack,
     Free,
+    Hold,
+    HoldBlank,
     NoTrigger,
     NoAbility,
     // Negative controls only. Twin plays the identical offer. Stat and
@@ -232,12 +234,12 @@ impl Study<'_> {
             offer.unit.hp = offer.unit.hp.saturating_mul(factor).clamp(1, CAP);
             offer.unit.p = offer.unit.p.saturating_mul(factor).min(CAP);
         }
-        if matches!(arm, Blank | NoTrigger | Stat | StatBlank) {
+        if matches!(arm, Blank | HoldBlank | NoTrigger | Stat | StatBlank) {
             c = alt.clone();
             offer.unit.trigger = self.quiet;
             owner = None;
         }
-        if matches!(arm, Blank | NoAbility | Stat | StatBlank) {
+        if matches!(arm, Blank | HoldBlank | NoAbility | Stat | StatBlank) {
             c.law.probe.omit_node = Some(key);
         }
         let mut out = record::Outcome::new(arm);
@@ -272,7 +274,8 @@ impl Study<'_> {
             }
             // Never provide the scored enemy to planning. A plan includes
             // contingent shopping after rerolls, which use the live shop RNG.
-            let plan = shopper.plan(&c, self.practice, &r);
+            let hold = i == 0 && matches!(arm, Hold | HoldBlank);
+            let plan = shopper.plan_holding(&c, self.practice, &r, hold.then_some(key));
             assert_eq!(plan.last(), Some(&Action::StartFight));
             for a in plan {
                 if j.story {
@@ -284,6 +287,9 @@ impl Study<'_> {
                     }
                     step(&mut r, &c, self.test, a, &mut notes, &mut carrier);
                 }
+            }
+            if hold {
+                assert!(r.team.iter().any(|u| u.nodes.iter().any(|n| n.key == key)));
             }
             r.validate(&c).unwrap();
             let floor = r.floor;

@@ -153,6 +153,18 @@ def branches(root, cf, reference, jobs, p, labels):
         "--economy",
         "economy",
     )
+    if not p["quick"]:
+        run(
+            "shop_context.py",
+            root,
+            "learn",
+            "middle",
+            root / "context.json",
+            "--content",
+            cf,
+            "--blocks",
+            *dev,
+        )
     study("middle", test, candidates, p["offers"], 78000100)
     study("unbiased", all_blocks, candidates, p["second"], 86000100, "--neutral")
     for s in ("middle", "unbiased"):
@@ -168,6 +180,36 @@ def branches(root, cf, reference, jobs, p, labels):
             *test,
             output=root / (s + "-rules.csv"),
         )
+        if not p["quick"]:
+            run(
+                "shop_free.py",
+                root,
+                s,
+                "--content",
+                cf,
+                "--blocks",
+                *test,
+                "--jobs",
+                jobs,
+                *(["--hold"] if s == "middle" else []),
+            )
+            run(
+                "shop_free.py", root, s, "--blocks", *test, "--results", root / (s + "-planner.csv")
+            )
+            run(
+                "shop_context.py",
+                root,
+                "test",
+                s,
+                root / "context.json",
+                "--content",
+                cf,
+                "--out",
+                root / (s + "-context.csv"),
+                "--free",
+                "--blocks",
+                *test,
+            )
     if early:
         study(
             "opening",
