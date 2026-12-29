@@ -77,17 +77,21 @@ def scrub(src, identity, rng):
     }
 
 
-def selected(root, c, study, i, count):
+def selected(root, c, study, i, count, content=DEFAULT, reference=None):
     folder, seed = SOURCES[study]
     src = root / folder / f"{i}.jsonl"
     meta = json.loads(src.with_suffix(".settings").read_text())
     if (
         meta["quick"]
-        or meta["config"] != hashfile(DEFAULT)
+        or meta["config"] != hashfile(content)
         or bool(meta["neutral"]) != (study == "unbiased")
     ):
         raise ValueError("unexpected shopper or roster")
     rows = list(stream(src))
+    known = len(reference["heroes"]) if reference is not None else 0
+    names = {h["name"] for h in c["heroes"][known:]}
+    if not names or (reference is not None and c["heroes"][:known] != reference["heroes"]):
+        raise ValueError("use a complete reference followed by the proposed additions")
     jobs = list(
         sample_offers(
             rows,
@@ -95,32 +99,33 @@ def selected(root, c, study, i, count):
             seed + 100000 * i,
             count,
             [5, 6, 7, 8],
-            None,
+            names,
             ARMS,
             1,
             20,
             False,
             window="middle",
+            reference=reference,
         )
     )
-    names = [rows[j["index"]]["run"]["offers"][j["slot"]]["unit"]["looks"][0] for j in jobs]
-    if Counter(names) != {h["name"]: count for h in c["heroes"]}:
+    sampled = [rows[j["index"]]["run"]["offers"][j["slot"]]["unit"]["looks"][0] for j in jobs]
+    if Counter(sampled) != dict.fromkeys(names, count):
         raise ValueError("not enough offers per hero")
-    return [(rows[j["index"]], j, h) for j, h in zip(jobs, names, strict=True)]
+    return [(rows[j["index"]], j, h) for j, h in zip(jobs, sampled, strict=True)]
 
 
-def setup(d, i, half, smoke):
+def setup(d, i, half, smoke, content=DEFAULT):
     k = i + half
     if smoke:
         k = 2 + HALVES.index(half)
         d = d.parent
     files = [d / "fields" / str(k) / f"{role}.json" for role in ROLES]
     for f in files:
-        assert json.loads(f.with_suffix(".settings").read_text())["config"] == hashfile(DEFAULT)
+        assert json.loads(f.with_suffix(".settings").read_text())["config"] == hashfile(content)
     return files
 
 
-def prior(d, study, i, half, shops, files):
+def prior(d, study, i, half, shops, files, content=DEFAULT):
     path = d / study / str(i)
     path.mkdir(exist_ok=True, parents=True)
     spec = path / f"{half}.jobs"
@@ -141,13 +146,13 @@ def prior(d, study, i, half, shops, files):
     write_data(spec, jobs)
     meta = {
         "v": 1,
-        "content": hashfile(DEFAULT),
+        "content": hashfile(content),
         "binary": hashfile(CHOICE),
         "jobs": hashfile(spec),
         "snaps": hashfile(src),
         "panels": list(map(hashfile, files)),
     }
-    cached(raw, meta, [CHOICE, "branch", DEFAULT, *files, src, spec, raw, 1])
+    cached(raw, meta, [CHOICE, "branch", content, *files, src, spec, raw, 1])
     ys = []
     for j, r in zip(jobs, stream(raw), strict=True):
         assert (
@@ -165,17 +170,18 @@ def prior(d, study, i, half, shops, files):
     return [ys[k : k + 2] for k in range(0, len(ys), 2)]
 
 
-def predict(root, d, study, i, count=40, smoke=False):
-    c = json.loads(DEFAULT.read_text())
-    shops = selected(root, c, study, i, count)
-    paths = [setup(d, i, half, smoke) for half in HALVES]
+def predict(root, d, study, i, count=40, smoke=False, content=DEFAULT, reference=None):
+    c = json.loads(content.read_text())
+    shops = selected(root, c, study, i, count, content, reference)
+    paths = [setup(d, i, half, smoke, content) for half in HALVES]
     panels = [hashfile(x) for files in paths for x in files]
     locked = [hashfile(root / "fields" / str(i) / f"{k}.json") for k in ROLES]
     if len(set(panels + locked)) != 9:
         raise ValueError("training and judgment panels must be disjoint")
     result = []
     halves = [
-        prior(d, study, i, half, shops, files) for half, files in zip(HALVES, paths, strict=True)
+        prior(d, study, i, half, shops, files, content)
+        for half, files in zip(HALVES, paths, strict=True)
     ]
     for (snap, job, h), a, b in zip(shops, *halves, strict=True):
         assert len({x["draw"] for x in a + b}) == 4
@@ -193,7 +199,7 @@ def predict(root, d, study, i, count=40, smoke=False):
         {
             "study": study,
             "block": i,
-            "content": hashfile(DEFAULT),
+            "content": hashfile(content),
             "panels": panels,
             "targetPanels": locked,
             "predictions": result,
@@ -222,7 +228,7 @@ def rank(records, a, b):
     )
 
 
-def responses(root, d, study, i, doc, models):
+def responses(root, d, study, i, doc, models, content=DEFAULT):
     forecast = json.loads((d / study / f"{i}.json").read_text())
     src = root / study / f"{i}.settings"
     meta = json.loads(src.read_text())
@@ -232,13 +238,13 @@ def responses(root, d, study, i, doc, models):
         == meta["content"]
         == doc["content"]
         == models["config"]
-        == hashfile(DEFAULT)
+        == hashfile(content)
     )
     assert meta["fields"] == forecast["targetPanels"]
     assert len(set(forecast["panels"] + meta["fields"])) == 9
     assert not set(meta["fields"]).intersection(doc["fields"] + models["fields"])
     assert i not in doc["dev"] + models["dev"]
-    c = json.loads(DEFAULT.read_text())
+    c = json.loads(content.read_text())
     actual = {}
     for raw, full, src in zip(
         measured(root, study, i),
@@ -279,7 +285,7 @@ def responses(root, d, study, i, doc, models):
                 "y": r["data"] | free,
             }
         )
-    assert len(data) == 37 and all(len(z) == 40 for z in data.values())
+    assert data.keys() == doc["rules"].keys() and all(len(z) == 40 for z in data.values())
     return data
 
 
@@ -398,8 +404,9 @@ def aggregate(rows):
     return out
 
 
-def report(root, d, study, blocks):
-    docs = json.loads((root / "frozen-questions.json").read_text())
+def report(root, d, study, blocks, content=DEFAULT):
+    lock = "frozen-questions.json" if content == DEFAULT else "frozen.json"
+    docs = json.loads((root / lock).read_text())
     context = json.loads((root / "context.json").read_text())
     if context["profile"] != hashfile(Path(shop_context.__file__)) or docs["features"] != hashfile(
         Path(shop_features.__file__)
@@ -414,7 +421,7 @@ def report(root, d, study, blocks):
         if seen.intersection(panel) or set(panel).intersection(context["fields"] + docs["fields"]):
             raise ValueError("repeated panel")
         seen.update(panel)
-        groups = responses(root, d, study, i, docs, context)
+        groups = responses(root, d, study, i, docs, context, content)
         ranks = mean_rows([rank_contrast(sample) for sample in groups.values()])
         ranks.update(
             reliabilityBuy=reliability(groups, "pass"),
@@ -423,7 +430,7 @@ def report(root, d, study, blocks):
         by_rank.append(ranks)
         for key, row in pairwise(groups).items():
             by_pick[key].append(row)
-    summary = {"shops": 40 * 37 * len(blocks), "fields": len(blocks)}
+    summary = {"shops": 40 * len(docs["rules"]) * len(blocks), "fields": len(blocks)}
     save(d / study / "ranking.csv", [{**summary, **aggregate(by_rank)}])
     save(
         d / study / "policies.csv",
@@ -449,27 +456,45 @@ def main():
     p.add_argument("--study", choices=tuple(SOURCES), default="middle")
     p.add_argument("--blocks", nargs="+", type=int, default=list(range(4, 10)))
     p.add_argument("--jobs", type=int, default=1)
+    p.add_argument(
+        "--intake",
+        action="store_true",
+        help="ROOT is a full assess.py output. Forecast just the new offers in proposal/.",
+    )
     args = p.parse_args()
     blocks = args.blocks
     if len(set(blocks)) != len(blocks) or not set(blocks) <= set(range(4, 10)):
         p.error("use distinct test fields from 4 to 9")
     root = args.root
+    content = DEFAULT
+    reference = None
+    if args.intake:
+        if json.loads((root / "request.json").read_text())["mode"] != "full":
+            p.error("forecasts require a full intake")
+        content = root / "trial.json"
+        reference = json.loads((root / "reference.json").read_text())
+        root = root / "proposal"
     folder = root / "cross"
     if args.stage == "score":
         if sorted(blocks) != list(range(4, 10)):
             p.error("use all six fields")
-        report(root, folder, args.study, blocks)
+        report(root, folder, args.study, blocks, content)
         return
     with ThreadPoolExecutor(args.jobs) as ex:
         if args.stage == "grow":
             jobs = [
-                ex.submit(grow, folder / "fields", DEFAULT, i + half, role)
+                ex.submit(grow, folder / "fields", content, i + half, role)
                 for i in blocks
                 for half in HALVES
                 for role in ROLES
             ]
         else:
-            jobs = [ex.submit(predict, root, folder, args.study, i) for i in blocks]
+            jobs = [
+                ex.submit(
+                    predict, root, folder, args.study, i, content=content, reference=reference
+                )
+                for i in blocks
+            ]
         for j in jobs:
             j.result()
 

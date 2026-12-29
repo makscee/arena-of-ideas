@@ -113,3 +113,85 @@ class TriggerContext(unittest.TestCase):
         self.assertEqual(swaps.reversal(pair, self.sizes, "new")["confirmed"], 1)
         pair["seats"][1]["panels"][1]["new"] = [1, 1]
         self.assertEqual(swaps.reversal(pair, self.sizes, "new")["confirmed"], 0)
+
+
+class IncomingChoices(unittest.TestCase):
+    def test_potential_events_match_the_new_mechanics(self):
+        from shop_context import events, listens
+
+        c, _ = expand(BASE, DRAFT)
+
+        def carrier(name):
+            h = next(v for v in c["heroes"] if v["name"] == name)
+            return {
+                "trigger": h["trigger"],
+                "nodes": [{"ability": h["ability"], "dir": h["side"], "parent": -1}],
+            }
+
+        for name in ("Pleader", "Folla", "Scavenger", "Almsgiver"):
+            self.assertEqual(events(c, carrier(name)), {"power", "hp"})
+        self.assertEqual(events(c, carrier("Bat")), {"hp", "damage"})
+        self.assertIn("damage", events(c, carrier("Rose")))
+        self.assertTrue(events(c, carrier("Saboteur")) & listens(c, carrier("Distractor")))
+        self.assertFalse(events(c, carrier("Bat")) & listens(c, carrier("Distractor")))
+        self.assertIn("dies", listens(c, carrier("Scavenger")))
+
+    def test_prediction_sample_uses_original_peers(self):
+        from shop_forecast import selected
+        from shop_test import hashfile, write_data
+
+        c, _ = expand(BASE, DRAFT)
+        rows = [
+            {
+                "run": {
+                    "floor": 7 if h["tier"] == 4 else 5,
+                    "gold": 6,
+                    "seed": i + 1,
+                    "offers": [{"unit": {"looks": [h["name"]]}}],
+                }
+            }
+            for i, h in enumerate(c["heroes"])
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "ordinary").mkdir()
+            cf = root / "trial.json"
+            keep(cf, c)
+            keep(
+                root / "ordinary/4.settings",
+                {"neutral": False, "quick": False, "config": hashfile(cf)},
+            )
+            write_data(root / "ordinary/4.jsonl", rows)
+            subset = selected(root, c, "middle", 4, 1, cf, BASE)
+            self.assertEqual([x[-1] for x in subset], [h["name"] for h in DRAFT["heroes"]])
+            self.assertTrue(
+                {j["peer"] for _, j, _ in subset} <= {h["name"] for h in BASE["heroes"]}
+            )
+            with self.assertRaisesRegex(ValueError, "not enough offers"):
+                selected(root, c, "middle", 4, 2, cf, BASE)
+            with self.assertRaisesRegex(ValueError, "complete reference"):
+                selected(root, c, "middle", 4, 1, cf, c)
+
+    def test_conditional_effects_include_losses_and_missing_climbs(self):
+        from expansion.components import summary
+
+        trials = [
+            {"tests": 0},
+            {"tests": 4, "events": {}, "arms": {}, "supply": True, "summon": False},
+            {
+                "tests": 4,
+                "events": {"uses": 4, "steals": 1, "linked": 1},
+                "arms": {"RobAsHit": [1, 1, 1, 0, 1, 2]},
+                "supply": False,
+                "summon": False,
+            },
+        ]
+        rows = list(summary(trials, 4))
+        r = next(r for r in rows if r["arm"] == "RobAsHit" and r["scope"] == "all")
+        self.assertEqual((r["gain"], r["both"], r["draws"]), (25, 75, -25))
+        self.assertAlmostEqual(r["allStarts"], 25 / 3)
+        self.assertEqual(rows[-1]["theftRate"], 25)
+        self.assertEqual(rows[-1]["linkRate"], 25)
+        self.assertIsNone(
+            next(r["gain"] for r in rows if r["arm"] == "RobAsHit" and r["scope"] == "summoning")
+        )

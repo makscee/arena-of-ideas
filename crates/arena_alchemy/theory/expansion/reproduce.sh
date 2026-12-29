@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# From the repository root. Read README.md before long runs.
+set -euo pipefail
+D=${1:?Usage: bash reproduce.sh ORIGINAL_STUDY OUTPUT JOBS STAGE...}
+O=${2:?use a dedicated output folder}
+J=${3:?positive worker count}
+shift 3
+[[ "$J" =~ ^[1-9][0-9]*$ ]] || exit 2
+test "$#" -gt 0 || { echo "Choose stages from README.md" >&2; exit 2; }
+mkdir -p "$O"
+O="$(cd "$O" && pwd -P)"
+D="$(cd "$D" && pwd -P)"
+C=crates/arena_alchemy
+T=$C/theory
+Z=$T/expansion
+P=$O/playtest
+export PYTHONDONTWRITEBYTECODE=1
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$O/target}"
+B=$CARGO_TARGET_DIR/release
+export PATH="$B:$B/examples:$PATH"
+unset PYTHONOPTIMIZE ALCHEMY_QUICK ALCHEMY_TRIAL
+test -s "$C/content.json"
+
+for stage in "$@"; do
+ echo "Starting $stage"
+ case "$stage" in
+ build)
+  cargo build --locked --release -j "$J" -p arena_alchemy --bin alchemy --bin balance \
+    --example choice --example coverage --example answers --example duels --example yardstick \
+    --example probe --example components --example context_swaps --example casebook --example calibrate
+  cargo test --locked -j "$J" -p arena_alchemy --all-targets
+  python3 -m unittest discover -s "$T"
+  python3 "$Z/provenance.py" | diff - "$Z/provenance.csv"
+  python3 "$T/assess.py" "$Z/screen.json" "$O/validate" --mode validate --separate
+  ;;
+ tune)
+  python3 "$Z/tune.py" run "$O/calibration" --fields "$D/fields" --blocks 0 1 2 3 --boards 24
+  python3 "$Z/tune.py" summarize "$O/calibration"
+  ;;
+ screen|refine)
+  variant=""
+  folder=$O/selection
+  if [ "$stage" = refine ]; then folder=$O/refinements; variant=--refine; fi
+  python3 "$Z/trials.py" screen "$folder" $variant --calibration "$O/calibration" --jobs "$J"
+  python3 "$Z/trials.py" compare "$folder" --fields "$D/fields" --jobs "$J"
+  cases=$(python3 -c 'import json,sys; print(*(r["case"] for r in json.load(open(sys.argv[1]))["libraries"]))' "$folder/pool/index.json")
+  python3 "$Z/routes.py" "$folder/pool" "$folder/compare" "$folder/routes" --cases $cases --blocks 0 1 2
+  python3 "$Z/components.py" "$folder/pool" "$folder/compare" "$D/fields" "$folder/diagnosis" \
+      --cases $cases --blocks 0 1 2 --compute
+  ;;
+ solos)
+  python3 "$T/assess.py" "$O/selection/inputs/tuned.json" "$O/solos" --mode smoke --separate --jobs "$J"
+  ;;
+ intake)
+  python3 "$T/assess.py" "${PROPOSAL:-$Z/selected.json}" "$O/intake" --mode full --jobs "$J"
+  ;;
+ audit)
+  root=$O/intake
+  python3 "$Z/routes.py" "$root/pool" "$root/duels" "$root/routes" --cases current expanded copies0 copies1 copies2 copies3
+  python3 "$Z/components.py" "$root/pool" "$root/duels" "$root/base/fields" "$root/diagnosis" --cases expanded --compute
+  for case in current expanded; do
+    python3 "$Z/swaps.py" "$root/pool/$case" "$root/base/fields" "$root/swaps/$case" --compute
+  done
+  ;;
+ foresight)
+  python3 "$T/shop_forecast.py" "$O/intake" grow --intake --jobs "$J"
+  for study in middle unbiased; do
+   python3 "$T/shop_forecast.py" "$O/intake" predict --study "$study" --intake --jobs "$J"
+   python3 "$T/shop_forecast.py" "$O/intake" score --study "$study" --intake
+  done
+  ;;
+ tower)
+  mkdir -p "$P"
+  # Only the actual proposal. Keep simulation probes and the original game out of the export.
+  if [ -e "$P/content.json" ];then cmp "$O/intake/proposal.json" "$P/content.json";fi
+  cp "$O/intake/proposal.json" "$P/content.json"
+  balance --content "$P/content.json" --threads "$J" tower --seed 1337 --keep 60 --out "$P/tower.json"
+  ;;
+ balance)
+  balance --content "$P/content.json" --threads "$J" report --tower "$P/tower.json" --seed 2808791 > "$P/balance.txt"
+  balance --content "$C/content.json" --threads "$J" report --tower "$C/tower.json" --seed 2808791 > "$P/original.txt"
+  ;;
+ bookmarks)
+  casebook trace "$P/content.json" "$P/tower.json" 93187601 192 "$P/discovery.jsonl"
+  python3 "$Z/book.py" pick "$P"
+  python3 "$Z/book.py" score "$P" --field "$O/intake/proposal/fields/0" --reps 24 --jobs "$J"
+  ;;
+ play)
+  export ALCHEMY_TRIAL=$P ALCHEMY_ENGINE="$B/alchemy"
+  bash alchemy/build.sh play
+  node alchemy/gallery/check.mjs --page="$P/out/play.html"
+  node alchemy/check.mjs "$P/out/play.html"
+  node alchemy/trial.mjs --shots="$P/shots" --gallery --isolated
+  unset ALCHEMY_TRIAL
+  ;;
+ *) echo "Unknown stage $stage" >&2; exit 2 ;;
+ esac
+done

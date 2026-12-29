@@ -161,3 +161,52 @@ python3 "$Z/swaps.py" "$D/pool/current" "$D/fields" "$O/swaps/current" --compute
 See [SWAPS.md](SWAPS.md) for what makes a change of fusion preference count.
 The comparison with sales and a retained body belongs in the shopping
 assay. Neither rematch scores how much fun a person has discovering it.
+
+## Run the whole study
+
+[reproduce.sh](reproduce.sh) accepts the original study directory, a new
+output directory, a positive number of workers and the stages to execute.
+Keep a single checkout and a dedicated target directory. The long stages
+can take hours. The private roster starts only after the proposal has
+been selected on the development fields. For another authored addition,
+set `PROPOSAL` to a validated overlay and use the intake stage directly.
+
+```sh
+Z=crates/arena_alchemy/theory/expansion
+bash "$Z/reproduce.sh" "$D" "$O" 3 build tune screen refine solos
+bash "$Z/reproduce.sh" "$D" "$O" 3 intake audit foresight
+bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance bookmarks play
+```
+
+- **Screen and refine** use separate seeds from the final intake. The
+  solo stage uses a short test on every candidate. Only the complete
+  proposal gets full confirmation. Interpret differences across solos as
+  exploratory. For full individual trials use `assess.py --mode full
+  --separate` as described in [DECISIONS.md](../DECISIONS.md).
+- **Foresight** uses the first 40 independent eligible shops per new hero
+  from each frozen test field. Both shoppers provide initial rows. Each
+  forecast sees only a sanitized copy, a fresh planner and opponents from
+  a different tower. Compare its four simulated futures with the original
+  previously hidden continuation. Use the same rule and economic controls
+  fitted during intake. A new combination of candidates needs a new test.
+- **Tower and balance** use the actual uninstrumented content, independently
+  regrown enemies and equal report seeds. No tower result changes the
+  shared activation budget, visibility, fusion or stacking rules.
+- **Bookmarks** capture real shops, moments before fusion and prepared teams
+  on the newly grown tower. The first qualifying state wins each slot. No
+  selector sees a future fight or the hidden opponent. [casebook.rs](../../examples/casebook.rs)
+  replays the whole action prefix and rejects an inconsistent save.
+  [book.py](book.py) plays each initial-row decision against separate
+  opponents using 24 matched continuations. Scores describe that one shop.
+  The actual hidden encounter can go either way. Fights and fusions in the
+  bookmarks are situations to try and have no inferred shopping scores.
+- **Play** requires the usual WASM target, matching wasm-bindgen, Playwright
+  and ffmpeg. It writes only to the trial directory. Walkthrough links use
+  `play.html#seed=SEED&try=KEY` with the values from `index.json`. These links
+  cannot overwrite a climb. Normal play on the trial page has a separate
+  save key. The gallery carries its own game renderer and portrait sheet.
+  When the two pages are distributed separately, set `ALCHEMY_TRIAL` and
+  pass the private play URL to `python3 alchemy/gallery/build.py` to point
+  its Play button there. The code only supports portraits present in the
+  game and previously implemented icons. Never promote generated test IDs
+  or a simulated tower with probes to the player-facing library.

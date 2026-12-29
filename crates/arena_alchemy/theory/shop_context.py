@@ -43,6 +43,20 @@ def events(c, u):
             out.add("foe-shield" if hostile else "shield")
         if k in ("vitality", "heal", "strength") and not hostile:
             out.add({"vitality": "hp", "heal": "mend", "strength": "power"}[k])
+        # Reachability, including contingent effects. The paired fight test
+        # separately checks which gain actually occurred and whom it woke.
+        if k in ("blessing", "grow") and not hostile:
+            out.update(("power", "hp"))
+        if k == "siphon":
+            out.add("hp")
+            if hostile:
+                out.add("damage")
+        if k == "rob":
+            out.update(("rob", "shield", "power", "hp"))
+            if hostile:
+                out.add("damage")
+        if k == "thorns" and not hostile:
+            out.add("damage")
         if k == "bone":
             out.update(("damage", "dies"))
         if k in ("shot", "split", "ricochet") and hostile:
@@ -74,6 +88,8 @@ def listens(c, u):
         "edeath": {"damage", "foe-dies"},
         "asummon": {"body"},
         "adeath": {"dies"},
+        "anydeath": {"dies", "foe-dies", "damage"},
+        "arob": {"rob"},
         "ashield": {"shield"},
         "eshield": {"foe-shield"},
         "ahp": {"hp", "mend"},
