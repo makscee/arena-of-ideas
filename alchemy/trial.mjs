@@ -171,7 +171,8 @@ try{
   const film=p.locator('#cast');
   const [w,h]=await film.evaluate(v=>[v.videoWidth,v.videoHeight]);
   assert.equal(h,w/8*Math.ceil((content.heroes.length+2)/8));
-  assert.equal(await p.locator('#play').getAttribute('href'),'play.html');
+  const expectedPlay=args.find(s=>s.startsWith('--play-url='))?.slice(11)||'play.html';
+  assert.equal(await p.locator('#play').getAttribute('href'),expectedPlay);
   const frame=await (await p.locator('#shelf').elementHandle()).contentFrame();
   assert(frame);
   await frame.waitForFunction(n=>globalThis.game?.state?.()?.units?.length===n,added.length,{timeout:60000});

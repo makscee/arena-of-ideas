@@ -29,7 +29,7 @@ for stage in "$@"; do
     --example choice --example coverage --example answers --example duels --example yardstick \
     --example probe --example components --example context_swaps --example casebook --example calibrate --example inherited --example seals \
     --example death_sources --example avoid --example final_teams --example stack_targets --example theft \
-    --example reply_parts --example openers --example last_slot --example row_order
+    --example reply_parts --example openers --example last_slot --example row_order --example first_rows
   cargo test --locked -j "$J" -p arena_alchemy --all-targets
   python3 -m unittest discover -s "$T"
   python3 "$Z/provenance.py" | diff - "$Z/provenance.csv"
@@ -60,6 +60,10 @@ for stage in "$@"; do
   python3 "$Z/routes.py" "$folder/pool" "$folder/compare" "$folder/routes" --cases $cases --blocks 0 1 2
   python3 "$Z/components.py" "$folder/pool" "$folder/compare" "$D/fields" "$folder/diagnosis" \
       --cases $cases --blocks 0 1 2 --compute
+  ;;
+ first-rows)
+  python3 "$Z/first_rows.py" "$O/intake" replay --jobs "$J"
+  python3 "$Z/first_rows.py" "$O/intake" score
   ;;
  order)
   python3 "$Z/order.py" "$O"

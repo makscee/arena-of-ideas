@@ -206,12 +206,13 @@ set `PROPOSAL` to a validated overlay and use the intake stage directly.
 Z=crates/arena_alchemy/theory/expansion
 bash "$Z/reproduce.sh" "$D" "$O" 3 build tune screen refine carry trim inherited sources solos shortlist
 bash "$Z/reproduce.sh" "$D" "$O" 3 intake audit limits replies alternatives foresight continuity refresh stacks theft recruit
-bash "$Z/reproduce.sh" "$D" "$O" 1 roses opening contested order
+bash "$Z/reproduce.sh" "$D" "$O" 1 roses opening first-rows contested order
 bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance simple bookmarks play
 ```
 
 - [Listener order](ORDER.md) checks whether swapping two listeners behind the front can improve a team against unknown opponents. The private examples include one plain pair and one fused pair.
 - [The tenth action](LAST_SLOT.md) replays two distinct actors already in line for the same final action, including opponents.
+- [The first two floors](FIRST_ROWS.md) separate additions from familiar matchups, stacks and mirrors. The first shop comparison holds gold spent fixed.
 - [Opening draws](OPENING.md) separates the first floor from later fights and tests four other Rose settings in development only.
 - **Screen and refine** use separate seeds from the final intake. The
   solo stage uses a short test on every candidate. Only the complete
@@ -264,8 +265,10 @@ bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance simple bookmarks play
   save key. The gallery carries its own game renderer and portrait sheet.
   When the two pages are distributed separately, set `ALCHEMY_TRIAL` and
   pass the private play URL to `python3 alchemy/gallery/build.py` to point
-  its Play button there. The code only supports portraits present in the
-  game and previously implemented icons. Never promote generated test IDs
+  its Play button there. Verify the resulting link and viewer with
+  `node alchemy/trial.mjs --gallery --isolated --play-url="$URL"`.
+  The code only supports portraits present in the game and previously
+  implemented icons. Never promote generated test IDs
   or a simulated tower with probes to the player-facing library.
 - **Open the examples.** The same play stage produces
   `playtest/out/decisions.html`. Pick an option to see the three-floor
