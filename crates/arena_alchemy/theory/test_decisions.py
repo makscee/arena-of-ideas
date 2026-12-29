@@ -542,3 +542,58 @@ class Stories(unittest.TestCase):
         narrative = shopping(prior, actions, ["d", "e"], [unit("c"), unit("b", "a")])
         self.assertIn("Sell d", narrative)
         self.assertIn("Stack e on b+a", narrative)
+
+
+class VictorySets(unittest.TestCase):
+    def test_distance_counts_board_pairs_including_tied_sets(self):
+        from collections import Counter
+
+        from pool_variety import set_distance
+
+        bag = Counter({1: 2, 3: 1})
+        self.assertAlmostEqual(set_distance(bag, 3), 1 / 3)
+        self.assertEqual(set_distance(bag, 1), 0)
+        self.assertEqual(set_distance(bag, 0), 0)
+        self.assertEqual(set_distance(Counter({0: 1, 1: 1}), 1), 1)
+        self.assertIsNone(set_distance(Counter({1: 1}), 1))
+
+    def test_copies_have_one_vote_per_distinct_roster(self):
+        from pool_variety import pairs
+
+        cfg = {
+            "libraries": [
+                {"case": case, "label": label, "kind": "pool"}
+                for label, case in (
+                    ("current", "current"),
+                    ("expanded", "expanded"),
+                    ("copies0", "copies0"),
+                    ("copies1", "copies0"),
+                    ("copies2", "copies2"),
+                )
+            ]
+        }
+        *_, row = list(pairs(cfg))
+        self.assertEqual(row, ("expanded", "againstCopies", ["expanded"], ["copies0", "copies2"]))
+
+    def test_common_vocabulary_is_used_on_both_sides(self):
+        from collections import Counter
+        from unittest.mock import patch
+
+        from pool_variety import one
+
+        def pop(name, code):
+            a = code("same")
+            b = code("absent")
+            if name == "c":
+                return Counter({a: 1, a | b: 1}), a | b
+            if name == "d":
+                return Counter({a: 1}), a
+            return Counter({a: 2}), a
+
+        groups = [("e", "restore", ["c"], ["e"]), ("d", "restore", ["c"], ["d"])]
+        with patch("pool_variety.population", side_effect=pop):
+            yes, no = one({i: i for i in "cde"}, groups)
+        self.assertEqual(yes["common"], 1)
+        self.assertEqual(yes["after"]["distance"], 0.5)
+        self.assertEqual(yes["keptAfter"], yes["keptBefore"])
+        self.assertIsNone(no["common"])

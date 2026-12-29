@@ -226,6 +226,24 @@ def report(out, commit, counters):
         ),
         "",
     ]
+    if not smoke:
+        variety = table(out / "scores/variety.csv")
+        notes += [
+            (
+                "Compare two different winning teams in the same field on floors 8–10. "
+                "What fraction of their active abilities appear on just one team? "
+                "The shared column ignores all ability types unique to either library. "
+                "Changes in percentage points, with 95% intervals."
+            ),
+            "",
+            "| Compared with | All abilities | Shared abilities |",
+            "|---|---:|---:|",
+        ]
+        for r in variety:
+            if r["case"] == "expanded":
+                group = "Copies" if r["comparison"] == "againstCopies" else "Previous"
+                notes.append(f"| {group} | {spread(r, 'distance')} | {spread(r, 'preserved')} |")
+        notes.append("")
     if counters or smoke:
         notes += [
             (

@@ -435,3 +435,24 @@ choices, enemy and player unit names, events, and scores in
 `proposal/examples/examples.json`. These examples illustrate choices
 and can be replayed independently. Each still counts as a single shop
 for inference.
+
+## Do winning teams actually play differently?
+
+An additional descriptive check uses no hand-picked core. For each
+successful run, take the set of ability IDs that did something on
+floors 8–10. Compare every pair of different winning runs *inside*
+one field and roster. Score the fraction of their combined set present
+on only one of the two teams (Jaccard distance). Identical sets score
+zero, even two empty sets. A run with a rare set counts just as often
+as any other. This gives one average per field and roster. Repeated
+draws of the same copy roster count once. Missing a pair of clears in
+any field leaves the comparison unmeasured.
+
+`pool_variety.py` also repeats the calculation using only abilities
+available to both libraries. Compare this with set sizes and dominant
+trigger variety. A value can move because teams are smaller, because
+they succeed with different combinations, or because some actions
+fizzle. It cannot certify strategy quality. The two distances have a
+separate multiple-testing correction over the distinct withdrawals.
+This check was added after the initial development fields, outside the
+primary rule and removal screens.

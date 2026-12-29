@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 import pool_effects
+import pool_variety
 import shop_history
 from field import ROOT
 from proposals import digest, expand, experiment, individual, keep, read
@@ -338,6 +339,8 @@ def rosters(out, p, jobs, reference, cf, anchor_fields):
         output=raw,
     )
     pool_effects.analyze(pool / "index.json", raw, out / "scores", no_duels=short)
+    if not p["quick"]:
+        pool_variety.analyze(pool, out / "scores/variety.csv")
     if not short:
         run(
             "shop_counters.py",
