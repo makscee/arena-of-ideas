@@ -174,7 +174,7 @@ set `PROPOSAL` to a validated overlay and use the intake stage directly.
 ```sh
 Z=crates/arena_alchemy/theory/expansion
 bash "$Z/reproduce.sh" "$D" "$O" 3 build tune screen refine solos
-bash "$Z/reproduce.sh" "$D" "$O" 3 intake audit foresight
+bash "$Z/reproduce.sh" "$D" "$O" 3 intake audit foresight continuity
 bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance bookmarks play
 ```
 
@@ -183,6 +183,9 @@ bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance bookmarks play
   proposal gets full confirmation. Interpret differences across solos as
   exploratory. For full individual trials use `assess.py --mode full
   --separate` as described in [DECISIONS.md](../DECISIONS.md).
+- **[Continuity](CONTINUITY.md)** replays buying decisions for the original
+  37 against the selected roster and four equally large pools of familiar
+  offers. It checks access separately from the value of making a decision.
 - **Foresight** uses the first 40 independent eligible shops per new hero
   from each frozen test field. Both shoppers provide initial rows. Each
   forecast sees only a sanitized copy, a fresh planner and opponents from

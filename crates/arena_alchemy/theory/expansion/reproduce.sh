@@ -62,6 +62,11 @@ for stage in "$@"; do
     python3 "$Z/swaps.py" "$root/pool/$case" "$root/base/fields" "$root/swaps/$case" --compute
   done
   ;;
+ continuity)
+  for step in replay generate score; do
+    python3 "$Z/continuity.py" "$D" "$O/intake" "$O/continuity" "$step" --jobs "$J"
+  done
+  ;;
  foresight)
   python3 "$T/shop_forecast.py" "$O/intake" grow --intake --jobs "$J"
   for study in middle unbiased; do
