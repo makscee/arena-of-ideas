@@ -5,31 +5,50 @@ The whole game in one page: shop, fight, run, content, bots. Maks asked for a co
 ## What it should feel like (M)
 You are an alchemist. You see a part, imagine the chain it could join, and build towards it. In the fight one number runs through your chain and grows. Breaking the game is allowed, and any broken build can be beaten. Simple to do, deep to think about. Few words, icons and numbers.
 
+## Foundation for the next playable build (M, 2026-12-29)
+
+Maks approved the ten pillars below together (via T3, “sounds good, I agree”). He wants to invite players to break the game “not only by playing but with their ideas as well”. These decisions take precedence over the earlier experiments and the current build where they differ.
+
+1. A unit has one trigger and up to three abilities, each a different colour.
+2. Each qualifying trigger gets the full value of the event. Maks answered “yes” to giving up a trigger to preserve full value. Drop trigger multipliers, including halves and quarters.
+3. Each ability adds its level. Each branch gets the whole number.
+4. Triggers observe events. Abilities change things. Maks answered “yes” to triggers always being observers. If a unit with 20 Shield gains 10, each listener gets 10 and the unit keeps 30. Taking Shield would be an ability.
+5. Trigger reach uses Self, Adjacent, Front and Any. Leave Opposite out (“agree, it is too hard to predict and track”).
+6. A unit cannot directly wake itself through its own abilities (“for sure”). It can still target itself. If another unit gives it Shield, it can react by shielding itself. That second Shield can wake other units.
+7. Both teams share ten activations per turn. Units can keep waking one another while there are activations left.
+8. Team order determines relationships. Ability placement determines targeting.
+9. Fusion combines abilities and keeps one trigger. Stacking increases only the matching ability's level.
+10. Houses specialize. Players discover strategies by combining them.
+
+**Open for discussion.** Maks suggested a separate colour for both teams, “anyone gains Shield” with only that unit as the target, and an ability that “takes all the shield from target and turns into value”. The visual treatment, available targets and conversion are open. No new trigger, ability or roster change was approved here.
+
 ### Content experiments, 2026-12-28
 
 **M** on authoring content (Maks, via T3) — “players can come up with more and more houses, triggers and abilities, that are unique and weird and interesting.” A House is “Good at one thing”. “Keep what works”. A strategy “can be built piece by piece”. Leave room for “loops that go brr”.
 
 **M** on forks — “fork works same as now, just no split of value”. For adjacent Shield the neighbour is “The one who gets it”. Where something can be taken from an existing unit, “Only what was added”. The word for extra HP is “overheal”.
 
-**Under test only** — “if one unit gains shield, and 2 adjacent listen to it's shield, they can take the shields at the same time, each getting full value”. The amount left behind, trigger frequency, resource rules and generated Houses are experiments. The [study](../crates/arena_alchemy/theory/README.md) runs separately. The live content and rules below stay as they are.
+**Earlier experiment** — “if one unit gains shield, and 2 adjacent listen to it's shield, they can take the shields at the same time, each getting full value”. The [study](../crates/arena_alchemy/theory/README.md) tested removing resources. The foundation above keeps the full value for both listeners and leaves the Shield in place.
 
 **Research brief, 2026-12-28 (Maks, via T3)** — “test weird ideas for houses abilities and triggers as well, find what rules and limitations allow for bigger variety and deeper strategy possibilities”. Consult Neon. These are instructions for offline experiments. None of their outcomes is a new rule or an approved card.
 
 **Next study, 2026-12-29 (Maks, via T3)** — “create a process that would test any potential new house/trigger/ability before entering it into the game so that the pool stays interesting and doesn't degrade over time”. “good, go” on testing this process and measuring the existing 37 heroes first. Only the simulator changes in those two phases.
 
-**Expanded study, 2026-12-29 (Maks, via T3)** — “run the experiment overnight through all the phases”. Extend the research through candidate screening, tuning, the comparison with extra ordinary offers and a separate playable build. The current 37 remain the default. The private test pool and its numbers are proposals. No roster selection or rule change has been approved for release.
+**Expanded study, 2026-12-29 (Maks, via T3)** — “run the experiment overnight through all the phases”, then “stop the experiment for now”. The current 37 remain the default. The private test pool and its numbers are proposals.
 
 ## A unit (M)
 One **trigger**, then **abilities** hanging off it and off each other. Power and HP. A colour per ability, so per hero.
 - An ability sits on a **side** of its parent. The side decides whom it touches.
 - **Fuse** two units that share no colour: power and HP add up, portraits combine, all abilities are kept, one of the two triggers is picked before the seal.
-- A unit holds one ability per colour. **A:** at most **three** abilities (`max_abilities`), so what goes into a unit is a choice and it stays readable.
+- A unit holds one ability per colour, at most **three** abilities (`max_abilities`, M, 2026-12-29).
 - Abilities can be moved at any time.
 - **Stack** (M: "any stacking is just increasing the level of ability"): drop a unit onto one that has the same ability. That ability gains the dropped unit's levels, and nothing else: no power, no HP (M, 2026-12-28: "+5 for stacking is too much"). Only single-ability units can be stacked onto another. Straight from the shop is fine.
 - **Both units must have fought at least once before they fuse** (M, 2026-12-28: "fusing should never be allowed straight from the shop, both units should be in at least one battle"). An offer can never fuse.
 
 ## Sides (A, on Maks's "direction is mostly a suggestion")
 Same place, same idea, so it can be learnt: **up** stays (this unit, or the same target), **right** goes to them, **left** goes to ours. **Down is gone.** Three sides at most.
+
+**Current build only.** The trigger table below describes the playable 37. Its fractions, special kill condition and cases where an ability can wake its own unit predate the foundation above. Review these triggers individually before the next build.
 
 | Trigger | When, and the number | Up | Right | Left |
 |---|---|---|---|---|
@@ -47,13 +66,11 @@ Same place, same idea, so it can be learnt: **up** stays (this unit, or the same
 | Ally Empowered `apower` | another unit gives one of ours power, **all** of it | self | front foe | that ally |
 | Enemy Shielded `eshield` | a foe gains Shield, **all** the Shield. Paladins only | self | that foe | random ally |
 
-**Half** is Maks's idea: "a multiplier on triggers [...] frequent triggers halving the value". The multiplier lives in the data (`mult`). Fractions round up.
-
-**Nothing counts more than once** (**A**, on M's "it is very easy to build an insane chain on it"): Ally Empowered at ×3 made power out of power. All that were above ×1 are at ×1.
+**Earlier tuning, superseded 2026-12-29.** Maks had suggested “a multiplier on triggers [...] frequent triggers halving the value”. The current build rounds fractions up (`mult`). Earlier versions tried Ally Empowered at ×3, which made power out of power. The next build uses full event value throughout.
 
 **A trigger can belong to a House** (M, 2026-12-28: "shield triggers should not be used by heroes of other than Paladins, the House that has shield should be the one that has that trigger, and the trigger should have that color too"). `colour` in the data: only heroes of that colour have it, and it wears the colour everywhere. So far the two shield triggers. A fused unit can still pick it from its Paladin.
 
-**Triggers that listen to a part of the field** (M, 2026-12-28: "applying only for adjacent units for example [...] damage taken by enemy, but instead only the opposite or the front", "remake many triggers to be more specialized"). In the data this is `where`: `any`, `near` (the units right before and behind this one), `front` (their first unit), `kill` (this unit or a neighbour struck the last blow). A neighbour is counted on the field at that moment, so an ally that dies or joins changes who is next to whom. Which triggers got which, and Enemy Hurt with its name, are **A**. Enemy Hurt wants the front unit alive (**A**): without that two of them kept each other going and won 84% against mixed teams. We also tried "the opposite" unit: it fired 0.2 times a fight, because most hits land in front. The once-a-turn limit of Damage Dealt is gone, the narrower ear replaces it. Bone Cannon's own victim does not wake the unit that gave it up. The screens show the multiplier on the trigger itself (M). See [BALANCE.md](BALANCE.md) for the numbers.
+**Triggers that listen to a part of the field** (M, 2026-12-28, “remake many triggers to be more specialized”). The current build uses `where` with `any`, `near` (the units right before and behind this one), `front` (their first unit) and `kill` (this unit or a neighbour struck the last blow). A neighbour is counted on the field at that moment, so an ally that dies or joins changes who is next to whom. Which triggers got which, and Enemy Hurt with its name, are **A**. Enemy Hurt wants the front unit alive (**A**). Without that two of them kept each other going and won 84% against mixed teams. The opposite unit fired 0.2 times a fight, because most hits land in front. Damage Dealt listens to neighbours in place of its old once-a-turn limit. Bone Cannon's own victim does not wake the unit that gave it up. The current screens show the multiplier on the trigger itself. See [BALANCE.md](BALANCE.md) for the numbers.
 
 Maks approved the last four names on 2026-12-28.
 
