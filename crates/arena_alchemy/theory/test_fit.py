@@ -16,6 +16,42 @@ class Fit(unittest.TestCase):
         self.study = copy.deepcopy(self.base)
         self.study["heroes"] += [h for h in self.full["heroes"] if h["name"] in self.hidden]
 
+    def test_transferred_ability_and_stack_are_different_roles(self):
+        names = {str(i + 1): h for i, h in enumerate(["Passer", "Keeper", "Caster"])}
+
+        def board(trigger, source):
+            return [
+                {
+                    "trigger": trigger,
+                    "fired": True,
+                    "listeners": [source],
+                    "nodes": [
+                        {"ability": "shot", "active": True, "sources": [1, 3]},
+                        {"ability": "shield", "active": False, "sources": [2]},
+                    ],
+                }
+            ]
+
+        def win(t, key):
+            return {
+                "origins": {
+                    "last": [board("taken", 1), board("taken", 1), board(t, key)],
+                    "purchases": names,
+                },
+                "looks": [["Passer", "Keeper"]],
+            }
+
+        roles = transfer.final_roles(self.full, [win("start", 2), win("taken", 1)])
+        self.assertEqual(roles["Passer"]["own"], 50.0)
+        self.assertEqual(roles["Passer"]["different"], 50.0)
+        self.assertEqual(roles["Passer"]["active"], 100.0)
+        self.assertEqual(roles["Keeper"]["source"], 50.0)
+        self.assertEqual(roles["Keeper"]["active"], 0.0)
+        self.assertEqual(roles["Caster"]["donorOnly"], 100.0)
+        self.assertEqual(roles["Caster"]["present"], 0.0)
+        with self.assertRaises(ValueError):
+            transfer.final_roles(self.full, [])
+
     def test_leverage_and_moving_target(self):
         # Only A improves on the original. B has identical use and a moving target.
         raw = [

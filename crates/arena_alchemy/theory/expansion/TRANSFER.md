@@ -61,3 +61,17 @@ check, replace the moving comparison value by the **same** unaffected
 tier median for all three settings within each field. Try each reference
 in turn. See `sensitivity.csv`. None of these calculations drops a hero
 from a game, retunes it, or revises the original four-of-six decision.
+
+## Look inside winning formations
+
+Neon also suggested checking the jobs the adjusted numbers earned.
+The `roles` pass uses the same winning teams in the same six fields. It
+does not draw any new shops. It verifies the recorded purchases and final
+portraits, recovering purchase history separately if an older record
+contains only the portraits. `roles.csv` includes the signed gap from
+same-tier presence, the fit's advice, ability use with its original or
+another trigger, sole trigger sources and levels on active abilities
+without any corresponding portrait. Count each role once per climb.
+A team can use several copies. A different trigger means the ability
+survived a fusion with another listener. Its presence does not establish
+which component made the difference between a win and a loss.

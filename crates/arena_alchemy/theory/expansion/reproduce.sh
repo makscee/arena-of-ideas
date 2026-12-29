@@ -39,7 +39,7 @@ for stage in "$@"; do
   W=$O/transfer
   python3 "$Z/transfer.py" "$W" prepare
   python3 "$T/shop_fields.py" "$W/fields" --content "$W/base.json" --jobs "$J" --blocks 4 --keep 48 --scale .5
-  for step in fit play score; do
+  for step in fit play score roles; do
     python3 "$Z/transfer.py" "$W" "$step" --jobs "$J"
   done
   ;;

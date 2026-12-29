@@ -16,6 +16,7 @@ import shop_fit
 from observations import fold, rate
 from proposals import digest, keep, read
 from shop_limits import final_teams, membership
+from shop_origins import explain
 from shop_pairs import save
 from shop_stats import stats
 from shop_test import DEFAULT, hashfile, stream
@@ -228,6 +229,93 @@ def sensitivity(heroes, held):
                 yield {"skip": skip, "reference": anchor or "own", "against": control, **d}
 
 
+def final_roles(c, teams):
+    heroes = {h["name"]: h for h in c["heroes"]}
+    counters = {
+        name: dict.fromkeys(
+            ("present", "active", "own", "different", "donor", "donorOnly", "source"), 0
+        )
+        for name in heroes
+    }
+    if not teams:
+        raise ValueError("no winners")
+    for team in teams:
+        origin = team["origins"]
+        roles, _ = explain(c, origin)
+        # Multiple copies can be on the same board. Record each job once per climb.
+        original, changed = set(), set()
+        for u in origin["last"][-1]:
+            for n in u["nodes"]:
+                if not n["active"]:
+                    continue
+                name = origin["purchases"][str(n["sources"][0])]
+                (original if heroes[name]["trigger"] == u["trigger"] else changed).add(name)
+        present = roles["final", "present"]
+        active = roles["final", "active"]
+        donors = roles["final", "activeStack"]
+        assert {k for unit in team["looks"] for k in unit} == present
+        assert active == original | changed
+        for key, names in (
+            ("present", present),
+            ("active", active),
+            ("own", original),
+            ("different", changed),
+            ("donor", donors),
+            ("donorOnly", donors - present),
+            ("source", roles["final", "heard"]),
+        ):
+            for h in names:
+                counters[h][key] += 1
+    return {h: {k: 100 * v / len(teams) for k, v in row.items()} for h, row in counters.items()}
+
+
+def roles(root):
+    """Reuse complete ledgers. Reproduce earlier portrait-only trials separately."""
+    held = read(root / "source.json")["held"]
+    selected = read(root / "selection.json")
+    with (root / "heroes.csv").open() as f:
+        before = {(r["case"], int(r["block"]), r["hero"]): r for r in csv.DictReader(f)}
+    data = []
+    for b in range(BLOCKS):
+        for case in CASES:
+            part = root / "pool" / case / str(b)
+            c = read(part / "library.json")
+            if digest(c) != read(root / "comparison.json")["decks"][case]:
+                raise ValueError("changed roster")
+            legacy = root / "teams" / case / f"{b}.jsonl"
+            sample = list(stream(legacy))
+            if read(legacy.with_suffix(".settings"))[1:] != [
+                hashfile(part / name) for name in ("library.json", "tower.json", "sample.jsonl")
+            ]:
+                raise ValueError("changed opponents or purchases")
+            teams = (
+                sample
+                if all("origins" in t for t in sample)
+                else final_teams(part, root / "credits" / case / f"{b}.jsonl")
+            )
+            for x, y in zip(sample, teams, strict=True):
+                assert (x["looks"], x["seed"]) == (y["looks"], y["seed"])
+            values = final_roles(c, teams)
+            for name in held:
+                r = before[case, b, name]
+                v = values[name]
+                assert abs(float(r["present"]) - v["present"]) < 1e-8
+                assert abs(float(r["acted"]) - v["active"]) < 1e-8
+                data.append(
+                    {
+                        "case": case,
+                        "block": b,
+                        "hero": name,
+                        "notice": selected[name]["note"] if case == "fit" else "",
+                        "signed": v["present"] - float(r["target"]),
+                        "winners": len(teams),
+                        **v,
+                    }
+                )
+            print(case, b, len(teams), flush=True)
+    save(root / "roles.csv", data)
+
+
 def score(root):
     held = read(root / "source.json")["held"]
     fields = []
@@ -256,7 +344,7 @@ def score(root):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("out", type=Path)
-    p.add_argument("action", choices=("prepare", "fit", "play", "score"))
+    p.add_argument("action", choices=("prepare", "fit", "play", "score", "roles"))
     p.add_argument("--jobs", type=int, default=1)
     args = p.parse_args()
     if args.jobs < 1:
@@ -268,3 +356,5 @@ if __name__ == "__main__":
         play(args.out, args.jobs)
     if args.action == "score":
         score(args.out)
+    if args.action == "roles":
+        roles(args.out)
