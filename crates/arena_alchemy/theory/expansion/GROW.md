@@ -112,3 +112,32 @@ messages added 6.74 more (5.14 to 8.35). On 304 teams with a matching
 listener the messages added 14.37 (11.82 to 16.92). Choosing those teams
 is itself a result of how the bots shopped. Use the independent growth
 and shopping test above to estimate how often the opportunity arises.
+
+## When both sides shopped again
+
+Each row has ten new fields and 3,840 starts. The reaction columns count
+clears in which a Grow event directly caused a teammate to hear power or
+HP on floors 8 to 10. The restriction in the last two columns excludes
+Summon Treant resolving, Plague resolving and Ally Summon firing in
+those fights. A climb can still use summons earlier or by other means.
+
+| Library | Clears | With Grow reaction | Without the three | Of those, with Grow |
+|---|---:|---:|---:|---:|
+| Original 37 | 1,361 | 0 | 56 | 0 |
+| Other six additions | 1,291 | 0 | 95 | 0 |
+| 45, increases only | 1,338 | 0 | 123 | 60 |
+| 45, increases and reactions | 1,308 | 337 | 120 | 85 |
+
+The last column counts Grow resolving, even without a reaction.
+Turning the two signals back on changed the primary rate by **−0.08
+percentage points** (95% paired interval −1.20 to +1.04). The restricted
+subset with Grow changed by +0.65 (−0.20 to +1.50). The whole proposal
+did improve the primary rate over the 37 by +1.67 (+0.80 to +2.54).
+This comparison cannot attribute that improvement to Grow.
+
+Of the 337 clears with a reaction to Grow, 59 avoided the three summon
+actions. On 54 of those 59, a power or HP reaction also followed Strength,
+Vitality or Heal. This describes which combinations the shoppers assembled.
+It does not establish how many of the 59 depended on those other abilities.
+The tests support trying an existing listener alongside Grow, with no
+evidence that its reactions alone increased the total number of these wins.
