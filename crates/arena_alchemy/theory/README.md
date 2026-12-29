@@ -4,7 +4,7 @@ This is a simulator branch for [the rework](https://github.com/makscee/games/iss
 
 ## Testing new offers on the 37-hero roster
 
-Use [the shop study and submission guide](DECISIONS.md) to check a proposed House, trigger or ability before it joins the game. The submission tool runs in a separate directory and never edits the playable roster. To reproduce the full existing-roster study with Python 3.14 and locked Rust dependencies, allow several hours on a multi-core machine and use a new scratch directory.
+Use [the one-command intake guide](INTAKE.md) and [the measurement protocol](DECISIONS.md) to check a proposed House, trigger or ability before it joins the game. The submission tool runs in a separate directory and never edits the playable roster. To reproduce the full existing-roster study with Python 3.14 and locked Rust dependencies, allow several hours on a multi-core machine and use a new scratch directory.
 
 ```sh
 T=crates/arena_alchemy/theory

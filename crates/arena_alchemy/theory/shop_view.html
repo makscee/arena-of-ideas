@@ -164,12 +164,18 @@ function draw(){
  if(section===0){
   summary(c.shops+' offers on floors '+c.window+'. Pass skips this hero in the current row. Both choices let the bot keep shopping.');
   stats([['Starts with an offer',pc(c.available)],['Bought and fielded',pc(c.field)],['Legal upgrades',c.stackN+' / '+c.shops]]);
-  p('How much did buying improve the next three fights?');
+  if(h.flags?.length){
+   const flags=make(body,'details','','ov-details');
+   make(flags,'summary','What needs a closer look');
+   const notes=make(flags,'ul');
+   for(const flag of h.flags)make(notes,'li',clean(flag));
+  }
+  p('How did buying change the next three fights?');
   chart([
    ['Buy over pass',c,'pass'],['Buy over pass without strategy bonuses',h.alt,'pass'],
    ['Buy over a silent body',c,'blank'],['Buy over '+clean(c.peerName)+' at equal stats',c,'matched'],
    ['Stack over pass',c,'upgrade'],['Stack over buying another body',c,'upgradeOverBuy'],
-   ['Buy on floors '+early.window+' over pass',early,'pass']
+   ['Early buy over pass'+(early.window?' · floors '+early.window:''),early,'pass']
   ],h.smoke);
   note('A silent body keeps its stats, colour, level and fusion options. Upgrades use only shops where stacking was legal. Each missed fight counts as zero.');
   if(hold.shops){

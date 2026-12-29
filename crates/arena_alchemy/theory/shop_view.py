@@ -6,6 +6,7 @@ unchanged. A missing measurement must not be presented as zero.
 
 import argparse
 import json
+from html import escape
 from pathlib import Path
 
 from proposals import digest, read
@@ -99,6 +100,12 @@ def study(root, original=False):
         changes = {}
     if set(cards) != set(added):
         raise ValueError(f"{name} has missing or extra assessment rows")
+    flags = {}
+    if not original and (root / "review.json").exists():
+        reports = read(root / "review.json")["offers"]
+        flags = {r["proposal"]["hero"]: r["flags"] for r in reports}
+        if len(reports) != len(added) or set(flags) != set(added):
+            raise ValueError("review does not match the assessed offers")
     stories = examples(post / ("realShops" if original else "examples") / "examples.json", c, added)
     by_name = {h["name"]: h for h in c["heroes"]}
     position = owners(links / "position.csv")
@@ -125,6 +132,7 @@ def study(root, original=False):
         score = changes.get(h, {})
         yield {
             "id": h,
+            "flags": flags.get(h, []),
             "type": name,
             "smoke": smoke,
             "examples": stories[h],
@@ -173,12 +181,89 @@ def fragment(entries):
     return (HERE / "shop_view.html").read_text().replace("<!--DATA-->", safe)
 
 
+def library_panel(root):
+    """Render the calibrated archive, never substituting zeros for missing evidence."""
+    folder = root / "limits"
+    if not (folder / "archive.json").exists():
+        return ""
+    receipt = read(root / "request.json")
+    doc = read(folder / "archive.json")
+    history = read(root / "history.json")
+    ids = [r["id"] for r in doc["series"]]
+    if (
+        receipt["mode"] != "full"
+        or ids[-2:] != [receipt["base"], receipt["trial"]]
+        or ids != [r["id"] for r in history["series"]]
+        or any(doc[k] != history[k] for k in ("panels", "protocol"))
+    ):
+        raise ValueError("archive does not match this assessment")
+    return panel(doc["series"], read(folder / "copies.json"), read(folder / "settings.json"))
+
+
+def panel(series, copies, spec):
+    from shop_limits import BANDS, NAMES, changes, heroes, settings, targets
+
+    def value(r, signed=False):
+        if r["lo"] is None or r["hi"] is None:
+            return "Too few fields"
+        m = format(r["mean"], "+.2f" if signed else ".2f")
+        return f"{m} ({r['lo']:.2f} to {r['hi']:.2f})"
+
+    rules = settings(spec)
+    diffs = {(r["span"], r["metric"]): r for r in changes(series, copies, rules)}
+    old = {r["metric"]: r for r in targets(series[-2])}
+    now = list(targets(series[-1]))
+    checks = list(heroes(series[-1]))
+    html = [
+        '<details class="trial"><summary>Whole library · game targets and changes</summary>',
+        "<p>Ten fields of skilled runs. Ranges give individual 95% intervals. A warning means the entire range missed a target. Uncertain means the range crossed a limit.</p>",
+        "<h2>Game targets</h2><small>Percentages except for average turns</small><ul>",
+    ]
+    limits = {
+        k: (f"below {hi}%" if strict else f"{lo}–{hi}" + ("" if k == "turns" else "%"))
+        for k, (lo, hi, strict) in BANDS.items()
+    }
+    for r in now:
+        k = r["metric"]
+        html.append(
+            f"<li><b>{NAMES[k]} · {limits[k]} · {r['result']}</b><span>Proposed {value(r)}</span>"
+            f"<small>Previous {value(old[k])} · {old[k]['result']}</small></li>"
+        )
+    html.append("</ul><h2>Final winning teams</h2>")
+    for tag in ("warning", "uncertain", "absent"):
+        hh = ", ".join(escape(r["hero"].replace("_", " ")) for r in checks if r["result"] == tag)
+        if hh:
+            html.append(f"<p>{tag.title()} · {hh}</p>")
+    html.append(
+        "<small>A hero should appear on some final winning teams and at most 35% of them. A rare hero can be absent by chance.</small>"
+    )
+    html.append("<h2>Change in percentage points</h2><p>" + escape(spec["name"]) + "</p><ul>")
+    compare = [("previous", "Previous"), ("first", "First library"), ("copies", "Added copies")]
+    for k in sorted(rules):
+        item = spec["change"][k]
+        html.append(
+            f"<li><b>{NAMES[k]}</b><span>Allow up to {item['points']:.2f} points of {item['direction']}</span>"
+        )
+        for span, label in compare:
+            if span == "first" and len(series) == 2:
+                continue
+            r = diffs.get((span, k))
+            if r:
+                html.append(f"<span>{label} · {value(r, True)} · {r['result']}</span>")
+            else:
+                html.append(f"<span>{label} · No estimate</span>")
+        html.append("</li>")
+    html.append(
+        "</ul><small>Previous and first are the same in a first trial. Copies are ordinary extra offers at the same tiers. The familiar four are Treant, Plague, Bomb and Bone Cannon. A human still needs to judge the playtest.</small></details>"
+    )
+    return "".join(html)
+
+
 def page(root, baseline=None):
     info = read(root / "review.json")
     cards = list(study(root))
     if baseline:
         cards += list(study(baseline, original=True))
-    from html import escape
 
     return (
         """<!doctype html>
@@ -189,10 +274,16 @@ def page(root, baseline=None):
 @media(prefers-color-scheme:dark){:root{--bg:#111318;--fg:#dde1e7;--dim:#a7afbd;--line:#333946;--box:#191d24;--acc:#89caff}}
 body{margin:auto;max-width:44rem;padding:1.2rem;background:var(--bg);color:var(--fg);font:17px/1.5 system-ui,sans-serif}
 h1{font-size:1.52rem;margin:.5rem 0}p{margin:.5rem 0}
+.trial{margin:1rem 0;padding:.8rem;border-radius:.65rem;background:var(--box);overflow-wrap:anywhere}
+.trial summary{font-weight:600;cursor:pointer}.trial h2{font-size:1.05rem}
+.trial small{font-size:.87rem;color:var(--dim)}.trial ul{margin:.5rem 0;padding:0;list-style:none}
+.trial li{padding:.45rem 0;border-top:1px solid var(--line);font-size:.96rem}
+.trial li b{font-weight:600}.trial li span{display:block;font-variant-numeric:tabular-nums}
 </style></head>
 <body><main><h1>What changes when you buy this hero?</h1><p>"""
         + escape(info["status"])
         + "</p>"
+        + library_panel(root)
         + fragment(cards)
         + "</main></body></html>\n"
     )

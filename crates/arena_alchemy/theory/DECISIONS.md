@@ -246,6 +246,10 @@ and public roster do not set the flag.
 
 ## Run the intake check
 
+[One command for authors](INTAKE.md) builds the study, runs the checks
+below, and collects the results in one offline page. These are the
+individual steps for research work.
+
 From the repository root, with Python 3.11+ and Rust installed, use a
 separate output directory for each submission and each mode.
 
