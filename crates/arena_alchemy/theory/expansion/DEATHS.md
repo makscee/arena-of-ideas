@@ -112,6 +112,10 @@ summon, and reanimating a fallen ally remains legal.
 
 - Development uses 112 paired starts in each of three blocks on the
   original, health, healthHoly and late libraries from the second screen.
+  After the third field I added the other three numerical settings
+  (quarter, health7 and half) to this comparison on the same starts.
+  This helps check whether reported independent wins also survive
+  declining both suppliers for the entire climb.
 - The separate expansion check uses 192 paired starts in each of the six
   remaining blocks 4–9, on current, proposed and four same-tier copy
   libraries. Average the copy estimates inside each block. This follow-up

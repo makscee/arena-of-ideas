@@ -182,7 +182,12 @@ def main():
         size = 192
         start = 93273013
     else:
-        cases = {k: read(base / "refinements/pool" / k / "0/library.json") for k in DEV}
+        cases = {
+            k: read(base / "refinements/pool" / k / "0/library.json") for k in [*DEV, "quarter"]
+        }
+        cases.update(
+            {k: read(base / "carry/pool" / k / "0/library.json") for k in ("health7", "half")}
+        )
         blocks = range(3)
         size = 112
         start = 91475031
