@@ -50,6 +50,7 @@
    "adeath": "A neighbour dies. Starts with its max HP at death, including modifiers. Source is the killer.",
    "edeath": "Any enemy dies. Starts with its max HP at death, including modifiers. Source is the killer.",
    "ashield": "A neighbour gains Shield. Starts with the gain. Source is the giver and Same Target is the neighbour.",
+   "ehp": "An enemy gains HP, including healing and overheal. Starts with the gain. Source is the giver and Same Target is the recipient.",
    "ahp": "An ally gains HP, including HP restored by Cleanse. Starts with the gain. Source is the giver and Same Target is the recipient.",
    "apower": "A neighbour gains power. Starts with the gain. Source is the giver and Same Target is the neighbour.",
    "eshield": "An enemy gains Shield. Starts with the gain. Source is the giver and Same Target is the recipient."

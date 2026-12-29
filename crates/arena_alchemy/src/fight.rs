@@ -667,6 +667,11 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     self.push_event(id, a, cause, r, except)
                 }
             }
+            // Both rows observe the same gain. Preserve the giver and the
+            // recipient even for healing cast across the field.
+            if t == T::Ahp && self.content.triggers.contains_key(&T::Ehp) {
+                self.wake(1 - side, T::Ehp, a, except, cause, r);
+            }
             return;
         }
         if self.content.law.pipe

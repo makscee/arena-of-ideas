@@ -31,6 +31,16 @@ Maks, via T3, “2 power, 10 HP, Grow +4. Opens at 4/12. Smaller stack bonus.”
 
 Maks, via T3, “Yes, on every floor. Advance without healing. Still beat the champion to win.” A draw keeps every heart and leaves banked lives for the next win. It counts as a fight for each participant. A draw at the top ends the run without adding a champion. Earlier builds and their recorded studies still charge a life for a draw.
 
+### Bat and enemy HP (M, 2026-12-30)
+
+Maks, via T3, “I feel like it should trigger by enemy getting hp, otherwise it's too hard to project value, it has no business getting triggered by a summon”. Bat keeps Siphon +5, aimed at the enemy gaining HP. Enemy Gains HP mirrors Ally Gains HP and uses the same event, full value, Same Target and Source. This adds a thirteenth trigger. A new body entering the fight is not an HP gain.
+
+An enemy goes from 8/10 to 14/14. Bat hears 6, adds 5 and drains the 4 available above starting HP. The next ability receives 15. A heal from 4/10 to 10/10 also gives the trigger 6 but leaves no overheal to drain.
+
+### Playtest delivery (M, 2026-12-30)
+
+Maks, via T3, “you can deploy the game, not just run it locally, at this stage you should always deploy it right away”. Deploy playable updates to the Arena site as part of the change and check the game and gallery there.
+
 ## Foundation for the next playable build (M, 2026-12-29)
 
 Maks approved the first ten pillars together (via T3, “sounds good, I agree”) and answered “yes” to the eleventh on removable modifiers and effective max HP at death. He wants to invite players to break the game “not only by playing but with their ideas as well”. These decisions take precedence over the earlier experiments and the current build where they differ.

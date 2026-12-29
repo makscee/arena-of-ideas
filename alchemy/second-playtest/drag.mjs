@@ -1,7 +1,7 @@
 // Run from the repository root with PLAYWRIGHT set as in alchemy/README.md.
 // Pass a hosted directory or a standalone game file. --before reproduces the
 // missed first drag in the original 90-hero release (seed 3 at 1280 × 720).
-// Optionally select DRAG_CASE=edge, bench or touch and set DRAG_SHOTS to save frames.
+// Optionally select DRAG_CASE=edge, quick, bench or touch and set DRAG_SHOTS to save frames.
 import {strict as assert} from 'node:assert';
 import {once} from 'node:events';
 import fs from 'node:fs';
@@ -12,11 +12,12 @@ import {serve} from '../serve.mjs';
 
 const root=process.argv[2]||'alchemy/out/host', baseline=process.argv.includes('--before');
 const output=process.env.DRAG_SHOTS, runCase=process.env.DRAG_CASE;
-assert(!runCase||['edge','bench','touch'].includes(runCase));
+assert(!runCase||['edge','quick','bench','touch'].includes(runCase));
 if(output)fs.mkdirSync(output,{recursive:true});
-const server=fs.statSync(root).isDirectory()?serve(root,0):null;
+const live=root==='https://arena.makscee.ru/';
+const server=!live&&fs.statSync(root).isDirectory()?serve(root,0):null;
 if(server)await once(server,'listening');
-const page=server?'http://127.0.0.1:'+server.address().port+'/':pathToFileURL(path.resolve(root)).href;
+const page=live?root:server?'http://127.0.0.1:'+server.address().port+'/':pathToFileURL(path.resolve(root)).href;
 const browser=await launch(), errors=[];
 let p, box, st, cdp;
 const row=()=>st.units.filter(u=>u.home.startsWith('Row')).sort((a,b)=>a.home.localeCompare(b.home));
@@ -28,12 +29,12 @@ const step=async(n=1)=>{
   assert(st,'missing game state');
   if(!st.fighting)assert(!st.units.some(u=>u.home?.startsWith('Foe')),'enemy leaked into shop');
 };
-async function fresh({width=1280,height=720,frames=60,save,mobile=false,show=false}={}){
+async function fresh({width=1280,height=720,frames=60,save,mobile=false,show=false,seed=3}={}){
   if(p)await p.close();
   p=await browser.newPage({viewport:{width,height},hasTouch:true,deviceScaleFactor:mobile?3:1,isMobile:mobile});
   p.on('pageerror',e=>{errors.push(e.message);console.error(e.message)});
   cdp=await p.context().newCDPSession(p);
-  const hash='#seed=3&hold'+(show?'&show':'')+(save?'&save='+encodeURIComponent(JSON.stringify(save)):'');
+  const hash='#seed='+seed+'&hold'+(show?'&show':'')+(save?'&save='+encodeURIComponent(JSON.stringify(save)):'');
   await p.goto(page+hash);
   await p.waitForFunction(()=>globalThis.game?.frames>0,null,{timeout:120000,polling:50});
   box=await p.locator('#stage').boundingBox();
@@ -65,6 +66,35 @@ async function edge(via){
   await drop();
   if(!baseline)assertBought(id,gold);
   return st.gold;
+}
+// The gap next to Bolla's constellation used to refuse a drop until the
+// preview slid her away. All three gestures end at the same board point.
+async function quick(){
+  await fresh({seed:7,frames:65});
+  const first=offer(0);
+  await press(first.at);await move([440,489]);await drop();
+  assertBought(first.id,5);
+  await step(55);await click(st.start);await step(89);await click(st.skip);
+  await step(96);await click(st.onward);await step(145);
+  const save=await saved();
+  for(const mode of ['mouse','touch','held']){
+    if(mode!=='mouse')await fresh({seed:7,save,frames:145});
+    assert.equal(st.gold,6);
+    const ally=row()[0], [x,y]=ally.sky, gap=[x-90,y];
+    const unit=st.units.find(u=>u.home.startsWith('Offer')&&u.data.nodes[0].ability!==ally.data.nodes[0].ability);
+    if(mode==='touch'){
+      await touch('touchStart',unit.at);await touch('touchMove',gap);await touch('touchEnd');await step();
+    }else{
+      await press(unit.at);await move(gap);
+      if(mode==='held'){await step(24);assert.equal(st.price,3)}
+      await drop();
+    }
+    console.log(mode,gap,st.gold,row().length);
+    assert.equal(st.gold,3,'single purchase next to the first constellation');
+    assert.deepEqual(row().map(u=>u.id),[ally.id,unit.id]);
+    assert(!st.open&&!st.held);
+    await step(10);assert.equal(st.gold,3);
+  }
 }
 async function shop(){
   await fresh({frames:7});
@@ -296,6 +326,7 @@ try{
     assert.deepEqual([above,direct],baseline?[4,1]:[2,2]);
   }
   if(!baseline){
+    if(!runCase||runCase==='quick')await quick();
     if(!runCase||runCase==='bench'){
       const save=await shop();
       await bench(save);

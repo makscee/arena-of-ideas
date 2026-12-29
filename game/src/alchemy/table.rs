@@ -1078,6 +1078,17 @@ impl Table {
                 } else if self.sky {
                     let mut best: Option<(f32, &Unit)> = None;
                     for u in self.units.iter().filter(|u| u.id != *id && u.ours()) {
+                        // The generous fusion radius extends into the next slot.
+                        // An offer can only stack, never fuse. Keep a direct hit
+                        // on an incompatible tile as a refusal, but let empty
+                        // space beside it buy immediately, even before units move.
+                        if shop {
+                            let in_column = (p.x - u.at.x.x).abs() <= b.wide(&u.data) * self.span(u) * 0.5;
+                            let tile = u.tiles.iter().any(|t| t.burn.is_none() && p.distance(t.at.x) < t.size.x * 0.6);
+                            if !tile && !(in_column && matches!(self.meet(&u.id), Some(Meet::Stack(_)))) {
+                                continue;
+                            }
+                        }
                         let (mid, far) = b.middle(&u.data);
                         let z = z * self.span(u);
                         let (mid, far) = (mid * self.span(u), far * self.span(u));
@@ -2665,6 +2676,29 @@ mod tests {
             assert_eq!(stands(&t), was, "{to:?}");
         }
     }
+    #[test]
+    fn quick_offer_beside_a_constellation_is_not_a_fusion_attempt() {
+        for wait in [0, 1, 96] {
+            let mut t = table();
+            rest(&mut t);
+            let host = t.row()[0];
+            let at = host.at.x + t.b.middle(&host.data).0 - vec2(t.b.wide(&host.data) * 0.7, 0.);
+            let offer = t.units.iter().find(|u| matches!(u.home, Home::Offer(_))
+                && !matches!(rules::meet(&host.data, &u.data), Meet::Stack(_))).unwrap();
+            let (id, from, coins) = (offer.id.clone(), offer.at.x, t.run.gold);
+            t.step(Hand { at: from, down: true, lost: false });
+            for _ in 0..wait {
+                t.step(Hand { at, down: true, lost: false });
+                assert_eq!(t.price(), data().cost);
+            }
+            t.step(Hand { at, ..Default::default() });
+            assert_eq!(t.run.gold, coins - data().cost, "wait {wait} ticks");
+            assert_eq!(t.run.team.len(), 2);
+            assert!(t.unit(&id).unwrap().row());
+            assert!(t.run.fusion.is_none());
+        }
+    }
+
     #[test]
     fn an_offer_crossing_the_slot_edge_can_be_bought_in_one_frame() {
         for via_sky in [true, false] {

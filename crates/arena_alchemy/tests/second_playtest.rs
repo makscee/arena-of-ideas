@@ -20,6 +20,80 @@ fn veteran(c: &Content, name: &str, id: u32) -> Unit {
 }
 
 #[test]
+fn bat_follows_the_enemy_that_gained_hp_and_ignores_fresh_bodies() {
+    let c = Content::load_trial(include_str!(
+        "../../../alchemy/second-playtest/frozen/second-90.json"
+    ))
+    .unwrap();
+    let hero = |id, name| make(&c, id, c.hero(name).unwrap());
+    let bat = [hero(1, "Bat")];
+    let mut doctor = hero(2, "Physician");
+    let check = |foes: &[Unit], recipient: &str, gain: u32| {
+        let f = fight(&c, &bat, foes, 7, Log::Full);
+        assert!(f.events.iter().any(|e| matches!(&e.kind,
+            E::Queue { unit, trigger: Trigger::Ehp, a, that: Some(same), source: Some(giver), .. }
+                if unit == "A1" && *a == gain && same == recipient && giver == "B1")));
+        assert!(f.events.iter().any(|e| matches!(&e.kind,
+            E::Node { unit, ability: Ability::Siphon, from, a, targets, .. }
+                if unit == "A1" && from.a == gain && *a == gain + 5 + gain
+                   && targets[0].unit == recipient
+                   && matches!(targets[0].effect, Change::Rob {rob, what: Source::Hp} if rob == gain))));
+    };
+    check(std::slice::from_ref(&doctor), "B1", 4);
+    check(&[hero(2, "Bolla")], "B1", 2);
+    doctor.nodes[0].dir = Side::Left;
+    check(&[doctor, hero(3, "Fighter")], "B2", 4);
+    let f = fight(&c, &bat, &[hero(2, "Planter")], 7, Log::Full);
+    assert!(f.events.iter().any(|e| matches!(&e.kind,
+        E::Node { ability: Ability::Treant, targets, .. }
+            if matches!(targets[0].effect, Change::Summon { summon: 1, revived: false }))));
+    assert!(!f.events.iter().any(|e| matches!(
+        &e.kind,
+        E::Queue {
+            trigger: Trigger::Ehp,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn bat_hears_all_healing_but_drains_only_living_overheal() {
+    let c = Content::load_trial(include_str!(
+        "../../../alchemy/second-playtest/frozen/second-90.json"
+    ))
+    .unwrap();
+    // Doctor casts Vitality 4 before every impact. Bat's first strike
+    // leaves 2 or 4 wounds, so the second cast has 2 or 0 extra HP.
+    for (power, extra) in [(2, 2), (4, 0)] {
+        let mut bat = make(&c, 1, c.hero("Bat").unwrap());
+        bat.p = power;
+        let doctor = make(&c, 2, c.hero("Doctor").unwrap());
+        let f = fight(&c, &[bat], &[doctor], 7, Log::Full);
+        let drains = f
+            .events
+            .iter()
+            .filter_map(|e| {
+                if let E::Node {
+                    ability: Ability::Siphon,
+                    from,
+                    a,
+                    targets,
+                    ..
+                } = &e.kind
+                    && let Change::Rob { rob, .. } = targets[0].effect
+                {
+                    Some((from.a, rob, *a))
+                } else {
+                    None
+                }
+            })
+            .take(2)
+            .collect::<Vec<_>>();
+        assert_eq!(drains, [(4, 4, 13), (4, extra, 9 + extra)]);
+    }
+}
+
+#[test]
 fn drawn_floors_keep_the_last_heart_and_bank_until_a_win() {
     let c = Content::load_trial(include_str!(
         "../../../alchemy/second-playtest/frozen/second-90.json"
@@ -147,6 +221,9 @@ fn separate_tables_and_towers_for_the_same_heroes() {
     let mut control = old.clone();
     control.rules_version = 3;
     control.keep_life_on_draw = true;
+    control
+        .triggers
+        .insert(Trigger::Ehp, new.triggers[&Trigger::Ehp].clone());
     control.gold = vec![5, 6, 7, 8, 9, 10];
     let death = control.triggers.get_mut(&Trigger::Adeath).unwrap();
     death.r#where = Where::Any;

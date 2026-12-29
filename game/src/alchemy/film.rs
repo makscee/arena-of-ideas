@@ -2210,7 +2210,7 @@ pub fn dots(pen: &Pen, g: &Geo, t: f32, dim: f32, waves: &[Ripple], warp: &dyn F
 }
 /// Woken by what the other side does: such a trigger stands on its corner, in every place it shows.
 pub fn of_theirs(trigger: &str) -> bool {
-    matches!(trigger, "eshield" | "esummon" | "edeath" | "ehurt")
+    matches!(trigger, "eshield" | "ehp" | "esummon" | "edeath" | "ehurt")
 }
 /// One step of a unit. `level` is what an ability adds to the number that passes, and how clearly it is written.
 #[allow(clippy::too_many_arguments)]
@@ -2257,7 +2257,7 @@ pub fn number_ink(trigger: &str) -> Option<(String, Color32)> {
         let (s, ink) = match trigger {
             "start" => ("0".to_string(), ICE),
             "adeath" | "edeath" => (content::ui("max hp").into(), LIFE),
-            "ahp" | "asummon" | "esummon" => (content::ui("from hp").into(), LIFE),
+            "ahp" | "ehp" | "asummon" | "esummon" => (content::ui("from hp").into(), LIFE),
             "ashield" | "eshield" => (content::ui("from shield").into(), PINK),
             "strike" | "apower" => (content::ui("from power").into(), GOLD),
             _ => (content::number(trigger)?.0, EMBER),

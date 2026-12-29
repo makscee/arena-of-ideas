@@ -25,6 +25,10 @@ if(v2){
  assert.deepEqual(startingArrows(base,'adeath','plague'),[['R','source']]);
  assert.deepEqual(startingArrows(base,'dealt','shot'),[['U','same']]);
  assert.deepEqual(startingArrows(base,'dealt','vitality'),[['L','source']]);
+ if(base.triggers.ehp){
+  assert.deepEqual(startingArrows(base,'ehp','siphon'),[['U','same'],['R','source']]);
+  assert.equal(sum(base,{trigger:'ehp',ability:'siphon',level:5}),'HP gained + 5 + extra HP taken');
+ }
  assert.deepEqual(arrows(base.abilities.split.sides),[['U','same']]);
  assert.deepEqual(arrows(base.abilities.vitality.sides,'R'),[['U','same']]);
  assert.equal(sum(base,{trigger:'strike',ability:'ricochet',p:14,level:2}),'power (14) + 2 = 16');

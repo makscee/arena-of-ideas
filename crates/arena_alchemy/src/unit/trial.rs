@@ -1,4 +1,4 @@
-//! Shop links for the twelve trial observers. A link describes what can happen
+//! Shop links for the trial observers. A link describes what can happen
 //! with this formation. Combat tests the actual recipient in its live row.
 use super::*;
 use Ability::*;
@@ -83,6 +83,8 @@ pub(super) fn links(c: &Content, team: &[Unit]) -> Vec<Link> {
                     }
                     (Vitality | Grow, Ahp) if !foe => false,
                     (Cleanse, Ahp) if !foe => true,
+                    (Vitality | Grow, Ehp) if foe => false,
+                    (Cleanse, Ehp) if foe => true,
                     // Rob grants the caster what it stole. Siphon and Break
                     // only feed the chain: neither damages nor grants stats.
                     (Rob, Ahp) => true,

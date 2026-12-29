@@ -128,8 +128,8 @@ fn target(c: &Content, unit: &Unit, node: usize) -> Target {
 
 fn hostile(t: Trigger, x: Target) -> bool {
     match x {
-        Target::Source => matches!(t, Taken | Adeath | Esummon | Eshield),
-        Target::Same => matches!(t, Strike | Dealt | Esummon | Eshield),
+        Target::Source => matches!(t, Taken | Adeath | Esummon | Eshield | Ehp),
+        Target::Same => matches!(t, Strike | Dealt | Esummon | Eshield | Ehp),
         _ => x.foe(),
     }
 }
@@ -227,7 +227,7 @@ impl Shopper<'_> {
                     1
                 }
             }
-            Esummon | Eshield => 2,
+            Esummon | Eshield | Ehp => 2,
             _ => 0,
         };
         for (j, other) in team.iter().enumerate() {

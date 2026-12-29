@@ -10,7 +10,7 @@ Those from [Game-icons.net](https://game-icons.net) are used under [CC BY 3.0](h
 | [`acleanse`](acleanse.svg) | [Droplets](https://game-icons.net/1x1/lorc/droplets.html) | Lorc |
 | `aexpose` | [Eye target](https://game-icons.net/1x1/delapouite/eye-target.html) | Delapouite |
 | [`agrow`](agrow.svg) | [Growth](https://game-icons.net/1x1/delapouite/growth.html) | Delapouite |
-| `aheal` | [Health normal](https://game-icons.net/1x1/sbed/health-normal.html) | sbed |
+| `aheal`, `tehp` | [Health normal](https://game-icons.net/1x1/sbed/health-normal.html) | sbed |
 | `aplague` | [Biohazard](https://game-icons.net/1x1/lorc/biohazard.html) | Lorc |
 | `areanimate` | [Ankh](https://game-icons.net/1x1/lorc/ankh.html) | Lorc |
 | [`arob`](arob.svg) | [Domino mask](https://game-icons.net/1x1/lorc/domino-mask.html) | Lorc |

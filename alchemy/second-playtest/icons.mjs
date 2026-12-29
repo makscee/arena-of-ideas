@@ -14,7 +14,7 @@ const rules=JSON.parse(fs.readFileSync('alchemy/second-playtest/rules.json'));
 const entries=['abilities','triggers'].flatMap(f=>Object.entries(rules[f]).map(([key,v])=>({key:f[0]+key,name:v.name})));
 const keys=entries.map(e=>e.key);
 assert.equal(Object.keys(rules.abilities).length,18);
-assert.equal(Object.keys(rules.triggers).length,12);
+assert.equal(Object.keys(rules.triggers).length,13);
 
 const html=fs.readFileSync(page,'utf8');
 const unpack=prefix=>{
@@ -159,7 +159,7 @@ try{
   ctx.textAlign='right';
   label('Icon inspection    ·    '+build,1114,40,15,muted);
   ctx.textAlign='left';
-  for(const [kind,x] of [['18 abilities',30],['12 triggers',596]]){
+  for(const [kind,x] of [['18 abilities',30],['13 triggers',596]]){
    label(kind,x,96,19,accent,600);
    ctx.textAlign='center';
    for(const [i,t] of ['Shop','Fight','Gallery','Phone'].entries())label(t,x+262+i*72,96,13,muted);
@@ -176,14 +176,14 @@ try{
    const pos=cards.find(c=>c.key===key);
    ctx.drawImage(bar,Math.round(pos.x),Math.round(pos.y),24,24,x+395,y-12,24,24);
   }
-  label('Reading the sheet',596,963,19,accent,600);
+  label('Reading the sheet',596,988,19,accent,600);
   ['Open at 100% to see each crop at its original size.',
    'Shop and fight use a 1280 × 720 viewport.',
    'Gallery shows the 24 px filter buttons.',
    'Phone shows shop tiles in a 390 × 844 viewport.',
    'All four columns use one device pixel per CSS pixel.',
    'The floor 7 saves are display fixtures using roster heroes.'
-  ].forEach((s,i)=>label(s,596,1001+i*29,15,muted));
+  ].forEach((s,i)=>label(s,596,1026+i*29,15,muted));
   label('Icons by Lorc, Delapouite and sbed from game-icons.net',596,1225,14,muted);
   label('Adapted as masks under CC BY 3.0',596,1249,14,muted);
   label('https://creativecommons.org/licenses/by/3.0/',596,1273,14,muted);
@@ -191,5 +191,5 @@ try{
  },{entries,strip,cards,frames,build:setup.data});
  fs.mkdirSync(path.dirname(out),{recursive:true});
  fs.writeFileSync(out,Buffer.from(sheet.split(',')[1],'base64'));
- console.log('30 masks in WASM and gallery, 120 native crops · '+out);
+ console.log('31 masks in WASM and gallery, 124 native crops · '+out);
 }finally{await browser.close()}

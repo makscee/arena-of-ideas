@@ -1,6 +1,6 @@
 # Second playtest
 
-The [current private roster](frozen/second-90.json) includes the approved Bolla change and keeps hearts on draws. The [opening checks](OPENINGS.md) compare it with the [reserve roster](frozen/reserve-90.json) used in the [independent review](REVIEW.md). The [frozen manifest](frozen/study.json) identifies that earlier roster. The [mission](MISSION.md) gives the requirements, including those a public release still needs to meet. The single-file game includes its own matching gallery.
+The [live playtest roster](frozen/second-90.json) includes the approved Bolla change, keeps hearts on draws and gives Bat Enemy Gains HP. The [pairing audit](PAIRINGS.md) checks all 90 heroes as sold and 48 other legal starting directions. The [opening checks](OPENINGS.md) compare the preceding build with the [reserve roster](frozen/reserve-90.json) used in the [independent review](REVIEW.md). The [frozen manifest](frozen/study.json) identifies that earlier roster. The [mission](MISSION.md) gives the requirements, including those a public release still needs to meet. The single-file game includes its own matching gallery.
 
 ## Build and check
 

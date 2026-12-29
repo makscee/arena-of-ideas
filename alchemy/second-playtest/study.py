@@ -43,6 +43,7 @@ def study_rules():
     c = load(HERE / "rules.json")
     # The frozen reserve and its control both charged a heart for a tie.
     del c["keep_life_on_draw"]
+    del c["triggers"]["ehp"]
     return c
 
 

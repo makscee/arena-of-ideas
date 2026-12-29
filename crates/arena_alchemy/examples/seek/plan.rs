@@ -185,7 +185,7 @@ impl Goal {
             }
         }
         let hostile = |t| match t {
-            Dealt | Eshield | Esummon => Some(Up),
+            Dealt | Eshield | Esummon | Ehp => Some(Up),
             Strike | Start | Taken | Adeath => Some(Right),
             _ => None,
         };
@@ -193,7 +193,7 @@ impl Goal {
             ShieldHarvest => (i, Right, Right),
             FeedShield => (i, Up, Up),
             SiphonSelf | SiphonFork => {
-                (keep(|t| matches!(t, Dealt | Esummon | Eshield))?, Up, Left)
+                (keep(|t| matches!(t, Dealt | Esummon | Eshield | Ehp))?, Up, Left)
             }
             RobSiphon | SiphonRob | BreakDamage => {
                 let j = (i..parts.len()).find(|&j| hostile(parts[j].trigger).is_some())?;

@@ -485,7 +485,7 @@
       "p": 2,
       "side": "U",
       "tier": 2,
-      "trigger": "esummon"
+      "trigger": "ehp"
     },
     {
       "ability": "vitality",
@@ -1108,8 +1108,8 @@
       "trigger": "esummon"
     }
   ],
-  "life_every": 5,
   "keep_life_on_draw": true,
+  "life_every": 5,
   "lives": 4,
   "max_abilities": 3,
   "max_side": 7,
@@ -1203,6 +1203,16 @@
       "sides": {
         "R": "source",
         "U": "self"
+      },
+      "source": "hp",
+      "where": "any"
+    },
+    "ehp": {
+      "line": "An enemy gains HP",
+      "name": "Enemy Gains HP",
+      "sides": {
+        "R": "source",
+        "U": "same"
       },
       "source": "hp",
       "where": "any"

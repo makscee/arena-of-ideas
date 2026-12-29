@@ -32,6 +32,7 @@
     "adeath": {"where":"any","name":"Ally Death","line":"An ally dies","source":"hp","sides":{"U":"self","R":"source","L":"ally"}},
     "edeath": {"where":"any","name":"Enemy Death","line":"An enemy dies","source":"hp","sides":{"U":"self","R":"source"}},
     "ashield": {"where":"near","name":"Adjacent Ally Gains Shield","line":"A neighbour gains Shield","source":"shield","colour":"pink","sides":{"U":"self","R":"source","L":"same"}},
+    "ehp": {"where":"any","name":"Enemy Gains HP","line":"An enemy gains HP","source":"hp","sides":{"U":"same","R":"source"}},
     "ahp": {"where":"any","name":"Ally Gains HP","line":"An ally gains HP","source":"hp","sides":{"U":"same","R":"source"}},
     "apower": {"where":"near","name":"Adjacent Ally Gains Power","line":"A neighbour gains power","source":"power","sides":{"U":"self","R":"source","L":"same"}},
     "eshield": {"where":"any","name":"Enemy Gains Shield","line":"An enemy gains Shield","source":"shield","colour":"pink","sides":{"U":"same","R":"source"}}

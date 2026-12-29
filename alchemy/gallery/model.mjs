@@ -15,8 +15,8 @@ export function label(c,ui,part,who){
 
 /** Ordinary events for shop offers (Trigger::target_side). In battle the actual giver can be on either side. */
 export function enemyTarget(trigger,who){
- if(who==='same')return ['strike','dealt','esummon','eshield'].includes(trigger);
- if(who==='source')return ['taken','adeath','esummon','eshield'].includes(trigger);
+ if(who==='same')return ['strike','dealt','esummon','eshield','ehp'].includes(trigger);
+ if(who==='source')return ['taken','adeath','esummon','eshield','ehp'].includes(trigger);
  return foe(who)}
 export function startingArrows(c,trigger,ability){
  const t=c.triggers[trigger],a=c.abilities[ability];
@@ -32,7 +32,7 @@ export function sum(c,h){
   const extra={break:'Shield taken',siphon:'extra HP taken',bone:'HP sacrificed'}[h.ability];
   const source={start:'0',strike:'power ('+h.p+')',dealt:'damage dealt',taken:'damage taken',
    asummon:'new ally HP',esummon:'new enemy HP',adeath:'max HP at death',edeath:'max HP at death',
-   ashield:'Shield gained',eshield:'Shield gained',apower:'power gained',ahp:'HP gained'}[h.trigger];
+   ashield:'Shield gained',eshield:'Shield gained',apower:'power gained',ahp:'HP gained',ehp:'HP gained'}[h.trigger];
   const known=h.trigger==='strike'?h.p:h.trigger==='start'?0:null;
   return source+' + '+h.level+(extra?' + '+extra:'')+(known!==null&&!extra?' = '+Math.min(1e9,known+h.level):'')}
  const [a,b]=d.mult,by=a===b?'':' '+times(d.mult);
@@ -53,9 +53,9 @@ function trialSets(ability,who,trigger){
   case 'shield':if(enemy)sure.push('eshield');else if(nearby)gain.push('ashield');break;
   case 'strength':case 'grow':
    if(!enemy&&nearby)gain.push('apower');
-   if(!enemy&&ability==='grow')sure.push('ahp');break;
-  case 'vitality':if(!enemy)sure.push('ahp');break;
-  case 'cleanse':if(!enemy)maybe.push('ahp');break;
+   if(ability==='grow')sure.push(enemy?'ehp':'ahp');break;
+  case 'vitality':sure.push(enemy?'ehp':'ahp');break;
+  case 'cleanse':maybe.push(enemy?'ehp':'ahp');break;
   case 'rob':maybe.push('ahp','ashield','apower');break;
   case 'shot':case 'split':case 'ricochet':sure.push('dealt');maybe.push('edeath');break;
   case 'bone':maybe.push('dealt','edeath','adeath');break;
