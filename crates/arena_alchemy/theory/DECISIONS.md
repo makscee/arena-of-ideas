@@ -660,3 +660,46 @@ before any action. Seeing two pieces does not guarantee room to use both.
 - The per-hero `offers.csv` gives the first two floors of access by tier.
   As an example, a tier-one card uses floors one and two here but five
   and six in the middle-game decisions.
+
+## Does the rule choose a better shop or just buy less?
+
+This supplement was specified after seeing the first result for the 37
+heroes. The original decision and its pass criteria remain unchanged.
+Run the following on the original study. For a full proposal replace
+`"$D"` with the intake directory and append `--intake` to each command.
+
+```sh
+python3 "$T/shop_recruit.py" "$D" middle
+python3 "$T/shop_recruit.py" "$D" unbiased
+```
+
+Look at `middle-recruit.csv` and `unbiased-recruit.csv` beside the
+corresponding decision results. Use the same frozen question and the
+same shops. Within each hero and field let *d* be the three-fight
+buy advantage over passing, *q* be 1 for buy and 0 for pass, and *b*
+be the decision the **name alone** earned on the original four training
+fields. A nonpositive mean advantage sets *b* to 0. Decompose the
+rule's average gain over that old opinion.
+
+* `pickShop` is the mean of (q − mean(q)) × d. This is the exact gain
+  over shuffling the decisions while preserving the number of buys
+  of that hero in that field.
+* `changeRate` is (mean(q) − b) × mean(d). This is the contribution
+  of changing the recruitment rate. The sum of both is `vsName`.
+* `overBlank` and `overMatched` subtract the same targeting effect for
+  the muted body and the matched rival. Positive targeting alone can
+  simply detect when a generic recruit helps.
+* `vsNameIfPromising` applies the question only to heroes with a positive
+  training score. Otherwise keep the original opinion. No offer or
+  hero is discarded. For all comparisons, weight heroes equally in each
+  field then average the six fields. Within each hero verify both gains
+  and intervals against the original question test.
+* `overBetterObserved` is the smaller gain over the two fixed actions,
+  which chooses the better action **on the evaluation sample**. Its
+  conservative upper bound `overBetterUpper` takes the smaller of the
+  two 97.5% one-sided bounds. A union bound gives at least 95% coverage
+  for one hero under the Student model, without a guarantee across many
+  heroes. A wide interval leaves weak gains unresolved.
+
+These are pooled diagnostics. They cannot change an individual offer's
+verdict. The ordinary and no-preference shoppers are reported separately.

@@ -96,6 +96,12 @@ for stage in "$@"; do
   python3 "$Z/stacks.py" "$D" "$O/stacks/current"
   python3 "$Z/stacks.py" "$O/intake/proposal" "$O/stacks/expanded" --content "$O/intake/trial.json"
   ;;
+ recruit)
+  for study in middle unbiased; do
+    python3 "$T/shop_recruit.py" "$D" "$study"
+    python3 "$T/shop_recruit.py" "$O/intake" "$study" --intake
+  done
+  ;;
  refresh)
   for step in current expanded score; do
     python3 "$Z/refresh.py" "$D" "$O/intake" "$O/refresh" "$step" --jobs "$J"
