@@ -42,17 +42,21 @@ fn update(c: &Content, a: &[Unit], grid: &mut [Vec<Pair>], i: usize) {
         grid[j][i] = duel(c, &a[j], &a[i]);
     }
 }
-fn loss(grid: &[Vec<Pair>]) -> f64 {
+fn loss(grid: &[Vec<Pair>], trim: bool) -> f64 {
     let n = grid.len() as f64;
     let mut result = 0.;
     for row in grid {
         let mut points = 0;
         for m in row {
-            result += f64::from(10 * m.draws + 55 * m.fast + 5 * m.slow + 50 * m.miss)
-                + 0.08 * f64::from(m.peak);
+            result += f64::from(
+                (if trim { 27 } else { 10 }) * m.draws + 55 * m.fast + 5 * m.slow + 50 * m.miss,
+            ) + 0.08 * f64::from(m.peak);
             points += m.points;
         }
         let edge = (points as f64 / (4. * n) - 0.5).abs();
+        if trim {
+            result += n * (95. * (edge - 0.15).max(0.).powi(2));
+        }
         result += n * (13. * edge.powi(2) + 375. * (edge - 0.22).max(0.).powi(2));
     }
     result
@@ -68,6 +72,7 @@ fn max_level(u: &Unit) -> u32 {
 }
 fn main() {
     let dir = PathBuf::from(std::env::args().nth(1).unwrap());
+    let trim = std::env::args().nth(2).as_deref() == Some("--trim");
     let path = dir.join("unfitted.json");
     let mut raw: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
@@ -85,7 +90,7 @@ fn main() {
         .collect();
     for u in &mut units {
         u.p = u.p.clamp(1, 3);
-        u.hp = u.hp.clamp(5, 11);
+        u.hp = u.hp.clamp(5, if trim { 9 } else { 11 });
         u.nodes[0].level = u.nodes[0].level.min(max_level(u));
     }
     let n = units.len();
@@ -93,11 +98,14 @@ fn main() {
     for i in 0..n {
         update(&c, &units, &mut grid, i);
     }
-    let mut rng = Rng(421048);
-    let mut cost = loss(&grid);
+    let seed = std::env::args()
+        .nth(3)
+        .map_or(421048, |s| s.parse().unwrap());
+    let mut rng = Rng(seed);
+    let mut cost = loss(&grid, trim);
     let mut best = (cost, units.clone());
     let mut history = vec![cost];
-    let rounds = n * 160;
+    let rounds = n * if trim { 480 } else { 160 };
     for step in 0..rounds {
         let i = rng.index(n);
         let before = units[i].clone();
@@ -106,13 +114,13 @@ fn main() {
         match rng.index(4) {
             0 => u.p = 1 + rng.index(3) as u32,
             1 => u.nodes[0].level = 1 + rng.index(max_level(u) as usize) as u32,
-            _ => u.hp = 5 + rng.index(7) as u32,
+            _ => u.hp = 5 + rng.index(if trim { 5 } else { 7 }) as u32,
         }
         if *u == before {
             continue;
         }
         update(&c, &units, &mut grid, i);
-        let next = loss(&grid);
+        let next = loss(&grid, trim);
         let temp = 0.1 + 12. * (1. - step as f64 / rounds as f64).powi(2);
         if next < cost || (rng.draw() as f64 / u32::MAX as f64) < ((cost - next) / temp).exp() {
             cost = next;
@@ -133,7 +141,7 @@ fn main() {
     }
     let content = serde_json::to_string_pretty(&raw).unwrap();
     let fitted = Content::load_trial(&content).unwrap();
-    let info = json!({"rules_version":2,"original":c.fingerprint(),"fingerprint":fitted.fingerprint(),"seed":421048,"rounds":rounds,"improvements":history});
+    let info = json!({"rules_version":2,"original":c.fingerprint(),"fingerprint":fitted.fingerprint(),"seed":seed,"rounds":rounds,"improvements":history});
     fs::write(dir.join("fit.json"), info.to_string()).unwrap();
     fs::write(dir.join("content.json"), content).unwrap();
 }

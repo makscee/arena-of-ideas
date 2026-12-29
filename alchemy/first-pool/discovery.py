@@ -23,8 +23,8 @@ _HOUSE = dict(blue="Mages", yellow="Rogues", grey="Robots", pink="Paladins",
 
 # Identity, tier, power, HP, ability, level, then candidate trigger + direction.
 # The first route is reserved until its owner chooses. In tier one, defend
-# once or raise the stakes on the next exchange. Random Ally falls back to
-# self in a duel, then changes jobs as soon as the second body joins.
+# once or raise the stakes on the next exchange. The initial hypothesis that Random Ally could
+# reach self in a duel failed in v2. Retain the rejected variants for replay.
 _CORE = """
 Passer         1 1  7 shot       1 strikeR
 Wizard         1 2  8 shot       1 takenR

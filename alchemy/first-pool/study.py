@@ -37,7 +37,10 @@ def admission(name,pool,why):
             assert HOUSES[pool["abilities"][h["ability"]]["colour"]]==identities[h["name"]]["house"], h
         save(folder/"identities.json",[identities[h["name"]] for h in heroes])
         save(folder/"unfitted.json",pool)
-        sp.run([BIN/"pool_fit",folder],check=True)
+        if why.get("fixed"):
+            save(folder/"content.json",pool)
+        else:
+            sp.run([BIN/"pool_fit",folder] + (["--trim"] if why.get("trim") else []),check=True)
     else:
         save(folder/"content.json",pool)
     save(folder/"selection.json",why)
@@ -65,7 +68,10 @@ def generate(name):
                 pool["heroes"].append(dict(base,name=base["name"]+"_"+str(i//len(rows))))
         why={"origin":"fitted reference","purpose":"same tier counts, duplicated offers, simulation only"}
     else:
-        heroes,why=importlib.import_module(method).build(size,6108+size)
+        if method=="tempo":
+            heroes,why=importlib.import_module("relay").build(size,6108+size,True)
+        else:
+            heroes,why=importlib.import_module(method).build(size,6108+size)
         assert len(heroes)==size
         pool["heroes"]=heroes
     admission(name,pool,why)
