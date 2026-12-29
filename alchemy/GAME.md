@@ -64,7 +64,15 @@ These are the agreed outputs for the next build. An output is an available place
 - **Grow.** “this one should split the value between hp and pwr”. At 12, add 6 HP and 6 power and pass 12. Which stat gets an odd point is open.
 - **Damage across Houses.** Maks wants to be able to fuse different damaging shots because keeping all of them together “kills variety”. Keep one ability per colour. The [gallery](gallery/about.json) names the current Houses. Magic Missile, Split Shot and Ricochet are all Mages. Plague belongs to Death Knights, as in the 2024 House definition. Bone Cannon and Bomb are Warlocks, Heal and Vitality are Medics.
 
-**Still under discussion.** Maks suggested Ricochet “could lose half dmg on each jump” and that Plague's House “should be called Death and have the reanimate ability”. Reanimate stays in the pool. Its House, the distribution of shots and any change to the previously settled repeat rules for Ricochet or Bone Cannon need a separate decision. Maks wants a clear definition of Rob, questions keeping both Heal and Vitality and wants to rethink Siphon. Grow, Rob and Siphon are private trial abilities.
+### Choosing abilities for the first playtest (M, 2026-12-29)
+
+- **Strength** gives the full number as power. Maks answered “yes” to “I'd change Strength to give full power.” At 12, Strength adds 12 power and Grow adds 6 HP and 6 power. Both pass 12.
+- **Three shots.** On allowing all three shots on one unit, Maks said “I think so” and “there should be a very specific reason to choose one over another, and split shot vs. magic missile doesn't provide that depth”. Aim for three different colours for Magic Missile, Split Shot and Ricochet. Split Shot in Warriors “doesn't quite match thematically”. Which Houses get the shots remains open.
+- **Ricochet.** Maks answered “yes” to starting the bouncing shot at half damage, having suggested it “could lose half dmg on each jump”. At 16 the hits would be 8, 4, 2 and 1 on four enemies. Whether the following ability now gets 16 once in place of the old repeats still needs a decision. Bone Cannon's repeat rule is unchanged.
+- **Durability.** “overheal is good but there must be a way to stack hp”. Keep a way to build up HP during battle. Whether to keep both Heal and Vitality is open.
+- **Rob and Siphon.** On Shield alone as the resource for Rob, “it can't depend on other house being in the game”. On Siphon, “it can't depend on summons only, it is the job of trigger”. Specific events can select a target for an ability that works on other targets too.
+
+**Still under discussion.** Maks suggested Vampires could “take additional hp as value, or half of it” and “add it to total value and maybe to self”. What counts as additional HP, the amount taken and whether the Vampire also gains HP are open. Rob's exact effect is open. The earlier Shield conversion example establishes how to add a resource to the chain without assigning that effect to Rob. Maks suggested Plague's House “should be called Death and have the reanimate ability”. Reanimate stays in the pool. Its House is open. Grow, Rob and Siphon are private trial abilities.
 
 ### Content experiments, 2026-12-28
 
