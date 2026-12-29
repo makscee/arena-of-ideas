@@ -1,5 +1,6 @@
 use crate::*;
 use serde::{Deserialize, Serialize};
+mod market;
 /// Unit places from here on are the bench: `BENCH + slot`. Below it they are the team, from the front.
 pub const BENCH: usize = 100;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,6 +86,14 @@ impl Run {
             .filter(|h| h.tier <= c.tier(self.floor))
             .collect();
         self.offers.resize(c.offer_count(self.floor), None);
+        if let Some((colour, mode)) = c.law.probe.shelf {
+            self.roll_filtered(c, &pool, new_floor, colour, mode);
+            return;
+        }
+        if !matches!(c.law.probe.market, Market::Off | Market::Plain) {
+            self.roll_experiment(c, &pool, new_floor);
+            return;
+        }
         for slot in &mut self.offers {
             if let Some(o) = slot
                 && o.frozen
@@ -92,12 +101,22 @@ impl Run {
                 o.frozen = !new_floor;
                 continue;
             }
-            let unit = make(c, self.next_id, pool[self.rng.index(pool.len())]);
+            let hero = pool[self.rng.index(pool.len())];
+            let id = self.next_id;
             self.next_id += 1;
-            *slot = Some(Offer {
-                unit,
-                frozen: false,
-            });
+            *slot = if c
+                .law
+                .probe
+                .decline
+                .is_some_and(|pair| pair.contains(&hero.ability))
+            {
+                None
+            } else {
+                Some(Offer {
+                    unit: make(c, id, hero),
+                    frozen: false,
+                })
+            };
         }
     }
     pub fn validate(&self, c: &Content) -> RulesResult<()> {

@@ -1,0 +1,102 @@
+original_name,original_house,original_unit_path,portrait_path,previous_cohort,old_trigger,old_ability
+Absolver,Holy,assets/ron/heroes/absolver.unit.ron,game/assets/visuals/absolver.expr,unused,,
+Addict,Rogues,assets/ron/heroes/addict.unit.ron,game/assets/visuals/addict.expr,unused,,
+Alchemic_Bat,Alchemists,assets/ron/heroes/alchemic_bat.unit.ron,game/assets/visuals/alchemic_bat.expr,unused,,
+Almsgiver,Holy,assets/ron/heroes/almsgiver.unit.ron,game/assets/visuals/almsgiver.expr,unused,,
+Apostate,Paladins,assets/ron/heroes/apostate.unit.ron,game/assets/visuals/apostate.expr,unused,,
+Balancer,Witches,assets/ron/heroes/balancer.unit.ron,game/assets/visuals/balancer.expr,unused,,
+Balista,Paladins,assets/ron/heroes/balista.unit.ron,game/assets/visuals/balista.expr,unused,,
+Bat,Vampires,assets/ron/heroes/bat.unit.ron,game/assets/visuals/bat.expr,trial8,adeath,siphon
+Battery,Robots,assets/ron/heroes/battery.unit.ron,game/assets/visuals/battery.expr,unused,,
+Battle_Mage,Mages,assets/ron/heroes/battle_mage.unit.ron,game/assets/visuals/battle_mage.expr,playable37,dealt,ricochet
+Bloodthinner,Vampires,assets/ron/heroes/bloodthinner.unit.ron,game/assets/visuals/bloodthinner.expr,unused,,
+Bolla,Dragons,assets/ron/heroes/bolla.unit.ron,game/assets/visuals/bolla.expr,unused,,
+Booster,Medics,assets/ron/heroes/booster.unit.ron,game/assets/visuals/booster.expr,playable37,adeath,vitality
+Caster,Mages,assets/ron/heroes/caster.unit.ron,game/assets/visuals/caster.expr,playable37,dealt,shot
+Coach,Warriors,assets/ron/heroes/coach.unit.ron,game/assets/visuals/coach.expr,playable37,start,strength
+Commander,Warriors,assets/ron/heroes/commander.unit.ron,game/assets/visuals/commander.expr,playable37,apower,strength
+Crusader,Holy,assets/ron/heroes/crusader.unit.ron,game/assets/visuals/crusader.expr,unused,,
+Cursed,Witches,assets/ron/heroes/cursed.unit.ron,game/assets/visuals/cursed.expr,playable37,start,bomb
+Custodian,Paladins,assets/ron/heroes/custodian.unit.ron,game/assets/visuals/custodian.expr,trial8,asummon,shield
+Deceptor,Meta,assets/ron/heroes/deceptor.unit.ron,game/assets/visuals/deceptor.expr,unused,,
+Detective,Rogues,assets/ron/heroes/detective.unit.ron,game/assets/visuals/detective.expr,playable37,ehurt,expose
+Digger,Rogues,assets/ron/heroes/digger.unit.ron,game/assets/visuals/digger.expr,playable37,taken,expose
+Director,Mages,assets/ron/heroes/director.unit.ron,game/assets/visuals/director.expr,playable37,edeath,split
+Distractor,Rogues,assets/ron/heroes/distractor.unit.ron,game/assets/visuals/distractor.expr,unused,,
+Divinity,Holy,assets/ron/heroes/divinity.unit.ron,game/assets/visuals/divinity.expr,unused,,
+Doctor,Medics,assets/ron/heroes/doctor.unit.ron,game/assets/visuals/doctor.expr,unused,,
+Doppelganger,Shifters,assets/ron/heroes/doppelganger.unit.ron,game/assets/visuals/doppelganger.expr,unused,,
+Enhancer,Mages,assets/ron/heroes/enhancer.unit.ron,game/assets/visuals/enhancer.expr,unused,,
+Equalizer,Alchemists,assets/ron/heroes/equalizer.unit.ron,game/assets/visuals/equalizer.expr,unused,,
+Famine,Death Knights,assets/ron/heroes/famine.unit.ron,game/assets/visuals/famine.expr,playable37,esummon,plague
+Fertilizer,Druids,assets/ron/heroes/fertilizer.unit.ron,game/assets/visuals/fertilizer.expr,unused,,
+Fighter,Warriors,assets/ron/heroes/fighter.unit.ron,game/assets/visuals/fighter.expr,playable37,taken,strength
+Fodder,Warriors,assets/ron/heroes/fodder.unit.ron,game/assets/visuals/fodder.expr,playable37,adeath,strength
+Folla,Dragons,assets/ron/heroes/folla.unit.ron,game/assets/visuals/folla.expr,trial8,strike,grow
+Fruiter,Druids,assets/ron/heroes/fruiter.unit.ron,game/assets/visuals/fruiter.expr,playable37,ahp,treant
+Fungoid,Druids,assets/ron/heroes/fungoid.unit.ron,game/assets/visuals/fungoid.expr,unused,,
+Gaffer,Mages,assets/ron/heroes/gaffer.unit.ron,game/assets/visuals/gaffer.expr,playable37,start,split
+Ganger,Mages,assets/ron/heroes/ganger.unit.ron,game/assets/visuals/ganger.expr,playable37,apower,ricochet
+Gardener,Druids,assets/ron/heroes/gardener.unit.ron,game/assets/visuals/gardener.expr,playable37,asummon,treant
+Gnat,Vampires,assets/ron/heroes/gnat.unit.ron,game/assets/visuals/gnat.expr,unused,,
+Guardian,Paladins,assets/ron/heroes/guardian.unit.ron,game/assets/visuals/guardian.expr,playable37,ashield,shield
+Hag,Witches,assets/ron/heroes/hag.unit.ron,game/assets/visuals/hag.expr,unused,,
+Hand,Alchemists,assets/ron/heroes/hand.unit.ron,game/assets/visuals/hand.expr,unused,,
+Harbinger,Warlocks,assets/ron/heroes/harbinger.unit.ron,game/assets/visuals/harbinger.expr,playable37,adeath,bomb
+Harvest,Druids,assets/ron/heroes/harvest.unit.ron,game/assets/visuals/harvest.expr,unused,,
+Henchman,Warlocks,assets/ron/heroes/henchman.unit.ron,game/assets/visuals/henchman.expr,playable37,esummon,bomb
+Hypnotist,Meta,assets/ron/heroes/hypnotist.unit.ron,game/assets/visuals/hypnotist.expr,unused,,
+Inciter,Meta,assets/ron/heroes/inciter.unit.ron,game/assets/visuals/inciter.expr,unused,,
+Injector,Death Knights,assets/ron/heroes/injector.unit.ron,game/assets/visuals/injector.expr,playable37,strike,plague
+Keeper,Paladins,assets/ron/heroes/keeper.unit.ron,game/assets/visuals/keeper.expr,playable37,start,shield
+King,Paladins,assets/ron/heroes/king.unit.ron,game/assets/visuals/king.expr,playable37,dealt,shield
+Leech,Vampires,assets/ron/heroes/leech.unit.ron,game/assets/visuals/leech.expr,unused,,
+Lightning,Robots,assets/ron/heroes/lightning.unit.ron,game/assets/visuals/lightning.expr,unused,,
+Lilith,Vampires,assets/ron/heroes/lilith.unit.ron,game/assets/visuals/lilith.expr,unused,,
+Master,Death Knights,assets/ron/heroes/master.unit.ron,game/assets/visuals/master.expr,unused,,
+Mentalist,Meta,assets/ron/heroes/mentalist.unit.ron,game/assets/visuals/mentalist.expr,unused,,
+Mesmerist,Meta,assets/ron/heroes/mesmerist.unit.ron,game/assets/visuals/mesmerist.expr,unused,,
+Mirror,Shifters,assets/ron/heroes/mirror.unit.ron,game/assets/visuals/mirror.expr,unused,,
+Morbid,Death Knights,assets/ron/heroes/morbid.unit.ron,game/assets/visuals/morbid.expr,unused,,
+Nurse,Medics,assets/ron/heroes/nurse.unit.ron,game/assets/visuals/nurse.expr,playable37,ehurt,heal
+Passer,Mages,assets/ron/heroes/passer.unit.ron,game/assets/visuals/passer.expr,playable37,taken,shot
+Pathologist,Medics,assets/ron/heroes/pathologist.unit.ron,game/assets/visuals/pathologist.expr,unused,,
+Pediatrician,Medics,assets/ron/heroes/pediatrician.unit.ron,game/assets/visuals/pediatrician.expr,trial8,asummon,vitality
+Physician,Medics,assets/ron/heroes/physician.unit.ron,game/assets/visuals/physician.expr,playable37,taken,heal
+Pit,Warlocks,assets/ron/heroes/pit.unit.ron,game/assets/visuals/pit.expr,playable37,adeath,bone
+Plague_Doctor,Death Knights,assets/ron/heroes/plague_doctor.unit.ron,game/assets/visuals/plague_doctor.expr,unused,,
+Planter,Druids,assets/ron/heroes/planter.unit.ron,game/assets/visuals/planter.expr,playable37,strike,treant
+Pleader,Holy,assets/ron/heroes/pleader.unit.ron,game/assets/visuals/pleader.expr,unused,,
+Prepper,Medics,assets/ron/heroes/prepper.unit.ron,game/assets/visuals/prepper.expr,playable37,edeath,vitality
+Priest,Holy,assets/ron/heroes/priest.unit.ron,game/assets/visuals/priest.expr,unused,,
+Protector,Paladins,assets/ron/heroes/protector.unit.ron,game/assets/visuals/protector.expr,playable37,eshield,shield
+Rat,Death Knights,assets/ron/heroes/rat.unit.ron,game/assets/visuals/rat.expr,playable37,edeath,plague
+Redirector,Meta,assets/ron/heroes/redirector.unit.ron,game/assets/visuals/redirector.expr,unused,,
+Ritualist,Warlocks,assets/ron/heroes/ritualist.unit.ron,game/assets/visuals/ritualist.expr,playable37,asummon,bone
+Robber,Rogues,assets/ron/heroes/robber.unit.ron,game/assets/visuals/robber.expr,unused,,
+Rod,Robots,assets/ron/heroes/rod.unit.ron,game/assets/visuals/rod.expr,unused,,
+Rogue_Bat,Rogues,assets/ron/heroes/rogue_bat.unit.ron,game/assets/visuals/rogue_bat.expr,trial8,adeath,rob
+Rose,Druids,assets/ron/heroes/rose.unit.ron,game/assets/visuals/rose.expr,trial8,strike,thorns
+Rot,Death Knights,assets/ron/heroes/rot.unit.ron,game/assets/visuals/rot.expr,unused,,
+Ruin,Death Knights,assets/ron/heroes/ruin.unit.ron,game/assets/visuals/ruin.expr,unused,,
+Saboteur,Rogues,assets/ron/heroes/saboteur.unit.ron,game/assets/visuals/saboteur.expr,unused,,
+Sanctifier,Holy,assets/ron/heroes/sanctifier.unit.ron,game/assets/visuals/sanctifier.expr,unused,,
+Scavenger,Dragons,assets/ron/heroes/scavenger.unit.ron,game/assets/visuals/scavenger.expr,trial8,anydeath,grow
+Sensor,Rogues,assets/ron/heroes/sensor.unit.ron,game/assets/visuals/sensor.expr,playable37,strike,expose
+Sexton,Paladins,assets/ron/heroes/sexton.unit.ron,game/assets/visuals/sexton.expr,playable37,edeath,reanimate
+Spore,Druids,assets/ron/heroes/spore.unit.ron,game/assets/visuals/spore.expr,playable37,taken,treant
+Spy,Shifters,assets/ron/heroes/spy.unit.ron,game/assets/visuals/spy.expr,unused,,
+Surgeon,Medics,assets/ron/heroes/surgeon.unit.ron,game/assets/visuals/surgeon.expr,playable37,ahp,vitality
+Syren,Witches,assets/ron/heroes/syren.unit.ron,game/assets/visuals/syren.expr,unused,,
+Taser,Robots,assets/ron/heroes/taser.unit.ron,game/assets/visuals/taser.expr,unused,,
+Trickster,Rogues,assets/ron/heroes/trickster.unit.ron,game/assets/visuals/trickster.expr,unused,,
+Trimmer,Alchemists,assets/ron/heroes/trimmer.unit.ron,game/assets/visuals/trimmer.expr,unused,,
+Victim,Paladins,assets/ron/heroes/victim.unit.ron,game/assets/visuals/victim.expr,unused,,
+Virus,Death Knights,assets/ron/heroes/virus.unit.ron,game/assets/visuals/virus.expr,playable37,taken,plague
+Vixen,Witches,assets/ron/heroes/vixen.unit.ron,game/assets/visuals/vixen.expr,unused,,
+Wane,Witches,assets/ron/heroes/wane.unit.ron,game/assets/visuals/wane.expr,unused,,
+Whistleblower,Rogues,assets/ron/heroes/whistleblower.unit.ron,game/assets/visuals/whistleblower.expr,trial8,adeath,expose
+Wire,Robots,assets/ron/heroes/wire.unit.ron,game/assets/visuals/wire.expr,unused,,
+Wither,Death Knights,assets/ron/heroes/wither.unit.ron,game/assets/visuals/wither.expr,unused,,
+Wizard,Mages,assets/ron/heroes/wizard.unit.ron,game/assets/visuals/wizard.expr,playable37,strike,shot
+Zombie_Bat,Death Knights,assets/ron/heroes/zombie_bat.unit.ron,game/assets/visuals/zombie_bat.expr,unused,,

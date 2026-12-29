@@ -1,0 +1,90 @@
+{
+  "tax-any-strike-8": [
+    2,
+    9
+  ],
+  "wait-any-strike-8": [
+    2,
+    6
+  ],
+  "tax-any-keep-8": [
+    2,
+    9
+  ],
+  "push-mark": [
+    1,
+    6
+  ],
+  "push-shift": [
+    1,
+    6
+  ],
+  "thorns-heal-strike-16": [
+    1,
+    5
+  ],
+  "block-near-strike-12": [
+    1,
+    4
+  ],
+  "launder-strike-12": [
+    2,
+    8
+  ],
+  "heal-hp-strike-12": [
+    1,
+    4
+  ],
+  "arrival-both": [
+    2,
+    5
+  ],
+  "equal-3": [
+    3,
+    7
+  ],
+  "both-4": [
+    2,
+    7
+  ],
+  "bite-2": [
+    2,
+    9
+  ],
+  "rot-2": [
+    2,
+    8
+  ],
+  "rise-12": [
+    4,
+    9
+  ],
+  "life-4": [
+    2,
+    6
+  ],
+  "spike-2": [
+    1,
+    9
+  ],
+  "mark-8": [
+    2,
+    9
+  ],
+  "guarded-8": [
+    1,
+    5
+  ],
+  "sting-2": [
+    1,
+    9
+  ],
+  "blood-8": [
+    1,
+    5
+  ],
+  "hazard-2": [
+    1,
+    7
+  ]
+}

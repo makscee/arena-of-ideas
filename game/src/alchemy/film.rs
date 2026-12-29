@@ -680,7 +680,7 @@ impl Scene<'_, '_, '_> {
         let x = self.w.x(id, self.t);
         let y = g.unit_y + g.r * 1.1 + g.stat * 0.72;
         let sz = g.stat * 0.78;
-        let all: Vec<_> = [("shield", &l.sh), ("plague", &l.plague), ("bomb", &l.bomb)]
+        let all: Vec<_> = [("shield", &l.sh), ("plague", &l.plague), ("bomb", &l.bomb), ("thorns", &l.thorns), ("siphon", &l.siphon)]
             .into_iter().filter(|c| c.1.now(self.t).0 > 0.).map(|(key, track)| {
                 let text = short(track.whole(self.t));
                 let wide = sz * 1.02 + self.pen.width(&text, sz) + 5.;
@@ -696,8 +696,8 @@ impl Scene<'_, '_, '_> {
             lines.last_mut().unwrap().push(c);
         }
         let mut out = vec![];
-        // Three lines close up to stay on the screen.
-        let (first, step) = if lines.len() > 2 { (g.stat * 0.74, ((688. - y) / g.stat - 0.74).max(0.4) * 0.5) } else { (g.stat * 0.98, 0.8) };
+        // Compact longer stacks of status badges to keep every row visible.
+        let (first, step) = if lines.len() > 2 { (g.stat * 0.74, ((688. - y) / g.stat - 0.74).max(0.4) / (lines.len() - 1) as f32) } else { (g.stat * 0.98, 0.8) };
         let step = step.min(0.8);
         for (row, line) in lines.into_iter().enumerate() {
             let sum = line.iter().map(|c| c.3).sum::<f32>() + 6. * line.len().saturating_sub(1) as f32;
@@ -1063,7 +1063,11 @@ impl Scene<'_, '_, '_> {
                     let q = ramp(t, c.at, c.land - c.at);
                     let s = text(pe.a.unwrap(), pe.c.unwrap_or(1));
                     let from = self.digits(id, who[par], &s, big);
-                    let plus = format!("+{}", u.nodes[me as usize].level);
+                    let level = u.nodes[me as usize].level;
+                    let converted = ea - pe.a.unwrap() - level;
+                    let plus = if content::rules().rules_version == 2 && converted > 0 {
+                        format!("+{level}+{}", short(converted))
+                    } else { format!("+{level}") };
                     let both = format!("{s}{plus}");
                     let big = self.fitted(id, me, &both, big);
                     let to = self.digits(id, me, &both, big);
@@ -1205,20 +1209,47 @@ impl Scene<'_, '_, '_> {
                     let v = e.a.unwrap() * e.c.unwrap_or(1);
                     let cell = self.cell(unit);
                     let size = self.large(v, cell);
-                    for h in e.more["targets"].as_array().unwrap() {
+                    let targets = e.more["targets"].as_array().unwrap();
+                    for (part,h) in targets.iter().enumerate() {
                         let to_id = h["unit"].as_str().unwrap();
                         if h.get("damage").is_some() {
                             let n = h["c"].as_i64().unwrap();
-                            let s = text(e.a.unwrap(), n);
+                            let amount = if content::rules().rules_version == 2 { h["a"].as_i64().unwrap() } else { e.a.unwrap() };
+                            let s = text(amount, n);
                             let from = self.digits(unit, k, &s, size) + vec2(self.pen.width(&s, size) * 0.5, 0.);
                             let to = self.under(to_id);
                             // Comes up from below, clear of the other hanging numbers.
                             let m = pos2(mix(from.x, to.x, 0.72), from.y.max(to.y + 50.) - 0.05 * (to.x - from.x).abs());
                             self.carry(from, m, to, u, n, col, &s, size, late);
                         } else {
-                            let to = self.feet(to_id);
-                            let n = ["shield", "heal", "vitality", "strength", "plague", "bomb", "summon"].iter().find_map(|k| h.get(*k)).and_then(|v| v.as_i64()).map_or(String::new(), short);
-                            let from = self.digits(unit, k, &n, size) + vec2(self.pen.width(&n, size) * 0.5, 0.);
+                            // A combined gift has two state changes on one
+                            // target. Carry one legible value for both.
+                            if matches!(ability, "blessing" | "grow") && h.get("strength").is_some() { continue; }
+                            if ability == "siphon" && h.get("vitality").is_some() { continue; }
+                            let n = if content::rules().rules_version == 2 {
+                                // A single flight shows the total change for one target.
+                                if targets[..part].iter().any(|g| g["unit"] == to_id) { continue; }
+                                let total: i64 = targets.iter().filter(|g| g["unit"] == to_id)
+                                    .filter_map(|g| ["shield","heal","vitality","strength","plague","bomb","expose","summon","thorns","rob"]
+                                        .iter().find_map(|k| g.get(*k)?.as_i64())).sum();
+                                short(total)
+                            } else if ability == "siphon" {
+                                let total = e.more["targets"].as_array().unwrap().iter()
+                                    .filter_map(|g| g.get("heal").or_else(|| g.get("vitality"))?.as_i64()).sum();
+                                short(total)
+                            } else {
+                                ["shield", "heal", "vitality", "strength", "plague", "bomb", "summon", "thorns", "rob"].iter()
+                                    .find_map(|k| h.get(*k)).and_then(|v| v.as_i64()).map_or(String::new(), short)
+                            };
+                            // Rob goes from the affected unit to the caster.
+                            // The victim need not have an ability at node k.
+                            let (from, to) = if matches!(ability, "siphon" | "break") && h.get("rob").is_some() {
+                                (self.feet(to_id), self.tile(unit, k))
+                            } else if h.get("rob").is_some() {
+                                (self.feet(to_id), self.feet(unit))
+                            } else {
+                                (self.digits(unit, k, &n, size) + vec2(self.pen.width(&n, size) * 0.5, 0.), self.feet(to_id))
+                            };
                             let m = if to_id == unit {
                                 // Around its own numbers.
                                 pos2(from.x + self.face(unit) * g.cell * 4.6, mix(from.y, to.y, 0.6))
@@ -1799,6 +1830,8 @@ impl Scene<'_, '_, '_> {
                     "shield" => &l.sh,
                     "plague" => &l.plague,
                     "bomb" => &l.bomb,
+                    "thorns" => &l.thorns,
+                    "siphon" => &l.siphon,
                     _ => &l.expose,
                 }.whole(self.t);
                 let col = bright(ability_rgb(key));
@@ -1939,13 +1972,15 @@ Card::Doom(_) => [(22., 36.), (20., 32.), (18., 29.), (18., 25.)].map(|(size, st
         let mut out: Vec<String> = vec![];
         let past = evs.iter().enumerate().rev().filter(|(i, e)| e.kind == "node" && !self.w.cues[*i].skip && self.w.cues[*i].arrive <= self.t);
         for (i, e) in past {
-            if e.more["targets"].as_array().unwrap().iter().any(|g| g["unit"] == id && g.get(key).is_some()) {
+            if e.more["ability"] == "cleanse" { continue; }
+            if e.more["targets"].as_array().unwrap().iter().any(|g| g["unit"] == id && (g.get(key).is_some() ||
+                (key == "siphon" && e.more["ability"] == "siphon" && g["rob"].as_i64().is_some_and(|v| v > 0)))) {
                 let who = e.unit.clone().unwrap();
                 if !out.contains(&who) {
                     out.push(who);
                 }
                 // Anything older was already used up.
-                let had = evs[i - 1].after.get(id).map_or(0, |s| match key { "shield" => s.sh, "plague" => s.plague, "bomb" => s.bomb, _ => s.expose });
+                let had = evs[i - 1].after.get(id).map_or(0, |s| match key { "shield" => s.sh, "plague" => s.plague, "bomb" => s.bomb, "thorns" => s.thorns, "siphon" => s.siphoned, _ => s.expose });
                 if had == 0 {
                     break;
                 }
@@ -2039,8 +2074,8 @@ fn layer(key: &str) -> Color32 {
         "strike" => EMBER,
         "fatigue" => ASH,
         // Same family, told apart at a glance.
-        "ricochet" => Color32::from_rgb(120, 214, 255),
-        "split" => Color32::from_rgb(120, 150, 255),
+        "ricochet" if content::rules().rules_version == 1 => Color32::from_rgb(120, 214, 255),
+        "split" if content::rules().rules_version == 1 => Color32::from_rgb(120, 150, 255),
         k => bright(ability_rgb(k)),
     }
 }

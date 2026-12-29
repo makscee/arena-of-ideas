@@ -3,6 +3,9 @@ use crate::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod replay;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Skill {
@@ -98,6 +101,9 @@ impl Way {
             Self::Lifeblood => matches!(t, Ahp),
         }
     }
+    fn trigger_weight(self, t: Trigger) -> f64 {
+        if self.is_core_trigger(t) { 1.6 } else { 0.0 }
+    }
     /// Secondary support abilities/triggers that help the way function without laundering it.
     pub fn support_weight(self, t: Trigger, a: Ability) -> f64 {
         use Ability as A;
@@ -106,9 +112,7 @@ impl Way {
         if self.is_core_ability(a) {
             w += 2.0;
         }
-        if self.is_core_trigger(t) {
-            w += 1.6;
-        }
+        w += self.trigger_weight(t);
         match self {
             Self::Fortress => {
                 if matches!(a, A::Shot | A::Vitality | A::Heal) && t == T::Ashield {
@@ -175,9 +179,18 @@ impl Way {
         self.is_core_trigger(u.trigger) || u.nodes.iter().any(|n| self.is_core_ability(n.ability))
     }
     pub fn unit_affinity(self, u: &Unit) -> f64 {
+        self.visible_affinity(u, None)
+    }
+    // A diagnostic shell still carries its level and can pass that level on.
+    // Its muted verb cannot earn ability preference or combo credit.
+    fn visible_affinity(self, u: &Unit, omit: Option<u32>) -> f64 {
         let mut s = 0.0;
         for n in &u.nodes {
-            s += self.support_weight(u.trigger, n.ability);
+            s += if omit == Some(n.key) {
+                self.trigger_weight(u.trigger)
+            } else {
+                self.support_weight(u.trigger, n.ability)
+            };
         }
         s
     }
@@ -332,7 +345,7 @@ pub fn unit_topology_key(u: &Unit) -> Vec<(Ability, u32, i8, Side)> {
 /// Enumerate sane legal `MoveAbility` actions for a single unit `unit_idx`.
 /// A port is "sane" if its resolved side (`Us` vs `Foe`) matches `ability.likes` (or `Any`).
 pub fn sane_move_actions(c: &Content, u: &Unit, unit_idx: usize) -> Vec<Action> {
-    if u.nodes.len() < 2 {
+    if u.nodes.len() < 2 && !c.law.probe.single.explore() {
         return vec![];
     }
     let mut out = vec![];
@@ -345,7 +358,9 @@ pub fn sane_move_actions(c: &Content, u: &Unit, unit_idx: usize) -> Vec<Action> 
         };
         let likes = c.abilities[&node.ability].likes;
         for arrow in bare.open(c) {
-            let sane = likes == Affinity::Any || likes == arrow.reach.side;
+            let sane = likes == Affinity::Any
+                || likes == arrow.reach.side
+                || (u.nodes.len() == 1 && c.law.probe.single == Single::Free);
             if !sane {
                 continue;
             }
@@ -387,7 +402,17 @@ pub fn sane_move_actions(c: &Content, u: &Unit, unit_idx: usize) -> Vec<Action> 
 
 /// Play one complete run deterministically via `Run::act`, returning full trace and replayable actions.
 pub fn play_run(c: &Content, tower: &Tower, seed: u32, cfg: BotConfig) -> RunTrace {
-    let mut run = Run::new(c, tower, seed);
+    continue_run(c, tower, Run::new(c, tower, seed), cfg)
+}
+
+/// Evaluate an opening from the first untouched shop after it. The game RNG,
+/// purchases, bench and lives are carried forward. Search restarts at this
+/// shop. Only actions and fights after the supplied prefix appear in the trace.
+pub fn continue_run(c: &Content, tower: &Tower, mut run: Run, cfg: BotConfig) -> RunTrace {
+    // Use the existing shallow search for large surveys, including tower growth.
+    // Full search is the default and is used again for independent checks.
+    let quick = std::env::var_os("ALCHEMY_QUICK").is_some();
+    let seed = run.seed;
     let mut bot_rng = Rng(mix(seed, 0x51a7_c0de ^ (cfg.skill as u32 + 1)));
     let mut chosen_way = match cfg.strategy {
         Strategy::Committed(w) => Some(w),
@@ -439,7 +464,7 @@ pub fn play_run(c: &Content, tower: &Tower, seed: u32, cfg: BotConfig) -> RunTra
                 &mut bot_rng,
                 cfg.explain,
                 SkilledOpts::default(),
-                false,
+                quick,
             ),
         };
 
@@ -515,14 +540,18 @@ pub fn play_run(c: &Content, tower: &Tower, seed: u32, cfg: BotConfig) -> RunTra
 }
 
 fn pick_freeplay_way(run: &Run, current: Option<Way>) -> Option<Way> {
+    pick_visible_way(run, current, None)
+}
+
+fn pick_visible_way(run: &Run, current: Option<Way>, omit: Option<u32>) -> Option<Way> {
     let mut best: Option<(Way, f64)> = None;
     for &w in Way::ALL {
         let mut score = 0.0;
         for u in &run.team {
-            score += w.unit_affinity(u) * 1.5;
+            score += w.visible_affinity(u, omit) * 1.5;
         }
         for o in run.offers.iter().flatten() {
-            score += w.unit_affinity(&o.unit) * 0.5;
+            score += w.visible_affinity(&o.unit, omit) * 0.5;
         }
         if current == Some(w) {
             score += 1.2; // mild hysteresis so bots don't thrash
@@ -604,7 +633,14 @@ fn team_potential(
     if team.is_empty() {
         return 0.0;
     }
-    let link_count = links(c, team).len() as f64;
+    let link_count = if c.law.probe.no_links {
+        0.0
+    } else {
+        links(c, team)
+            .iter()
+            .filter(|link| Some(link.node) != c.law.probe.omit_node)
+            .count() as f64
+    };
     let total_nodes: usize = team.iter().map(|u| u.nodes.len()).sum();
     let total_levels: u32 = team
         .iter()
@@ -633,7 +669,10 @@ fn team_potential(
                 .filter(|n| w.is_core_ability(n.ability))
                 .count() as f64;
             let on_trigs = team.iter().filter(|u| w.is_core_trigger(u.trigger)).count() as f64;
-            let aff: f64 = team.iter().map(|u| w.unit_affinity(u)).sum();
+            let aff: f64 = team
+                .iter()
+                .map(|u| w.visible_affinity(u, c.law.probe.omit_node))
+                .sum();
             let purity = if total_nodes > 0 {
                 (on_abils + on_trigs * 0.8) / (total_nodes as f64 + 1.0)
             } else {
@@ -646,7 +685,10 @@ fn team_potential(
             0.35 * base_struct + 0.65 * way_term
         }
         (Strategy::FreePlay, Some(w)) => {
-            let aff: f64 = team.iter().map(|u| w.unit_affinity(u)).sum();
+            let aff: f64 = team
+                .iter()
+                .map(|u| w.visible_affinity(u, c.law.probe.omit_node))
+                .sum();
             let way_term = (aff / (5.0 + floor as f64 * 1.5)).min(1.0);
             0.70 * base_struct + 0.30 * way_term
         }
@@ -749,7 +791,8 @@ fn best_fusion_finish(
         if optimize_moves {
             let moves = sane_move_actions(c, &state.team[unit_idx], unit_idx);
             let mut best_mv: Option<(Action, Run, f64, f64, f64)> = None;
-            for mv in moves.into_iter().take(10) {
+            let limit = if c.law.probe.all_moves { usize::MAX } else { 10 };
+            for mv in moves.into_iter().take(limit) {
                 if let Some(next) = apply_seq(c, tower, &state, std::slice::from_ref(&mv)) {
                     let (sc, cw, fw) = eval_board(
                         c,
@@ -919,6 +962,8 @@ struct SkilledOpts {
     allow_fuse: bool,
     allow_stack: bool,
     force_pair: Option<(usize, usize)>,
+    // Offline sensitivity check only. Keep this node on the field for one fight.
+    keep_node: Option<u32>,
 }
 impl Default for SkilledOpts {
     fn default() -> Self {
@@ -926,6 +971,7 @@ impl Default for SkilledOpts {
             allow_fuse: true,
             allow_stack: true,
             force_pair: None,
+            keep_node: None,
         }
     }
 }
@@ -1247,6 +1293,11 @@ fn generate_macro_candidates(
         }
     }
 
+    if let Some(key) = opts.keep_node {
+        cands.retain(|candidate| {
+            candidate.after.team.iter().any(|u| u.nodes.iter().any(|n| n.key == key))
+        });
+    }
     cands
 }
 
@@ -1406,7 +1457,7 @@ fn plan_floor_careful(
 
     // Light MoveAbility check on fused units (1 pass, up to 4 moves each)
     for unit_idx in 0..run.team.len() {
-        if run.team[unit_idx].nodes.len() < 2 {
+        if run.team[unit_idx].nodes.len() < 2 && !c.law.probe.single.explore() {
             continue;
         }
         let (mut best_sc, _, _) = eval_board(
@@ -1423,7 +1474,8 @@ fn plan_floor_careful(
         );
         let moves = sane_move_actions(c, &run.team[unit_idx], unit_idx);
         let mut best_mv = None;
-        for mv in moves.into_iter().take(4) {
+        let limit = if c.law.probe.all_moves { usize::MAX } else { 4 };
+        for mv in moves.into_iter().take(limit) {
             if let Some(next) = apply_seq(c, tower, &run, std::slice::from_ref(&mv)) {
                 let (sc, _, _) = eval_board(
                     c,
@@ -1836,7 +1888,7 @@ fn plan_floor_skilled(
     for _pass in 0..2 {
         let mut improved = false;
         for unit_idx in 0..run.team.len() {
-            if run.team[unit_idx].nodes.len() < 2 {
+            if run.team[unit_idx].nodes.len() < 2 && !c.law.probe.single.explore() {
                 continue;
             }
             let (mut best_sc, _, _) = eval_board(
@@ -1853,7 +1905,8 @@ fn plan_floor_skilled(
             );
             let moves = sane_move_actions(c, &run.team[unit_idx], unit_idx);
             let mut best_mv = None;
-            for mv in moves.into_iter().take(12) {
+            let limit = if c.law.probe.all_moves { usize::MAX } else { 12 };
+            for mv in moves.into_iter().take(limit) {
                 if let Some(next) = apply_seq(c, tower, &run, std::slice::from_ref(&mv)) {
                     let (sc, _, _) = eval_board(
                         c,
@@ -2253,6 +2306,10 @@ pub fn side_a_hero_activity(fight: &Fight, team: &[Unit]) -> BTreeMap<String, (u
                     Change::Bomb { bomb } => bomb > 0,
                     Change::Expose { expose } => expose > 0,
                     Change::Summon { summon, .. } => summon > 0,
+                    Change::Thorns { thorns } => thorns > 0,
+                    Change::Rob { rob, .. } => rob > 0,
+                    Change::Shift { .. } | Change::Cover { .. } => true,
+                    Change::Defer { defer } => defer > 0,
                 });
                 if nonzero {
                     active_hits += 1;
@@ -2328,6 +2385,7 @@ pub fn play_degenerate_run(
                 let opts = SkilledOpts {
                     allow_fuse: kind != Degenerate::NeverFuse,
                     allow_stack: kind != Degenerate::NeverStack,
+                    keep_node: None,
                     force_pair: if let Degenerate::OnePair(a, b) = kind {
                         Some((a, b))
                     } else {

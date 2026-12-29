@@ -164,6 +164,9 @@ impl Game {
             }
         };
         let won = fought.winner == Winner::A;
+        if page::gameAsked() {
+            page::gameTrace(&serde_json::to_string(&fought).expect("fight trace"));
+        }
         if tb.run.won {
             if let Err(e) = tb.tower.promote(rules(), &tb.run, "player") {
                 bevy::log::error!("ALCHEMY promote: {e}");

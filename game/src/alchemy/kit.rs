@@ -47,6 +47,10 @@ pub struct State {
     pub expose: i64,
     pub plague: i64,
     pub bomb: i64,
+    #[serde(default)]
+    pub thorns: i64,
+    #[serde(default)]
+    pub siphoned: i64,
 }
 /// Common fields are typed. Everything else is in `more` (see EVENTS.md).
 #[derive(Deserialize, Clone, Debug)]
@@ -231,7 +235,7 @@ impl<'a> Stage<'a> {
 }
 
 /// A plain disc for whatever has no icon yet.
-static NO_ICON: &[u8] = &{
+static NO_ICON: &[u8; 128 * 128] = &{
     let mut a = [0u8; 128 * 128];
     let mut i = 0;
     while i < a.len() {
@@ -251,11 +255,12 @@ macro_rules! icons {
         }
     };
 }
-fn icon_alpha(trigger: bool, key: &str) -> &'static [u8] {
+fn icon_alpha(trigger: bool, key: &str) -> &'static [u8; 128 * 128] {
     icons!(trigger, key,
         "tstart" "tstrike" "tdealt" "ttaken" "tasummon" "tesummon" "tadeath" "tedeath" "tehurt" "tashield"
         "teshield" "tahp" "tapower" "ashot" "aricochet" "asplit" "aplague" "abomb" "aexpose"
-        "abone" "afatigue" "atreant" "areanimate" "ashield" "aheal" "avitality" "astrength")
+        "abone" "afatigue" "atreant" "areanimate" "ashield" "aheal" "avitality" "astrength"
+        "tanydeath" "tarob" "athorns" "asiphon" "arob" "agrow" "ablessing" "abreak" "acleanse")
 }
 
 const FONTS: &[(&str, &[u8])] = &[

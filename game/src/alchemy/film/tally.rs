@@ -46,7 +46,7 @@ pub struct Tally {
     /// Who dealt the last blow, to whom, how much.
     last: Option<(String, String, i64)>,
 }
-const GIFTS: [&str; 8] = ["shield", "heal", "vitality", "strength", "summon", "plague", "bomb", "expose"];
+const GIFTS: [&str; 13] = ["shield", "heal", "vitality", "strength", "summon", "plague", "bomb", "expose", "thorns", "rob", "break", "siphon", "cleanse"];
 
 impl Tally {
     pub fn new(s: &Show) -> Self {
@@ -99,7 +99,14 @@ impl Tally {
                     for g in e.more["targets"].as_array().into_iter().flatten() {
                         for k in GIFTS {
                             if let Some(n) = g.get(k).and_then(|v| v.as_i64()) {
-                                mine(&mut each, e.unit.as_deref().unwrap_or(""), &|d| *d.gave.entry(k.into()).or_default() += if k == "summon" { 1 } else { n });
+                                // Removing Bomb or Plague is not a gift of that status.
+                                let kind = match e.more["ability"].as_str() {
+                                    Some("cleanse") => "cleanse",
+                                    Some("break") => "break",
+                                    Some("siphon") if k == "rob" => "siphon",
+                                    _ => k,
+                                };
+                                mine(&mut each, e.unit.as_deref().unwrap_or(""), &|d| *d.gave.entry(kind.into()).or_default() += if k == "summon" { 1 } else { n });
                             }
                         }
                     }

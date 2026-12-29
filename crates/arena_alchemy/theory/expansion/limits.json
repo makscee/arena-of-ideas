@@ -1,0 +1,11 @@
+{
+  "name": "Provisional review settings for the December expansion",
+  "change": {
+    "fixed": {"direction": "loss", "points": 5},
+    "strict_two": {"direction": "loss", "points": 4.166666666666667},
+    "anchorDistance": {"direction": "loss", "points": 2},
+    "access": {"direction": "loss", "points": 5},
+    "repeatUse": {"direction": "rise", "points": 5},
+    "outliers": {"direction": "rise", "points": 1}
+  }
+}

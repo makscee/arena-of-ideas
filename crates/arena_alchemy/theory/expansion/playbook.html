@@ -1,0 +1,208 @@
+<style>
+#try-arena{--sb-ink:var(--fg,#17202d);--sb-line:var(--line,#d0d5da);--sb-muted:var(--dim,#535f6e);--sb-fill:var(--box,#f0f3f6);--sb-page:var(--bg,white);--sb-ok:#007565;--sb-blue:var(--acc,#0b62b5);color:var(--sb-ink);font:1rem/1.48 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;overflow-wrap:anywhere;min-width:0;margin:12px auto}
+@media(prefers-color-scheme:dark){#try-arena{--sb-ink:var(--fg,#e8ebee);--sb-line:var(--line,#3c4651);--sb-fill:var(--box,#202732);--sb-page:var(--bg,#14181d);--sb-muted:var(--dim,#b0bdcb);--sb-ok:#68d6bb;--sb-blue:var(--acc,#7cc4ff)}}
+#try-arena *{box-sizing:border-box}
+#try-arena a{color:var(--sb-blue)}
+#try-arena button,#try-arena select,#try-arena .sb-link{font:inherit;font-weight:600;cursor:pointer;border:1px solid var(--sb-line);background:var(--sb-page);color:inherit;border-radius:8px;min-height:44px;min-width:0;padding:7px 10px}
+#try-arena button:hover,#try-arena select:hover{border-color:var(--sb-blue)}
+#try-arena :focus-visible{outline:2px solid var(--sb-blue);outline-offset:2px}
+#try-arena select{width:100%;text-overflow:ellipsis}
+#try-arena .sb-nav{display:grid;grid-template-columns:1fr 44px 44px;gap:6px}
+#try-arena .sb-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;margin:10px 0;gap:7px}
+#try-arena .sb-link{display:inline-flex;align-items:center;text-decoration:none;background:var(--sb-blue);color:var(--sb-page);text-align:center;justify-content:center;border-color:transparent}
+#try-arena .sb-info,#try-arena small{font-size:.89rem;color:var(--sb-muted)}
+#try-arena .sb-preview{display:block;width:100%;padding:0;border:none;background:none;cursor:zoom-in}
+#try-arena img{display:block;width:100%;height:auto;margin:0;border:0;border-radius:7px}
+#try-arena h3{margin:14px 0 7px;font:inherit;font-size:1.07rem;font-weight:650}
+#try-arena p{margin:9px 0}
+#try-arena details{margin:9px 0;padding:7px 10px;border:1px solid var(--sb-line);border-radius:8px}
+#try-arena summary{cursor:pointer;font-weight:600}
+#try-arena ol{padding-left:22px}
+#try-arena li{margin:5px 0}
+#try-arena .sb-buttons{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+#try-arena .sb-buttons button{flex:1 0 auto;max-width:100%}
+#try-arena .sb-buttons button[aria-pressed=true]{color:var(--sb-ok);border-color:currentColor;background:var(--sb-fill)}
+#try-arena .sb-metric{display:grid;grid-template-columns:minmax(90px,auto) 1fr 56px;gap:10px;align-items:center;margin-top:8px;font-variant-numeric:tabular-nums}
+#try-arena .sb-metric b{text-align:right}
+#try-arena .sb-track{height:11px;background:var(--sb-fill);border-radius:4px;overflow:hidden}
+#try-arena .sb-track i{height:100%;display:block;background:var(--sb-blue);border-radius:4px}
+#try-arena .sb-first .sb-track i{background:var(--sb-ok)}
+#try-arena .sb-first strong{color:var(--sb-ok)}
+#try-arena .sb-res{margin:14px 0}
+#try-arena .sb-rank{padding:8px 0 9px;border-bottom:1px solid var(--sb-line)}
+#try-arena .sb-rank p{margin:3px 0 0}
+#try-arena .sb-key{border-left:3px solid var(--sb-ok);padding:4px 11px;margin:13px 0;background:var(--sb-fill)}
+#try-arena .sb-names{font-size:.94rem}
+#try-arena .sb-read{max-width:100%;overflow:auto}
+#try-arena dialog{padding:8px;max-width:99%;max-height:95%;width:fit-content;background:var(--sb-page);color:inherit;border:0;border-radius:10px}
+#try-arena dialog img{width:auto;max-width:none;cursor:zoom-out}
+#try-arena dialog::backdrop{background:#000c}
+#try-arena .sb-large{max-width:100%;max-height:calc(100% - 60px);overflow:auto}
+#try-arena dialog button{display:block;position:sticky;top:0;margin:0 0 8px auto}
+@media(max-width:500px){
+#try-arena .sb-top .sb-link{width:100%}
+#try-arena .sb-top .sb-info{display:block}
+#try-arena .sb-metric{grid-template-columns:minmax(76px,1fr) 1fr 51px;gap:5px;font-size:.95rem}
+}
+</style>
+<section id="try-arena" aria-label="Playable decisions">
+  <div class="sb-nav">
+    <select aria-label="Choose a situation"></select>
+    <button type="button" aria-label="Previous situation">←</button>
+    <button type="button" aria-label="Next situation">→</button>
+  </div>
+  <div class="sb-body"></div>
+  <dialog aria-label="Full-size screenshot"><button type="button">Close</button><div class="sb-large"><img alt="The visible shop at full size"></div></dialog>
+</section>
+<script>
+(()=>{
+'use strict';
+const data=/*CASES*/null;
+const root=document.getElementById('try-arena'), find=s=>root.querySelector(s);
+const picker=find('select'),[back,next]=root.querySelectorAll('.sb-nav button'),body=find('.sb-body'),zoom=find('dialog');
+const e=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const name=v=>e(v).replaceAll('_',' '), names=a=>a.map(name).join(' + '), pct=v=>v.toFixed(1)+'%', points=v=>(v>0?'+':'')+v.toFixed(1);
+const trig=k=>e(data.triggers[k]), words={buy:'Recruit',pass:'Pass',stack:'Stack'};
+const mainArms=q=>['buy','stack','pass'].filter(k=>q.arms[k]);
+const label=q=>q.kind==='shop'?q.hero.replaceAll('_',' ')+' · '+q.title:q.title;
+let chosen=null;
+for(const [i,q] of data.cases.entries()){
+ const prefix=q.kind==='shop'?'':q.kind==='fusion'?'Fuse · ':'Fight · ';
+ const opt=new Option((i+1)+' · '+prefix+label(q),q.key);
+ picker.add(opt);
+}
+function opt(key){return data.cases.find(x=>x.key===key)}
+function launch(q){
+ return '<a class="sb-link" target="_blank" rel="noopener" href="'+e(q.link)+'">Open this '+({shop:'shop',fusion:'fusion',ready:'team'})[q.kind]+' ↗</a>';
+}
+function line(u){
+ if(!u)return 'Empty';
+ const nodes=u.nodes.map(n=>e(data.actions[n.ability])+' '+n.level);
+ return '<b>'+names(u.names)+'</b> · '+u.stats.join('/')+' · '+trig(u.trigger)+' · '+nodes.join(', ');
+}
+function visible(b){
+ const list=arr=>'<ol>'+arr.map(u=>'<li>'+line(u)+'</li>').join('')+'</ol>';
+ return '<details class="sb-names"><summary>Team, bench and offers</summary><p>From the front, nearest the centre</p>'+(b.team.length?list(b.team):'<p>Empty team</p>')+
+ (b.bench.some(Boolean)?'<p>Bench</p>'+list(b.bench):'')+'<p>Offers from left to right</p>'+list(b.offers)+
+ '<small>Each line lists power/HP, trigger, then ability levels. Open the screenshot to check the arrows.</small></details>';
+}
+function bar(label,value,top=false,selected=false){
+ return '<div class="sb-metric '+(top?'sb-first':'')+'"><strong>'+(top?'★ ':'')+label+(selected?' ✓':'')+
+ '</strong><div class="sb-track"><i style="width:'+Math.max(0,Math.min(100,value))+'%"></i></div><b>'+pct(value)+'</b></div>';
+}
+function options(pairs){
+ return '<div class="sb-buttons">'+pairs.map(([k,label])=>'<button type="button" data-choice="'+k+'" aria-pressed="false">'+label+'</button>').join('')+'</div><div class="sb-res" aria-live="polite"></div>';
+}
+function verdict(q,pick){
+ const order=mainArms(q).sort((a,b)=>q.arms[b].three-q.arms[a].three),top=q.arms[order[0]].three;
+ let html='<h3>Average chance to win across three floors</h3>';
+ for(const k of order){
+  const v=q.arms[k];
+  let more='Next fight '+pct(v.first)+'. Tower cleared in '+Math.round(v.clear*q.reps/100)+' of '+q.reps+' continuations.';
+  if(k!=='pass')more+=' Beat passing in '+v.better+', lost to it in '+v.worse+', tied in '+(q.reps-v.better-v.worse)+'.';
+  html+='<div class="sb-rank">'+bar(words[k],v.three,v.three===top,pick===k)+'<p class="sb-info">'+more+'</p></div>';
+ }
+ const a=q.arms.buy;
+ const firstUse=Math.round(a.field*q.reps/100),worked=Math.round(a.work*q.reps/100);
+ html+='<div class="sb-key"><p>After recruiting '+name(q.hero)+', the ability made the first formation '+firstUse+' of '+q.reps+
+ ' times. It acted at least once on '+worked+' of those '+q.reps+' runs.</p></div>';
+ html+='<p class="sb-info">★ Highest observed average in this shop. ✓ Your choice. The bot could change the team after your move. A missed floor scores zero. These continuations share one shop and one set of towers.</p>';
+ html+='<details><summary>What made the difference?</summary>';
+ if(q.arms.hold)html+=bar('Keep',q.arms.hold.three)+'<p>Recruit and keep its ability on the field through this fight. It can still fuse.</p>';
+ if(q.arms.blank)html+=bar('Silent',q.arms.blank.three)+'<p>Same stats, level, colour and arrows. Its own trigger and ability do nothing.</p>';
+ if(q.arms.matched)html+=bar(name(q.peer),q.arms.matched.three)+'<p>Replace it with '+name(q.peer)+' at the recruit’s printed stats and level.</p>';
+ html+='<p>On the exact team it built, silencing the surviving original parts changed the three-floor score by '+points(-a.together)+' points.</p>';
+ for(const k of order)if(k!=='pass'){
+  const v=q.arms[k];
+  html+='<p>'+words[k]+' versus pass gave '+points(v.diff)+' points.'+(v.diffLo!=null?' The approximate 95% interval runs from '+points(v.diffLo)+' to '+points(v.diffHi)+' across paired continuations.':'')+'</p>';
+ }
+ html+='</details><details><summary>How the bot played the first draw</summary>';
+ for(const k of order)html+='<h3>'+words[k]+'</h3><ol>'+q.arms[k].moves.map(s=>'<li>'+e(s)+'</li>').join('')+'</ol>';
+ return html+'</details>';
+}
+function fusion(q){
+ const b=q.before,{from,into}=q.fuse;
+ let html='<h3>Which trigger would you keep?</h3><p>Count from the front. Drag '+names(b.team[from].names)+' ('+(from+1)+') onto the abilities above '+
+ names(b.team[into].names)+' ('+(into+1)+'). Click the trigger to switch, then seal.</p>';
+ if(!q.choice)return html+'<p>Try both '+q.triggers.map(trig).join(' and ')+'. Reopen the link to start again.</p>';
+ const c=q.choice, j=c.swap;
+ html+='<p>After sealing, try exchanging '+names(c.team[j])+' and '+names(c.team[j+1])+
+ '. Leave the front unit and the fusion in place. Would you keep the same trigger?</p>';
+ return html+options(c.triggers.map((t,i)=>[i,trig(t)]));
+}
+function reversal(q,pick){
+ const c=q.choice,v=q.scores;
+ let html='<h3>Win rate against the same opponents</h3>';
+ for(const [a,b,l] of [[v.first,v.second,'After sealing'],[v.movedFirst,v.movedSecond,'After exchanging neighbours']]){
+  html+='<p><b>'+l+'</b></p>';
+  for(const i of (a>=b?[0,1]:[1,0]))html+=bar(trig(c.triggers[i]),[a,b][i],a!==b&&i===(a>b?0:1),+pick===i);
+ }
+ html+='<p class="sb-key">'+(v.confirmed?'The stronger trigger switched after the swap. Both margins cleared five points, and the direction held for either starting side.':'This example missed the check. The original prediction needed a reversal of at least five points each way, with both starting sides favouring the same choices.')+'</p>';
+ if(q.explanation)html+='<p>'+e(q.explanation)+'</p>';
+ return html+'<p class="sb-info">We deliberately searched two practice towers for a reversal. These scores use '+v.n+' fights per option on '+v.fields+' other towers. They show this position only. ★ Higher rate. ✓ Your original pick.</p>';
+}
+function listeners(q){
+ const j=q.order.switch,team=q.before.team;
+ return '<h3>Which listener belongs nearer the front?</h3>'+
+ '<p>Both hear Ally Summon. Count from the centre. Place '+(j+1)+' has '+names(team[j].names)+'. Place '+(j+2)+' has '+names(team[j+1].names)+'.</p>'+
+ '<p class="sb-info">Keep the row or drag the two allies past one another. Fight, then reopen the same team to try the other order.</p>'+
+ options([['keep','Keep order'],['swap','Swap them']]);
+}
+function orderResult(q,pick){
+ const v=q.order;
+ let html='<h3>Same team, same opponents</h3>';
+ const first=v.keep>=v.swap?'keep':'swap';
+ for(const k of [first,first==='keep'?'swap':'keep']){
+  html+=bar(k==='keep'?'Keep order':'Swap them',v[k],k===first&&v.keep!==v.swap,k===pick);
+ }
+ const unclear=v.lo<=0&&v.hi>=0;
+ return html+'<p class="sb-key">Swapping won more often on '+v.ahead+' of '+v.fields+' towers and less often on '+v.behind+'. '+
+ (unclear?'The results leave the better order open.':(v.gain>0?'The interval favours swapping.':'The interval favours keeping the order.'))+'</p>'+
+ '<p class="sb-info">Change from swapping, in percentage points '+points(v.gain)+'. The 95% interval runs from '+points(v.lo)+' to '+points(v.hi)+'.</p>'+
+ '<p class="sb-info">Each order faced '+v.trials+' battles, with both starting sides. Moving a listener can also change targets and survival. These scores say nothing about your next opponent. ★ Higher average. ✓ Your pick.</p>';
+}
+function draw(){
+ const q=opt(picker.value),b=q.before;
+ chosen=null;
+ let html='<div class="sb-top"><span class="sb-info">Floor '+b.floor+' · '+b.gold+' gold · '+b.lives+(b.lives===1?' life':' lives')+'</span>'+launch(q)+'</div>';
+ if(q.photo)html+='<button type="button" class="sb-preview" aria-label="Enlarge the shop"><img alt="'+e(label(q))+' on floor '+b.floor+'"></button>';
+ html+=visible(b);
+ if(q.kind==='shop'){
+  html+='<h3>'+name(q.hero)+' · Offer '+(q.slot+1)+' from the left</h3><p>'+e(q.prompt)+'</p>'+options(mainArms(q).map(k=>[k,words[k]]))+
+  '<p class="sb-info">Recruit puts the body in play. Pass skips its copies on this row.'+(q.arms.stack?' Stack adds levels to an existing ability.':'')+' Pick one to compare all '+q.reps+' continuations.</p>';
+ }else if(q.kind==='fusion')html+=fusion(q);
+ else if(q.order)html+=listeners(q);
+ else html+='<p>'+e(q.prompt)+'</p><p class="sb-info">The team is ready. Press the centre button to fight. Reopen the link to start from the same moment.</p>';
+ body.innerHTML=html;
+ if(q.photo){
+  find('.sb-preview img').src=q.photo;
+  find('.sb-preview').onclick=()=>{find('dialog img').src=q.photo;zoom.showModal();find('.sb-large').scrollTo(0,0)};
+ }
+ for(const btn of body.querySelectorAll('[data-choice]'))btn.onclick=()=>{
+  chosen=btn.dataset.choice;
+  for(const v of body.querySelectorAll('[data-choice]'))v.setAttribute('aria-pressed',String(v===btn));
+  find('.sb-res').innerHTML=q.kind==='shop'?verdict(q,chosen):q.order?orderResult(q,chosen):reversal(q,chosen);
+ };
+}
+function shift(by){picker.selectedIndex=(picker.selectedIndex+by+picker.length)%picker.length;draw()}
+function bookmark(){
+ const k=location.hash.slice(1);
+ if(k.startsWith('lab-')&&opt(k.slice(4))){
+  picker.value=k.slice(4);draw();
+  for(let n=root;n;n=n.parentNode)if(n.tagName==='DETAILS')n.open=true;
+  root.scrollIntoView({block:'start'});return true;
+ }
+ return false;
+}
+zoom.querySelector('button').onclick=()=>zoom.close();
+zoom.querySelector('img').onclick=()=>zoom.close();
+zoom.onclick=ev=>{if(ev.target===zoom)zoom.close()};
+picker.onchange=draw;back.onclick=()=>shift(-1);next.onclick=()=>shift(1);
+window.addEventListener('hashchange',bookmark);
+document.addEventListener('click',ev=>{
+ const a=ev.target.closest('a[href^="#lab-"]');
+ if(a&&a.hash===location.hash){ev.preventDefault();bookmark()}
+});
+if(!bookmark())draw();
+})();
+</script>

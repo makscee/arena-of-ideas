@@ -41,13 +41,17 @@ pub fn key(v: impl serde::Serialize) -> String {
     serde_json::to_value(v).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default()
 }
 /// Reads the rules' data the page carries, or what was compiled in.
-pub fn load(json: Option<&str>) {
-    let rules = json.map(al::Content::load).and_then(|c| c.map_err(|e| bevy::log::error!("content: {e}")).ok()).unwrap_or_default();
+pub fn load(json: Option<&str>, trial: bool) {
+    let rules = if trial {
+        al::Content::load_trial(json.expect("trial needs content")).expect("invalid trial roster")
+    } else {
+        json.map(al::Content::load).transpose().expect("invalid roster").unwrap_or_default()
+    };
     put(build(rules));
 }
 /// Other numbers from now on, if the rules can work with them.
 pub fn change(json: &str) {
-    match al::Content::load(json) {
+    match if rules().rules_version == 2 { al::Content::load_trial(json) } else { al::Content::load(json) } {
         Ok(c) => drop(put(build(c))),
         Err(e) => bevy::log::error!("content: {e}"),
     }
@@ -56,7 +60,14 @@ fn build(rules: al::Content) -> All {
     let ui: Ui = serde_json::from_str(include_str!("ui.json")).expect("ui.json");
     let house = |c: al::Colour| ui.colours.get(&key(c)).map_or([0xf2; 3], |h| rgb(h));
     let triggers = rules.triggers.iter().map(|(t, d)| (key(t), (d.name.clone(), d.line.clone(), d.colour.map(house)))).collect();
-    let abilities = rules.abilities.iter().map(|(a, d)| (key(a), (d.name.clone(), d.line.clone(), house(d.colour)))).collect();
+    let abilities = rules.abilities.iter().map(|(a, d)| {
+        let line = match (a, d.worth) {
+            (al::Ability::Blessing | al::Ability::Grow, [1, den]) if den > 1 =>
+                format!("{} (1/{})", d.line, den),
+            _ => d.line.clone(),
+        };
+        (key(a), (d.name.clone(), line, house(d.colour)))
+    }).collect();
     let looks = rules.heroes.iter().map(|h| (h.name.clone(), house(rules.abilities[&h.ability].colour))).chain(ui.guests.iter().map(|(n, h)| (n.clone(), rgb(h)))).collect();
     All { rules, triggers, abilities, looks, ui }
 }

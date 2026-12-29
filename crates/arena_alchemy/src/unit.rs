@@ -1,5 +1,6 @@
 use crate::*;
 use serde::{Deserialize, Serialize};
+mod trial;
 pub type Spot = [i8; 2];
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Unit {
@@ -146,17 +147,30 @@ impl Unit {
         {
             return Err(format!("invalid stats or node count on unit {}", self.id));
         }
+        let Some(trigger) = c.triggers.get(&self.trigger) else {
+            return Err(format!("unknown trigger {:?}", self.trigger));
+        };
         for (i, n) in self.nodes.iter().enumerate() {
-            if !(1..=CAP).contains(&n.level)
+            if !c.abilities.contains_key(&n.ability)
+                || !(1..=CAP).contains(&n.level)
                 || self.nodes[..i].iter().any(|o| {
                     o.key == n.key
                         || c.abilities[&o.ability].colour == c.abilities[&n.ability].colour
                 })
             {
                 return Err(format!(
-                    "invalid level, duplicate key or colour at node {i}"
+                    "unknown ability, invalid level, duplicate key or colour at node {i}"
                 ));
             }
+        }
+        if c.rules_version == 2
+            && let Some(house) = trigger.colour
+            && !self
+                .nodes
+                .iter()
+                .any(|n| c.abilities[&n.ability].colour == house)
+        {
+            return Err(format!("missing {house:?} ability for {:?}", self.trigger));
         }
         self.layout(c).map(|_| ())
     }
@@ -164,6 +178,27 @@ impl Unit {
         let mut other = false;
         loop {
             let t = self.sides(c, p)[&d];
+            if c.rules_version == 2 {
+                if t != Target::Same || p < 0 {
+                    return Resolved {
+                        who: t,
+                        side: self.trigger.target_side(t),
+                        fresh: t == Target::Same
+                            && matches!(self.trigger, Trigger::Asummon | Trigger::Esummon),
+                    };
+                }
+                if matches!(
+                    self.nodes[p as usize].ability,
+                    Ability::Treant | Ability::Reanimate
+                ) {
+                    // Same follows the new ally, regardless of the incoming arrow.
+                    return Resolved {
+                        who: t,
+                        side: Affinity::Us,
+                        fresh: true,
+                    };
+                }
+            }
             // Split picks a second unit from the first target's row. Keep the
             // second target's identity even through subsequent Same arrows.
             if t == Target::Other {
@@ -213,7 +248,16 @@ impl Unit {
             }
         }
     }
-    /// The ability above node `i` whose every hit does it again: the nearest Ricochet or Bone Cannon.
+    /// V2 always passes one number to each child, including after both shots.
+    pub fn repeated_by_in(&self, c: &Content, i: usize) -> Option<u32> {
+        if c.rules_version == 2 {
+            None
+        } else {
+            self.repeated_by(i)
+        }
+    }
+
+    /// Historical v1 only. The nearest Ricochet or Bone Cannon repeats node `i`.
     /// Expose and Reanimate happen once, however often they are repeated.
     pub fn repeated_by(&self, i: usize) -> Option<u32> {
         if matches!(self.nodes[i].ability, Ability::Expose | Ability::Reanimate) {
@@ -278,6 +322,11 @@ impl Unit {
         let mut best = None;
         self.ports(c, &pos, |p, d, _, free| {
             if !free {
+                return;
+            }
+            // A player can wire a conditional branch before changing triggers,
+            // but never put a new donor on a known missing Source by default.
+            if want.is_none() && self.missing_source(c, p, d) {
                 return;
             }
             let likes = c.abilities[&a].likes;
@@ -452,16 +501,134 @@ pub fn stack(a: &Unit, b: &Unit) -> RulesResult<Unit> {
     Ok(u)
 }
 pub fn links(c: &Content, team: &[Unit]) -> Vec<Link> {
+    if c.rules_version == 2 {
+        return trial::links(c, team);
+    }
     use Ability::*;
     use Trigger::*;
     let mut out = vec![];
     for (i, a) in team.iter().enumerate() {
         for x in &a.nodes {
+            // What data gives, data hears.
+            for act in &c.abilities[&x.ability].acts {
+                let us = act.me
+                    || act.thing == Some(Thing::Body)
+                    || a.resolved(c, x.parent, x.dir).side == Affinity::Us;
+                for (j, b) in team.iter().enumerate().filter(|(_, b)| b.id != a.id) {
+                    let Some(h) = c.triggers[&b.trigger].hear else {
+                        // Only the offline mixed-roster experiment advertises a
+                        // possible connection between the two representations.
+                        if c.law.probe.mixed_events {
+                            let damage = matches!(act.verb, Verb::Hit | Verb::Lean | Verb::Late)
+                                || act.verb == Verb::Adapt && !us;
+                            let wakes = if damage {
+                                let in_range = c.triggers[&b.trigger].r#where == Where::Any
+                                    || i.abs_diff(j) == 1;
+                                !us && (b.trigger == Ehurt
+                                    || in_range && matches!(b.trigger, Dealt | Edeath))
+                            } else if matches!(act.verb, Verb::Give | Verb::GiveHalf | Verb::Adapt)
+                            {
+                                match act.thing {
+                                    Some(Thing::Shield) => {
+                                        b.trigger == if us { Ashield } else { Eshield }
+                                    }
+                                    Some(Thing::Power) => us && b.trigger == Apower,
+                                    Some(Thing::Hp) => us && b.trigger == Ahp,
+                                    Some(Thing::Body) => b.trigger == Asummon,
+                                    Some(Thing::Plague) => !us && b.trigger == Asummon,
+                                    _ => false,
+                                }
+                            } else {
+                                false
+                            };
+                            if wakes && !out.iter().any(|e: &Link| e.node == x.key && e.to == b.id)
+                            {
+                                out.push(Link {
+                                    from: a.id,
+                                    node: x.key,
+                                    to: b.id,
+                                    trigger: b.trigger,
+                                    maybe: true,
+                                });
+                            }
+                        }
+                        continue;
+                    };
+                    let on = match (act.verb, act.thing) {
+                        (Verb::Give | Verb::GiveHalf, Some(Thing::Hp)) if h.on == On::Mend => true,
+                        (Verb::Give | Verb::GiveHalf, Some(t)) => t.event() == h.on,
+                        (Verb::Take, Some(Thing::Body)) => h.on == On::Dies,
+                        (Verb::Hit | Verb::Late | Verb::Lean, _) => {
+                            matches!(h.on, On::Hurt | On::Block | On::Wound)
+                        }
+                        (Verb::Advance | Verb::Retreat, _) => h.on == On::Shift,
+                        (Verb::Adapt, Some(t)) if us => t.event() == h.on,
+                        (Verb::Adapt, _) => matches!(h.on, On::Hurt | On::Block | On::Wound),
+                        _ => false,
+                    };
+                    if on
+                        && h.whose != if us { Whose::Theirs } else { Whose::Ours }
+                        && (h.who != Who::Near || !act.me || i.abs_diff(j) == 1)
+                    {
+                        out.push(Link {
+                            from: a.id,
+                            node: x.key,
+                            to: b.id,
+                            trigger: b.trigger,
+                            maybe: h.who != Who::Any,
+                        })
+                    }
+                }
+            }
+            if !c.abilities[&x.ability].acts.is_empty() {
+                continue;
+            }
             let Resolved { who, side, .. } = a.resolved(c, x.parent, x.dir);
             let foe = side == Affinity::Foe;
             for (j, b) in team.iter().enumerate().filter(|(_, b)| b.id != a.id) {
+                if c.law.probe.mixed_events
+                    && let Some(h) = c.triggers[&b.trigger].hear
+                {
+                    // This is a planning hint only. Actual listeners are tested
+                    // by fighting, even for pairs with no predicted link.
+                    let source = match h.on {
+                        On::Shield => x.ability == Shield,
+                        On::Power => matches!(x.ability, Strength | Blessing | Grow),
+                        On::Hp => matches!(x.ability, Vitality | Blessing | Grow),
+                        On::Mend => x.ability == Heal,
+                        On::Body => {
+                            matches!(x.ability, Treant | Reanimate) || x.ability == Plague && foe
+                        }
+                        On::Marks => x.ability == Expose,
+                        On::Plague => x.ability == Plague,
+                        On::Hurt | On::Block | On::Wound => {
+                            matches!(x.ability, Shot | Split | Ricochet | Bone | Bomb)
+                        }
+                        _ => false,
+                    };
+                    let enemy = h.on != On::Body && (foe || x.ability == Bone);
+                    let self_only = h.on != On::Body && who == Target::Me && !enemy;
+                    if source
+                        && h.whose != if enemy { Whose::Ours } else { Whose::Theirs }
+                        && !(self_only && h.who == Who::Me)
+                        && !(h.who == Who::Near && self_only && i.abs_diff(j) != 1)
+                        && !(h.who == Who::Me && h.on == On::Body)
+                    {
+                        out.push(Link {
+                            from: a.id,
+                            node: x.key,
+                            to: b.id,
+                            trigger: b.trigger,
+                            maybe: true,
+                        });
+                    }
+                    continue;
+                }
                 let position = c.triggers[&b.trigger].r#where;
-                if (position == Where::Kill || (position == Where::Near && b.trigger != Adeath))
+                if (position == Where::Kill
+                    || (position == Where::Near
+                        && b.trigger != Adeath
+                        && !(c.law.pipe && matches!(b.trigger, Ashield | Ahp | Apower))))
                     && i.abs_diff(j) != 1
                 {
                     continue;
@@ -472,39 +639,62 @@ pub fn links(c: &Content, team: &[Unit]) -> Vec<Link> {
                     .iter()
                     .enumerate()
                     .any(|(k, _)| k != i && k.abs_diff(j) == 1);
-                let wakes = match x.ability {
-                    Bone => {
-                        matches!(b.trigger, Dealt | Edeath | Ehurt)
-                            || (b.trigger == Adeath
-                                && (position == Where::Any && team.len() > 2 || can_lose_neighbour))
-                    }
-                    Shot | Split | Ricochet | Plague => match b.trigger {
-                        Dealt | Ehurt => foe && x.ability != Plague,
-                        Adeath => {
-                            !foe && (position == Where::Any
-                                || (who == Target::Me && i.abs_diff(j) == 1)
-                                || ((who != Target::Me || x.ability == Split)
-                                    && can_lose_neighbour))
+                let wakes = if b.trigger == Anydeath {
+                    matches!(
+                        x.ability,
+                        Shot | Split | Ricochet | Bone | Bomb | Plague | Siphon | Thorns | Rob
+                    )
+                } else {
+                    match x.ability {
+                        Bone => {
+                            matches!(b.trigger, Dealt | Edeath | Ehurt)
+                                || (b.trigger == Adeath
+                                    && (position == Where::Any && team.len() > 2
+                                        || can_lose_neighbour))
                         }
-                        Edeath => foe && (position != Where::Kill || x.ability != Plague),
-                        Taken => {
-                            x.ability != Plague && !foe && (who != Target::Me || x.ability == Split)
+                        Shot | Split | Ricochet | Plague => match b.trigger {
+                            Dealt | Ehurt => foe && x.ability != Plague,
+                            Adeath => {
+                                !foe && (position == Where::Any
+                                    || (who == Target::Me && i.abs_diff(j) == 1)
+                                    || ((who != Target::Me || x.ability == Split)
+                                        && can_lose_neighbour))
+                            }
+                            Edeath => foe && (position != Where::Kill || x.ability != Plague),
+                            Taken => {
+                                x.ability != Plague
+                                    && !foe
+                                    && (who != Target::Me || x.ability == Split)
+                            }
+                            Asummon | Drink => foe && x.ability == Plague,
+                            Eplague => foe && x.ability == Plague,
+                            _ => false,
+                        },
+                        Bomb => {
+                            if foe {
+                                b.trigger == Ehurt
+                                    || (b.trigger == Edeath && position != Where::Kill)
+                            } else {
+                                matches!(b.trigger, Taken | Adeath)
+                            }
                         }
-                        Asummon => foe && x.ability == Plague,
+                        Treant | Reanimate => matches!(b.trigger, Asummon | Drink),
+                        Shield => b.trigger == if foe { Eshield } else { Ashield },
+                        Heal | Vitality => !foe && b.trigger == Ahp,
+                        Strength => !foe && b.trigger == Apower,
+                        Blessing | Grow => !foe && matches!(b.trigger, Ahp | Apower),
+                        Expose => foe && b.trigger == Emark,
+                        Siphon => {
+                            b.trigger == Ahp || foe && matches!(b.trigger, Dealt | Ehurt | Edeath)
+                        }
+                        Rob => {
+                            b.trigger == Arob
+                                || matches!(b.trigger, Ashield | Apower | Ahp)
+                                || foe && matches!(b.trigger, Dealt | Ehurt | Edeath)
+                        }
+                        Thorns => !foe && matches!(b.trigger, Dealt | Ehurt | Edeath),
                         _ => false,
-                    },
-                    Bomb => {
-                        if foe {
-                            b.trigger == Ehurt || (b.trigger == Edeath && position != Where::Kill)
-                        } else {
-                            matches!(b.trigger, Taken | Adeath)
-                        }
                     }
-                    Treant | Reanimate => b.trigger == Asummon,
-                    Shield => b.trigger == if foe { Eshield } else { Ashield },
-                    Heal | Vitality => !foe && b.trigger == Ahp,
-                    Strength => !foe && b.trigger == Apower,
-                    Expose => false,
                 };
                 if wakes {
                     out.push(Link {
@@ -512,8 +702,10 @@ pub fn links(c: &Content, team: &[Unit]) -> Vec<Link> {
                         node: x.key,
                         to: b.id,
                         trigger: b.trigger,
-                        maybe: matches!(b.trigger, Edeath | Adeath | Taken | Ehurt)
-                            || matches!(x.ability, Bomb | Plague | Reanimate),
+                        maybe: matches!(b.trigger, Edeath | Adeath | Taken | Ehurt | Anydeath)
+                            || matches!(x.ability, Bomb | Plague | Reanimate | Thorns)
+                            || (x.ability == Siphon && b.trigger == Ahp)
+                            || (x.ability == Rob && b.trigger != Arob),
                     })
                 }
             }

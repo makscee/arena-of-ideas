@@ -1,0 +1,134 @@
+//! V2 has a fixed rules table and a generated roster. Keep the v1 wire format
+//! intact, including its required multipliers and optional experimental laws.
+use super::*;
+use serde_json::Value;
+use std::sync::OnceLock;
+
+const RULES: &str = include_str!("../../../../alchemy/first-pool/rules.json");
+
+pub(super) fn legacy() -> u32 {
+    1
+}
+pub(super) fn is_legacy(v: &u32) -> bool {
+    *v == 1
+}
+
+impl<'de> Deserialize<'de> for Content {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Content::deserialize(d)
+    }
+}
+impl Serialize for Content {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.rules_version != 2 {
+            return Content::serialize(self, serializer);
+        }
+        // Strip the v1-only defaults supplied by the shared Rust types.
+        let mut v = Content::serialize(self, serde_json::value::Serializer)
+            .map_err(serde::ser::Error::custom)?;
+        if self.law == Law::default() {
+            v.as_object_mut().unwrap().remove("law");
+        }
+        for t in v["triggers"].as_object_mut().unwrap().values_mut() {
+            let t = t.as_object_mut().unwrap();
+            if t["mult"] == serde_json::json!([1, 1]) {
+                t.remove("mult");
+            }
+            t.retain(|k, v| k == "source" || !v.is_null());
+        }
+        for a in v["abilities"].as_object_mut().unwrap().values_mut() {
+            let a = a.as_object_mut().unwrap();
+            if a["acts"].as_array().is_some_and(Vec::is_empty) {
+                a.remove("acts");
+            }
+            if a["worth"] == serde_json::json!([1, 1]) {
+                a.remove("worth");
+            }
+        }
+        v.serialize(serializer)
+    }
+}
+
+impl Content {
+    pub(super) fn check_fields(&self, json: &str) -> RulesResult<()> {
+        // A default is not evidence that the author omitted a field. In
+        // particular even an explicit 1/1 multiplier is a stale v1 input.
+        let raw: Value = serde_json::from_str(json).map_err(|e| format!("content: {e}"))?;
+        if self.rules_version == 1 {
+            for (name, t) in raw["triggers"].as_object().ok_or("missing triggers")? {
+                if t.get("mult").is_none() {
+                    return Err(format!("missing mult for {name} in v1"));
+                }
+            }
+        } else if self.rules_version == 2 && raw != serde_json::to_value(self).unwrap() {
+            return Err("invalid v2 fields (check mult, law, hear, acts and worth)".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_trial(&self) -> RulesResult<()> {
+        static TABLE: OnceLock<Content> = OnceLock::new();
+        let table = TABLE.get_or_init(|| serde_json::from_str(RULES).expect("v2 rules table"));
+        if self.triggers != table.triggers {
+            return Err("invalid v2 triggers, reach, sides or restrictions".into());
+        }
+        if self.abilities != table.abilities {
+            return Err("invalid v2 abilities, colours or sides".into());
+        }
+        let mut rules = self.clone();
+        rules.heroes.clear();
+        if rules != *table {
+            return Err("invalid v2 words, economy or combat rules".into());
+        }
+        self.validate_heroes()
+    }
+
+    /// Check the ordinary event (friendly gifts, opposing hits). Real combat
+    /// keeps the exact source even after friendly fire or a gift to the enemy.
+    /// The player may rewire to either team after purchase.
+    pub fn legal_starter(&self, h: &Hero) -> bool {
+        let (Some(t), Some(a)) = (
+            self.triggers.get(&h.trigger),
+            self.abilities.get(&h.ability),
+        ) else {
+            return false;
+        };
+        let Some(&target) = t.sides.get(&h.side) else {
+            return false;
+        };
+        if t.colour.is_some_and(|house| house != a.colour) {
+            return false;
+        }
+        if self.rules_version == 2 && h.ability == Ability::Reanimate && h.trigger == Trigger::Start
+        {
+            return false;
+        }
+        a.likes == Affinity::Any || a.likes == h.trigger.target_side(target)
+    }
+
+    /// FNV-1a 64 over compact UTF-8 JSON with recursively sorted keys and
+    /// original array order. Independent of usize width and preserve_order.
+    pub fn fingerprint(&self) -> String {
+        let mut value = serde_json::to_value(self).expect("serializable content");
+        value.sort_all_objects();
+        let hash = value
+            .to_string()
+            .bytes()
+            .fold(0xcbf29ce484222325u64, |h, b| {
+                (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+            });
+        format!("{hash:016x}")
+    }
+}
+
+impl Trigger {
+    pub(crate) fn target_side(self, target: Target) -> Affinity {
+        use Trigger::*;
+        let enemy = match target {
+            Target::Same => matches!(self, Strike | Dealt | Esummon | Eshield),
+            Target::Source => matches!(self, Taken | Adeath | Esummon | Eshield),
+            _ => target.foe(),
+        };
+        if enemy { Affinity::Foe } else { Affinity::Us }
+    }
+}

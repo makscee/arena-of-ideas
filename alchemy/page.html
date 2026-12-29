@@ -20,7 +20,7 @@ const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 // Everything is either in this page or, on the site, in a file of its own beside it.
 const unzip=async s=>new Response((s.startsWith('./')?(await fetch(s)).body:new Blob([bytes(s)]).stream()).pipeThrough(new DecompressionStream('gzip')));
 const wasm=unzip('GZIP_WASM'),data=await(await unzip('GZIP_DATA')).json();
-if(tune){const c=JSON.parse(data.content);for(const h of c.heroes)Object.assign(h,tune.heroes?.[h.name]);for(const k in tune.triggers)Object.assign(c.triggers[k]||{},tune.triggers[k]);for(const k in tune.rules)if(k in c)c[k]=tune.rules[k];
+if(tune){if(data.trial===2)data.original=data.content;const c=JSON.parse(data.content);for(const h of c.heroes)Object.assign(h,tune.heroes?.[h.name]);for(const k in tune.triggers)Object.assign(c.triggers[k]||{},tune.triggers[k]);for(const k in tune.rules)if(k in c)c[k]=tune.rules[k];
  data.content=JSON.stringify(c);data.data+=hash.get('tune');const p=document.createElement('p');p.id='tuned';p.textContent='Your numbers';document.body.append(p)}
 // A sandboxed page has no storage: then every visit is a new run.
 let save=null;try{if(!fixed)save=localStorage.getItem(KEY)}catch{}
@@ -29,6 +29,14 @@ let moved=false,shelf=null;const open=()=>shelf||=new Promise((ok,no)=>{const q=
 const big=(how,f)=>open().then(d=>new Promise((ok,no)=>{const t=d.transaction('run',how),q=f(t.objectStore('run'));t.oncomplete=()=>ok(q.result);t.onerror=t.onabort=()=>no(t.error)}));
 if(!fixed&&!save)try{save=await Promise.race([big('readonly',s=>s.get(0)),new Promise(r=>setTimeout(r,1500))])||null;moved=!!save}catch{}
 if(hash.has('save'))save=hash.get('save');
+if(data.examples){
+ const key=hash.get('try');
+ if(fixed&&!tune&&!show&&!hash.has('save')&&Object.hasOwn(data.examples,key)){
+  const example=data.examples[key];
+  if(example.run.seed===Number(hash.get('seed')))save=JSON.stringify({...example,data:data.data});
+ }
+ delete data.examples;
+}
 globalThis.gameSetup=()=>JSON.stringify({...data,save,show,cast:hash.get('cast')?.split(','),seed:+(hash.get('seed')||Math.floor(Math.random()*4e9))});
 globalThis.gameSave=s=>{game.saved=s;if(fixed)return;
  try{localStorage.setItem(KEY,s);if(moved){moved=false;big('readwrite',b=>b.delete(0)).catch(()=>{})}}
@@ -40,6 +48,7 @@ addEventListener('keydown',e=>{const k={Space:'p',KeyR:'r',KeyS:'s',ArrowLeft:'b
 // `game.state()` is the last frame's state. It is only written down while somebody asks.
 let clock=0,state=null,asked=-1e9;game.state=()=>{asked=performance.now();return state};globalThis.gameAsked=()=>hold||performance.now()-asked<3000;
 globalThis.gameState=s=>{state=JSON.parse(s)};
+globalThis.gameTrace=s=>{if(hold)game.trace=JSON.parse(s)};
 // Sound. A browser only lets a page speak after the first click or key. M mutes, and that is remembered.
 const {mixer,decode,render,wav}=await import('SOUND_JS');
 let heard=null;const noise=()=>heard||=(async()=>{const n=JSON.parse(document.getElementById('noise').textContent);return n.from?(await unzip(n.from)).json():n})();

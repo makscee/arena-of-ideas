@@ -16,6 +16,21 @@ pub struct Tower {
     pub floors: Vec<Vec<Opponent>>,
 }
 
+// Keep versioning at the file boundary. In-memory towers can still be sampled,
+// extended by a champion and constructed from a literal in the simulator.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TowerFile<F> {
+    #[serde(default = "legacy_version")]
+    rules_version: u32,
+    fingerprint: Option<String>,
+    floors: F,
+}
+
+fn legacy_version() -> u32 {
+    1
+}
+
 pub(crate) fn validate_team(c: &Content, team: &[Unit]) -> RulesResult<()> {
     if team.len() > c.team_size {
         return Err("too many team members".into());
@@ -78,8 +93,29 @@ impl Tower {
             .collect();
         Self { floors }
     }
+    pub fn trial_json(&self, c: &Content) -> String {
+        serde_json::to_string(&TowerFile {
+            rules_version: c.rules_version,
+            fingerprint: Some(c.fingerprint()),
+            floors: &self.floors,
+        })
+        .expect("serializable tower")
+    }
+
     pub fn load(c: &Content, json: &str) -> RulesResult<Self> {
-        let tower: Self = serde_json::from_str(json).map_err(|e| format!("tower: {e}"))?;
+        let file: TowerFile<Vec<Vec<Opponent>>> =
+            serde_json::from_str(json).map_err(|e| format!("tower: {e}"))?;
+        if file.rules_version != c.rules_version || !matches!(file.rules_version, 1 | 2) {
+            return Err("tower: wrong or missing rules_version".into());
+        }
+        if (c.rules_version == 2 || file.fingerprint.is_some())
+            && file.fingerprint != Some(c.fingerprint())
+        {
+            return Err("tower: wrong or missing fingerprint".into());
+        }
+        let tower = Self {
+            floors: file.floors,
+        };
         if tower.floors.is_empty() {
             return Err("empty tower".into());
         }
