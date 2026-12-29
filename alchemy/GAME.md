@@ -42,12 +42,21 @@ These are the agreed outputs for the next build. An output is an available place
 | Trigger | Outputs |
 |---|---|
 | Battle Start | Self, Random Ally, Random Enemy |
-| Summon, Shield, healing or power anywhere on one watched team | Source, Same Target |
+| Team-wide Summon, Shield, HP or power gain | Source, Same Target |
 | Adjacent Ally Death | Self, Source (killer), Random Ally |
 | Enemy Death | Self, Source (killer) |
 | Any Death, if included | Source (killer) |
 
-**Open for discussion.** The remaining triggers, the value carried by a death, how simultaneous hits identify a Source, the visual treatment and seasonal roster are open. Maks suggested a separate colour for both teams and “anyone gains Shield” with only that unit as the target. Agreeing on outputs does not add a card to the roster.
+### Trigger choices for the first playtest (M, 2026-12-29)
+
+- **Damage.** Maks answered “agree” to removing Front Enemy Takes Damage (Enemy Hurt) from the initial build. Keep Adjacent Ally Deals Damage.
+- **Resources.** Maks answered “agree” to keeping all four resource triggers, keeping both Shield triggers exclusive to Paladins and using adjacency by default for allied Shield and power gains. Check whether the **recipient** is next to the listener when the gain happens. The giver can be anywhere. Enemy Shield and allied HP gain keep their team-wide reach.
+- **Summons.** Maks answered “agree” to keeping both Ally Summoned and Enemy Summoned. Each hears the whole relevant team and gets the summon's full HP.
+- **Deaths.** Maks answered “agree” to using “the fallen unit's max HP universally” and to “Enemy Death would simply hear an enemy dying”. All death triggers get the fallen unit's full max HP at death. Enemy Death no longer requires a kill by this unit or a neighbour. The rule against waking yourself through your own abilities still applies. The killer determines Source only. If there is no living killer, other branches still work.
+
+**Incoming damage.** On separating reactions by attacker, Maks said “this would make displaying incoming damage more complex or lossy, last attacker is very simple in that sense”. His preference keeps the current grouping. When damage lands together, a survivor with Damage Taken reacts once to its full incoming total, including blocked damage. The last contributing hit sets Source. If A hits for 7 and B adds 2, the trigger gets 9 once with B as Source. The same final hit identifies the killer if the target dies.
+
+**Open for discussion.** The outputs for adjacent Shield and power, how Adjacent Ally Deals Damage identifies Source and Same across several hits, and the seasonal roster are open. Maks suggested a separate colour for both teams and “anyone gains Shield” with only that unit as the target. Agreeing on outputs does not add a card to the roster.
 
 ### Content experiments, 2026-12-28
 
