@@ -70,7 +70,7 @@ class Intake(unittest.TestCase):
         self.assertEqual(targets("validate"), ["examples/choice", "examples/openers"])
         self.assertEqual(
             set(targets("full")) - set(targets("smoke")),
-            {"examples/final_teams", "examples/coverage"},
+            {"examples/final_teams", "examples/coverage", "examples/late_responses"},
         )
         dest = self.root / "programs"
         keep(dest / "checksums.json", dict.fromkeys(targets("validate"), "abc"))

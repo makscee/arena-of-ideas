@@ -49,7 +49,7 @@ def targets(mode):
             "examples/yardstick",
         ]
     if mode == "full":
-        names += ["examples/coverage", "examples/final_teams"]
+        names += ["examples/coverage", "examples/final_teams", "examples/late_responses"]
     return names
 
 
@@ -109,6 +109,7 @@ def finish(folder, a):
                 *(["--previous", a.parent / "limits/archive.json"] if a.parent else []),
             )
             run("shop_origins.py", folder)
+            run("shop_responses.py", folder, "--jobs", str(a.jobs), "--compute")
         else:
             print("Incomplete counters. Hold this roster. No benchmark was created.")
     output = folder / "choices.html"

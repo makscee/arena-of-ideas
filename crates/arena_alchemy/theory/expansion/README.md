@@ -240,6 +240,9 @@ bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance simple bookmarks play
   trial. No margin is a game rule or an automatic acceptance decision.
   [Purchase origins](../LIMITS.md#find-the-purchases-behind-a-pair)
   separate a surviving ability from the trigger and levels it used.
+  The [late response test](../RESPONSE.md) measures both sides' actual
+  activations, reverses initiative and retests the winners against common
+  opponents.
 - **Foresight** uses the first 40 independent eligible shops per new hero
   from each frozen test field. Both shoppers provide initial rows. Each
   forecast sees only a sanitized copy, a fresh planner and opponents from

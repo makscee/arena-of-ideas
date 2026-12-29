@@ -319,6 +319,61 @@ def entries(root, baseline=None):
     return cards
 
 
+def response_panel(root):
+    """Show comparable per-fight rates, keeping draws in the denominator."""
+    d = root / "responses"
+    if not (d / "source.json").exists():
+        return ""
+    req = read(root / "request.json")
+    if req["mode"] != "full" or read(d / "source.json") != req:
+        raise ValueError("late response study belongs to a different trial")
+    data = table(d / "effects.csv")
+    samples = table(d / "counts.csv")
+
+    def rate(case, k, vs=""):
+        rows = [r for r in data if (r["case"], r["metric"], r["against"]) == (case, k, vs)]
+        if len(rows) != 1 or int(rows[0]["n"]) != 10:
+            raise ValueError("incomplete late response checks")
+        r = rows[0]
+        if vs:
+            return (
+                f"{float(r['mean']):+.2f} points ({float(r['lo']):+.2f} to {float(r['hi']):+.2f})"
+            )
+        return f"{float(r['mean']):.2f}%"
+
+    if len(samples) != 60 or len({(r["case"], int(r["block"])) for r in samples}) != 60:
+        raise ValueError("expected sixty late fight samples")
+    rows = []
+    for label, k in [
+        ("Loss without firing a trigger", "noAct"),
+        ("Losing team fired at most once", "oneOrLess"),
+        ("Also lost a queued action at the limit", "lostDrop"),
+        ("Same winner repeats in both orders", "repeated"),
+        ("Also repeats against most common opponents", "wide"),
+        ("Winner changes if we reverse priority", "changed"),
+        ("Draw", "draw"),
+        ("Hit of a million or more", "million"),
+        ("Both a million hit and a repeat", "millionRepeat"),
+    ]:
+        detail = " · ".join(
+            f"{n} {rate(c, k)}"
+            for n, c in [("Parent", "current"), ("Trial", "expanded"), ("Copies", "copies")]
+        )
+        rows.append(f"<li><b>{label}</b><span>{detail}</span></li>")
+    return (
+        '<details class="trial"><summary>Did the other team act?</summary>'
+        "<p>Every fight on floors seven through ten counts, even draws. These are averages across ten towers. A response here means a trigger firing. Ordinary strikes still matter.</p>"
+        "<ul>" + "".join(rows) + "</ul>"
+        "<p>A repeat requires the same winner with at most one opposing activation in at least six of eight rematches in each order. The next check requires that result against at least 36 of 48 other opponents in each order.</p>"
+        "<p>Change in repeats per late fight against the parent, with a 95% interval, was "
+        + rate("expanded", "repeated", "current")
+        + ". Against four sets of extra copies it was "
+        + rate("expanded", "repeated", "copies")
+        + ".</p>"
+        "<small>This measures the frequency of a battle pattern. It cannot say whether a player felt helpless or whether a particular hit decided the winner.</small></details>"
+    )
+
+
 def page(root, baseline=None):
     info = read(root / "review.json")
     cards = entries(root, baseline)
@@ -343,6 +398,7 @@ h1{font-size:1.52rem;margin:.5rem 0}p{margin:.5rem 0}
         + "</p>"
         + starter_panel(root)
         + library_panel(root)
+        + response_panel(root)
         + fragment(cards)
         + "</main></body></html>\n"
     )

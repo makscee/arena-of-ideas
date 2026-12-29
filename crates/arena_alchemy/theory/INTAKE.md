@@ -84,7 +84,10 @@ Only the combined trial describes the proposed game.
 4. **Who else benefits?** In **Team** check both roles, placement and
    possible dependence on a single supplier. Inspect `REVIEW.md` and the
    annotated shops. Count strategies that can beat the *team* separately
-   from the contribution of the individual part.
+   from the contribution of the individual part. For the late game, open
+   **Did the other team act?**. Separate [repeat wins with little response](RESPONSE.md)
+   from rare spectacular hits and check whether those wins transfer to
+   independent opponents.
 5. **What did the library lose?** Open **Whole library**. Inspect the
    absolute targets and the change against the previous library, the
    very first one and four sets of extra offers at the same tiers.

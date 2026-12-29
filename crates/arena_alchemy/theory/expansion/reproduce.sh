@@ -29,7 +29,7 @@ for stage in "$@"; do
     --example choice --example coverage --example answers --example duels --example yardstick \
     --example probe --example components --example context_swaps --example casebook --example calibrate --example inherited --example seals \
     --example death_sources --example avoid --example final_teams --example stack_targets --example theft \
-    --example reply_parts --example openers --example last_slot --example row_order --example first_rows --example seal_effects --example growth --example growth_targets
+    --example reply_parts --example openers --example last_slot --example row_order --example first_rows --example seal_effects --example growth --example growth_targets --example late_responses
   cargo test --locked -j "$J" -p arena_alchemy --all-targets
   python3 -m unittest discover -s "$T"
   python3 "$Z/provenance.py" | diff - "$Z/provenance.csv"
@@ -138,6 +138,7 @@ for stage in "$@"; do
  limits)
   python3 "$T/shop_limits.py" "$O/intake" --settings "$Z/limits.json" --jobs "$J"
   python3 "$T/shop_origins.py" "$O/intake"
+  python3 "$T/shop_responses.py" "$O/intake" --jobs "$J" --compute
   ;;
  audit)
   root=$O/intake
