@@ -206,13 +206,15 @@ set `PROPOSAL` to a validated overlay and use the intake stage directly.
 Z=crates/arena_alchemy/theory/expansion
 bash "$Z/reproduce.sh" "$D" "$O" 3 build tune screen refine carry trim inherited sources solos shortlist
 bash "$Z/reproduce.sh" "$D" "$O" 3 intake audit limits replies alternatives foresight continuity refresh stacks theft recruit
-bash "$Z/reproduce.sh" "$D" "$O" 1 roses opening first-rows contested order spend without
+bash "$Z/reproduce.sh" "$D" "$O" 1 roses opening first-rows contested order spend without growth market
 bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance simple bookmarks play
 ```
 
 - [Three gold](SPEND.md) uses the first affordable choice between two distinct recruits partway through a real shop. It compares reading the team with knowing only the two names.
 - [Listener order](ORDER.md) checks whether swapping two listeners behind the front can improve a team against unknown opponents. The private examples include one plain pair and one fused pair.
 - [The tenth action](LAST_SLOT.md) replays two distinct actors already in line for the same final action, including opponents.
+- **Market** repeats [the earlier shop test](../DECISIONS.md#the-cost-of-the-same-shop-slot) for every colour in the expanded pool. When comparing with the original, remember that each library uses its own fixed opponents and a colour can gain new members. Read the comparison within each library first.
+- [Grow and its listeners](GROW.md) separates the two stat increases from the messages they generate. Run `growth` after `audit` for the paired rematches and forty separately grown towers.
 - [Leaving one offer out](WITHOUT.md) repeats the whole game without each of the eight selected offers. It separately tests passing Rose in the first shop and declining her for a complete climb. The `without` stage uses the `intake` and `alternatives` results.
 - [The first two floors](FIRST_ROWS.md) separate additions from familiar matchups, stacks and mirrors. The first shop comparison holds gold spent fixed.
 - [Opening draws](OPENING.md) separates the first floor from later fights and tests four other Rose settings in development only.

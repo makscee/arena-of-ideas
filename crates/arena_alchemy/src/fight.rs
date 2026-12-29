@@ -1618,8 +1618,17 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             for v in fresh.iter() {
                 self.summoned(v, n.a, Some(w), cause)
             }
-            if let Some(g) = growth {
-                self.grew(g, Some(w), cause)
+            if let Some((id, p, h)) = growth {
+                // In the offline comparison, change only what other units hear.
+                // Keep both gains in the state and log, including for children.
+                let message = match (ability, component) {
+                    (Grow, _) if probe.suppress_grow_events => (id, 0, 0),
+                    (Grow, Some(Component::GrowSignals { hp, power })) => {
+                        (id, if power { p } else { 0 }, if hp { h } else { 0 })
+                    }
+                    _ => (id, p, h),
+                };
+                self.grew(message, Some(w), cause)
             }
             let s = self.all[t].side;
             match ability {

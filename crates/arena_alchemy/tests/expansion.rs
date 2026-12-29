@@ -378,3 +378,66 @@ fn the_offline_shopper_passes_ordinary_draws_without_replacing_them() {
     }
     assert!(dropped > 0);
 }
+
+#[test]
+fn the_growth_signals_can_be_separated_from_the_gains() {
+    let mut c = trial();
+    c.law.probe.mixed_events = true;
+    let team = ["Folla", "Surgeon", "Ganger"].map(|name| unit(&c, name));
+    let foe = [unit(&c, "Keeper")];
+    let full = play(&c, &team, &foe, 0);
+    let enemy = play(&c, &foe, &team, 0);
+    let state = |f: &Fight| {
+        let v = action(f, Grow).after["A1"];
+        (v.p, v.hp, v.max)
+    };
+    assert!(!fired(&full, Ahp).is_empty() && !fired(&full, Apower).is_empty());
+    let json = serde_json::to_value(&c).unwrap();
+    for hp in [false, true] {
+        for power in [false, true] {
+            c.law.probe.component = Some(Component::GrowSignals { hp, power });
+            assert_eq!(serde_json::to_value(&c).unwrap(), json);
+            let f = play(&c, &team, &foe, 0);
+            assert_eq!(state(&f), state(&full));
+            for (enabled, kind) in [(hp, Ahp), (power, Apower)] {
+                let values = if enabled { fired(&full, kind) } else { vec![] };
+                assert_eq!(fired(&f, kind), values);
+            }
+            if hp && power {
+                assert_eq!(
+                    serde_json::to_value(&f).unwrap(),
+                    serde_json::to_value(&full).unwrap()
+                );
+            }
+            let other = play(&c, &foe, &team, 0);
+            assert_eq!(
+                serde_json::to_value(&other).unwrap(),
+                serde_json::to_value(&enemy).unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn the_two_sided_control_hides_only_grow_and_never_serializes() {
+    let mut c = trial();
+    c.law.probe.mixed_events = true;
+    let team = ["Folla", "Surgeon", "Ganger"].map(|name| unit(&c, name));
+    let keeper = [unit(&c, "Keeper")];
+    let other = ["Pleader", "Surgeon", "Ganger"].map(|name| unit(&c, name));
+    let unaffected = play(&c, &other, &keeper, 0);
+    let enemy = play(&c, &keeper, &team, 0);
+    assert!(!fired(&enemy, Ahp).is_empty() && !fired(&enemy, Apower).is_empty());
+    let saved = serde_json::to_value(&c).unwrap();
+    c.law.probe.suppress_grow_events = true;
+    assert_eq!(serde_json::to_value(&c).unwrap(), saved);
+    assert!(serde_json::from_str::<Probe>(r#"{"suppress_grow_events":true}"#).is_err());
+    let silent = play(&c, &team, &team, 0);
+    assert!(fired(&silent, Ahp).is_empty());
+    assert!(fired(&silent, Apower).is_empty());
+    let control = play(&c, &other, &keeper, 0);
+    assert_eq!(
+        serde_json::to_value(control).unwrap(),
+        serde_json::to_value(unaffected).unwrap()
+    );
+}

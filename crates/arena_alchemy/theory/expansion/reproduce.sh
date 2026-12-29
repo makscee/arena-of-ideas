@@ -29,7 +29,7 @@ for stage in "$@"; do
     --example choice --example coverage --example answers --example duels --example yardstick \
     --example probe --example components --example context_swaps --example casebook --example calibrate --example inherited --example seals \
     --example death_sources --example avoid --example final_teams --example stack_targets --example theft \
-    --example reply_parts --example openers --example last_slot --example row_order --example first_rows --example seal_effects
+    --example reply_parts --example openers --example last_slot --example row_order --example first_rows --example seal_effects --example growth --example growth_targets
   cargo test --locked -j "$J" -p arena_alchemy --all-targets
   python3 -m unittest discover -s "$T"
   python3 "$Z/provenance.py" | diff - "$Z/provenance.csv"
@@ -60,6 +60,15 @@ for stage in "$@"; do
   python3 "$Z/routes.py" "$folder/pool" "$folder/compare" "$folder/routes" --cases $cases --blocks 0 1 2
   python3 "$Z/components.py" "$folder/pool" "$folder/compare" "$D/fields" "$folder/diagnosis" \
       --cases $cases --blocks 0 1 2 --compute
+  ;;
+ market)
+  python3 "$T/shop_shelf.py" "$O/intake/proposal" --content "$O/intake/trial.json" \
+    --jobs "$J" --compute --results "$O/intake/market"
+  ;;
+ growth)
+  for step in rematch world; do
+    python3 "$Z/growth.py" "$O" "$D/fields" "$step" --jobs "$J"
+  done
   ;;
  without)
   # Eight independent omissions from the locked playtest. Keep the candidate

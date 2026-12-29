@@ -252,6 +252,8 @@ pub enum Component {
     NoRetaliation,
     GrowthPower,
     GrowthHp,
+    /// Keep both stats and restrict only the two signals from team A’s Grow.
+    GrowSignals { hp: bool, power: bool },
 }
 
 /// Isolated probes for the second content experiment. No live JSON opts in.
@@ -282,6 +284,9 @@ pub struct Probe {
     pub mute_colour: Option<Colour>,
     #[serde(skip)]
     pub component: Option<Component>,
+    /// Both sides in a separately grown offline comparison. Stats stay intact.
+    #[serde(skip)]
+    pub suppress_grow_events: bool,
     /// Match authored additions against the native roster in offline trials.
     /// No legacy experiment or live content enables this.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -348,6 +353,7 @@ impl Probe {
             decline: None,
             mute_colour: None,
             component: None,
+            suppress_grow_events: false,
             ..*self
         } == Self::default()
     }
