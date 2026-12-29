@@ -19,31 +19,6 @@ pub(super) struct Profile {
     // survived a hit on the current front. Classify before the test game.
     pub(super) habits: [bool; 3],
 }
-fn habits(f: &Fight) -> [bool; 3] {
-    let (mut joins, mut shields, mut front) = (false, false, false);
-    for e in &f.events {
-        match &e.kind {
-            EventKind::Summon { unit, .. } => joins |= unit.starts_with('B'),
-            EventKind::Node { targets, .. } => {
-                for t in targets.iter().filter(|t| t.unit.starts_with('B')) {
-                    joins |= matches!(t.effect, Change::Summon { .. });
-                    shields |= matches!(t.effect,Change::Shield{shield} if shield>0);
-                }
-            }
-            EventKind::Slam { kind, hits } if kind != "plague" => {
-                front |= hits.iter().any(|h| {
-                    h.total > 0
-                        && h.unit.starts_with('B')
-                        && e.after
-                            .get(&h.unit)
-                            .is_some_and(|s| s.rank == 0 && s.hp > 0)
-                });
-            }
-            _ => (),
-        }
-    }
-    [joins, shields, front]
-}
 
 pub(super) fn profiles(lab: &Study<'_>) -> Vec<Vec<Profile>> {
     lab.check
@@ -52,7 +27,7 @@ pub(super) fn profiles(lab: &Study<'_>) -> Vec<Vec<Profile>> {
         .enumerate()
         .map(|(i, floor)| {
             let training = &lab.practice.floors[i];
-            let sample = record::panel(training.len(), 16, 15034117 + i as u32 * 717);
+            let sample = panel(training.len(), 16, 15034117 + i as u32 * 717);
             let tests = 2 * sample.len();
             floor
                 .iter()
@@ -93,7 +68,7 @@ fn against<'a>(
     profiles: Option<&[Profile]>,
 ) -> Opponents<'a> {
     let mut list = Vec::new();
-    for (i, s) in record::panel(pool.len(), n, seed) {
+    for (i, s) in panel(pool.len(), n, seed) {
         for x in [s, s | 1] {
             list.push((
                 pool[i].team.as_slice(),
@@ -125,24 +100,6 @@ fn play(c: &Content, team: &[Unit], tests: &Opponents<'_>) -> Vec<Game> {
 
 fn wins(data: &[Game]) -> i32 {
     data.iter().map(|t| t.win).sum()
-}
-
-fn author<'a>(c: &Content, u: &'a Unit, a: Ability) -> &'a str {
-    // A unit has at most one node of a given colour. A later stack does
-    // not supply a new node or portrait.
-    u.looks
-        .iter()
-        .find(|h| c.hero(h).unwrap().ability == a)
-        .unwrap()
-}
-
-fn listener<'a>(c: &Content, u: &'a Unit) -> Option<&'a str> {
-    let mut people = u
-        .looks
-        .iter()
-        .filter(|h| c.hero(h).unwrap().trigger == u.trigger);
-    let first = people.next()?;
-    people.next().is_none().then_some(first)
 }
 
 #[derive(Serialize)]

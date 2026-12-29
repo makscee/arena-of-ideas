@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::{env, fs};
 
+#[path = "choice/comparison.rs"]
+mod comparison;
+use comparison::*;
+
 #[path = "choice/partners.rs"]
 mod partners;
 #[path = "choice/record.rs"]
@@ -106,14 +110,6 @@ struct Study<'a> {
     check: &'a Tower,
     quiet: Trigger,
 }
-fn quiet_slot(c: &Content) -> Trigger {
-    Trigger::ALL
-        .iter()
-        .rev()
-        .copied()
-        .find(|t| *t >= Trigger::X0 && !c.triggers.contains_key(t))
-        .expect("one free diagnostic trigger slot required")
-}
 
 #[derive(Clone, Copy)]
 struct Draws {
@@ -132,14 +128,6 @@ fn futures(seed: u32, n: usize) -> Vec<Draws> {
             check: rng.draw(),
         })
         .collect()
-}
-
-fn muted(c: &Content, quiet: Trigger, trigger: Trigger) -> Content {
-    let mut v = c.clone();
-    let mut d = v.triggers[&trigger].clone();
-    d.hear = None;
-    v.triggers.insert(quiet, d);
-    v
 }
 
 /// Direct stacks consume an offered node. A later manual stack can move

@@ -642,3 +642,53 @@ class NinthFloor(unittest.TestCase):
             f.write_text("case,block,runs,n9,reach,meanFloors\ncurrent,1,256,209,9.18,9.18\n")
             with self.assertRaises(ValueError):
                 read(f)
+
+
+class LatePresence(unittest.TestCase):
+    def test_loss_rescue_has_matched_denominators(self):
+        from shop_cover import contrast, mask
+
+        groups = [(0b000011, 0b001100), (0b010000, 0b100000)]
+        # First group offers one rescue opportunity on each side.
+        # The second contributes to gain but cannot compare rescued losses.
+        v, w = contrast(
+            groups,
+            mask("WDWDWW", "W"),
+            mask("LDLDWL", "W"),
+            mask("LDLDWL", "L"),
+            mask("DDWDDL", "W"),
+        )
+        self.assertAlmostEqual(v["target"], 1 / 3)
+        self.assertAlmostEqual(v["other"], 2 / 3)
+        self.assertAlmostEqual(v["selectivity"], -1 / 3)
+        self.assertEqual(v["extra"], 1)
+        self.assertEqual(w, 1)
+
+    def test_unconfirmed_enemies_and_other_initiatives_are_not_controls(self):
+        from shop_cover import split
+
+        rows = [
+            {"band": 0, "trigger": t, "confirmed": ok, "habit": [s, False, False]}
+            for t, ok, s in (("strike", True, False), ("start", True, True), ("dealt", False, True))
+        ]
+        tags = dict(split(BASE, rows))
+        self.assertEqual(tags["family-start"], [(4, 1), (8, 2)])
+        self.assertEqual(tags["summons"], [(20, 1), (40, 2)])
+        self.assertNotIn("family-damage", tags)
+        rows[0]["band"] = 1
+        self.assertFalse(dict(split(BASE, rows)))
+
+    def test_double_carrier_is_one_team(self):
+        from shop_cover import pool_samples
+
+        a = ("hero", "ability", "all")
+        b = pool_samples([{a: {"gain": 0.8, "extra": 0.25}}, {a: {"gain": 0.5}}])
+        self.assertEqual(b[a], {"gain": 0.65, "extra": 0.25})
+
+    def test_mismatch_rejects_live_results(self):
+        from shop_cover import verify
+
+        fixed = {"seed": 1, "wins": 3, "tests": 4, "draws": 1}
+        verify({"seed": 1, "live": "WWDW"}, fixed, 4)
+        with self.assertRaises(ValueError):
+            verify({"seed": 1, "live": "WWLW"}, fixed, 4)

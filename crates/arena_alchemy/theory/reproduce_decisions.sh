@@ -24,7 +24,7 @@ for stage in "$@"; do
     case "$stage" in
     build)
         cargo build --jobs "$J" --locked --release -p arena_alchemy --bin balance \
-          --example probe --example choice --example duels --example answers --example yardstick
+          --example probe --example choice --example duels --example answers --example yardstick --example coverage
         python3 -m unittest discover -s "$T" -p test_decisions.py
         ;;
     fields)
@@ -80,6 +80,8 @@ for stage in "$@"; do
         python3 "$T/pool_effects.py" "$D/pool/index.json" "$D/rosters-each.csv" "$D/rosters"
         python3 "$T/pool_variety.py" "$D/pool" "$D/variety.csv"
         python3 "$T/shop_counters.py" "$D/pool" "$D/compare" "$D/replies" --only current
+        python3 "$T/shop_cover.py" "$D/pool" "$D/compare" "$D/fields" "$D/cover" \
+          --cases current shuffle0 shuffle1 shuffle2 --compute --jobs "$J"
         python3 "$T/shop_history.py" "$C" "$D/fields" "$D/pool/index.json" "$D/rosters-each.csv" "$D/history.json"
         ;;
     reference)

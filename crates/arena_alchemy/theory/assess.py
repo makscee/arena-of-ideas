@@ -195,6 +195,16 @@ def branches(root, cf, reference, jobs, p, labels):
                 *(["--hold"] if s == "middle" else []),
             )
             run(
+                "shop_signal.py",
+                root,
+                s,
+                root / (s + "-signal.csv"),
+                "--content",
+                cf,
+                "--blocks",
+                *test,
+            )
+            run(
                 "shop_free.py", root, s, "--blocks", *test, "--results", root / (s + "-planner.csv")
             )
             run(
@@ -341,6 +351,20 @@ def rosters(out, p, jobs, reference, cf, anchor_fields):
     pool_effects.analyze(pool / "index.json", raw, out / "scores", no_duels=short)
     if not p["quick"]:
         pool_variety.analyze(pool, out / "scores/variety.csv")
+        # coverage keeps its own executable and panel fingerprints.
+        for case in ("current", "expanded"):
+            run(
+                "shop_cover.py",
+                pool,
+                out / "duels",
+                anchor_fields,
+                out / "coverage" / case,
+                "--compute",
+                "--cases",
+                case,
+                "--jobs",
+                jobs,
+            )
     if not short:
         run(
             "shop_counters.py",
@@ -386,6 +410,8 @@ def check_one(a, base, submitted, out):
     print(json.dumps(labels, indent=2, ensure_ascii=False), flush=True)
     if a.mode == "validate":
         return trial
+    if a.mode == "full" and not (ROOT / "examples/coverage").is_file():
+        raise ValueError("build the coverage example for the floor-nine comparisons")
     pre, post = out / "base", out / "proposal"
     if original != base:
         anchor_cf = out / "anchor.json"

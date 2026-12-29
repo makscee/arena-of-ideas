@@ -255,7 +255,7 @@ W="$HOME/drafts/arena-trials"
 export CARGO_TARGET_DIR="$W/build"
 export PYTHONDONTWRITEBYTECODE=1
 cargo build --locked --release -p arena_alchemy --bin balance \
-  --example probe --example choice --example duels --example answers --example yardstick
+  --example probe --example choice --example duels --example answers --example yardstick --example coverage
 python3 "$T/proposals.py" "$W/controls"
 python3 "$T/assess.py" "$W/controls/twins.json" "$W/input-check" --mode validate
 python3 "$T/assess.py" "$W/controls/twins.json" "$W/dry-run" --mode smoke
@@ -481,3 +481,76 @@ any linked offer and passing unlinked ones **in all shops**. This additional
 test can discover an interaction even when the link does not reverse a
 purchase. A positive estimate is an association. More precise scoring,
 an actually useful shopping rule, and enjoyment are separate questions.
+
+## Do any parts protect against a particular enemy?
+
+This follow-up came after seeing the first four preliminary withdrawal
+estimates. It has a separate scope. Use the original roster and its three
+shop orders on all ten fields, or compare the submitted roster to its
+parent. Include losing runs. Always show the fraction of all starts with
+the component on the ninth floor. Each team rematches all 48 original
+opponents in both initiatives. Its live wins and draws must match the
+original fixed-panel test exactly.
+
+Bypass one ability, retaining the level, target and outgoing connection.
+Separately quiet the trigger of a unit only where one surviving portrait
+unambiguously owns it. A quiet trigger disables its other attached actions.
+A stacked node includes levels from every upgrade. These are measurements
+of completed formations. They are conditional on what the shopper built
+and kept alive. Never sum them, call them the value of the original
+purchase, or infer protection from the roster withdrawals alone.
+
+Label enemies on practice opponents only. Use the same first 16 pairs as
+the shop study for summon, Shield and a surviving front. Of 48 practice
+pairs, nominate the most influential enemy trigger on the first 24.
+Require at least ten percentage points lost when muted on the other 24.
+Group confirmed triggers by the families in `paths.py`. Group similar
+enemy strength by thirds of their practice win rate.
+
+The specific protection check compares a habit against its absence, or
+one confirmed family against all other confirmed families. Match within
+the **same player team, same component, same strength band and same
+initiative**. Weight paired strata by the product of group sizes divided
+by their sum. Average duplicate copies per team. Include three tests.
+
+1. Does this component on this formation improve wins against this target?
+2. Is the gain higher than against the comparison group?
+3. Among fights lost when muted, does the original component rescue more
+   against this target after subtracting the rescue by adding two Power
+   and two HP to the muted carrier, compared to that same difference
+   against the other group? Draws are excluded from the rescue denominator.
+
+The small stat increase is Neon's control for different amounts of room
+to improve. It does not equalize the power of all mechanics. Keep the
+two interventions separate. Require at least 50 paired boards for *each*
+contrast over six or more independent fields, an advantage in two thirds
+of the fields for each measure and Benjamini–Hochberg at 10% over the
+eligible combinations of hero, intervention and opponent target using the
+largest one-sided p-value. Retain every nonqualifying row for inspection.
+This is a stringent diagnostic for follow-up. Partners, tags and results
+can overlap. Failure is inconclusive, especially for rare offers.
+
+The previous survey's `reach` was average battles per start. This study
+keeps it in `meanFloors` and uses `reach` for the percentage of all starts
+that arrive on floor nine.
+
+A full trial saves the two libraries' results under `coverage/current` and
+`coverage/expanded`. The latter contains the new offers too.
+`carriers.csv` includes carrier access, gains conditional on carrying the
+part, and the same gains with zero assigned to absent teams. In
+`targets.csv` compare the conditional gain, matched difference and extra
+rescues. Each `examples.csv` indexes the first match per question that the
+live option wins, the muted option loses and the stat control fails to win.
+These illustrations are selected on the outcome. They cannot establish
+a frequency. To get all three event logs use the hero, part and target
+from a row. For example, on the separate original 37-hero study,
+
+```sh
+python3 "$T/shop_cover.py" "$W/pool" "$W/compare" "$W/fields" "$W/cover" \
+  --show Ritualist ability summons
+```
+
+For a single full submission substitute `$W/trial/pool`, `$W/trial/duels`,
+`$W/trial/base/fields` and `$W/trial/coverage/expanded`. Descendants of
+a previous expansion use `$W/trial/anchor/fields` instead. Use the same
+engine for both simulation and replay.

@@ -140,18 +140,6 @@ fn other(f: &Fight, n: usize, slot: usize) -> i32 {
         .sum()
 }
 
-pub(super) fn panel(len: usize, n: usize, seed: u32) -> Vec<(usize, u32)> {
-    let mut rng = Rng(seed);
-    let mut pick = (0..len).collect::<Vec<_>>();
-    (0..n.min(len))
-        .map(|i| {
-            let j = i + rng.index(len - i);
-            pick.swap(i, j);
-            (pick[i], rng.draw() & !1)
-        })
-        .collect()
-}
-
 impl Audit<'_> {
     /// Hold both teams, ordering and seed fixed. Trigger match after a
     /// same-trigger fusion is ambiguous. A node always has a unique key.

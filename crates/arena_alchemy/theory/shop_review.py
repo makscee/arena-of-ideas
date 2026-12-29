@@ -45,6 +45,12 @@ def report(out, commit, counters):
     repeat = owners(post / "unbiased-rules.csv")
     position = owners(post / "links/position.csv")
     replies = owners(out / "replies/expanded-heroes.csv") if counters else {}
+    cover = out / "coverage/expanded"
+    carriers = {(r["hero"], r["kind"]): r for r in table(cover / "carriers.csv")}
+    protective = defaultdict(list)
+    for r in table(cover / "targets.csv"):
+        if flag(r, "flag"):
+            protective[r["hero"]].append(r["kind"] + " vs " + r["enemy"])
     required = defaultdict(list)
     for r in table(post / "links/suppliers.csv"):
         if r["limited"] == "0" and flag(r, "required"):
@@ -163,6 +169,19 @@ def report(out, commit, counters):
                 f"{spread(x, 'trial')} over passing and {spread(x, 'mechanic')} over fielding the blank. "
                 f"Unrestricted planning gives {spread(x, 'ordinary')} over passing."
             )
+        if (h, "ability") in carriers:
+            x = carriers[(h, "ability")]
+            notes.append(
+                f"- **Late ability.** Present at floor nine in {x['access']}% of all starts. "
+                f"On {x['teams']} teams carrying it, the same formation with its action enabled gains "
+                f"{spread(x, 'gain')} over bypassing it. This includes all levels from upgrades. "
+                "Specific protection after a stat control and matched opponents "
+                + (", ".join(protective[h]) if protective[h] else "remains unconfirmed")
+                + ". "
+                "See coverage/expanded for the tests and matched examples."
+            )
+        elif carriers:
+            notes.append("- **Late ability.** No ninth-floor carrier observed.")
         if h in replies:
             r = replies[h]
             notes.append(
