@@ -42,7 +42,8 @@ late = {h['name']: round(100 * sum(any(h['name'] in u['looks'] for u in t) for t
 data = dict(content=content, ui={k: ui[k] for k in ('whom', 'colours')}, about=about, late=late, cast=cast, icons=icons, play=sys.argv[1] if len(sys.argv) > 1 else None)
 page = read('alchemy/gallery/page.html')
 if trial:
-    key = 'arena-gallery-trial'
+    hosted = data['play'] == '/'
+    key = 'arena-gallery' if hosted else 'arena-gallery-trial'
     if v2:
         key += '-v2-' + hashlib.sha256(json.dumps(raw).encode()).hexdigest()[:12]
     else:
@@ -51,7 +52,8 @@ if trial:
         data['added'] = [h['name'] for h in content['heroes'] if h['name'] not in known]
     assert page.count("KEY='arena-gallery'") == 1
     page = page.replace("KEY='arena-gallery'", f"KEY='{key}'")
-    data['shelf'] = b64(open(os.path.join(out,'shelf.gz'),'rb').read())
+    if not hosted:
+        data['shelf'] = b64(open(os.path.join(out,'shelf.gz'),'rb').read())
 for key in ('blessing','grow'):
     if not v2 and key in content['abilities']:
         num, den = content['abilities'][key].get('worth',[1,1])

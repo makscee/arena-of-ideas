@@ -7,11 +7,31 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 T="${CARGO_TARGET_DIR:-$PWD/target}"
 OUT=alchemy/out
-P=lab; O=index.html; ONLY=; HOST=
-for a in "$@"; do case "$a" in play) P=web; O=play.html;; data) ONLY=1;; host) HOST=1;; esac; done
+P=lab; O=index.html; ONLY=; HOST=; POOL=
+for a in "$@"; do case "$a" in
+  play) P=web; O=play.html;; data) ONLY=1;; host) HOST=1;; weave-90) POOL=$a;;
+  *) echo "Unknown build option: $a" >&2; exit 1;;
+esac; done
+if [ -n "${ALCHEMY_TRIAL:-}" ] && [ -n "$HOST" ]; then
+  echo "Trials only build self-contained files" >&2; exit 1
+fi
+if [ -n "$POOL" ]; then
+  if [ "$P" != web ] || [ -z "$HOST" ] || [ -n "$ONLY${ALCHEMY_LEGACY:-}" ]; then
+    echo "Use alchemy/build.sh play host weave-90 without legacy or data flags" >&2; exit 1
+  fi
+  # Only the selected frozen roster can enter the v2 site. Regrow the playing
+  # tower in a fresh directory, even when the portrait atlas is already cached.
+  ALCHEMY_TRIAL="$PWD/target/first-pool/site/$POOL"
+  mkdir -p "$ALCHEMY_TRIAL"
+  field=$(mktemp -d "$ALCHEMY_TRIAL/field.XXXXXXXX")
+  trap 'rm -rf "$field"' EXIT
+  cp "alchemy/first-pool/frozen/$POOL.json" "$ALCHEMY_TRIAL/content.json"
+  cargo run --quiet --locked --release -p arena_alchemy --example pool_eval -- \
+    "$ALCHEMY_TRIAL/content.json" "$field" 853000 0 rollout
+  mv "$field/tower.json" "$ALCHEMY_TRIAL/tower.json"
+fi
 if [ -n "${ALCHEMY_TRIAL:-}" ]; then
-  # The private build has its own output, tower, portraits and save key.
-  test -z "$HOST" || { echo "Trials only build self-contained files" >&2; exit 1; }
+  # Private and hosted v2 builds share validation and portrait rendering.
   ALCHEMY_TRIAL="$(cd "$ALCHEMY_TRIAL" && pwd -P)"
   export ALCHEMY_TRIAL
   test -s "$ALCHEMY_TRIAL/content.json" && test -s "$ALCHEMY_TRIAL/tower.json" || exit 1
@@ -56,15 +76,16 @@ if trial:
     elif c.get('rules_version')!=2 or tower.get('rules_version')!=2:
         sys.exit('A private trial requires v2 content and a v2 tower. For the historical fixture set ALCHEMY_LEGACY=1.')
     data['trial']=1 if legacy else 2
-    cases=read(os.path.join(trial,'examples.json'))
+    cases=None if host else read(os.path.join(trial,'examples.json'))
     if cases:
         examples=json.loads(cases)
         assert examples and all(not v['run']['over'] and len(v['path'])+1==v['run']['floor'] for v in examples.values())
         data['examples']=examples
     assert page.count("KEY='arena-alchemy'")==1
-    key='arena-alchemy-trial' if legacy else 'arena-alchemy-trial-v2-'+data['data']
+    key='arena-alchemy' if host else 'arena-alchemy-trial'
+    if not legacy: key+='-v2-'+data['data']
     page=page.replace("KEY='arena-alchemy'",f"KEY='{key}'")
-    page=page.replace('<title>Arena</title>','<title>Arena · Playtest</title>')
+    if not host: page=page.replace('<title>Arena</title>','<title>Arena · Playtest</title>')
 import re
 js=open('alchemy/sound.js').read()
 files=sorted(set(re.findall(r":\['(\w+)',",js)))
@@ -81,7 +102,7 @@ def fill(how):
 def inside(k,name,b):
     return b.decode() if k=='SOUND_FILES' else 'data:text/javascript;base64,'+b64(b) if name.endswith('.js') else pack(b)
 open(os.path.join(outdir,o),'w').write(fill(inside))
-if trial:
+if trial and not host:
     # Private shares run with an opaque origin. The gallery carries its own
     # read-only shelf, so it never needs credentials for an embedded resource.
     def preview(k,name,b):
@@ -129,5 +150,5 @@ PY
   fi
 fi
 python3 alchemy/gallery/build.py "$G"
-[ -z "$HOST" ] || mv alchemy/out/gallery.html alchemy/out/host/heroes.html
+[ -z "$HOST" ] || mv "$OUT/gallery.html" alchemy/out/host/heroes.html
 echo "$OUT/$O"

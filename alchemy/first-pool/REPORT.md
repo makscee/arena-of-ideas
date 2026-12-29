@@ -1,6 +1,8 @@
 # Arena of Ideas · First pool decision
 
-29 December 2026 · Private games #193 · Trial rules v2
+29 December 2026 · games #193 · Trial rules v2
+
+This report covers the private evaluation. See the [subsequent release decision](../GAME.md#first-pool-release-m-2026-12-29) for the hosted 90-hero game.
 
 **Play the 90 first. Keep 72 as the fallback. Neither passes the full balance test.** The 90 puts more different heroes on winning teams and gives a player several ways to assemble a working chain early. Compared with 42, far more runs get a Treant into action. Rob, Siphon and Cleanse become harder to find. Compared with 72, fewer wins depend on the same small group of heroes. The main risk is how reliably a player can win by buying Bomb, Plague and Bone Cannon and adding Fruiter for Enemy Death.
 
@@ -143,6 +145,6 @@ The matched controls reached 33.4% and 30.9% on ten across all starts. The large
 
 **Rules and presentation.** Both trials use all 11 Houses, 18 abilities and 12 starting triggers. They preserve the hidden next enemy, both veterans required for fusion, level-only stacks and a shared budget of ten. The four [rulings](../GAME.md#first-pool-rulings-m-2026-12-29) are implemented. The [arrow table](ARROWS.md) identifies trial choices, including compass assignments. Split Shot rounds up, the last Plague contributor owns the Skeleton and reanimation clears Siphoned Out. These are agent choices for testing. All new effects run in the shared engine. No gameplay effect is known to be simulator-only. Counterfactual tests such as muting a node exist only in the evaluator.
 
-Seed 3 on 90 matched 208 native events through floor four, including a rewire passing six to Missile for nine. Seed 13 on 72 matched 281 through floor six. The separate v1 walk matched 243. All 18 ability and 12 trigger masks were distinct. The games and galleries restored separate saves in reverse order, including IndexedDB fallback. Native checks passed 189 tests with two ignored. The [visual audit](identities.md) flags thin or shared original shapes, similar warm colours, letter icons and obscured portraits in fusions. A hover label can hide a level. The ordinary 37 remains the default. The playable builds and raw logs stay local.
+Seed 3 on 90 matched 208 native events through floor four, including a rewire passing six to Missile for nine. Seed 13 on 72 matched 281 through floor six. The separate v1 walk matched 243. All 18 ability and 12 trigger masks were distinct. The games and galleries restored separate saves in reverse order, including IndexedDB fallback. Native checks passed 189 tests with two ignored. The [visual audit](identities.md) flags thin or shared original shapes, similar warm colours, letter icons and obscured portraits in fusions. A hover label can hide a level. The ordinary 37 remains the default. The offline archive and raw logs stay local.
 
 **Decision for the next trial.** Start people on 90 without explaining the combinations. Pay particular attention to which deaths they expected to cause a reaction, whether they can find a recovery after missing a donor and how they read crowded fusions. If the combined strategy overwhelms those games, use 72 for comparison. Before claiming a healthy pool, address opening draws, overrepresented heroes, weak routes and access to counters, then confirm on fresh fields. Keep human feedback separate from the [simulation records](RUN.md#audit-files).

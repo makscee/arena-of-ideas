@@ -132,6 +132,10 @@ Maks gave the following direction via T3.
 
 For this pool, agents may assemble and tune heroes, reuse original names and visuals and fill obvious gaps. The approved rules and pieces above still govern. The [mission brief](first-pool/MISSION.md) separates those decisions from proposed experiments and playtest targets.
 
+### First pool release (M, 2026-12-29)
+
+After the private study, Maks requested a public PR to main with the pool and all 97 earlier research commits. On [#1104](https://github.com/makscee/arena-of-ideas/pull/1104) he said “merge and deploy”. **A** · Host the recommended 90 and its matching tower. Keep 72 as the offline fallback and 37 as the default local build. Separate the new game's saves and gallery settings so the upgrade needs no data deletion.
+
 ### Content experiments, 2026-12-28
 
 **M** on authoring content (Maks, via T3) — “players can come up with more and more houses, triggers and abilities, that are unique and weird and interesting.” A House is “Good at one thing”. “Keep what works”. A strategy “can be built piece by piece”. Leave room for “loops that go brr”.

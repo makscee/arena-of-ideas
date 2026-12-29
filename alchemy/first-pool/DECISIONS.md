@@ -1,6 +1,6 @@
 # Private trial log
 
-On 29 December 2026 Maks said “start it all” via T3 after the seven parts were presented. Work started at 4a5f23443. The study ran locally. Maks then requested a public source PR to main including the 97 earlier research commits. The playable files and raw runs stay private. The default roster and deployment stay unchanged.
+On 29 December 2026 Maks said “start it all” via T3 after the seven parts were presented. Work started at 4a5f23443. The study ran locally. Maks then requested a public source PR to main including the 97 earlier research commits. His subsequent [release decision](../GAME.md#first-pool-release-m-2026-12-29) permits hosting the game. The offline archive, six saved examples and raw runs stay private.
 
 ## Walk
 
