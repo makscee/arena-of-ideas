@@ -121,6 +121,11 @@ for stage in "$@"; do
    done
   done
   ;;
+ paired)
+  for step in lock play score; do
+    python3 "$Z/paired_shops.py" "$O" "$step" --jobs "$J"
+  done
+  ;;
  first-rows)
   python3 "$Z/first_rows.py" "$O/intake" replay --jobs "$J"
   python3 "$Z/first_rows.py" "$O/intake" score
