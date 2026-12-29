@@ -7,17 +7,21 @@ import {serve} from '../serve.mjs';
 import {once} from 'node:events';
 
 const root='alchemy/out/host', live=process.argv.includes('--live');
-const expected=fs.readFileSync('alchemy/first-pool/frozen/weave-90.json','utf8');
+const second=process.argv.includes('--second');
+const version=second?3:2;
+const roster=second?'alchemy/second-playtest/frozen/second-90.json':'alchemy/first-pool/frozen/weave-90.json';
+const expected=fs.readFileSync(roster,'utf8');
+const fingerprint=second?JSON.parse(fs.readFileSync('alchemy/second-playtest/frozen/study.json','utf8')).fingerprint:'b466ccaca3042598';
 const read=f=>fs.readFileSync(root+'/'+f,'utf8');
 const home=read('index.html'), gallery=read('heroes.html');
 const file=home.match(/\.\/assets\/data\.[a-f0-9]+\.gz/)[0];
 const data=JSON.parse(gunzipSync(fs.readFileSync(root+'/'+file)));
 assert.equal(data.content,expected);
-assert.equal(data.trial,2);
-assert.equal(JSON.parse(data.tower).fingerprint,'b466ccaca3042598');
+assert.equal(data.trial,version);
+assert.equal(JSON.parse(data.tower).fingerprint,fingerprint);
 assert(!Object.hasOwn(data,'examples'));
 assert(!home.includes('Playtest'));
-const gameKey='arena-alchemy-v2-'+data.data, galleryKey='arena-gallery-v2-'+data.data;
+const gameKey='arena-alchemy-v'+version+'-'+data.data, galleryKey='arena-gallery-v'+version+'-'+data.data;
 assert(home.includes(`KEY='${gameKey}'`));
 assert(gallery.includes(`KEY='${galleryKey}'`));
 
@@ -47,8 +51,10 @@ try{
   }
   const first=await shop();
   assert.equal(first.content,expected);
-  assert.equal(first.fingerprint,'b466ccaca3042598');
+  assert.equal(first.fingerprint,fingerprint);
   assert(!first.save);
+  assert.equal(first.gold,second?5:4);
+  if(second)assert.equal(await page.locator('#corners button.pin:visible').count(),2);
   const saved=await page.evaluate(key=>{
     game.keys+='r';game.step(8);
     return localStorage.getItem(key);
@@ -64,6 +70,18 @@ try{
   assert.equal(frame.url(),url+'#show');
   await page.selectOption('#sort','hp');
   assert.equal(await page.evaluate(k=>JSON.parse(localStorage.getItem(k+'-view')).sort,galleryKey),'hp');
+  if(second){
+    const responder=JSON.parse(expected).heroes.find(h=>h.trigger==='eshield');
+    await page.goto(url+'heroes#'+encodeURIComponent(responder.name));
+    await page.waitForFunction(()=>globalThis.gallery?.now);
+    assert.match(await page.locator('aside').textContent(),/An enemy gains Shield/);
+    await page.goto(url+'heroes#rules');
+    await page.waitForFunction(()=>globalThis.gallery?.now);
+    const rules=await page.locator('#rules').textContent();
+    assert.match(rules,/Resets each floor/);
+    assert.match(rules,/Another ally anywhere/);
+    assert.doesNotMatch(rules,/Adjacent Ally Death/);
+  }
   const resumed=await shop();
   assert.equal(resumed.save,saved);
   assert.equal(resumed.gold,first.gold-1);

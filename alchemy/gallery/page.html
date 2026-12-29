@@ -59,7 +59,7 @@ table{border-collapse:collapse;width:100%}td,th{padding:11px 16px 11px 0;border-
 const D=DATA_JSON;
 MODEL_JS
 const {content:BASE,ui:UI,about:ABOUT,late:LATE,cast:CAST}=D,$=s=>document.querySelector(s),KEY='arena-gallery';
-const V2=BASE.rules_version===2;
+const V2=BASE.rules_version>=2;
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
 const keep={get:k=>{try{return JSON.parse(localStorage.getItem(k))}catch{return null}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
 let tune=settle(BASE,keep.get(KEY)||{}),now=tuned(BASE,tune),f={tiers:[],triggers:[],abilities:[],changed:false,group:'tier',sort:'tier',...keep.get(KEY+'-view'),q:'',added:!!D.added?.length},tab='heroes',me=null;
@@ -71,6 +71,13 @@ const side=(part,t)=>label(now,UI,part,t),whom=h=>side(h.trigger,target(now,h));
 const x={added:new Set(D.added),houses:ABOUT.houses,late:LATE,links:h=>wakes(now,h).length+wokenBy(now,h).length,changed:n=>!!tune.heroes?.[n]},hero=n=>now.heroes.find(h=>h.name===n),was=n=>BASE.heroes.find(h=>h.name===n);
 const tint=t=>now.triggers[t].colour?'#'+UI.colours[now.triggers[t].colour]:'',house=h=>ABOUT.houses[now.abilities[h.ability].colour];
 // The heroes are drawn by the game itself, in a frame: it is told who stands where, and tells who was clicked.
+const embedded=window.parent!==window && location.hash==='#in-game';
+if(embedded) { $('#play').removeAttribute('href'); $('#play').style.display='none'; $('#try').style.display='none' }
+function escapeGallery(typing=false){
+ const aside=$('aside');
+ if(embedded&&!typing&&!aside.classList.contains('open'))parent.postMessage({arena:'close'},'*');
+ else aside.classList.remove('open');
+}
 const PLAY=D.play||'play.html',shelf=$('#shelf');let ready=false,order=[];
 const head=g=>({tier:()=>({title:`Tier ${TIERS[g.key-1]}`,tier:g.key}),house:()=>({title:ABOUT.houses[g.key],house:g.key}),trigger:()=>({title:now.triggers[g.key].name,icon:[true,g.key],house:now.triggers[g.key].colour||''}),
  ability:()=>({title:now.abilities[g.key].name,icon:[false,g.key],house:now.abilities[g.key].colour}),none:()=>({title:''})})[f.group]();
@@ -80,10 +87,15 @@ function mark(){if(!ready)return;const h=me&&hero(me);
  shelf.contentWindow.postMessage({arena:'show',wish:{content:JSON.stringify(now),groups:order,chosen:me||'',linked:h?[...new Set([...wakes(now,h),...wokenBy(now,h)].map(l=>l.hero.name))]:[],changed:Object.keys(tune.heroes||{})}},'*')}
 const turn=d=>{const all=order.flatMap(g=>g.names),n=all[(all.indexOf(me)+d+all.length)%all.length];if(n)pickHero(n,false)};
 addEventListener('message',e=>{if(e.source!==shelf.contentWindow||!e.data)return;const m=e.data;if(m.arena==='ready'){ready=true;mark()}else if(m.arena==='pick'&&hero(m.hero))pickHero(m.hero);
- else if(m.arena==='key')m.key==='/'?$('#q').focus():m.key==='Escape'?$('aside').classList.remove('open'):turn(m.key==='ArrowRight'?1:-1)});
+ else if(m.arena==='key')m.key==='/'?$('#q').focus():m.key==='Escape'?escapeGallery():turn(m.key==='ArrowRight'?1:-1)});
 const links=(l,none)=>l.length?`<div class="links">${l.map(l=>`<button data-hero="${l.hero.name}" class="${l.maybe?'maybe':''}" style="--c:${ink(l.hero.ability)}" title="${l.maybe?(V2?'Depends on the target, resources or outcome':'Only if someone falls or gets hurt'):''}">${esc(called(l.hero.name))}</button>`).join('')}</div>`:`<p class="t" style="margin:0">${none}</p>`;
 const sides=(part,s,placed)=>`<div class="sides">${arrows(s,placed).map(([d,t])=>`<span>${WAY[d]}</span><b>${esc(side(part,t))}</b>`).join('')}</div>`;
 const opts=(o,v)=>Object.entries(o).map(([k,n])=>`<option value="${k}"${String(v)===k?' selected':''}>${esc(n)}</option>`).join('');
+function incoming(h,from){
+ const event=V2&&({eshield:'An enemy gains Shield',esummon:'An enemy is summoned',edeath:'An enemy dies',adeath:BASE.rules_version===3?'Another ally dies':'A neighbouring ally dies',taken:'This unit takes damage',strike:'Its own strikes',start:'The battle begins'})[h.trigger];
+ if(!event)return '<h3>Woken by '+from.length+'</h3>'+links(from,'Nobody yet');
+ return '<h3>Woken by</h3><p class="t">'+event+'</p>'+(from.length?links(from):'');
+}
 function detail(){const a=$('aside');if(!me){a.innerHTML='';return}
  const h=hero(me),w=was(me),t=now.triggers[h.trigger],b=now.abilities[h.ability],old=(k,say)=>h[k]===w[k]?'':`was ${esc(say?say(w[k]):w[k])}`;
  const num=(k,n)=>`<label class="${old(k)&&'moved'}">${n}<input class="field" type="number" inputmode="numeric" min="1" max="999" data-field="${k}" value="${h[k]}" style="color:${k==='p'?'var(--gold)':k==='hp'?'var(--life)':ink(h.ability)}"><span class="was">${old(k)}</span></label>`;
@@ -100,7 +112,7 @@ function detail(){const a=$('aside');if(!me){a.innerHTML='';return}
  ${pick('side','Direction',directions,v=>WAY[v])}
  ${pick('ability','Ability',abilities,v=>now.abilities[v].name)}</div>
  <section><div class="say"><span style="color:${tint(h.trigger)}">${icon(1,h.trigger)}</span><div><b>${esc(t.name)}</b>${esc(ABOUT.triggers[h.trigger])}${V2||times(t.mult)==='×1'?'':` It counts ${times(t.mult)}.`}</div></div><div class="say" style="color:${ink(h.ability)}">${icon(0,h.ability)}<div><b>${esc(b.name)} ${WAY[h.side]} ${esc(whom(h))}</b><span style="color:var(--ink)">${esc(ABOUT.abilities[h.ability].replaceAll('{n}','n'))}</span></div></div><p class="sum">n = ${esc(sum(now,h))}</p></section>
- <section><h3>Woken by ${from.length}</h3>${links(from,h.trigger==='start'?'Nobody needed':h.trigger==='strike'?'Its own strikes':h.trigger==='taken'?'Enemy hits':'Nobody yet')}</section><section><h3>Wakes ${to.length}</h3>${links(to,'Nobody')}</section>
+ <section>${incoming(h,from)}</section><section><h3>Wakes ${to.length}</h3>${links(to,'Nobody')}</section>
  <section><h3>What can hang on ${esc(b.name)}</h3>${sides(h.ability,b.sides,V2?h.side:undefined)}</section>`;watch()}
 function filters(){const chip=(set,v,body,name,c='')=>`<button class="chip" aria-pressed="${f[set].includes(v)}" data-set="${set}" data-v="${v}" title="${esc(name)}" aria-label="${esc(name)}" style="${c&&`color:${c}`}">${body}</button>`,on=s=>f[s].length?' on':'';
  $('#filters').innerHTML=`<div class="set${on('tiers')}">${TIERS.map((t,i)=>chip('tiers',i+1,t,`Tier ${t}`)).join('')}</div><div class="set${on('triggers')}">${Object.entries(now.triggers).map(([k,d])=>chip('triggers',k,icon(1,k),d.name,tint(k))).join('')}</div><div class="set${on('abilities')}">${Object.entries(now.abilities).map(([k,d])=>chip('abilities',k,icon(0,k),d.name,ink(k))).join('')}</div>${tune.heroes?`<button class="chip" style="padding:0 10px;color:var(--gold)" aria-pressed="${f.changed}" id="changed">Changed</button>`:''}${f.tiers.length||f.triggers.length||f.abilities.length||f.changed||f.q?'<button class="quiet" data-clear>Clear</button>':''}`}
@@ -157,7 +169,7 @@ document.addEventListener('change',e=>{const d=e.target.dataset,v=e.target.value
  else if(e.target.id==='group'||e.target.id==='sort'){f[e.target.id]=v;keep.set(KEY+'-view',f);list()}});
 $('#q').addEventListener('input',e=>{f.q=e.target.value;filters();list()});
 addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey||e.altKey)return;const typing=e.target.matches('input,select');
- if(e.key==='/'&&!typing){e.preventDefault();$('#q').focus()}else if(e.key==='Escape'){$('aside').classList.remove('open');if(e.target===$('#q')&&f.q){f.q=$('#q').value='';filters();list()}}
+ if(e.key==='/'&&!typing){e.preventDefault();$('#q').focus()}else if(e.key==='Escape'){escapeGallery(typing);if(e.target===$('#q')&&f.q){f.q=$('#q').value='';filters();list()}}
  else if(!typing&&tab==='heroes'&&/^Arrow(Left|Right)$/.test(e.key)){e.preventDefault();turn(e.key==='ArrowRight'?1:-1)}});
 // One film holds every portrait. The large one beside the numbers is its own corner of it.
 const film=$('#cast'),seen=new Set(),eye=new IntersectionObserver(l=>{for(const e of l)e.isIntersecting?(seen.add(e.target),paint(e.target)):seen.delete(e.target)},{rootMargin:'80px'});

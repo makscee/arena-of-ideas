@@ -9,7 +9,7 @@ T="${CARGO_TARGET_DIR:-$PWD/target}"
 OUT=alchemy/out
 P=lab; O=index.html; ONLY=; HOST=; POOL=
 for a in "$@"; do case "$a" in
-  play) P=web; O=play.html;; data) ONLY=1;; host) HOST=1;; weave-90) POOL=$a;;
+  play) P=web; O=play.html;; data) ONLY=1;; host) HOST=1;; weave-90|second-90) POOL=$a;;
   *) echo "Unknown build option: $a" >&2; exit 1;;
 esac; done
 if [ -n "${ALCHEMY_TRIAL:-}" ] && [ -n "$HOST" ]; then
@@ -17,21 +17,23 @@ if [ -n "${ALCHEMY_TRIAL:-}" ] && [ -n "$HOST" ]; then
 fi
 if [ -n "$POOL" ]; then
   if [ "$P" != web ] || [ -z "$HOST" ] || [ -n "$ONLY${ALCHEMY_LEGACY:-}" ]; then
-    echo "Use alchemy/build.sh play host weave-90 without legacy or data flags" >&2; exit 1
+    echo "Use alchemy/build.sh play host weave-90 or second-90 without legacy or data flags" >&2; exit 1
   fi
-  # Only the selected frozen roster can enter the v2 site. Regrow the playing
+  # Only a frozen roster can enter the site. Regrow the playing
   # tower in a fresh directory, even when the portrait atlas is already cached.
-  ALCHEMY_TRIAL="$PWD/target/first-pool/site/$POOL"
+  SET=first-pool
+  if [ "$POOL" = second-90 ]; then SET=second-playtest; fi
+  ALCHEMY_TRIAL="$PWD/target/$SET/site/$POOL"
   mkdir -p "$ALCHEMY_TRIAL"
   field=$(mktemp -d "$ALCHEMY_TRIAL/field.XXXXXXXX")
   trap 'rm -rf "$field"' EXIT
-  cp "alchemy/first-pool/frozen/$POOL.json" "$ALCHEMY_TRIAL/content.json"
+  cp "alchemy/$SET/frozen/$POOL.json" "$ALCHEMY_TRIAL/content.json"
   cargo run --quiet --locked --release -p arena_alchemy --example pool_eval -- \
     "$ALCHEMY_TRIAL/content.json" "$field" 853000 0 rollout
   mv "$field/tower.json" "$ALCHEMY_TRIAL/tower.json"
 fi
 if [ -n "${ALCHEMY_TRIAL:-}" ]; then
-  # Private and hosted v2 builds share validation and portrait rendering.
+  # Private and hosted builds share validation and portrait rendering.
   ALCHEMY_TRIAL="$(cd "$ALCHEMY_TRIAL" && pwd -P)"
   export ALCHEMY_TRIAL
   test -s "$ALCHEMY_TRIAL/content.json" && test -s "$ALCHEMY_TRIAL/tower.json" || exit 1
@@ -73,9 +75,9 @@ if trial:
     if legacy:
         if 'rules_version' in c or 'rules_version' in tower:
             sys.exit('Only unversioned historical content can use ALCHEMY_LEGACY')
-    elif c.get('rules_version')!=2 or tower.get('rules_version')!=2:
-        sys.exit('A private trial requires v2 content and a v2 tower. For the historical fixture set ALCHEMY_LEGACY=1.')
-    data['trial']=1 if legacy else 2
+    elif c.get('rules_version') not in (2,3) or tower.get('rules_version')!=c['rules_version']:
+        sys.exit('A private trial requires matching v2 or v3 content and tower. For the historical fixture set ALCHEMY_LEGACY=1.')
+    data['trial']=1 if legacy else c['rules_version']
     cases=None if host else read(os.path.join(trial,'examples.json'))
     if cases:
         examples=json.loads(cases)
@@ -83,9 +85,14 @@ if trial:
         data['examples']=examples
     assert page.count("KEY='arena-alchemy'")==1
     key='arena-alchemy' if host else 'arena-alchemy-trial'
-    if not legacy: key+='-v2-'+data['data']
+    if not legacy: key+=f"-v{data['trial']}-"+data['data']
     page=page.replace("KEY='arena-alchemy'",f"KEY='{key}'")
     if not host: page=page.replace('<title>Arena</title>','<title>Arena · Playtest</title>')
+corners=read('alchemy/corners.js')
+if data.get('trial')==3:
+    if not corners: sys.exit('Missing playtest menu')
+    font='data:font/ttf;base64,'+b64(open('game/assets/fonts/SometypeMono-Bold.ttf','rb').read())
+    page=page.replace('/* GAME_CORNERS */',(corners or '').replace('CORNER_FONT',font))
 import re
 js=open('alchemy/sound.js').read()
 files=sorted(set(re.findall(r":\['(\w+)',",js)))
@@ -102,7 +109,7 @@ def fill(how):
 def inside(k,name,b):
     return b.decode() if k=='SOUND_FILES' else 'data:text/javascript;base64,'+b64(b) if name.endswith('.js') else pack(b)
 open(os.path.join(outdir,o),'w').write(fill(inside))
-if trial and not host:
+if trial and (not host or data.get('trial')==3):
     # Private shares run with an opaque origin. The gallery carries its own
     # read-only shelf, so it never needs credentials for an embedded resource.
     def preview(k,name,b):
@@ -149,6 +156,25 @@ PY
     printf '%s\n' "$STAMP" > "$OUT/cast.stamp"
   fi
 fi
-python3 alchemy/gallery/build.py "$G"
+# For v3 the downloadable game carries a gallery with a read-only shelf.
+# Build it before the hosted gallery, which loads its shelf from /#show.
+if [ "$POOL" = second-90 ]; then python3 alchemy/gallery/build.py "$O"; fi
+if [ -z "$HOST" ]; then python3 alchemy/gallery/build.py "$G"; fi
+if [ -n "${ALCHEMY_TRIAL:-}" ]; then
+  python3 - "$OUT" "$O" <<'PYGAME'
+from pathlib import Path
+import base64,gzip,json,sys
+out=Path(sys.argv[1])
+if json.loads((out.parent/'content.json').read_text()).get('rules_version')==3:
+    gallery=base64.b64encode(gzip.compress((out/'gallery.html').read_bytes(),6,mtime=0)).decode()
+    game=out/sys.argv[2]
+    page=game.read_text()
+    marker='<script type="module">'
+    assert page.count(marker)==1
+    packed=f'<script type="application/octet-stream" id="pocket-gallery">{gallery}</script>'
+    game.write_text(page.replace(marker,packed+'\n'+marker))
+PYGAME
+fi
+if [ -n "$HOST" ]; then python3 alchemy/gallery/build.py "$G"; fi
 [ -z "$HOST" ] || mv "$OUT/gallery.html" alchemy/out/host/heroes.html
 echo "$OUT/$O"

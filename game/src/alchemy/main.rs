@@ -48,6 +48,7 @@ pub mod page {
         /// What starts to sound on this frame, as JSON.
         pub fn gameSound(s: &str);
         /// The gallery: what it wants to see since the last frame as JSON or nothing, how far it has scrolled, and what it hears back.
+        pub fn gameStageWidth() -> f32;
         pub fn gameShelf() -> String;
         pub fn gameScroll() -> f32;
         pub fn gameTold(s: &str);
@@ -76,6 +77,9 @@ pub mod page {
     pub fn gameSave(_: &str) {}
     pub fn gameTrace(_: &str) {}
     pub fn gameSound(_: &str) {}
+    pub fn gameStageWidth() -> f32 {
+        0.
+    }
     pub fn gameShelf() -> String {
         String::new()
     }
@@ -106,7 +110,7 @@ struct Portrait;
 
 fn main() {
     let v: serde_json::Value = serde_json::from_str(&page::gameSetup()).unwrap_or_default();
-    let trial = v["trial"] == 2;
+    let trial = matches!(v["trial"].as_u64(), Some(2 | 3));
     content::load(v["content"].as_str(), trial);
     // A gallery experiment uses the packaged opponents as a fixed comparison.
     // Always check their fingerprint against the original roster before tuning.
@@ -179,12 +183,25 @@ fn portrait(commands: &mut Commands, quad: &Handle<Mesh>, look: &str, shaders: &
         ))
         .id()
 }
+/// The shelf's minimum scale, touch coordinates and scroll offset are in
+/// CSS pixels. Those can differ from Bevy points on a high-DPI canvas.
+fn shelf_width(window: &Window) -> f32 {
+    let css = page::gameStageWidth();
+    if css > 0. { css } else { window.width().max(1.) }
+}
 /// The board is 1280 by 720 points and grows or shrinks with the window, and every real pixel is drawn.
 fn zoom(window: &Window, shelf: bool) -> f32 {
-    if shelf {
-        return shelf::zoom(window.width());
+    // On a high-DPI canvas the logical width can be well below 256 points.
+    // A lower bound on zoom would crop the board while the pointer still
+    // addresses all 1280 × 720 points. Only a hidden canvas needs a fallback.
+    if window.width() <= 0. || window.height() <= 0. {
+        return 1.;
     }
-    (window.width() / score::W).min(window.height() / 720.).max(0.2)
+    if shelf {
+        let css = shelf_width(window);
+        return shelf::zoom(css) * window.width() / css;
+    }
+    (window.width() / score::W).min(window.height() / 720.)
 }
 fn fit(window: Single<&Window>, play: Res<Play>, mut settings: Query<&mut EguiContextSettings>) {
     let z = zoom(&window, play.shelf.is_some());
@@ -215,7 +232,7 @@ fn draw(mut contexts: EguiContexts, window: Single<&Window>, mut play: ResMut<Pl
         }
         if let Some(shelf) = &mut play.shelf {
             let table = &play.game.table;
-            return shelf.frame(&mut Stage::new(ui, &mut bodies), zoom(&window, true), t, &page::gameHand(), &table.run, &table.tower);
+            return shelf.frame(&mut Stage::new(ui, &mut bodies), shelf::zoom(shelf_width(&window)), t, &page::gameHand(), &table.run, &table.tower);
         }
         play.game.frame(&mut Stage::new(ui, &mut bodies), t, &page::gameHand(), &page::gameKeys());
     });

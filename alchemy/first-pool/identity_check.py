@@ -95,7 +95,7 @@ def check_ui():
 
 def check_pool(path, rows, abilities):
     pool = json.loads(path.read_text())
-    assert pool["rules_version"] == 2, path
+    assert pool["rules_version"] in (2, 3), path
     by_name = {r["name"]: r["house"] for r in rows}
     heroes = pool["heroes"]
     assert heroes and len(heroes) == len({h["name"] for h in heroes}), path
@@ -194,7 +194,7 @@ def inspect(out, rows, palette, abilities, masks):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--pool", action="append", type=Path, default=[], help="additional v2 content.json to audit")
+    parser.add_argument("--pool", action="append", type=Path, default=[], help="additional v2/v3 content.json to audit")
     parser.add_argument("--render", type=Path, help="directory for native GPU sheets and pairs.csv (needs NumPy)")
     args = parser.parse_args()
     rows = check_sources()

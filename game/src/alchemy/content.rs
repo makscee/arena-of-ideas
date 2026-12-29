@@ -51,7 +51,7 @@ pub fn load(json: Option<&str>, trial: bool) {
 }
 /// Other numbers from now on, if the rules can work with them.
 pub fn change(json: &str) {
-    match if rules().rules_version == 2 { al::Content::load_trial(json) } else { al::Content::load(json) } {
+    match if rules().rules_version >= 2 { al::Content::load_trial(json) } else { al::Content::load(json) } {
         Ok(c) => drop(put(build(c))),
         Err(e) => bevy::log::error!("content: {e}"),
     }

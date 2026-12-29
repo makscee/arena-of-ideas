@@ -39,7 +39,15 @@ fn coins(pen: &Pen, tb: &Table) {
         // Those that would go are lit while something to buy is in the hand.
         let hot = go.contains(&i) && !tb.over();
         let new = ramp(t, c.born, 0.12);
-        coin(pen, c.at.x + vec2((t * 60.).sin() * 3. * shy, 0.), 6.4 * if hot { 1.15 } else { 1. }, if hot { 1. } else { 0.72 }, k * new);
+        let at = c.at.x + vec2((t * 60.).sin() * 3. * shy, if hot { -5. } else { 0. });
+        if hot {
+            coin(pen, at, 6.5, 1., k * new);
+            pen.ring(at, 5.7, 1.5, Color32::WHITE, k * new);
+        } else {
+            // Keep the remaining coins countable. The lifted ones are the exact
+            // coins yard::count will send to the purchase on release.
+            coin(pen, at, 6.4, if price > 0 { 0. } else { 0.72 }, k * new);
+        }
     }
     if own.is_empty() && shy > 0. && !tb.over() {
         // Nothing left to shake: the places of the coins that are missing.
@@ -81,12 +89,13 @@ fn hearts(pen: &Pen, tb: &Table) {
     let long = Table::pause(false);
     let q = lost.map_or(0., |m| smooth(ramp(m, 0., 0.3)) * (1. - smooth(ramp(m, long - 0.36, 0.36))));
     let n = tb.lives();
+    let left = if content::rules().rules_version >= 3 { 92. } else { 20. };
     for i in 0..tb.face.spare {
         // Banked: a win that finds one missing puts it back.
-        heart(pen, pos2(24. + 21. * n as f32 + 14. * i as f32, 22.), 5., true, mix(0.35, 0.7, tb.shop));
+        heart(pen, pos2(left + 4. + 21. * n as f32 + 14. * i as f32, 22.), 5., true, mix(0.35, 0.7, tb.shop));
     }
     for i in 0..n {
-        let edge = pos2(20. + 21. * i as f32, 22.);
+        let edge = pos2(left + 21. * i as f32, 22.);
         let mid = pos2(W * 0.5 + (i as f32 - tb.face.lives as f32) * 62., 300.);
         let at = mixp(edge, mid, q);
         let r = mix(8., 25., q);

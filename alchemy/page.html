@@ -1,4 +1,4 @@
-<!doctype html><meta charset="utf-8"><title>Arena</title>
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Arena</title>
 <style>html,body{height:100%;margin:0;overflow:hidden;background:#000}body{display:grid;place-items:center}#stage{width:min(100vw,177.778vh);height:min(56.25vw,100vh);cursor:none;touch-action:none}canvas{display:block;outline:none;cursor:none!important}
 .show,.show body{height:auto;overflow:visible}.show body{display:block;place-items:normal}.show #all{min-height:100vh;width:100%}.show #stage{position:sticky;top:0;width:100%;height:100vh;touch-action:pan-y}
 #wait{position:fixed;left:50%;top:50%;width:44px;height:44px;margin:-22px;border-radius:50%;border:2px solid #c4d6ff55;box-sizing:border-box;animation:b 1.2s infinite ease-in-out}@keyframes b{50%{opacity:.25}}
@@ -20,7 +20,7 @@ const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 // Everything is either in this page or, on the site, in a file of its own beside it.
 const unzip=async s=>new Response((s.startsWith('./')?(await fetch(s)).body:new Blob([bytes(s)]).stream()).pipeThrough(new DecompressionStream('gzip')));
 const wasm=unzip('GZIP_WASM'),data=await(await unzip('GZIP_DATA')).json();
-if(tune){if(data.trial===2)data.original=data.content;const c=JSON.parse(data.content);for(const h of c.heroes)Object.assign(h,tune.heroes?.[h.name]);for(const k in tune.triggers)Object.assign(c.triggers[k]||{},tune.triggers[k]);for(const k in tune.rules)if(k in c)c[k]=tune.rules[k];
+if(tune){if(data.trial>=2)data.original=data.content;const c=JSON.parse(data.content);for(const h of c.heroes)Object.assign(h,tune.heroes?.[h.name]);for(const k in tune.triggers)Object.assign(c.triggers[k]||{},tune.triggers[k]);for(const k in tune.rules)if(k in c)c[k]=tune.rules[k];
  data.content=JSON.stringify(c);data.data+=hash.get('tune');const p=document.createElement('p');p.id='tuned';p.textContent='Your numbers';document.body.append(p)}
 // A sandboxed page has no storage: then every visit is a new run.
 let save=null;try{if(!fixed)save=localStorage.getItem(KEY)}catch{}
@@ -52,34 +52,48 @@ globalThis.gameTrace=s=>{if(hold)game.trace=JSON.parse(s)};
 // Sound. A browser only lets a page speak after the first click or key. M mutes, and that is remembered.
 const {mixer,decode,render,wav}=await import('SOUND_JS');
 let heard=null;const noise=()=>heard||=(async()=>{const n=JSON.parse(document.getElementById('noise').textContent);return n.from?(await unzip(n.from)).json():n})();
-let mute=false,ctx=null,mix=null,mood=null;try{mute=localStorage.getItem(KEY+'-mute')==='1'}catch{}
+let mute=false,ctx=null,mix=null,mood=null;
+const levels={sound:100,music:100};
+try{
+ mute=localStorage.getItem(KEY+'-mute')==='1';
+ const saved=JSON.parse(localStorage.getItem(KEY+'-levels'));
+ for(const k of Object.keys(levels))if(Number.isInteger(saved?.[k])&&saved[k]>=0&&saved[k]<=100)levels[k]=saved[k];
+}catch{}
+const gains=()=>({mute,sound:(levels.sound/100)**2,music:(levels.music/100)**2});
+function setVolume(k,value){
+ levels[k]=value;mix?.levels(gains());
+ try{localStorage.setItem(KEY+'-levels',JSON.stringify(levels))}catch{}}
 globalThis.gameSound=s=>{const e=JSON.parse(s);if(e.mood)mood=e.mood;if(hold){game.sounds.push([clock,e]);return}
  if(!mix||ctx.state!=='running')return;const t=ctx.currentTime+.004;if(e.mood)mix.mood(t,...e.mood);for(const p of e.play||[])mix.play(t,p)};
 // Opening the device holds up a picture or five, so that happens early and asleep. The first click or key only wakes it.
 if(!hold&&!show){let woken=false,made=null;const make=()=>made||=(async()=>{try{const c=new AudioContext({latencyHint:'interactive'});ctx=c;c.onstatechange=()=>{if(c.state==='running'&&mix&&mood)mix.mood(c.currentTime+.02,...mood)};
-  const m=mixer(c,await decode(await noise()),{mute});m.start(c.currentTime+.05);if(mood)m.mood(c.currentTime+.05,...mood);mix=m}catch{}})();setTimeout(make,900);
+  const m=mixer(c,await decode(await noise()),gains());m.start(c.currentTime+.05);if(mood)m.mood(c.currentTime+.05,...mood);mix=m}catch{}})();setTimeout(make,900);
  const wake=()=>{woken=true;make();if(ctx?.state==='suspended'&&!document.hidden)ctx.resume()};
- for(const e of['pointerdown','pointerup','keydown'])addEventListener(e,wake);
- document.addEventListener('visibilitychange',()=>{if(ctx&&woken)document.hidden?ctx.suspend():ctx.resume()});
+ for(const e of['pointerdown','pointerup','keydown'])addEventListener(e,wake,true);
+ document.addEventListener('visibilitychange',()=>{if(ctx&&woken)document.hidden?ctx.suspend():ctx.resume()});}
+if(!show&&(!hold||data.trial===3)){
  const sign=document.getElementById('mute');let gone;
- addEventListener('keydown',e=>{if(e.code!=='KeyM'||e.repeat||e.metaKey||e.ctrlKey||e.altKey)return;mute=!mute;if(mix)mix.out.gain.setTargetAtTime(mute?0:1,ctx.currentTime,.03);
-  try{localStorage.setItem(KEY+'-mute',mute?'1':'0')}catch{}sign.classList.toggle('off',mute);sign.style.opacity=1;clearTimeout(gone);gone=setTimeout(()=>sign.style.opacity=0,900)})}
+ addEventListener('keydown',e=>{if(e.code!=='KeyM'||e.repeat||e.metaKey||e.ctrlKey||e.altKey)return;mute=!mute;mix?.levels(gains());
+  try{localStorage.setItem(KEY+'-mute',mute?'1':'0')}catch{}sign.classList.toggle('off',mute);document.documentElement.classList.toggle('muted',mute);sign.style.opacity=1;clearTimeout(gone);gone=setTimeout(()=>sign.style.opacity=0,900)})}
 // With the clock held every sound is written down with its frame, and `game.record(seconds)` plays them all into one WAV.
-game.sounds=[];game.record=async s=>wav(await render(game.sounds,s,await noise()));game.sound=()=>({state:ctx?.state,ready:!!mix,mute});
+game.sounds=[];game.record=async s=>wav(await render(game.sounds,s,await noise(),48000,data.trial===3?gains():{}));game.sound=()=>({state:ctx?.state,ready:!!mix,mute,...levels});
 // Every pointer event since the last frame: x, y, and 1 down, 0 up or -1 lost. A fast click is never lost.
 globalThis.gameHand=()=>{const e=game.events;game.events=[];game.drawn=game.stamp;game.stamp=0;return new Float32Array(e.flat())};
 game.hand=(x,y,down)=>game.events.push(game.last=[x,y,down]);
 {const el=document.getElementById('stage');
+ globalThis.gameStageWidth=()=>el.clientWidth;
  const put=(e,down)=>{game.stamp||=e.timeStamp;const r=el.getBoundingClientRect();if(show)return game.hand(e.clientX/game.zoom,e.clientY/game.zoom,down);game.hand((e.clientX-r.left)*1280/r.width,(e.clientY-r.top)*720/r.height,down)};
- if(show)document.documentElement.addEventListener('pointerleave',()=>game.hand(-999,-999,0));
  // One pointer holds: whatever a second finger does meanwhile is not the hand.
  let id=null;const other=e=>id!==null&&e.pointerId!==id;
- // Taken away, or gone to another window: nothing was let go here, so whatever is held goes back.
+ // The stage owns gestures. Captured drags keep their pointer even outside it.
  const lost=()=>{if(id===null)return;id=null;game.hand(game.last[0],game.last[1],-1)};
- addEventListener('pointerdown',e=>{if(e.button||id!==null)return;id=e.pointerId;try{el.setPointerCapture(id)}catch{}put(e,1);e.preventDefault()});
- addEventListener('pointermove',e=>{if(other(e))return;if(id!==null&&!(e.buttons&1))return lost();put(e,id===null?0:1)});
- addEventListener('pointerup',e=>{if(e.button||id===null||other(e))return;id=null;put(e,0)});
- addEventListener('pointercancel',e=>{if(!other(e))lost()});addEventListener('blur',lost);document.addEventListener('visibilitychange',()=>{if(document.hidden)lost()});addEventListener('contextmenu',e=>e.preventDefault())}
+ el.addEventListener('pointerdown',e=>{if(e.button||id!==null)return;id=e.pointerId;try{el.setPointerCapture(id)}catch{}put(e,1);e.preventDefault()});
+ el.addEventListener('pointermove',e=>{if(other(e))return;if(id!==null&&!(e.buttons&1))return lost();put(e,id===null?0:1)});
+ el.addEventListener('pointerup',e=>{if(e.button||id===null||other(e))return;id=null;put(e,0)});
+ // Keep a touch inspection visible until another tap.
+ el.addEventListener('pointerleave',e=>{if(id===null&&e.pointerType!=='touch')game.hand(-999,-999,0)});
+ for(const k of ['pointercancel','lostpointercapture'])el.addEventListener(k,e=>{if(!other(e))lost()});
+ addEventListener('blur',lost);document.addEventListener('visibilitychange',()=>{if(document.hidden)lost()});el.addEventListener('contextmenu',e=>e.preventDefault())}
 // The shelf is as high as it has to be and the browser scrolls it. The canvas stays put and draws what is there.
 let wish='';globalThis.gameShelf=()=>{const w=wish;wish='';return w};globalThis.gameScroll=()=>scrollY;
 if(show){game.zoom=1;document.documentElement.classList.add('show');const all=document.createElement('div');all.id='all';document.body.append(all);all.append(document.getElementById('stage'));
@@ -105,6 +119,15 @@ else{const box=document.createElement('pre');box.id='speed';box.hidden=true;docu
   if(z-shown>500){shown=z;rows=rows.filter(r=>z-r.z<4000);const g=rows.map(r=>r.gap).filter(Boolean),c=rows.map(r=>r.cpu),l=rows.map(r=>r.late).filter(Boolean),k=document.getElementById('arena');
    box.textContent=`${(1000*g.length/g.reduce((s,x)=>s+x,0)).toFixed(0)} fps, slowest frame ${mid(g,1)} ms\nscript ${mid(c)} ms, slowest ${mid(c,1)}\nmouse to drawn ${mid(l)} ms, slowest ${mid(l,1)}\nwindow ${innerWidth}x${innerHeight} at ${devicePixelRatio}, picture ${k.width}x${k.height}\n${(navigator.userAgent.match(/(Firefox|Zen|Edg|Chrome|Version)\/[\d.]+/g)||[]).join(' ')||navigator.userAgent}`}});
  addEventListener('keydown',e=>{if(e.key.toLowerCase()==='f'&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.repeat){on=!on;box.hidden=!on;rows=[];last=shown=0;if(on)box.textContent='measuring …'}})}
+if(data.trial===3&&!show&&!hash.has('cast')){
+ globalThis.arenaGalleryURL=async()=>{
+  const packed=document.getElementById('pocket-gallery')?.textContent;
+  if(!packed)return './heroes#in-game';
+  const html=await (await unzip(packed)).text();
+  return URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}))+'#in-game';
+ };
+ /* GAME_CORNERS */
+}
 const mod=await import('BINDGEN_JS');
 await mod.default({module_or_path:await(await wasm).arrayBuffer()});
 </script>

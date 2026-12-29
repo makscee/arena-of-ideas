@@ -13,6 +13,8 @@ use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
 pub const DT: f32 = 1. / 240.;
+/// A movement that far is a drag even if the pointer comes back before release.
+pub const DRAG_DISTANCE: f32 = 9.;
 /// How long two star systems whirl around each other, and when they come to rest side by side.
 pub const WHIRL: f32 = 0.95;
 pub const BURST: f32 = 0.6;
@@ -365,6 +367,10 @@ pub struct Table {
     pub aimed: f32,
     pub grabbed: f32,
     grip: Pos2,
+    moved: bool,
+    /// A tap inspects a node. Movement still picks up the original piece.
+    tap_node: Option<Held>,
+    tap_field: bool,
     pub hand: Hand,
     /// How fast it moves, in pixels a second.
     pace: f32,
@@ -539,6 +545,9 @@ impl Table {
             aimed: 0.,
             grabbed: 0.,
             grip: Pos2::ZERO,
+            moved: false,
+            tap_node: None,
+            tap_field: false,
             hand: Hand::default(),
             pace: 0.,
             sky: false,
@@ -733,9 +742,16 @@ impl Table {
     }
     /// How many coins go if the hand does what it is about to do.
     pub fn price(&self) -> u32 {
-        let shop = self.held_unit().and_then(|h| self.unit(h)).is_some_and(|u| !u.ours());
-        let stack = matches!(self.aim, Aim::Stack(_));
-        if shop { if stack { data().stack } else { data().cost } } else if self.near_roll > 0.5 { data().reroll } else { 0 }
+        let cost = match &self.held {
+            Some(Held::Unit(id, _)) if self.unit(id).is_some_and(|u| matches!(u.home, Home::Offer(_))) => match self.aim {
+                Aim::Slot(_) | Aim::Bench(_) => data().cost,
+                Aim::Stack(_) => data().stack,
+                _ => 0,
+            },
+            None if self.near_roll > 0.5 && !self.hand.down => data().reroll,
+            _ => 0,
+        };
+        if self.face.gold >= cost && !self.over() && self.fight.is_none() { cost } else { 0 }
     }
     /// The ability of that unit that would grow.
     pub fn stacks(&self, id: &str) -> Option<String> {
@@ -1032,19 +1048,26 @@ impl Table {
         let mut joined = None;
         let aim = match &self.held {
             None => Aim::Home,
+            _ if b.shelf.is_none() && !Rect::from_min_size(Pos2::ZERO, vec2(W, 720.)).contains(p) => Aim::Home,
             Some(Held::Unit(id, _)) => {
                 // The smaller ones on the bench have their sky lower.
                 let low = self.units.iter().any(|u| u.benched() && u.id != *id && (p.x - u.at.x.x).abs() < b.wide(&u.data) * WAITS * 0.5 + 6.);
                 let line = b.g.unit_y - b.g.r * if low { 2.2 * WAITS - 1.1 } else { 1.12 };
-                self.sky = p.y < line + if self.sky { 14. } else { -14. };
+                // A shop drop at the edge of a slot must give the same answer whether
+                // the offer arrived from above or straight across the table.
+                let shop = self.unit(id).is_some_and(|u| !u.ours());
+                self.sky = p.y < line + if self.sky && !shop { 14. } else { -14. };
                 let Some(me) = self.unit(id) else { return };
-                let shop = !me.ours();
                 if shop && !self.affords(me) {
                     Aim::Home
                 } else if !shop && (p - b.coins()).length() < if self.aim == Aim::Sell { 74. } else { 60. } {
                     Aim::Sell
                 } else if let Some(i) = self.bench_under(p, me) {
-                    if me.home == Home::Bench(i) { Aim::Home } else { Aim::Bench(i) }
+                    if me.home == Home::Bench(i) || (data().rules_version >= 3 && !shop && self.on_bench(i).is_none()) {
+                        Aim::Home
+                    } else {
+                        Aim::Bench(i)
+                    }
                 } else if self.sky {
                     let mut best: Option<(f32, &Unit)> = None;
                     for u in self.units.iter().filter(|u| u.id != *id && u.ours()) {
@@ -1052,14 +1075,14 @@ impl Table {
                         let z = z * self.span(u);
                         let (mid, far) = (mid * self.span(u), far * self.span(u));
                         let same = matches!(&self.aim, Aim::Fuse(x) | Aim::Stack(x) | Aim::Shun(x) if *x == u.id);
-                        let reach = far + if same { 128. } else { 98. } * z;
+                        let reach = far + if same && !shop { 128. } else { 98. } * z;
                         let d = (u.at.x + mid - p).length() / reach;
                         if d < 1. && best.as_ref().is_none_or(|b| d < b.0) {
                             best = Some((d, u));
                         }
                     }
                     // Only passing through is not an offer.
-                    let best = best.filter(|b| self.pace < 520. || !self.hand.down || matches!(&self.aim, Aim::Fuse(x) | Aim::Stack(x) | Aim::Shun(x) if *x == b.1.id));
+                    let best = best.filter(|b| shop || self.pace < 520. || !self.hand.down || matches!(&self.aim, Aim::Fuse(x) | Aim::Stack(x) | Aim::Shun(x) if *x == b.1.id));
                     match best {
                         Some((_, u)) if matches!(&self.aim, Aim::Fuse(x) | Aim::Stack(x) if *x == u.id) => self.aim.clone(),
                         Some((_, u)) => match rules::meet(&u.data, &me.data) {
@@ -1079,36 +1102,13 @@ impl Table {
                             },
                             _ => Aim::Shun(u.id.clone()),
                         },
+                        // Above an empty place there is nothing to stack on. An offer
+                        // released on our side belongs in the row just as it does below.
+                        None if shop => self.row_aim(me, p),
                         None => Aim::Home,
                     }
-                } else if shop && !self.rich() {
-                    Aim::Home
-                } else if p.x < W * 0.5 + 10. {
-                    let others: Vec<f32> = self.row().iter().filter(|u| u.id != *id).map(|u| b.wide(&u.data)).collect();
-                    if others.len() >= data().team_size && me.benched() {
-                        // No room: it takes somebody's place.
-                        let near = |u: &&Unit| (self.places().iter().find(|x| x.0 == u.id).map_or(u.at.x.x, |x| x.1.x) - p.x).abs();
-                        let row = self.row();
-                        let r = (0..row.len()).min_by(|i, j| near(&row[*i]).total_cmp(&near(&row[*j]))).unwrap_or(0);
-                        Aim::Slot(r)
-                    } else if others.len() >= data().team_size {
-                        // Nobody makes way for an offer, but it may wait.
-                        (0..self.run.bench.len()).find(|i| self.seated(*i) && self.on_bench(*i).is_none()).map_or(Aim::Full, Aim::Bench)
-                    } else {
-                        let mine = b.wide(&me.data);
-                        let mut best = (1e9, 0);
-                        for r in 0..=others.len() {
-                            let mut w = others.clone();
-                            w.insert(r, mine);
-                            let d = (b.row(&w)[r].x - p.x).abs() - if self.aim == Aim::Slot(r) { 24. * z } else { 0. };
-                            if d < best.0 {
-                                best = (d, r);
-                            }
-                        }
-                        Aim::Slot(best.1)
-                    }
                 } else {
-                    Aim::Home
+                    self.row_aim(me, p)
                 }
             }
             Some(Held::Tile(id, key, _)) => {
@@ -1139,6 +1139,36 @@ impl Table {
             self.aim = aim;
             self.aimed = self.t;
             self.refresh(false);
+        }
+    }
+    fn row_aim(&self, me: &Unit, p: Pos2) -> Aim {
+        if p.x >= W * 0.5 + 10. || !me.ours() && !self.rich() {
+            return Aim::Home;
+        }
+        let b = self.b;
+        let z = b.g.rest / 72.;
+        let others: Vec<f32> = self.row().iter().filter(|u| u.id != me.id).map(|u| b.wide(&u.data)).collect();
+        if others.len() >= data().team_size && me.benched() {
+            // No room: it takes somebody's place.
+            let near = |u: &&Unit| (self.places().iter().find(|x| x.0 == u.id).map_or(u.at.x.x, |x| x.1.x) - p.x).abs();
+            let row = self.row();
+            let r = (0..row.len()).min_by(|i, j| near(&row[*i]).total_cmp(&near(&row[*j]))).unwrap_or(0);
+            Aim::Slot(r)
+        } else if others.len() >= data().team_size {
+            // Nobody makes way for an offer, but it may wait.
+            (0..self.run.bench.len()).find(|i| self.seated(*i) && self.on_bench(*i).is_none()).map_or(Aim::Full, Aim::Bench)
+        } else {
+            let mine = b.wide(&me.data);
+            let mut best = (1e9, 0);
+            for r in 0..=others.len() {
+                let mut w = others.clone();
+                w.insert(r, mine);
+                let d = (b.row(&w)[r].x - p.x).abs() - if self.aim == Aim::Slot(r) { 24. * z } else { 0. };
+                if d < best.0 {
+                    best = (d, r);
+                }
+            }
+            Aim::Slot(best.1)
         }
     }
     /// The slot of the bench under the hand, if it can take what the hand holds.
@@ -1186,7 +1216,7 @@ impl Table {
     }
     /// New offers, for a coin.
     pub fn reroll(&mut self) {
-        if self.held.is_some() || self.merge.is_some() || self.fight.is_some() || self.run.over {
+        if self.held.is_some() || self.tap_node.is_some() || self.merge.is_some() || self.fight.is_some() || self.run.over {
             return;
         }
         if self.act(Action::Reroll) {
@@ -1201,7 +1231,7 @@ impl Table {
     }
     /// To the fight.
     pub fn go(&mut self) {
-        if self.held.is_some() || self.fight.is_some() || self.run.over {
+        if self.held.is_some() || self.tap_node.is_some() || self.fight.is_some() || self.run.over {
             return;
         }
         if let Some(m) = &mut self.merge {
@@ -1221,6 +1251,9 @@ impl Table {
     fn press(&mut self) {
         let p = self.hand.at;
         self.grip = p;
+        self.moved = false;
+        self.tap_field = false;
+        self.tap_node = None;
         self.refused = None;
         if self.fight.is_some() {
             return;
@@ -1239,8 +1272,20 @@ impl Table {
             self.go();
             return;
         }
-        let Some(h) = self.under(p) else { return };
-        self.grab(h);
+        let Some(h) = self.under(p) else {
+            // Reserve taps for the dots, away from the tower, lives, purse and bench.
+            self.tap_field = !self.over() && self.b.shelf.is_none()
+                && p.y > 44. && p.y < self.b.floor_y() && p.x > 40.
+                && !(0..self.run.bench.len()).any(|i| self.seated(i) && (p - self.seat(i)).length() < self.b.g.r);
+            return;
+        };
+        let node = self.unit(h.unit()).is_some_and(|u| u.tiles.iter()
+            .any(|x| x.burn.is_none() && (x.at.x - p).length() < x.size.x * 0.6));
+        if node {
+            self.tap_node = Some(h);
+        } else {
+            self.grab(h);
+        }
     }
     fn grab(&mut self, h: Held) {
         self.sky = false;
@@ -1435,7 +1480,7 @@ impl Table {
             }
         }
         let aim = std::mem::replace(&mut self.aim, Aim::Home);
-        let still = !lost && (self.hand.at - self.grip).length() < 9.;
+        let still = !lost && !self.moved;
         self.aimed = self.t;
         let lift = self.lift.take();
         let joined = self.joined.take();
@@ -1751,6 +1796,12 @@ impl Table {
             self.aim = Aim::Home;
             self.refresh(true);
         }
+        if was && !self.moved && hand.at.distance(self.grip) >= DRAG_DISTANCE {
+            self.moved = true;
+            if let Some(h) = self.tap_node.take().filter(|h| !hand.lost && self.unit(h.unit()).is_some()) {
+                self.grab(h);
+            }
+        }
         if self.held.is_some() {
             self.aim();
         }
@@ -1762,7 +1813,14 @@ impl Table {
         } else if !hand.down && was {
             // Off the board there is nothing to let go onto.
             let board = Rect::from_min_size(Pos2::ZERO, vec2(W, 720.));
-            self.release(hand.lost || !board.contains(hand.at));
+            let lost = hand.lost || !board.contains(hand.at);
+            if self.tap_field && !lost && !self.moved && self.fight.is_none() && self.under(hand.at).is_none() {
+                self.wave(hand.at, 3.);
+                self.say("step", 0.7, 0., hand.at.x);
+            }
+            self.tap_node = None;
+            self.tap_field = false;
+            self.release(lost);
         }
         self.watch();
         self.roll.pull(self.rolls, 1.9, 0.62);
@@ -2508,9 +2566,53 @@ mod tests {
             let mut t = table();
             let was = stands(&t);
             grab(&mut t, false, to);
+            assert_eq!(t.price(), 0);
             t.step(Hand { at: to, down: false, lost: false });
             assert_eq!(stands(&t), was, "{to:?}");
         }
+    }
+    #[test]
+    fn an_offer_crossing_the_slot_edge_can_be_bought_in_one_frame() {
+        for via_sky in [true, false] {
+            let mut t = table();
+            let from = t.units.iter().find(|u| matches!(u.home, Home::Offer(_))).unwrap().at.x;
+            let to = pos2(225., t.b.g.unit_y - t.b.g.r * 1.12);
+            let coins = t.run.gold;
+            t.step(Hand { at: from, down: true, lost: false });
+            if via_sky {
+                t.step(Hand { at: to - vec2(0., 55.), down: true, lost: false });
+            }
+            t.step(Hand { at: to, down: true, lost: false });
+            assert_eq!(t.price(), data().cost);
+            for _ in 0..2 {
+                t.step(Hand { at: to, ..Default::default() });
+            }
+            assert_eq!(t.price(), 0);
+            assert_eq!((t.run.gold, t.run.team.len()), (coins - data().cost, 2));
+        }
+    }
+
+    #[test]
+    fn only_a_tap_on_the_field_sends_a_wave() {
+        let mut t = table();
+        let was = stands(&t);
+        let empty = pos2(290., 142.);
+        let offer = t.units.iter().find(|u| matches!(u.home, Home::Offer(_))).unwrap();
+        let (node, portrait) = (offer.tiles[0].at.x, offer.at.x);
+        t.waves.clear();
+        t.cries.clear();
+        for (at, drag, lost) in [(empty, true, false), (empty, false, true), (node, false, false),
+                                  (portrait, true, false), (t.b.coins(), false, false), (empty, false, false)] {
+            t.step(Hand { at, down: true, lost: false });
+            if drag {
+                t.step(Hand { at: at + vec2(24., 0.), down: true, lost: false });
+            }
+            t.step(Hand { at, down: false, lost });
+        }
+        assert_eq!(stands(&t), was);
+        let taps: Vec<_> = t.waves.iter().filter(|w| w.force == 3.).map(|w| w.at).collect();
+        assert_eq!(taps, vec![empty]);
+        assert_eq!(t.cries.iter().filter(|c| c.kind == "step").count(), 1);
     }
     #[test]
     fn every_action_is_counted_however_long_the_run() {
