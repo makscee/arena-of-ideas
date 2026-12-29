@@ -255,6 +255,10 @@ pub struct Probe {
     /// but leave out its action on the player's side. Never a content option.
     #[serde(skip)]
     pub omit_node: Option<u32>,
+    /// Replay one side of a counter. Bypass abilities sold on heroes with
+    /// this original trigger, even after they keep another seal in a fusion.
+    #[serde(skip)]
+    pub omit_origin: Option<(usize, Trigger)>,
     /// Offline factorial rematches only. Count successful nodes on each unit.
     #[serde(skip)]
     pub count_nodes: bool,
@@ -330,6 +334,7 @@ impl Probe {
         // Skipped replay annotations must not make a probe block appear.
         Self {
             omit_node: None,
+            omit_origin: None,
             count_nodes: false,
             limit_sources: None,
             shelf: None,

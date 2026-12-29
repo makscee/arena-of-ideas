@@ -185,6 +185,10 @@ verifies the chosen overlay and saves its digest. For a different
 submission, run `intake` directly. The generic assessment does not
 require a particular development screen.
 
+The [counter rematches](../REPLIES.md) separate a team's active listener
+from the actions originally sold on those heroes. The comparison keeps
+all nominees, even if they failed their original confirmation.
+
 ## Run the whole study
 
 [reproduce.sh](reproduce.sh) accepts the original study directory, a new
@@ -197,7 +201,7 @@ set `PROPOSAL` to a validated overlay and use the intake stage directly.
 ```sh
 Z=crates/arena_alchemy/theory/expansion
 bash "$Z/reproduce.sh" "$D" "$O" 3 build tune screen refine carry trim inherited sources solos shortlist
-bash "$Z/reproduce.sh" "$D" "$O" 3 intake audit limits alternatives foresight continuity refresh stacks theft recruit
+bash "$Z/reproduce.sh" "$D" "$O" 3 intake audit limits replies alternatives foresight continuity refresh stacks theft recruit
 bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance simple bookmarks play
 ```
 

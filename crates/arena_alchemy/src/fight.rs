@@ -1259,11 +1259,21 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             } else {
                 None
             };
-            if side == 0
-                && (self.content.law.probe.omit_node == Some(node.key)
-                    || self.content.law.probe.mute_colour.is_some_and(|colour| {
+            let probe = &self.content.law.probe;
+            if (side == 0
+                && (probe.omit_node == Some(node.key)
+                    || probe.mute_colour.is_some_and(|colour| {
                         self.content.abilities[&node.ability].colour == colour
-                    }))
+                    })))
+                || probe.omit_origin.is_some_and(|(who, trigger)| {
+                    // One ability per colour. A stack supplies no portrait.
+                    side == who
+                        && u.looks.iter().any(|name| {
+                            self.content
+                                .hero(name)
+                                .is_some_and(|h| h.trigger == trigger && h.ability == node.ability)
+                        })
+                })
             {
                 if i + 1 < u.nodes.len() {
                     self.chain(q, at, i as i8, Number::cap(a, from.c), target, None);
