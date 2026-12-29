@@ -364,6 +364,70 @@ class DeathSources(unittest.TestCase):
         self.assertEqual(results["first"]["fullPerStart"], 25)
         self.assertEqual(results["noReturnEither"]["boards"], 1)
 
+    def test_refusal_splits_all_starts_by_equipment_and_late_resolution(self):
+        from expansion.avoid import score
+
+        def row(i, cleared, equipped, acted):
+            reached = i > 0
+            return {
+                "seed": 100 + i,
+                "floors": 10 if reached else 7,
+                "tests": 2 if reached else 0,
+                "fixed": 2 if reached else 0,
+                "versus": [[2, 2], [0, 0]] if reached else [[0, 0], [0, 0]],
+                "purchases": [],
+                "supply": False,
+                "heard": 0,
+                "any": False,
+                "used": False,
+                "grow": False,
+                "listen": False,
+                "returned": False,
+                "drops": 0,
+                "declined": 1,
+                "cleared": cleared,
+                "pair9": equipped,
+                "pair_active": acted,
+            }
+
+        rows = [
+            row(0, False, False, False),
+            row(1, True, True, False),
+            row(2, True, False, True),
+            row(3, True, False, False),
+            row(4, False, True, True),
+        ]
+        result = score(rows, True, 15, {"heroes": []}, 100, 5, [{"team": []}])
+        self.assertEqual(result["clear"], 60)
+        self.assertEqual(result["otherClear"], 40)
+        self.assertEqual(result["pairClear"], 20)
+        self.assertEqual(result["inactiveClear"], 40)
+        self.assertEqual(result["actedClear"], 20)
+        self.assertEqual(result["neitherClear"], 20)
+
+    def test_replay_preserves_outcomes_and_respects_fusion_ambiguity(self):
+        from expansion.verify_refusal import same_run
+
+        heroes = {
+            "s": {"trigger": "strike", "ability": "shield"},
+            "k": {"trigger": "start", "ability": "shield"},
+            "h": {"trigger": "strike", "ability": "heal"},
+        }
+
+        def old(*members):
+            return {"team": [list(members)], "floors": 10, "cleared": True}
+
+        def new(pair, *members):
+            return {**old(*members), "pair9": pair, "pair_active": False}
+
+        for vote in (True, False):
+            same_run(old("k", "h"), new(vote, "k", "h"), heroes)
+        for group, vote in ((("h",), True), (("s", "h"), False), (("k",), True)):
+            with self.assertRaisesRegex(ValueError, "formation"):
+                same_run(old(*group), new(vote, *group), heroes)
+        with self.assertRaisesRegex(ValueError, "replay changed"):
+            same_run(old("s"), {**new(True, "s"), "cleared": False}, heroes)
+
     def test_copy_controls_and_cost_are_paired_within_fields(self):
         from expansion.avoid import COPIES, METRICS, compare
 

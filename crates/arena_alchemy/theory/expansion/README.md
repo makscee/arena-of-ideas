@@ -220,6 +220,7 @@ bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance simple bookmarks play
 - [How much to trust a simulated shop](WEIGHT.md) tests one weight learned on the original 37 against the eight new arrivals. Run `weight` after both sets of forecasts.
 - [Rose as a first purchase or later reinforcement](ROSE.md) keeps the other bodies fixed through a bounded numerical search and separate whole-pool comparisons on new input seeds.
 - [Strike and Shield](SHIELD.md) separates how often two parts are assembled from how they do afterwards. Use `shield` after `without` to try three different prints of Custodian and isolate its level donations on unchanged teams.
+- [Winning without the usual pairing](REFUSAL.md) checks whether the teams declining both Treant and Plague also used Strike with Shield. The `alternatives` stage records the formation on floor nine and actual use on floors eight to ten.
 - [Leaving one offer out](WITHOUT.md) repeats the whole game without each of the eight selected offers. It separately tests passing Rose in the first shop and declining her for a complete climb. The `without` stage uses the `intake` and `alternatives` results.
 - [The first two floors](FIRST_ROWS.md) separate additions from familiar matchups, stacks and mirrors. The first shop comparison holds gold spent fixed.
 - [Opening draws](OPENING.md) separates the first floor from later fights and tests four other Rose settings in development only.

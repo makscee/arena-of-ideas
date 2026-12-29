@@ -40,6 +40,11 @@ METRICS = [
     "reach",
     "vsBare",
     "vsSupply",
+    "pairClear",
+    "otherClear",
+    "actedClear",
+    "inactiveClear",
+    "neitherClear",
     "growthClear",
     "anyClear",
     "buyEarly",
@@ -66,6 +71,8 @@ def score(rows, decline, mask, c, seed, n, panel):
     for i, r in enumerate(rows):
         assert r["seed"] == seed + i and (r["floors"] >= 9) == bool(r["tests"])
         assert r["tests"] in (0, per) and 0 <= r["fixed"] <= r["tests"]
+        assert not r["pair9"] or r["floors"] >= 9
+        assert not r["pair_active"] or r["floors"] >= 8
         assert [x[0] for x in r["versus"]] == (counts if r["tests"] else [0, 0])
         assert sum(x[1] for x in r["versus"]) == r["fixed"]
         if decline:
@@ -82,6 +89,11 @@ def score(rows, decline, mask, c, seed, n, panel):
         "reach": pct(lambda r: bool(r["tests"])),
         "fixed": pct(lambda r: r["fixed"] / per),
         "clear": pct(lambda r: r["cleared"]),
+        "pairClear": pct(lambda r: r["cleared"] and r["pair9"]),
+        "otherClear": pct(lambda r: r["cleared"] and not r["pair9"]),
+        "actedClear": pct(lambda r: r["cleared"] and r["pair_active"]),
+        "inactiveClear": pct(lambda r: r["cleared"] and not r["pair_active"]),
+        "neitherClear": pct(lambda r: r["cleared"] and not (r["pair9"] or r["pair_active"])),
         "growth9": pct(lambda r: r["grow"]),
         "any9": pct(lambda r: r["any"]),
         "growthClear": pct(lambda r: r["used"] and r["cleared"]),
@@ -92,6 +104,9 @@ def score(rows, decline, mask, c, seed, n, panel):
         "dropped": fmean(r["drops"] for r in rows),
         "initialDeclines": fmean(r["declined"] for r in rows),
     }
+    for a, b in (("pairClear", "otherClear"), ("actedClear", "inactiveClear")):
+        assert abs(d[a] + d[b] - d["clear"]) < 1e-10
+        assert d["neitherClear"] <= d[b]
     for j, key in enumerate(["vsBare", "vsSupply"]):
         d[key] = pct(lambda r, j=j: r["versus"][j][1] / counts[j]) if counts[j] else None
         d[key + "Enemies"] = counts[j] // 2

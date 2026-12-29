@@ -17,6 +17,8 @@ struct ResultRow {
     versus: [[usize; 2]; 2],
     purchases: Vec<(usize, String)>,
     team: Vec<Vec<String>>,
+    pair9: bool,
+    pair_active: bool,
     any: bool,
     grow: bool,
     used: bool,
@@ -107,6 +109,9 @@ impl Trial {
             row.floors += 1;
             if floor == 9 {
                 row.team = r.team.iter().map(|u| u.looks.clone()).collect();
+                row.pair9 = r.team.iter().any(|u| {
+                    u.trigger == T::Strike && u.nodes.iter().any(|n| n.ability == A::Shield)
+                });
                 row.any = r.team.iter().any(|u| u.trigger == T::Anydeath);
                 row.grow = has(&r.team, &[A::Grow, A::Blessing]);
                 row.supply = has(&r.team, &[A::Treant, A::Plague]);
@@ -144,8 +149,28 @@ impl Trial {
                 check_visible(&r, ordinary, self.pair);
             }
             row.wins += usize::from(f.winner == Winner::A);
+            // The log is enabled on floors 8–10. Actor ids are local to
+            // this fight. Count a resolved Shield on the same striker only.
+            let mut fired = Vec::new();
             for e in f.events {
                 match e.kind {
+                    E::Trigger {
+                        unit,
+                        trigger: T::Strike,
+                        ..
+                    } if unit.starts_with('A') && !fired.contains(&unit) => {
+                        fired.push(unit);
+                    }
+                    E::Node {
+                        unit,
+                        ability: A::Shield,
+                        fizzle: false,
+                        ..
+                    } if fired.contains(&unit) => {
+                        assert!(floor >= 8);
+                        assert!(floor != 9 || row.pair9);
+                        row.pair_active = true;
+                    }
                     E::Node {
                         unit,
                         ability: A::Grow | A::Blessing,
