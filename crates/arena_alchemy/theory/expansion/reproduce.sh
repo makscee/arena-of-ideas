@@ -191,6 +191,11 @@ for stage in "$@"; do
    python3 "$T/shop_forecast.py" "$O/intake" score --study "$study" --intake
   done
   ;;
+ weight)
+  for step in learn decide score; do
+    python3 "$Z/weight.py" "$D" "$O" "$step"
+  done
+  ;;
  tower)
   mkdir -p "$P"
   # Only the actual proposal. Keep simulation probes and the original game out of the export.
