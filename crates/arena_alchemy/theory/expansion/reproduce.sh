@@ -91,6 +91,14 @@ for stage in "$@"; do
   done
   python3 "$Z/without.py" "$O" "$D/fields" first
   ;;
+ rose-tier)
+  W=$O/rose-tier
+  python3 "$Z/rose_tier.py" "$O" scan
+  python3 "$Z/rose_tier.py" "$O" grow --jobs "$J"
+  python3 "$T/pool_audit.py" "$W/pool" "$W/duels" "$O/intake/base/fields" --compute --each \
+    --jobs "$J" > "$W/comparison.csv"
+  python3 "$Z/rose_tier.py" "$O" score --jobs "$J"
+  ;;
  shield)
   W=$O/shield
   python3 "$Z/shield.py" "$O" grow --jobs "$J"
