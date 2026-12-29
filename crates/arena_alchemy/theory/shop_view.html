@@ -1,0 +1,207 @@
+<style>
+#offer-view{--up:#007563;--down:#a23f29;color:var(--fg);font-size:1rem;margin:.9rem 0 1.15rem;line-height:1.45;overflow-wrap:anywhere}
+@media(prefers-color-scheme:dark){#offer-view{--up:#70dabe;--down:#ffac93}}
+#offer-view *{box-sizing:border-box}
+#offer-view select,#offer-view button{background:var(--bg);color:var(--fg);border:1px solid var(--line);font-size:1rem;cursor:pointer;min-height:44px;font-family:inherit}
+#offer-view select{width:100%;min-width:0;padding:7px 10px;border-radius:8px;font-weight:600}
+#offer-view .ov-select{display:grid;grid-template-columns:1fr 44px 44px;gap:6px;align-items:center}
+#offer-view button{padding:5px;border-radius:7px}
+#offer-view button:focus-visible,#offer-view select:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+#offer-view button:hover{border-color:var(--acc)}
+#offer-view nav{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;margin:12px 0}
+#offer-view nav button{border:0;border-bottom:3px solid transparent;border-radius:0;color:var(--dim);font-size:.93rem;font-weight:500}
+#offer-view nav button[aria-pressed=true]{color:var(--acc);border-color:var(--acc);background:var(--box)}
+#offer-view .ov-name{font-size:1.2rem;font-weight:600;margin:1.1rem 0 .25rem}
+#offer-view p{margin:8px 0}
+#offer-view .ov-note,#offer-view .ov-range{font-size:.88rem;color:var(--dim)}
+#offer-view .ov-callout{padding:10px 12px;background:var(--box);border-radius:8px;font-size:.95rem;margin-bottom:12px}
+#offer-view .ov-plot{margin:.5rem 0 .9rem}
+#offer-view .ov-row{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) 8.5rem;gap:9px;align-items:center;border-bottom:1px solid var(--line);padding:.55rem 0}
+#offer-view .ov-score{font-variant-numeric:tabular-nums;text-align:right;font-size:1rem}
+#offer-view .ov-score span{display:block}
+#offer-view .ov-metric{height:20px;position:relative;background:linear-gradient(to right,transparent 0 49.6%,var(--dim) 49.6% 50.4%,transparent 50.4%)}
+#offer-view .ov-metric:before{content:"";position:absolute;top:50%;height:1px;left:0;right:0;background:var(--line)}
+#offer-view .ov-metric i{position:absolute;height:4px;top:calc(50% - 2px);background:currentColor;border-radius:1em;opacity:.5}
+#offer-view .ov-metric em{position:absolute;width:10px;height:10px;background:currentColor;top:calc(50% - 5px);border:1px solid var(--bg);border-radius:50%;transform:translateX(-50%)}
+#offer-view .ov-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:1rem 0}
+#offer-view .ov-stat{padding:.65rem;background:var(--box);border-radius:8px}
+#offer-view .ov-stat span{display:block}
+#offer-view .ov-number{font-variant-numeric:tabular-nums;font-weight:600;font-size:1.07rem}
+#offer-view ul{padding-left:20px}
+@media(max-width:580px){
+#offer-view .ov-row{grid-template-columns:minmax(0,1fr) auto;gap:2px 6px}
+#offer-view .ov-metric{grid-column:1;grid-row:2}
+#offer-view .ov-score{grid-column:2;grid-row:1/3;min-width:5.8rem}
+#offer-view .ov-score .ov-range{font-size:.77rem}
+#offer-view nav button{font-size:.83rem;padding:4px 2px}
+#offer-view .ov-stat{padding:6px}
+#offer-view .ov-stat .ov-note{font-size:.8rem}
+#offer-view .ov-grid{gap:4px}
+}
+</style>
+<section id="offer-view" aria-label="Hero studies">
+<div class="ov-select">
+<select aria-label="Choose a hero"></select>
+<button type="button" aria-label="Previous hero">←</button>
+<button type="button" aria-label="Next hero">→</button>
+</div>
+<div class="ov-heading"></div>
+<nav aria-label="Which result to show">
+<button type="button" aria-pressed="true">Buy</button>
+<button type="button" aria-pressed="false">Fight</button>
+<button type="button" aria-pressed="false">Decide</button>
+<button type="button" aria-pressed="false">Team</button>
+</nav>
+<div class="ov-body" aria-live="polite"></div>
+<noscript>Turn on JavaScript for the individual choices. All data is in this file.</noscript>
+<script type="application/json"><!--DATA--></script>
+</section>
+<script>
+(()=>{
+const view=document.getElementById('offer-view');
+const offers=JSON.parse(view.querySelector('script').textContent);
+const chooser=view.querySelector('select');
+const [prev,next,...buttons]=view.querySelectorAll('button');
+const title=view.querySelector('.ov-heading'), body=view.querySelector('.ov-body');
+const present=v=>v!==undefined&&v!==null&&v!==''&&Number.isFinite(Number(v));
+const clean=s=>String(s??'').replaceAll('_',' ');
+const fmt=(x,sign=false)=>present(x)?((+x<-.049?'−':(+x>.049&&sign?'+':''))+Math.abs(+x).toFixed(1)):'–';
+const pc=x=>present(x)?fmt(x)+'%':'not measured';
+const make=(parent,tag,t='',cl='')=>{
+ const n=document.createElement(tag); if(cl)n.className=cl;n.textContent=t;parent.append(n);return n;
+};
+const note=s=>make(body,'p',s,'ov-note');
+const summary=s=>make(body,'p',s,'ov-callout');
+const p=s=>make(body,'p',s);
+let section=0;
+offers.sort((a,b)=>a.type.localeCompare(b.type)||a.id.localeCompare(b.id));
+for(const [id,label] of [['expanded','Proposed additions'],['current','Original library']]){
+ const members=offers.filter(o=>o.type===id);
+ if(!members.length)continue;
+ const group=make(chooser,'optgroup');group.label=label;
+ for(const o of members)make(group,'option',clean(o.id)+' · '+o.ability).value=o.id;
+}
+function stats(items){
+ const g=make(body,'div','','ov-grid');
+ for(const [label,num] of items){
+  const block=make(g,'div','','ov-stat');
+  make(block,'span',num,'ov-number');make(block,'span',label,'ov-note');
+ }
+}
+function chart(rows,smoke){
+ const values=rows.filter(([,r,k])=>r&&present(r[k]));
+ if(!values.length)return;
+ const range=Math.max(2,...values.flatMap(([,r,k])=>smoke?[r[k]]:[r[k],r[k+'Lo'],r[k+'Hi']]).filter(present).map(n=>Math.abs(+n)))*1.13;
+ const pos=n=>50+50*n/range;
+ const panel=make(body,'div','','ov-plot');
+ for(const [label,r,k] of values){
+  const m=+r[k],lo=r[k+'Lo'],hi=r[k+'Hi'],limits=!smoke&&present(lo)&&present(hi);
+  const el=make(panel,'div','','ov-row');make(el,'div',label);
+  const bar=make(el,'div','','ov-metric');bar.setAttribute('aria-hidden','true');
+  const paint=limits&&lo>0?'var(--up)':limits&&hi<0?'var(--down)':'var(--dim)';
+  bar.style.color=paint;
+  if(limits){
+   const line=make(bar,'i');line.style.left=pos(lo)+'%';line.style.width=(pos(hi)-pos(lo))+'%';
+  }
+  make(bar,'em').style.left=pos(m)+'%';
+  const score=make(el,'div','','ov-score');
+  make(score,'span',fmt(m,true)).style.color=paint;
+  if(limits)make(score,'span',fmt(lo)+' to '+fmt(hi),'ov-range');
+ }
+ note(smoke?'Points in fight win rate. These estimates are too early to judge.':
+ 'Each dot is a change in percentage points. The middle line is zero. Ranges show 95% intervals across enemy fields. Treat individual ranges as estimates.');
+}
+function draw(){
+ const h=offers[chooser.selectedIndex]; if(!h)return;
+ const c=h.card,hold=h.hold,r=h.rule,other=h.again,early=h.early,opp=h.reply;
+ title.replaceChildren();body.replaceChildren();
+ make(title,'div',clean(h.id)+' · '+h.trigger+' '+h.side+' '+h.ability,'ov-name');
+ make(title,'div',(h.type==='current'?'Original':'Proposed')+' · Tier '+c.tier+' · '+c.p+' power · '+c.hp+' HP · Level '+c.level,'ov-note');
+ for(const [i,b] of buttons.entries())b.setAttribute('aria-pressed',String(section===i));
+ if(h.smoke&&section===2)summary('This example only checks the tools. The rule has too few observations to judge.');
+ if(section===0){
+  summary(c.shops+' offers on floors '+c.window+'. Pass skips this hero in the current row. Both choices let the bot keep shopping.');
+  stats([['Starts with an offer',pc(c.available)],['Bought and fielded',pc(c.field)],['Legal upgrades',c.stackN+' / '+c.shops]]);
+  p('How much did buying improve the next three fights?');
+  chart([
+   ['Buy over pass',c,'pass'],['Buy over pass without strategy bonuses',h.alt,'pass'],
+   ['Buy over a silent body',c,'blank'],['Buy over '+clean(c.peerName)+' at equal stats',c,'matched'],
+   ['Stack over pass',c,'upgrade'],['Stack over buying another body',c,'upgradeOverBuy'],
+   ['Buy on floors '+early.window+' over pass',early,'pass']
+  ],h.smoke);
+  note('A silent body keeps its stats, colour, level and fusion options. Upgrades use only shops where stacking was legal. Each missed fight counts as zero.');
+  if(hold.shops){
+   p('The buyer could sell the recruit in the same shop. What if it had to stay for one fight?');
+   chart([['Buy over pass on fresh shops',hold,'buyer'],['Keep it over pass',hold,'trial'],['Keep it over keeping a silent body',hold,'mechanic']],h.smoke);
+  }
+  if(h.access.unlock)note('From floor '+h.access.unlock+', the hero appeared in the first two eligible rows on '+pc(h.access.seen)+' of all starts. After buying it as soon as possible, the chance of a stack in two fresh rows is '+pc(h.access.nextStack)+', assuming survival.');
+ }
+ if(section===1){
+  summary('Replay the same team against the same opponents. Silence the purchased part and count how often that changes a win.');
+  stats([['Trigger fired',pc(c.active)],['Ability worked',pc(c.work)],['Entered a fusion',pc(c.fused)]]);
+  chart([['Ability enabled',c,'node'],['Original trigger enabled',c,'listener'],['Both enabled',c,'together']],h.smoke);
+  p('On '+pc(c.parts)+' of purchases the ability worked after fusion. The original trigger fired after fusion on '+pc(c.retained)+'.');
+  note('These shares count all purchases. A sold piece, an unused node or a missed floor cannot earn a win. The effects overlap.');
+  if(!h.smoke&&c.qIdentity)summary(+c.qIdentity<=.1?'Two checks support this mechanic. The recruit beat its silent version, and its parts helped on the same board.':'The two checks have yet to show a reliable benefit together. A rare counter can still matter.');
+  if(h.cover.teams){
+   const v=h.cover;
+   p('On floor nine, '+v.teams+' teams carried this ability from the named hero. Enabling it gave '+pc(v.live)+' wins against '+pc(v.muted)+' with it bypassed.');
+   note('Those teams account for '+pc(v.access)+' of starts. The gain across all starts was '+fmt(v.perStart,true)+' points.');
+  }
+ }
+
+ if(section===2){
+  if(!r.shops){summary('This buying question has no fresh results.');return;}
+  summary('Tested rule · '+(r.buyIfTrue==='1'?'Buy if ':'Pass if ')+clean(r.question)+'. Otherwise '+(r.buyIfTrue==='1'?'pass.':'buy.'));
+  note('The question came from earlier games. The following '+r.shops+' offers came from new runs. The buyer took '+r.onN+' and passed '+r.offN+'.');
+  chart([['Rule over always buying',r,'vsBuy'],['Rule over always passing',r,'vsPass'],['Buy over pass when rule says buy',r,'buySide'],['Buy over pass when rule says pass',r,'passSide']],h.smoke);
+  if(!h.smoke)summary(r.screen==='1'?(other.screen==='1'?'The rule beat both fixed choices with both buyers.':'Only the first buyer cleared the full test.'):'No confirmed rule for the first buyer. A useful answer must beat both fixed choices on fresh shops.');
+  if(other.shops){
+   p('Does it work without the bot’s strategy bonuses?');
+   chart([['Rule over always buying',other,'vsBuy'],['Rule over always passing',other,'vsPass']],h.smoke);
+  }
+  note('A promising direction can still be luck. The full test also checks consistency across fields and accounts for trying many heroes.');
+ }
+ if(section===3){
+  if(h.partners.length){
+   p('Which partners improved results together beyond their separate effects?');
+   chart(h.partners.map(q=>[(q.direction==='in'?'Fed by ':'Feeds ')+clean(q.target)+' · '+q.shops+' shops',q,'interaction']),h.smoke);
+  }else summary('No individual partner has passed the interaction test yet. More than one ally can supply the same resource.');
+  if(h.required.length)p('Check for a dependence on '+h.required.map(clean).join(', ')+'. The original trigger rarely fired without that supplier.');
+  if(h.position.gain){
+   p('Choose a swap against practice teams, then replay on different teams.');
+   chart([['Swap over keeping the formation',h.position,'gain']],h.smoke);
+  }
+  if(+opp.top>0){
+   p('Of '+opp.top+' top teams containing this hero, '+opp.two+' had at least two different kinds of confirmed counter.');
+   note('This is evidence about the full team. The hero may have contributed very little to that result.');
+  }
+  const m=h.removed;
+  if(m.fixed){
+   const v={fixed:m.fixed,fixedLo:m.fixed_lo,fixedHi:m.fixed_hi,counters:m.strict_two,countersLo:m.strict_two_lo,countersHi:m.strict_two_hi};
+   p('What happened when the original pool included this offer?');
+   chart([['Wins against a common ninth floor',v,'fixed'],['Top teams with two kinds of counter',v,'counters']],false);
+   note('Both shops grew new opponents. Compare four orders of the original roster with the same game missing one hero. An early loss contributes zero against floor nine.');
+  }
+ }
+}
+chooser.addEventListener('change',draw);
+prev.onclick=()=>{chooser.selectedIndex=(chooser.selectedIndex+offers.length-1)%offers.length;draw()};
+next.onclick=()=>{chooser.selectedIndex=(chooser.selectedIndex+1)%offers.length;draw()};
+buttons.forEach((b,i)=>b.onclick=()=>{section=i;draw()});
+function find(hero,tab){
+ const target=offers.findIndex(o=>o.id===hero);
+ if(target<0)return;
+ chooser.selectedIndex=target;section=tab||0;
+ let parent=view.closest('details');
+ while(parent){parent.open=true;parent=parent.parentElement?.closest('details')}
+ draw();view.scrollIntoView({block:'start'});chooser.focus({preventScroll:true});
+}
+document.addEventListener('click',e=>{
+ const a=e.target.closest('[data-hero-choice]');if(!a)return;
+ e.preventDefault();find(a.dataset.heroChoice,Number(a.dataset.tab));
+});
+draw();
+if(location.hash.startsWith('#hero='))find(new URLSearchParams(location.hash.slice(1)).get('hero'),0);
+})();
+</script>

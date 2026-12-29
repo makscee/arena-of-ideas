@@ -53,6 +53,7 @@ for stage in "$@"; do
   ;;
  intake)
   python3 "$T/assess.py" "${PROPOSAL:-$Z/selected.json}" "$O/intake" --mode full --jobs "$J"
+  python3 "$T/shop_view.py" "$O/intake" "$O/choices.html"
   ;;
  audit)
   root=$O/intake

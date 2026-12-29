@@ -305,6 +305,20 @@ matching inputs. A receipt locks the candidate, parent, study profile
 and simulation binaries. Use a fresh directory after changing the
 measurement scripts.
 
+### Inspect the options side by side
+
+```sh
+python3 "$T/shop_view.py" "$W/trial" "$W/choices.html"
+# With a completed original study, add --baseline "$D" to include its 37 heroes.
+```
+
+Open the file locally. Choose a hero and switch between purchases,
+battle effects, a visible rule and partners. The same code also reads
+short trials, with estimates labelled as preliminary. The page uses
+only data inside that file. It cannot change a roster or a save.
+The raw measurements and the reasons for holding a proposal remain in
+`review.json`, `REVIEW.md` and the tables alongside them.
+
 ### Read across tests
 
 - Compare **buy minus pass** with **upgrade minus pass** and with the
