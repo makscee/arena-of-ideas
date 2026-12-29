@@ -76,6 +76,7 @@ pub struct Life {
     pub plague: Track,
     pub bomb: Track,
     pub thorns: Track,
+    pub siphon: Track,
 }
 impl Life {
     /// The life it is in now, or its first one.
@@ -850,6 +851,7 @@ impl Show {
                     l.plague.set(t, st.plague as f64);
                     l.bomb.set(t, st.bomb as f64);
                     l.thorns.set(t, st.thorns as f64);
+                    l.siphon.set(t, st.siphoned as f64);
                 }
             }
             if e.kind == "death" {

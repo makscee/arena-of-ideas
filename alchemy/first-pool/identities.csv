@@ -1,0 +1,102 @@
+name,house,status,reason,original_house,original_unit_path,portrait_path
+Absolver,Medics,reassigned,Reacted to a harmful status. Cleanse can undo one.,Holy,assets/ron/heroes/absolver.unit.ron,game/assets/visuals/absolver.expr
+Addict,Rogues,reused,Original House in the first pool.,Rogues,assets/ron/heroes/addict.unit.ron,game/assets/visuals/addict.expr
+Alchemic_Bat,Warlocks,reassigned,The bat retaliated when an ally died. A sacrifice can start that sequence.,Alchemists,assets/ron/heroes/alchemic_bat.unit.ron,game/assets/visuals/alchemic_bat.expr
+Almsgiver,Druids,reassigned,Blessed a newly summoned ally. A Druid can protect a new Treant with Thorns.,Holy,assets/ron/heroes/almsgiver.unit.ron,game/assets/visuals/almsgiver.expr
+Apostate,Paladins,reused,Original House in the first pool.,Paladins,assets/ron/heroes/apostate.unit.ron,game/assets/visuals/apostate.expr
+Balancer,Dragons,reassigned,Two equal squares echo the two stats that share Grow.,Witches,assets/ron/heroes/balancer.unit.ron,game/assets/visuals/balancer.expr
+Balista,Paladins,reused,Original House in the first pool.,Paladins,assets/ron/heroes/balista.unit.ron,game/assets/visuals/balista.expr
+Bat,Vampires,reused,Original House in the first pool.,Vampires,assets/ron/heroes/bat.unit.ron,game/assets/visuals/bat.expr
+Battery,Robots,reused,Original House in the first pool.,Robots,assets/ron/heroes/battery.unit.ron,game/assets/visuals/battery.expr
+Battle_Mage,Mages,reused,Original House in the first pool.,Mages,assets/ron/heroes/battle_mage.unit.ron,game/assets/visuals/battle_mage.expr
+Bloodthinner,Vampires,reused,Original House in the first pool.,Vampires,assets/ron/heroes/bloodthinner.unit.ron,game/assets/visuals/bloodthinner.expr
+Bolla,Dragons,reused,Original House in the first pool.,Dragons,assets/ron/heroes/bolla.unit.ron,game/assets/visuals/bolla.expr
+Booster,Medics,reused,Original House in the first pool.,Medics,assets/ron/heroes/booster.unit.ron,game/assets/visuals/booster.expr
+Caster,Mages,reused,Original House in the first pool.,Mages,assets/ron/heroes/caster.unit.ron,game/assets/visuals/caster.expr
+Coach,Warriors,reused,Original House in the first pool.,Warriors,assets/ron/heroes/coach.unit.ron,game/assets/visuals/coach.expr
+Commander,Warriors,reused,Original House in the first pool.,Warriors,assets/ron/heroes/commander.unit.ron,game/assets/visuals/commander.expr
+Crusader,Warriors,reassigned,Entered battle by adding power to its own attack.,Holy,assets/ron/heroes/crusader.unit.ron,game/assets/visuals/crusader.expr
+Cursed,Warlocks,reassigned,A curse that took effect at death fits Bomb. The earlier shop also gave Cursed Bomb.,Witches,assets/ron/heroes/cursed.unit.ron,game/assets/visuals/cursed.expr
+Custodian,Paladins,reused,Original House in the first pool.,Paladins,assets/ron/heroes/custodian.unit.ron,game/assets/visuals/custodian.expr
+Deceptor,Rogues,reassigned,Turned a foe against its own side. Rob turns a foe’s bonuses against it.,Meta,assets/ron/heroes/deceptor.unit.ron,game/assets/visuals/deceptor.expr
+Detective,Rogues,reused,Original House in the first pool.,Rogues,assets/ron/heroes/detective.unit.ron,game/assets/visuals/detective.expr
+Digger,Rogues,reused,Original House in the first pool.,Rogues,assets/ron/heroes/digger.unit.ron,game/assets/visuals/digger.expr
+Director,Mages,reused,Original House in the first pool.,Mages,assets/ron/heroes/director.unit.ron,game/assets/visuals/director.expr
+Distractor,Rogues,reused,Original House in the first pool.,Rogues,assets/ron/heroes/distractor.unit.ron,game/assets/visuals/distractor.expr
+Divinity,Dragons,reassigned,Blessing increased both power and HP. Grow keeps those two gains together.,Holy,assets/ron/heroes/divinity.unit.ron,game/assets/visuals/divinity.expr
+Doctor,Medics,reused,Original House in the first pool.,Medics,assets/ron/heroes/doctor.unit.ron,game/assets/visuals/doctor.expr
+Doppelganger,Druids,reassigned,Made a copy of a neighbour. Summon Treant can put a second body beside one.,Shifters,assets/ron/heroes/doppelganger.unit.ron,game/assets/visuals/doppelganger.expr
+Enhancer,Mages,reused,Original House in the first pool.,Mages,assets/ron/heroes/enhancer.unit.ron,game/assets/visuals/enhancer.expr
+Equalizer,Robots,reassigned,Eight rotating square frames resemble a gear. Ricochet keeps the old reach across several targets.,Alchemists,assets/ron/heroes/equalizer.unit.ron,game/assets/visuals/equalizer.expr
+Famine,Death,reused,Death Knights became Death for this season.,Death Knights,assets/ron/heroes/famine.unit.ron,game/assets/visuals/famine.expr
+Fertilizer,Druids,reused,Original House in the first pool.,Druids,assets/ron/heroes/fertilizer.unit.ron,game/assets/visuals/fertilizer.expr
+Fighter,Warriors,reused,Original House in the first pool.,Warriors,assets/ron/heroes/fighter.unit.ron,game/assets/visuals/fighter.expr
+Fodder,Warriors,reused,Original House in the first pool.,Warriors,assets/ron/heroes/fodder.unit.ron,game/assets/visuals/fodder.expr
+Folla,Dragons,reused,Original House in the first pool.,Dragons,assets/ron/heroes/folla.unit.ron,game/assets/visuals/folla.expr
+Fruiter,Druids,reused,Original House in the first pool.,Druids,assets/ron/heroes/fruiter.unit.ron,game/assets/visuals/fruiter.expr
+Fungoid,Druids,reused,Original House in the first pool.,Druids,assets/ron/heroes/fungoid.unit.ron,game/assets/visuals/fungoid.expr
+Gaffer,Mages,reused,Original House in the first pool.,Mages,assets/ron/heroes/gaffer.unit.ron,game/assets/visuals/gaffer.expr
+Ganger,Mages,reused,Original House in the first pool.,Mages,assets/ron/heroes/ganger.unit.ron,game/assets/visuals/ganger.expr
+Gardener,Druids,reused,Original House in the first pool.,Druids,assets/ron/heroes/gardener.unit.ron,game/assets/visuals/gardener.expr
+Gnat,Vampires,reused,Original House in the first pool.,Vampires,assets/ron/heroes/gnat.unit.ron,game/assets/visuals/gnat.expr
+Guardian,Paladins,reused,Original House in the first pool.,Paladins,assets/ron/heroes/guardian.unit.ron,game/assets/visuals/guardian.expr
+Hag,Warlocks,reassigned,Cursed the enemy team at death. Bomb can also punish the whole team when one unit falls.,Witches,assets/ron/heroes/hag.unit.ron,game/assets/visuals/hag.expr
+Hand,Warriors,reassigned,Fought at the front and acted on striking. Strength builds up that strike.,Alchemists,assets/ron/heroes/hand.unit.ron,game/assets/visuals/hand.expr
+Harbinger,Warlocks,reused,Original House in the first pool.,Warlocks,assets/ron/heroes/harbinger.unit.ron,game/assets/visuals/harbinger.expr
+Harvest,Druids,reused,Original House in the first pool.,Druids,assets/ron/heroes/harvest.unit.ron,game/assets/visuals/harvest.expr
+Henchman,Warlocks,reused,Original House in the first pool.,Warlocks,assets/ron/heroes/henchman.unit.ron,game/assets/visuals/henchman.expr
+Hypnotist,Rogues,reassigned,Stripped statuses after striking. Rob can strip a distracted foe of its bonuses.,Meta,assets/ron/heroes/hypnotist.unit.ron,game/assets/visuals/hypnotist.expr
+Inciter,Warriors,reassigned,Provoked attacks after an ally fell. Strength can rally the survivors.,Meta,assets/ron/heroes/inciter.unit.ron,game/assets/visuals/inciter.expr
+Injector,Death,reused,Death Knights became Death for this season.,Death Knights,assets/ron/heroes/injector.unit.ron,game/assets/visuals/injector.expr
+Keeper,Paladins,reused,Original House in the first pool.,Paladins,assets/ron/heroes/keeper.unit.ron,game/assets/visuals/keeper.expr
+King,Paladins,reused,Original House in the first pool.,Paladins,assets/ron/heroes/king.unit.ron,game/assets/visuals/king.expr
+Leech,Vampires,reused,Original House in the first pool.,Vampires,assets/ron/heroes/leech.unit.ron,game/assets/visuals/leech.expr
+Lightning,Robots,reused,Original House in the first pool.,Robots,assets/ron/heroes/lightning.unit.ron,game/assets/visuals/lightning.expr
+Lilith,Vampires,reused,Original House in the first pool.,Vampires,assets/ron/heroes/lilith.unit.ron,game/assets/visuals/lilith.expr
+Master,Death,reused,Death Knights became Death for this season.,Death Knights,assets/ron/heroes/master.unit.ron,game/assets/visuals/master.expr
+Mentalist,Medics,reassigned,Amnesia removed statuses. Cleanse carries that role onto the allied side.,Meta,assets/ron/heroes/mentalist.unit.ron,game/assets/visuals/mentalist.expr
+Mesmerist,Warlocks,reassigned,Made a victim hurt its own neighbours. Bomb turns the victim against its own team at death.,Meta,assets/ron/heroes/mesmerist.unit.ron,game/assets/visuals/mesmerist.expr
+Mirror,Robots,reassigned,A mirror redirects a beam. Ricochet sends the shot on to another foe.,Shifters,assets/ron/heroes/mirror.unit.ron,game/assets/visuals/mirror.expr
+Morbid,Death,reused,Death Knights became Death for this season.,Death Knights,assets/ron/heroes/morbid.unit.ron,game/assets/visuals/morbid.expr
+Nurse,Medics,reused,Original House in the first pool.,Medics,assets/ron/heroes/nurse.unit.ron,game/assets/visuals/nurse.expr
+Passer,Mages,reused,Original House in the first pool.,Mages,assets/ron/heroes/passer.unit.ron,game/assets/visuals/passer.expr
+Pathologist,Medics,reused,Original House in the first pool.,Medics,assets/ron/heroes/pathologist.unit.ron,game/assets/visuals/pathologist.expr
+Pediatrician,Medics,reused,Original House in the first pool.,Medics,assets/ron/heroes/pediatrician.unit.ron,game/assets/visuals/pediatrician.expr
+Physician,Medics,reused,Original House in the first pool.,Medics,assets/ron/heroes/physician.unit.ron,game/assets/visuals/physician.expr
+Pit,Warlocks,reused,Original House in the first pool.,Warlocks,assets/ron/heroes/pit.unit.ron,game/assets/visuals/pit.expr
+Plague_Doctor,Death,reused,Death Knights became Death for this season.,Death Knights,assets/ron/heroes/plague_doctor.unit.ron,game/assets/visuals/plague_doctor.expr
+Planter,Druids,reused,Original House in the first pool.,Druids,assets/ron/heroes/planter.unit.ron,game/assets/visuals/planter.expr
+Pleader,Paladins,reassigned,Blessed itself after striking. Shield can protect a front fighter in the same position.,Holy,assets/ron/heroes/pleader.unit.ron,game/assets/visuals/pleader.expr
+Prepper,Medics,reused,Original House in the first pool.,Medics,assets/ron/heroes/prepper.unit.ron,game/assets/visuals/prepper.expr
+Priest,Paladins,reassigned,The old blessing protected allies with extra HP. Shield can absorb a blow for them.,Holy,assets/ron/heroes/priest.unit.ron,game/assets/visuals/priest.expr
+Protector,Paladins,reused,Original House in the first pool.,Paladins,assets/ron/heroes/protector.unit.ron,game/assets/visuals/protector.expr
+Rat,Death,reused,Death Knights became Death for this season.,Death Knights,assets/ron/heroes/rat.unit.ron,game/assets/visuals/rat.expr
+Redirector,Robots,reassigned,The rotating square plates suggest deflectors that send a shot from foe to foe.,Meta,assets/ron/heroes/redirector.unit.ron,game/assets/visuals/redirector.expr
+Ritualist,Warlocks,reused,Original House in the first pool.,Warlocks,assets/ron/heroes/ritualist.unit.ron,game/assets/visuals/ritualist.expr
+Robber,Rogues,reused,Original House in the first pool.,Rogues,assets/ron/heroes/robber.unit.ron,game/assets/visuals/robber.expr
+Rod,Robots,reused,Original House in the first pool.,Robots,assets/ron/heroes/rod.unit.ron,game/assets/visuals/rod.expr
+Rogue_Bat,Rogues,reused,Original House in the first pool.,Rogues,assets/ron/heroes/rogue_bat.unit.ron,game/assets/visuals/rogue_bat.expr
+Rose,Druids,reused,Original House in the first pool.,Druids,assets/ron/heroes/rose.unit.ron,game/assets/visuals/rose.expr
+Rot,Death,reused,Death Knights became Death for this season.,Death Knights,assets/ron/heroes/rot.unit.ron,game/assets/visuals/rot.expr
+Ruin,Death,reused,Death Knights became Death for this season.,Death Knights,assets/ron/heroes/ruin.unit.ron,game/assets/visuals/ruin.expr
+Saboteur,Rogues,reused,Original House in the first pool.,Rogues,assets/ron/heroes/saboteur.unit.ron,game/assets/visuals/saboteur.expr
+Sanctifier,Medics,reassigned,Blessed the neighbours of a fallen ally. A Medic can restore HP to a survivor.,Holy,assets/ron/heroes/sanctifier.unit.ron,game/assets/visuals/sanctifier.expr
+Scavenger,Dragons,reused,Original House in the first pool.,Dragons,assets/ron/heroes/scavenger.unit.ron,game/assets/visuals/scavenger.expr
+Sensor,Rogues,reused,Original House in the first pool.,Rogues,assets/ron/heroes/sensor.unit.ron,game/assets/visuals/sensor.expr
+Sexton,Paladins,reused,Original House in the first pool.,Paladins,assets/ron/heroes/sexton.unit.ron,game/assets/visuals/sexton.expr
+Spore,Druids,reused,Original House in the first pool.,Druids,assets/ron/heroes/spore.unit.ron,game/assets/visuals/spore.expr
+Spy,Rogues,reassigned,An infiltrator who copied a foe can reveal its weakness with Expose.,Shifters,assets/ron/heroes/spy.unit.ron,game/assets/visuals/spy.expr
+Surgeon,Medics,reused,Original House in the first pool.,Medics,assets/ron/heroes/surgeon.unit.ron,game/assets/visuals/surgeon.expr
+Syren,Warlocks,reassigned,The song weakened its target. A Bomb can turn that target into a danger to its own side.,Witches,assets/ron/heroes/syren.unit.ron,game/assets/visuals/syren.expr
+Taser,Robots,reused,Original House in the first pool.,Robots,assets/ron/heroes/taser.unit.ron,game/assets/visuals/taser.expr
+Trickster,Rogues,reused,Original House in the first pool.,Rogues,assets/ron/heroes/trickster.unit.ron,game/assets/visuals/trickster.expr
+Trimmer,Vampires,reassigned,Sought out the foe with most HP. Siphon cuts away surplus HP.,Alchemists,assets/ron/heroes/trimmer.unit.ron,game/assets/visuals/trimmer.expr
+Victim,Paladins,reused,Original House in the first pool.,Paladins,assets/ron/heroes/victim.unit.ron,game/assets/visuals/victim.expr
+Virus,Death,reused,Death Knights became Death for this season.,Death Knights,assets/ron/heroes/virus.unit.ron,game/assets/visuals/virus.expr
+Vixen,Rogues,reassigned,Used to weaken two foes at once. Split Shot can still reach two.,Witches,assets/ron/heroes/vixen.unit.ron,game/assets/visuals/vixen.expr
+Wane,Vampires,reassigned,Deepened an existing weakness. Siphon leaves a removable HP penalty.,Witches,assets/ron/heroes/wane.unit.ron,game/assets/visuals/wane.expr
+Whistleblower,Rogues,reused,Original House in the first pool.,Rogues,assets/ron/heroes/whistleblower.unit.ron,game/assets/visuals/whistleblower.expr
+Wire,Robots,reused,Original House in the first pool.,Robots,assets/ron/heroes/wire.unit.ron,game/assets/visuals/wire.expr
+Wither,Death,reused,Death Knights became Death for this season.,Death Knights,assets/ron/heroes/wither.unit.ron,game/assets/visuals/wither.expr
+Wizard,Mages,reused,Original House in the first pool.,Mages,assets/ron/heroes/wizard.unit.ron,game/assets/visuals/wizard.expr
+Zombie_Bat,Death,reused,Death Knights became Death for this season.,Death Knights,assets/ron/heroes/zombie_bat.unit.ron,game/assets/visuals/zombie_bat.expr

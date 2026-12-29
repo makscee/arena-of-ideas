@@ -24,6 +24,9 @@ default = os.path.realpath('alchemy/out')
 if dest.casefold()==default.casefold() or os.path.islink(sys.argv[1]):
     sys.exit('Choose a separate trial directory')
 PY
+  if [ "${ALCHEMY_LEGACY:-}" != 1 ]; then
+    cargo run --quiet --locked -p arena_alchemy --example pool_check -- "$ALCHEMY_TRIAL" --tower
+  fi
 fi
 if [ -z "$ONLY" ]; then
   CARGO_TARGET_DIR="$T" cargo build --locked -p arena --bin alchemy --profile $P --target wasm32-unknown-unknown
@@ -44,13 +47,23 @@ data={k:read(os.path.join(folder,k+'.json')) for k in ('content','tower')}
 data['data']=hashlib.sha256(json.dumps(data).encode()).hexdigest()[:12]
 page=open('alchemy/page.html').read()
 if trial:
+    c=json.loads(data['content'])
+    tower=json.loads(data['tower'])
+    legacy=os.getenv('ALCHEMY_LEGACY')=='1'
+    if legacy:
+        if 'rules_version' in c or 'rules_version' in tower:
+            sys.exit('Only unversioned historical content can use ALCHEMY_LEGACY')
+    elif c.get('rules_version')!=2 or tower.get('rules_version')!=2:
+        sys.exit('A private trial requires v2 content and a v2 tower. For the historical fixture set ALCHEMY_LEGACY=1.')
+    data['trial']=1 if legacy else 2
     cases=read(os.path.join(trial,'examples.json'))
     if cases:
         examples=json.loads(cases)
         assert examples and all(not v['run']['over'] and len(v['path'])+1==v['run']['floor'] for v in examples.values())
         data['examples']=examples
     assert page.count("KEY='arena-alchemy'")==1
-    page=page.replace("KEY='arena-alchemy'","KEY='arena-alchemy-trial'")
+    key='arena-alchemy-trial' if legacy else 'arena-alchemy-trial-v2-'+data['data']
+    page=page.replace("KEY='arena-alchemy'",f"KEY='{key}'")
     page=page.replace('<title>Arena</title>','<title>Arena · Playtest</title>')
 import re
 js=open('alchemy/sound.js').read()
@@ -90,14 +103,30 @@ if host:
 PY
 G=$O; [ -z "$HOST" ] || G=/
 if [ -n "${ALCHEMY_TRIAL:-}" ]; then
-  if ! python3 - "$ALCHEMY_TRIAL" <<'PY'
-import json,sys,pathlib
+  STAMP=$(python3 - "$ALCHEMY_TRIAL" <<'PY'
+import hashlib,json,sys,pathlib
+p=pathlib.Path
+sources=[p(sys.argv[1])/'content.json',p('alchemy/cast.mjs'),p('game/src/spirit_render.rs'),
+         p('game/src/lab/hero_form.rs'),p('game/src/alchemy/ui.json'),p('game/src/alchemy/kit.rs')]
+sources.extend(sorted(p('game/assets/visuals').glob('*.*')))
+sources.extend(sorted(p('game/assets').rglob('*.wgsl')))
+print(hashlib.sha256(b''.join(hashlib.sha256(f.read_bytes()).digest() for f in sources)).hexdigest())
+PY
+)
+  if ! python3 - "$ALCHEMY_TRIAL" "$STAMP" <<'PY'
+import json,sys,pathlib,os
 p=pathlib.Path(sys.argv[1])
 cast=p/'out/cast.json'
+stamp=p/'out/cast.stamp'
+if os.getenv('ALCHEMY_LEGACY')!='1' and (not stamp.is_file() or stamp.read_text().strip()!=sys.argv[2]):
+    sys.exit(1)
 names=sorted(h['name'] for h in json.loads((p/'content.json').read_text())['heroes'])+['Treant','Skeleton']
 sys.exit(0 if (p/'out/cast.mp4').is_file() and cast.is_file() and json.loads(cast.read_text())==names else 1)
 PY
-  then node alchemy/cast.mjs --page="$OUT/$O"; fi
+  then
+    node alchemy/cast.mjs --page="$OUT/$O"
+    printf '%s\n' "$STAMP" > "$OUT/cast.stamp"
+  fi
 fi
 python3 alchemy/gallery/build.py "$G"
 [ -z "$HOST" ] || mv alchemy/out/gallery.html alchemy/out/host/heroes.html

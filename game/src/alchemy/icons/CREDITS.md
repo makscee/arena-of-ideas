@@ -1,6 +1,6 @@
 # Icons
 
-Those from [Game-icons.net](https://game-icons.net) are used under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), cut out, centred and turned into 128 × 128 masks. The rest (`afatigue`, `aricochet`, `asplit`, `astrength`, `avitality`, `tahp`, `tapower`, `tstart`) were drawn for this game.
+Those from [Game-icons.net](https://game-icons.net) are used under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), cut out, centred and turned into 128 × 128 masks. The game also has its own drawings (`afatigue`, `aricochet`, `asplit`, `astrength`, `avitality`, `tahp`, `tapower`, `tstart`).
 
 | File | Icon | By |
 |---|---|---|
@@ -29,3 +29,14 @@ The seven trial files `athorns`, `arob`, `asiphon`, `ablessing`, `agrow`,
 `tanydeath` and `tarob` are temporary type labels from the game's own
 Sometype Mono Bold. [labels.py](../../../../crates/arena_alchemy/theory/expansion/labels.py)
 prints the masks. The original hero portraits still come from the game.
+
+## First pool
+
+Codex drew [Break](abreak.svg) and [Cleanse](acleanse.svg) for Arena. Rebuild
+their raw 128 × 128 alpha masks from this directory with librsvg and FFmpeg.
+
+```sh
+for icon in abreak acleanse; do
+  rsvg-convert "$icon.svg" | ffmpeg -v error -i pipe:0 -vf alphaextract -pix_fmt gray -f rawvideo pipe:1 > "$icon.alpha"
+done
+```

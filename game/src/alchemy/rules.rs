@@ -100,7 +100,7 @@ fn decides(u: &al::Unit, mut parent: i8, mut dir: al::Side, reach: &al::Reach) -
             (key(a), &rules().abilities[&a].sides)
         };
         let to = sides[&dir];
-        if to != al::Target::Same {
+        if parent < 0 || to != al::Target::Same || matches!(part.as_str(), "treant" | "reanimate") {
             return format!("{part}:{}", to.word());
         }
         (parent, dir) = (u.nodes[parent as usize].parent, u.nodes[parent as usize].dir);
@@ -125,7 +125,7 @@ pub fn view(u: &al::Unit) -> ShopUnit {
             who: n.reach.who.word().into(),
             foe: n.reach.side == al::Affinity::Foe,
             whom: decides(u, n.node.parent, n.node.dir, &n.reach),
-            every: u.repeated_by(i).and_then(|k| u.nodes.iter().find(|n| n.key == k)).map_or(String::new(), |n| key(n.ability)),
+            every: u.repeated_by_in(rules(), i).and_then(|k| u.nodes.iter().find(|n| n.key == k)).map_or(String::new(), |n| key(n.ability)),
         }).collect(),
         spots: v.spots.iter().map(spot).collect(),
         arrows: v.arrows.iter().map(|a| Arrow {

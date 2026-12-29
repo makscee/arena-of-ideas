@@ -106,9 +106,17 @@ struct Portrait;
 
 fn main() {
     let v: serde_json::Value = serde_json::from_str(&page::gameSetup()).unwrap_or_default();
-    content::load(v["content"].as_str());
-    let c = content::rules();
-    let tower = v["tower"].as_str().map(|t| arena_alchemy::Tower::load(c, t)).and_then(|t| t.map_err(|e| error!("tower: {e}")).ok()).unwrap_or_else(|| arena_alchemy::Tower::default());
+    let trial = v["trial"] == 2;
+    content::load(v["content"].as_str(), trial);
+    // A gallery experiment uses the packaged opponents as a fixed comparison.
+    // Always check their fingerprint against the original roster before tuning.
+    let original = v["original"].as_str().map(arena_alchemy::Content::load_trial).transpose().expect("invalid original roster");
+    let c = original.as_ref().unwrap_or_else(|| content::rules());
+    let tower = match v["tower"].as_str() {
+        Some(t) => arena_alchemy::Tower::load(c, t).expect("invalid tower"),
+        None if trial => panic!("missing trial tower"),
+        None => arena_alchemy::Tower::default(),
+    };
     let game = game::Game::new(v["seed"].as_u64().unwrap_or(1) as u32, v["data"].as_str().unwrap_or("").into(), tower, v["save"].as_str());
     let cast = v["cast"].as_array().map(|a| a.iter().filter_map(|n| n.as_str().map(String::from)).collect());
     App::new()

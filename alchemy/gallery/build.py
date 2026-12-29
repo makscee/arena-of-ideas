@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The gallery as one page: alchemy/out/gallery.html. Content, words, icons and the film of the portraits go in as data."""
-import base64, json, os, re, struct, sys, zlib
+import base64, hashlib, json, os, re, struct, sys, zlib
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../..'))
 b64 = lambda b: base64.b64encode(b).decode()
 read = lambda f: open(f, encoding='utf8').read()
@@ -13,24 +13,47 @@ trial = os.getenv('ALCHEMY_TRIAL')
 source = trial or 'crates/arena_alchemy'
 out = os.path.join(trial or 'alchemy','out')
 portraits = out if trial else 'alchemy/gallery'
-content, ui, about = (json.loads(read(f)) for f in (os.path.join(source,'content.json'), 'game/src/alchemy/ui.json', 'alchemy/gallery/about.json'))
+# Hash the two original strings in the same order as alchemy/build.sh, before parsing them.
+raw = {k: read(os.path.join(source, k+'.json')) for k in ('content', 'tower')}
+content, tower = map(json.loads, raw.values())
+ui, about = (json.loads(read(f)) for f in ('game/src/alchemy/ui.json', 'alchemy/gallery/about.json'))
+v2 = trial and os.getenv('ALCHEMY_LEGACY') != '1'
+overrides = about.pop('v2')
+if v2:
+    if content.get('rules_version') != 2 or tower.get('rules_version') != 2:
+        sys.exit('A private gallery needs v2 content and a v2 tower. Use ALCHEMY_LEGACY=1 for the historical fixture.')
+    canonical = json.loads(read('alchemy/first-pool/rules.json'))
+    if {**content, 'heroes': []} != canonical:
+        sys.exit('Only the roster may differ from alchemy/first-pool/rules.json.')
+    for section, words in overrides.items():
+        about[section].update(words)
+    for parts in ('triggers', 'abilities'):
+        about[parts] = {k: about[parts][k] for k in content[parts]}
+    about['houses'] = {a['colour']: about['houses'][a['colour']] for a in content['abilities'].values()}
+elif 'rules_version' in content or 'rules_version' in tower:
+    sys.exit('The historical gallery needs unversioned inputs.')
 cast = json.loads(read(os.path.join(portraits,'cast.json')))
 missing = [h['name'] for h in content['heroes'] if h['name'] not in cast]
 assert not missing, f'no portrait of {missing}: run alchemy/cast.mjs'
 keys = ['t' + k for k in content['triggers']] + ['a' + k for k in content['abilities']]
 icons = {k: 'data:image/png;base64,' + b64(png(open(f'game/src/alchemy/icons/{k}.alpha', 'rb').read())) for k in keys}
-teams = [o['team'] for f in json.loads(read(os.path.join(source,'tower.json')))['floors'][7:10] for o in f]
+teams = [o['team'] for f in tower['floors'][7:10] for o in f]
 late = {h['name']: round(100 * sum(any(h['name'] in u['looks'] for u in t) for t in teams) / len(teams)) for h in content['heroes']}
 data = dict(content=content, ui={k: ui[k] for k in ('whom', 'colours')}, about=about, late=late, cast=cast, icons=icons, play=sys.argv[1] if len(sys.argv) > 1 else None)
 page = read('alchemy/gallery/page.html')
 if trial:
-    page = page.replace("KEY='arena-gallery'", "KEY='arena-gallery-trial'")
-    original = json.loads(read('crates/arena_alchemy/content.json'))
-    known = {h['name'] for h in original['heroes']}
-    data['added'] = [h['name'] for h in content['heroes'] if h['name'] not in known]
+    key = 'arena-gallery-trial'
+    if v2:
+        key += '-v2-' + hashlib.sha256(json.dumps(raw).encode()).hexdigest()[:12]
+    else:
+        original = json.loads(read('crates/arena_alchemy/content.json'))
+        known = {h['name'] for h in original['heroes']}
+        data['added'] = [h['name'] for h in content['heroes'] if h['name'] not in known]
+    assert page.count("KEY='arena-gallery'") == 1
+    page = page.replace("KEY='arena-gallery'", f"KEY='{key}'")
     data['shelf'] = b64(open(os.path.join(out,'shelf.gz'),'rb').read())
 for key in ('blessing','grow'):
-    if key in content['abilities']:
+    if not v2 and key in content['abilities']:
         num, den = content['abilities'][key].get('worth',[1,1])
         assert num == 1
         amount = '{n}' if den == 1 else '{n} / '+str(den)+', rounded up'

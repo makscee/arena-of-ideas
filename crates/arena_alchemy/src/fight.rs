@@ -1,6 +1,7 @@
 use crate::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
+mod pool;
 mod protection;
 use protection::Protection;
 
@@ -66,6 +67,9 @@ pub struct State {
     pub bomb: u32,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub thorns: u32,
+    /// Removable HP penalty. Both hp and max already include this deduction.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub siphoned: u32,
 }
 fn is_zero(n: &u32) -> bool {
     *n == 0
@@ -103,9 +107,12 @@ pub enum EventKind {
         trigger: Trigger,
         a: u32,
         c: u32,
-        /// The unit its "that" sides mean: the foe that was hurt, the ally that was touched, the killer.
+        /// V2 Same Target at the trigger. V1 keeps its original "that" reference.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         that: Option<String>,
+        /// V2 instigator, fixed through all forks of this activation.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
     },
     Trigger {
         unit: String,
@@ -316,6 +323,8 @@ struct Actor<'a> {
     s: State,
     /// Rob can only take additions. Summons, too, have innate stats.
     innate: (u32, u32),
+    /// The last caster to add Plague is the source of its Skeleton.
+    plague_by: Option<Id>,
     revived: bool,
     joined: usize,
     used: u32,
@@ -330,6 +339,7 @@ struct Task {
     a: u32,
     cause: usize,
     reference: Option<Id>,
+    source: Option<Id>,
 }
 #[derive(Clone, Copy)]
 struct Pending {
@@ -383,6 +393,10 @@ pub fn fight(c: &Content, a: &[Unit], b: &[Unit], seed: u32, log: Log) -> Fight 
     }
 }
 impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
+    fn pool(&self) -> bool {
+        !OLD && self.content.rules_version == 2
+    }
+
     fn play(c: &'a Content, teams: [&'a [Unit]; 2], seed: u32) -> Fight {
         let first = if OLD { 0 } else { (seed & 1) as usize };
         let mut b = Self {
@@ -461,6 +475,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         let power = unit.map_or(if OLD { 1 } else { hp.div_ceil(2) }, |u| u.p);
         self.all.push(Actor {
             innate: (power, hp),
+            plague_by: None,
             unit,
             side,
             revived: false,
@@ -539,7 +554,18 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         self.all[id].unit.map(|u| u.trigger)
     }
     fn push(&mut self, id: Id, a: u32, cause: usize, reference: Option<Id>) {
-        let a = if OLD {
+        self.push_event(id, a, cause, reference, None)
+    }
+    fn push_event(
+        &mut self,
+        id: Id,
+        a: u32,
+        cause: usize,
+        reference: Option<Id>,
+        source: Option<Id>,
+    ) {
+        let source = if self.pool() { source } else { None };
+        let a = if OLD || self.pool() {
             a
         } else {
             let [num, den] = self.content.triggers[&self.trigger(id).unwrap()].mult;
@@ -547,11 +573,15 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 .div_ceil(u64::from(den))
                 .min(u64::from(CAP)) as u32
         };
+        // Keep both original endpoints in the log. If one was already dead
+        // when this event occurred, a queued revival cannot make it eligible.
+        let available = |id: &Id| !self.pool() || self.all[*id].s.alive;
         self.queue.push_back(Task {
             id,
             a,
             cause,
-            reference,
+            reference: reference.filter(available),
+            source: source.filter(available),
         });
         event!(
             self,
@@ -561,7 +591,8 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 trigger: self.trigger(id).unwrap(),
                 a,
                 c: 1,
-                that: reference.filter(|_| !OLD).map(|r| self.id(r))
+                that: reference.filter(|_| !OLD).map(|r| self.id(r)),
+                source: source.map(|r| self.id(r))
             }
         );
     }
@@ -626,6 +657,18 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         if a == 0 {
             return;
         }
+        if self.pool() {
+            // Adjacency belongs to the recipient at the instant of the gain.
+            // The giver, even on the opposite team, cannot hear its own gift.
+            let recipient = r.expect("a resource or summon has a recipient");
+            let row = self.rows[side];
+            for id in row.iter() {
+                if self.hears(id, t, except, recipient) {
+                    self.push_event(id, a, cause, r, except)
+                }
+            }
+            return;
+        }
         if self.content.law.pipe
             && let Some(r) = r
         {
@@ -660,6 +703,15 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         }
     }
     fn hit(&mut self, src: Option<Id>, node: OriginNode, target: Id, mut n: Number) -> Change {
+        if self.pool() && n.a == 0 {
+            // A zero-power strike cannot become the last contributing hit.
+            return Change::Damage {
+                a: 0,
+                c: 1,
+                damage: 0,
+                exposed: false,
+            };
+        }
         let plain = self.content.law.plain;
         let t = &mut self.all[target].s;
         let exposed = t.expose > 0;
@@ -702,7 +754,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             .max_by_key(|&v| self.all[v].joined)?;
         let s = &mut self.all[id].s;
         let dp = mul(power, count).min(CAP - s.p);
-        let dh = mul(hp, count).min(CAP - s.max);
+        let dh = mul(hp, count).min(s.bonus_room());
         s.p += dp;
         s.max += dh;
         s.hp += dh as i32;
@@ -739,7 +791,8 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
     fn summoned(&mut self, id: Id, hp: u32, src: Option<Id>, cause: usize) {
         let s = self.all[id].side;
         self.wake(s, T::Asummon, hp, src, cause, Some(id));
-        self.wake(1 - s, T::Esummon, hp, None, cause, Some(id));
+        let enemy_source = if self.pool() { src } else { None };
+        self.wake(1 - s, T::Esummon, hp, enemy_source, cause, Some(id));
         if self.content.law.probe.mixed_events {
             self.broadcast(On::Body, id, src, hp, cause);
         }
@@ -793,7 +846,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         last: u32,
         at: usize,
         before: &[Row; 2],
-        sacrifice_by: Option<Id>,
+        caused_by_ability: Option<Id>,
     ) {
         let s = self.all[id].side;
         let state = self.all[id].s;
@@ -803,15 +856,19 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         for w in survivors[s].iter() {
             if self.trigger(w) == Some(T::Adeath)
                 && (OLD
-                    || (Some(w) != sacrifice_by
+                    || (Some(w) != caused_by_ability
                         && (self.content.triggers[&T::Adeath].r#where == Where::Any
                             || before[s].near(w, id))))
             {
-                self.push(w, state.max, at, killer);
+                if self.pool() {
+                    self.push_event(w, state.max, at, None, killer);
+                } else {
+                    self.push(w, state.max, at, killer);
+                }
             }
         }
         let exclude = if self.content.law.probe.external {
-            sacrifice_by
+            caused_by_ability
         } else {
             None
         };
@@ -832,7 +889,11 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 }
                 for w in survivors[side].iter() {
                     if self.trigger(w) == Some(T::Anydeath) {
-                        self.push(w, 0, at, None);
+                        if !self.pool() {
+                            self.push(w, 0, at, None);
+                        } else if Some(w) != caused_by_ability {
+                            self.push_event(w, state.max, at, None, killer);
+                        }
                     }
                 }
             }
@@ -844,7 +905,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         {
             self.happens(On::Inherit, next, killer, None, state.max, at, &survivors);
             let source = if self.content.law.probe.pass {
-                killer.or(sacrifice_by)
+                killer.or(caused_by_ability)
             } else {
                 exclude
             };
@@ -859,7 +920,16 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             );
         }
         for w in survivors[1 - s].iter() {
-            if self.trigger(w) != Some(T::Edeath) || last == 0 {
+            if self.trigger(w) != Some(T::Edeath) {
+                continue;
+            }
+            if self.pool() {
+                if Some(w) != caused_by_ability {
+                    self.push_event(w, state.max, at, None, killer);
+                }
+                continue;
+            }
+            if last == 0 {
                 continue;
             }
             if OLD
@@ -886,7 +956,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     n: state.plague
                 }
             );
-            self.summoned(v, state.plague, None, i);
+            self.summoned(v, state.plague, self.all[id].plague_by, i);
         } else if !OLD
             && state.plague > 0
             && !self.content.law.still
@@ -900,7 +970,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     n: state.plague
                 }
             );
-            self.grew(g, None, i);
+            self.grew(g, self.all[id].plague_by, i);
         }
     }
     fn turn(&mut self) {
@@ -982,7 +1052,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             let a = strengths[s];
             self.hit(Some(w), Kind(DamageKind::Strike), f[1 - s], Number::one(a));
             if self.trigger(w) == Some(T::Strike) {
-                self.push(w, a, cause[s], Some(f[1 - s]))
+                self.push_event(w, a, cause[s], Some(f[1 - s]), Some(w))
             }
         }
         let rows = self.rows;
@@ -1178,6 +1248,21 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         let side = self.all[q.id].side;
         let pals = self.rows[side];
         let foes = self.rows[1 - side];
+        if self.pool() {
+            // A missing reference cancels this branch, including its children.
+            // Recheck liveness for every arrow: a sibling may have sacrificed it.
+            return match r {
+                Target::Me => Some(q.id),
+                Target::Source => q.source,
+                Target::Same if p < 0 => q.reference,
+                Target::Same => same,
+                Target::Ally => pals.pick(&mut self.rng, Some(q.id)),
+                Target::Enemy => foes.pick(&mut self.rng, None),
+                Target::Front => foes.iter().next(),
+                _ => None,
+            }
+            .filter(|&v| self.all[v].s.alive);
+        }
         let probe = self.content.law.probe;
         let live = q.reference.filter(|&x| {
             self.all[x].s.alive && (!probe.safe || (self.all[x].side != side) == r.foe())
@@ -1268,6 +1353,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
     ) {
         use Ability::*;
         let w = q.id;
+        let pool = self.pool();
         let side = self.all[w].side;
         let u = self.all[w].unit.unwrap();
         for (i, &node) in u.nodes.iter().enumerate() {
@@ -1309,6 +1395,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 continue;
             }
             let mut n = match ability {
+                _ if pool => Number::one(a),
                 Ricochet => Number::cap(1, mul(a, from.c)),
                 Split => Number::cap(a.div_ceil(2), from.c),
                 _ => Number::cap(a, from.c),
@@ -1332,6 +1419,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             let mut fresh = Row::default();
             let mut growth = None;
             let mut robbed = None;
+            let mut stolen = [0; 3];
             let mut gain = n.total();
             let mut mended = 0;
             macro_rules! log_node {
@@ -1372,34 +1460,110 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     }
                 }};
             }
-            let Some(mut t) = target.filter(|&x| self.all[x].s.alive || ability == Bone) else {
+            let Some(mut t) = target.filter(|&x| self.all[x].s.alive || (!pool && ability == Bone))
+            else {
                 fizzle!()
             };
             match ability {
+                Ricochet if pool => {
+                    // t remains the first target for Same. Draw without
+                    // replacement, bounded by the seven units in this row.
+                    let mut row = self.rows[self.all[t].side];
+                    let mut v = t;
+                    let mut amount = a;
+                    loop {
+                        amount = amount.div_ceil(2);
+                        effect!(
+                            v,
+                            self.hit(Some(w), OriginNode::Index(i), v, Number::one(amount))
+                        );
+                        if amount <= 1 || row.len == 1 {
+                            break;
+                        }
+                        row.remove(v);
+                        v = row.pick(&mut self.rng, None).unwrap();
+                    }
+                }
                 Shot | Ricochet | Split => {
                     if ability == Split {
                         second = self.rows[self.all[t].side].pick(&mut self.rng, Some(t))
                     }
-                    effect!(t, self.hit(Some(w), OriginNode::Index(i), t, n));
+                    let hit = if pool && ability == Split {
+                        Number::one(a.div_ceil(2))
+                    } else {
+                        n
+                    };
+                    effect!(t, self.hit(Some(w), OriginNode::Index(i), t, hit));
                     if let Some(v) = second {
-                        effect!(v, self.hit(Some(w), OriginNode::Index(i), v, n))
+                        effect!(v, self.hit(Some(w), OriginNode::Index(i), v, hit))
                     }
                 }
                 Blessing | Grow => {
-                    // The two old Houses share +n/+n. Apply the increases
-                    // together, preserve wounds, publish HP then power once.
-                    // Converting the effect must not scale the chain below.
-                    let [num, den] = self.content.abilities[&ability].worth;
-                    let amount = (u64::from(n.a) * u64::from(num))
-                        .div_ceil(u64::from(den)).min(u64::from(CAP)) as u32;
-                    let add_each = mul(amount, n.c);
+                    // V1 gives +n/+n. Pool Grow splits the stat gains only.
+                    // Publish HP then power without scaling the chain.
+                    let (p, h) = if pool {
+                        (a / 2, a.div_ceil(2))
+                    } else {
+                        let [num, den] = self.content.abilities[&ability].worth;
+                        let amount = (u64::from(n.a) * u64::from(num))
+                            .div_ceil(u64::from(den))
+                            .min(u64::from(CAP)) as u32;
+                        let each = mul(amount, n.c);
+                        (each, each)
+                    };
                     let s = &mut self.all[t].s;
-                    let p = if component == Some(Component::GrowthHp) { 0 } else { add_each.min(CAP - s.p) };
-                    let h = if component == Some(Component::GrowthPower) { 0 } else { add_each.min(CAP - s.max) };
+                    let p = if component == Some(Component::GrowthHp) {
+                        0
+                    } else {
+                        p.min(CAP - s.p)
+                    };
+                    let h = if component == Some(Component::GrowthPower) {
+                        0
+                    } else {
+                        h.min(s.bonus_room())
+                    };
                     s.p += p;
                     s.max += h;
                     s.hp += h as i32;
                     growth = Some((t, p, h));
+                }
+                Vitality if pool => {
+                    let (heal, over) = self.all[t].s.vitality(a);
+                    gain = heal + over;
+                    if heal > 0 {
+                        effect!(t, Change::Heal { heal: heal as i32 });
+                    }
+                    if over > 0 || heal == 0 {
+                        effect!(t, Change::Vitality { vitality: over });
+                    }
+                }
+                Cleanse if pool => {
+                    // On Cleanse these are amounts removed. Heal is the HP
+                    // actually restored by undoing Siphon, wounds unchanged.
+                    let [plague, bomb, expose, hp] = self.all[t].s.cleanse(a);
+                    if plague > 0 {
+                        effect!(t, Change::Plague { plague });
+                    }
+                    if bomb > 0 {
+                        effect!(t, Change::Bomb { bomb });
+                    }
+                    if expose > 0 {
+                        effect!(t, Change::Expose { expose });
+                    }
+                    if hp > 0 || (plague == 0 && bomb == 0 && expose == 0) {
+                        effect!(t, Change::Heal { heal: hp as i32 });
+                    }
+                    gain = hp;
+                }
+                Break | Siphon if pool => {
+                    // The amount taken is added to the chain, not the caster.
+                    let (rob, what) = if ability == Break {
+                        (std::mem::take(&mut self.all[t].s.sh), Source::Shield)
+                    } else {
+                        (self.all[t].siphon(), Source::Hp)
+                    };
+                    n = Number::one(add(a, rob));
+                    effect!(t, Change::Rob { rob, what });
                 }
                 Siphon => {
                     effect!(t, self.hit(Some(w), OriginNode::Index(i), t, n));
@@ -1416,6 +1580,15 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     effect!(w, Change::Heal { heal: back });
                     if gain > 0 {
                         effect!(w, Change::Vitality { vitality: gain });
+                    }
+                }
+                Rob if pool => {
+                    stolen = self.rob(t, w, a);
+                    let bonuses = [Source::Shield, Source::Power, Source::Hp];
+                    for (rob, what) in stolen.into_iter().zip(bonuses) {
+                        if rob > 0 {
+                            effect!(t, Change::Rob { rob, what });
+                        }
                     }
                 }
                 Rob => {
@@ -1448,6 +1621,20 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                         }
                         robbed = Some([T::Ashield, T::Apower, T::Ahp][best]);
                     }
+                }
+                Bone if pool => {
+                    // Initial entries tie at zero, front to back. max_by_key
+                    // chooses the last tie. Each summon or return is newer.
+                    let Some(v) = self.rows[side]
+                        .iter()
+                        .filter(|&v| v != w)
+                        .max_by_key(|&v| self.all[v].joined)
+                    else {
+                        fizzle!()
+                    };
+                    sacrifice = Some(v);
+                    n = Number::one(add(a, self.all[v].s.hp as u32));
+                    effect!(t, self.hit(Some(w), OriginNode::Index(i), t, n));
                 }
                 Bone => {
                     let v = self.rows[side]
@@ -1518,6 +1705,9 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                         let s = &mut self.all[v].s;
                         s.alive = true;
                         s.hp = n.a as i32;
+                        if pool {
+                            s.max += std::mem::take(&mut s.siphoned);
+                        }
                         if !OLD {
                             s.max = s.max.max(n.a)
                         }
@@ -1537,7 +1727,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 }
                 _ => {
                     let s = &mut self.all[t].s;
-                    if ability == Strength && !OLD {
+                    if ability == Strength && !OLD && !pool {
                         gain = n.a.div_ceil(2) * n.c
                     }
                     let increase = |x: &mut u32| {
@@ -1634,11 +1824,18 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             match ability {
                 Shield => {
                     self.wake(s, T::Ashield, gain, Some(w), cause, Some(t));
-                    self.wake(1 - s, T::Eshield, gain, None, cause, Some(t))
+                    self.wake(1 - s, T::Eshield, gain, pool.then_some(w), cause, Some(t))
                 }
-                Heal | Vitality => self.wake(s, T::Ahp, gain, Some(w), cause, Some(t)),
+                Heal | Vitality | Cleanse => self.wake(s, T::Ahp, gain, Some(w), cause, Some(t)),
                 Strength => self.wake(s, T::Apower, gain, Some(w), cause, Some(t)),
-                Siphon => self.wake(side, T::Ahp, gain, Some(w), cause, Some(w)),
+                Siphon if !pool => self.wake(side, T::Ahp, gain, Some(w), cause, Some(w)),
+                Rob if pool => {
+                    let [sh, p, hp] = stolen;
+                    self.wake(side, T::Ashield, sh, Some(w), cause, Some(w));
+                    self.wake(1 - side, T::Eshield, sh, Some(w), cause, Some(w));
+                    self.wake(side, T::Apower, p, Some(w), cause, Some(w));
+                    self.wake(side, T::Ahp, hp, Some(w), cause, Some(w));
+                }
                 Rob => {
                     if let Some(k) = robbed {
                         self.wake(side, k, gain, Some(w), cause, Some(w))
@@ -1654,8 +1851,9 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                         }
                     }
                 }
-                Expose => self.gift(t, Some(w), cause, None, Some(T::Emark)),
-                Plague => self.gift(t, Some(w), cause, None, Some(T::Eplague)),
+                Expose if !pool => self.gift(t, Some(w), cause, None, Some(T::Emark)),
+                Plague if !pool => self.gift(t, Some(w), cause, None, Some(T::Eplague)),
+                Plague if gain > 0 => self.all[t].plague_by = Some(w),
                 _ => (),
             }
             // The original effects above see their normal queue and values.
@@ -1715,6 +1913,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 let position = self.content.triggers[&t].r#where;
                 let mut total = 0;
                 let mut last = None;
+                let mut source = None;
                 for p in pending {
                     if p.src == Some(w) || self.all[p.target].side == s {
                         continue;
@@ -1735,11 +1934,12 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     };
                     if qualifies && hits.iter().any(|h| h.target == p.target) {
                         total = add(total, p.n.total());
-                        last = Some(p.target)
+                        last = Some(p.target);
+                        source = p.src;
                     }
                 }
                 if total != 0 {
-                    self.push(w, total, cause, last)
+                    self.push_event(w, total, cause, last, source)
                 }
             }
         }
@@ -1852,7 +2052,12 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                             && h.total > 0
                             && self.trigger(h.target) == Some(T::Taken)
                         {
-                            self.push(h.target, h.total, cause, pending[h.last].src)
+                            let attacker = pending[h.last].src;
+                            if !self.pool() {
+                                self.push(h.target, h.total, cause, attacker);
+                            } else if attacker != Some(h.target) {
+                                self.push_event(h.target, h.total, cause, Some(h.target), attacker);
+                            }
                         }
                     }
                     self.damage_reactions(&pending, impacts, cause, &before);
@@ -1906,15 +2111,17 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                         {
                             continue;
                         }
-                        let mut hit = vec![];
+                        // Only living enemies can receive retaliation. There
+                        // are at most seven, even after a long summon chain.
+                        let mut hit = Row::default();
                         for p in pending.iter().filter(|p| p.target == h.target) {
                             if let Some(src) = p.src
                                 && p.node != Kind(DamageKind::Thorns)
                                 && self.all[src].side != self.all[h.target].side
                                 && self.all[src].s.alive
-                                && !hit.contains(&src)
+                                && !hit.ids[..hit.len].contains(&src)
                             {
-                                hit.push(src);
+                                hit.insert(hit.len, src);
                                 self.hit(Some(h.target), Kind(DamageKind::Thorns), src, Number::one(n));
                             }
                         }
@@ -1923,7 +2130,14 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 for h in impacts.iter() {
                     if !self.all[h.target].s.alive {
                         let last = pending[h.last];
-                        self.mourn(h.target, last.src, last.n.total(), h.death, &before, None)
+                        // A basic strike may wake its striker. A killing
+                        // ability cannot wake its owner through a death.
+                        let owner = if self.pool() && last.node != Kind(DamageKind::Strike) {
+                            last.src
+                        } else {
+                            None
+                        };
+                        self.mourn(h.target, last.src, last.n.total(), h.death, &before, owner)
                     }
                 }
             }

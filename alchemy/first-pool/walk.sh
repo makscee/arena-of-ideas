@@ -2,6 +2,7 @@
 # From the repo root. PLAYWRIGHT may point to a local playwright package.
 set -euo pipefail
 if [ -z "${ALCHEMY_TRIAL:-}" ]; then
+  export ALCHEMY_LEGACY=1
   export ALCHEMY_TRIAL="$PWD/target/first-pool/walk"
   mkdir -p "$ALCHEMY_TRIAL/out"
   cp crates/arena_alchemy/{content,tower}.json "$ALCHEMY_TRIAL/"

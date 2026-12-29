@@ -23,7 +23,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 400px;align-items:start}
 aside{position:sticky;top:var(--top,112px);max-height:calc(100vh - var(--top,112px));overflow:auto;border-left:1px solid var(--line);padding:20px 24px 110px}
 .face{display:flex;gap:14px;align-items:center;margin-bottom:12px}.face canvas{width:128px;height:128px;margin-left:-10px}.face h2{font-size:25px;line-height:1.15}.face p{color:var(--soft)}
 .edit{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:10px}.edit.two{grid-template-columns:1fr}
-.edit label{display:grid;gap:3px;color:var(--soft);font-size:14px}.edit .field{width:100%;color:var(--ink);font-size:16px;height:40px}.edit input{font-weight:700;font-size:19px}
+.edit label{display:grid;gap:3px;color:var(--soft);font-size:14px}.edit .field{width:100%;color:var(--ink);font-size:16px;height:40px}.edit input{font-weight:700;font-size:19px}.edit label,.edit label>span,.edit .field{min-width:0}
 .row{display:grid;grid-template-columns:92px 1fr;align-items:center;gap:10px}.row>span{color:var(--soft);font-size:14px}
 .was{color:var(--gold);font-size:13px;min-height:1.35em}.moved .field{border-color:var(--gold)}
 section{border-top:1px solid var(--line);padding:14px 0}section h3{font-size:14px;color:var(--soft);font-weight:400;margin-bottom:8px}
@@ -32,8 +32,8 @@ section{border-top:1px solid var(--line);padding:14px 0}section h3{font-size:14p
 .sides{display:grid;grid-template-columns:26px 1fr;gap:4px 10px;color:var(--soft)}.sides b{color:var(--ink);font-weight:400}.sides .on{color:var(--teal);font-weight:700}
 .links{display:flex;flex-wrap:wrap;gap:6px}.links button{border:1px solid var(--line);border-radius:7px;padding:4px 9px;color:var(--c)}.links button:hover{border-color:var(--c)}.links .maybe{border-style:dashed}
 .none{color:var(--soft);padding:60px 0;text-align:center}
-#rules{padding:10px 24px 120px;grid-column:1/3;max-width:1500px}.credit{margin:40px 0 0;font-size:13px;opacity:.6}.credit a{color:inherit}#rules h2{font-size:18px;margin:26px 0 12px}
-.numbers{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px 20px}.numbers label{display:grid;gap:4px}.numbers small{color:var(--soft);font-size:14px}
+#rules{padding:10px 24px 120px;grid-column:1/3;max-width:1500px;min-width:0}#rules .wide{overflow-x:auto}#rules p{max-width:82ch}.credit{margin:40px 0 0;font-size:13px;opacity:.6}.credit a{color:inherit}#rules h2{font-size:18px;margin:26px 0 12px}
+.numbers{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px 20px}.numbers label{display:grid;gap:4px}.numbers output{display:flex;align-items:center}.numbers small{color:var(--soft);font-size:14px}
 table{border-collapse:collapse;width:100%}td,th{padding:11px 16px 11px 0;border-top:1px solid var(--line);text-align:left;vertical-align:top}th{font-weight:400;color:var(--soft);border:0;font-size:14px}td:first-child{white-space:nowrap;font-weight:700}td i{width:24px;height:24px;vertical-align:-6px;margin-right:10px}td .sides{grid-template-columns:20px 1fr;gap:0 6px;white-space:nowrap}td .links button{padding:1px 7px}
 #changes{position:fixed;left:0;right:0;bottom:0;z-index:4;background:#171307;border-top:1px solid var(--gold);padding:12px 24px;display:flex;gap:18px;align-items:center}
 #changes[hidden]{display:none}#changes p{color:var(--gold);flex:1;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}#changes .go{background:var(--gold)}#changes button:not(.go){flex:none}
@@ -59,20 +59,17 @@ table{border-collapse:collapse;width:100%}td,th{padding:11px 16px 11px 0;border-
 const D=DATA_JSON;
 MODEL_JS
 const {content:BASE,ui:UI,about:ABOUT,late:LATE,cast:CAST}=D,$=s=>document.querySelector(s),KEY='arena-gallery';
+const V2=BASE.rules_version===2;
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
 const keep={get:k=>{try{return JSON.parse(localStorage.getItem(k))}catch{return null}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
-let tune=settle(BASE,keep.get(KEY)||{}),now=tuned(BASE,tune),f={q:'',tiers:[],triggers:[],abilities:[],changed:false,group:'tier',sort:'tier',...keep.get(KEY+'-view'),q:'',added:!!D.added?.length},tab='heroes',me=null;
+let tune=settle(BASE,keep.get(KEY)||{}),now=tuned(BASE,tune),f={tiers:[],triggers:[],abilities:[],changed:false,group:'tier',sort:'tier',...keep.get(KEY+'-view'),q:'',added:!!D.added?.length},tab='heroes',me=null;
 function linkedHero(){try{return decodeURIComponent(location.hash.slice(1))}catch{return ''}}
 {const n=linkedHero();if(n==='rules')tab='rules';else if(BASE.heroes.some(h=>h.name===n)){me=n;if(!D.added?.includes(n))f.added=false}}
 const root=document.documentElement.style;for(const[k,v]of Object.entries(D.icons))root.setProperty('--'+k,`url(${v})`);
 const ink=a=>'#'+UI.colours[BASE.abilities[a].colour],icon=(t,k)=>`<i class="icon" style="--i:var(--${t?'t':'a'}${k})"></i>`;
-const whom=h=>{const t=target(now,h);return(UI.whom[`${h.trigger}:${t}`]||UI.whom[t])[0]},side=(part,t)=>(UI.whom[`${part}:${t}`]||UI.whom[t])[0],WAY={U:'↑',R:'→',L:'←'};
-const x={added:new Set(D.added),late:LATE,links:h=>wakes(now,h).length+wokenBy(now,h).length,changed:n=>!!tune.heroes?.[n]},hero=n=>now.heroes.find(h=>h.name===n),was=n=>BASE.heroes.find(h=>h.name===n);
-const SOURCE={power:'power',hp:'HP',damage:'damage',shield:'Shield'};
+const side=(part,t)=>label(now,UI,part,t),whom=h=>side(h.trigger,target(now,h));
+const x={added:new Set(D.added),houses:ABOUT.houses,late:LATE,links:h=>wakes(now,h).length+wokenBy(now,h).length,changed:n=>!!tune.heroes?.[n]},hero=n=>now.heroes.find(h=>h.name===n),was=n=>BASE.heroes.find(h=>h.name===n);
 const tint=t=>now.triggers[t].colour?'#'+UI.colours[now.triggers[t].colour]:'',house=h=>ABOUT.houses[now.abilities[h.ability].colour];
-/** What arrives at the one ability of a hero that stands alone. */
-function sum(h){const d=now.triggers[h.trigger],[a,b]=d.mult,by=a===b?'':` ${times(d.mult)}`;
- if(!d.source)return`${h.level}`;if(h.trigger==='strike')return`its power${by} (${Math.ceil(h.p*a/b)}) + ${h.level} = ${Math.ceil(h.p*a/b)+h.level}`;return`the ${h.trigger==='adeath'?'max HP':SOURCE[d.source]}${by} + ${h.level}`}
 // The heroes are drawn by the game itself, in a frame: it is told who stands where, and tells who was clicked.
 const PLAY=D.play||'play.html',shelf=$('#shelf');let ready=false,order=[];
 const head=g=>({tier:()=>({title:`Tier ${TIERS[g.key-1]}`,tier:g.key}),house:()=>({title:ABOUT.houses[g.key],house:g.key}),trigger:()=>({title:now.triggers[g.key].name,icon:[true,g.key],house:now.triggers[g.key].colour||''}),
@@ -84,32 +81,53 @@ function mark(){if(!ready)return;const h=me&&hero(me);
 const turn=d=>{const all=order.flatMap(g=>g.names),n=all[(all.indexOf(me)+d+all.length)%all.length];if(n)pickHero(n,false)};
 addEventListener('message',e=>{if(e.source!==shelf.contentWindow||!e.data)return;const m=e.data;if(m.arena==='ready'){ready=true;mark()}else if(m.arena==='pick'&&hero(m.hero))pickHero(m.hero);
  else if(m.arena==='key')m.key==='/'?$('#q').focus():m.key==='Escape'?$('aside').classList.remove('open'):turn(m.key==='ArrowRight'?1:-1)});
-const links=(l,none)=>l.length?`<div class="links">${l.map(l=>`<button data-hero="${l.hero.name}" class="${l.maybe?'maybe':''}" style="--c:${ink(l.hero.ability)}" title="${l.maybe?'Only if someone falls or gets hurt':''}">${esc(called(l.hero.name))}</button>`).join('')}</div>`:`<p class="t" style="margin:0">${none}</p>`;
-const sides=(part,s,on)=>`<div class="sides">${['U','R','L'].filter(d=>s[d]).map(d=>`<span class="${d===on?'on':''}">${WAY[d]}</span><b class="${d===on?'on':''}">${esc(side(part,s[d]))}</b>`).join('')}</div>`;
+const links=(l,none)=>l.length?`<div class="links">${l.map(l=>`<button data-hero="${l.hero.name}" class="${l.maybe?'maybe':''}" style="--c:${ink(l.hero.ability)}" title="${l.maybe?(V2?'Depends on the target, resources or outcome':'Only if someone falls or gets hurt'):''}">${esc(called(l.hero.name))}</button>`).join('')}</div>`:`<p class="t" style="margin:0">${none}</p>`;
+const sides=(part,s,placed)=>`<div class="sides">${arrows(s,placed).map(([d,t])=>`<span>${WAY[d]}</span><b>${esc(side(part,t))}</b>`).join('')}</div>`;
 const opts=(o,v)=>Object.entries(o).map(([k,n])=>`<option value="${k}"${String(v)===k?' selected':''}>${esc(n)}</option>`).join('');
 function detail(){const a=$('aside');if(!me){a.innerHTML='';return}
  const h=hero(me),w=was(me),t=now.triggers[h.trigger],b=now.abilities[h.ability],old=(k,say)=>h[k]===w[k]?'':`was ${esc(say?say(w[k]):w[k])}`;
  const num=(k,n)=>`<label class="${old(k)&&'moved'}">${n}<input class="field" type="number" inputmode="numeric" min="1" max="999" data-field="${k}" value="${h[k]}" style="color:${k==='p'?'var(--gold)':k==='hp'?'var(--life)':ink(h.ability)}"><span class="was">${old(k)}</span></label>`;
  const pick=(k,n,o,say)=>`<label class="row ${old(k)&&'moved'}"><span>${n}</span><span><select class="field" data-field="${k}">${opts(o,h[k])}</select>${old(k)&&`<span class="was">${old(k,say)}</span>`}</span></label>`;
  const from=wokenBy(now,h),to=wakes(now,h);
+ const triggers=Object.fromEntries(Object.entries(now.triggers).filter(([k])=>startingArrows(now,k,h.ability).length).map(([k,d])=>[k,d.name]));
+ const abilities=Object.fromEntries(Object.entries(now.abilities).filter(([k])=>startingArrows(now,h.trigger,k).length).map(([k,d])=>[k,d.name]));
+ const directions=Object.fromEntries(startingArrows(now,h.trigger,h.ability).map(([d,v])=>[d,`${WAY[d]} ${side(h.trigger,v)}`]));
+ const tiers=now.heroes.some(o=>o!==h&&o.tier===1)?{1:'I',2:'II',3:'III',4:'IV'}:{1:'I'};
  a.innerHTML=`<button id="close" class="quiet">Close</button><div class="face"><canvas data-look="${h.name}" width="256" height="256"></canvas><div><h2>${esc(called(h.name))}</h2><p><span style="color:${ink(h.ability)}">${esc(house(h))}</span></p><p>In ${LATE[h.name]||0}% of late bot teams</p>${x.changed(me)?'<button class="quiet" data-reset>Undo changes</button>':''}</div></div>
- <div class="edit">${num('p','Power')}${num('hp','HP')}${num('level','Level')}</div><div class="edit two">${pick('tier','Tier',{1:'I',2:'II',3:'III',4:'IV'},v=>TIERS[v-1])}${pick('trigger','Trigger',Object.fromEntries(Object.entries(now.triggers).filter(([k,d])=>!d.colour||d.colour===b.colour).map(([k,d])=>[k,d.name])),v=>now.triggers[v].name)}${pick('side','Direction',Object.fromEntries(['U','R','L'].filter(d=>t.sides[d]).map(d=>[d,`${WAY[d]} ${side(h.trigger,t.sides[d])}`])),v=>WAY[v])}${pick('ability','Ability',Object.fromEntries(Object.entries(now.abilities).filter(([k,d])=>!t.colour||d.colour===t.colour).map(([k,d])=>[k,d.name])),v=>now.abilities[v].name)}</div>
- <section><div class="say"><span style="color:${tint(h.trigger)}">${icon(1,h.trigger)}</span><div><b>${esc(t.name)}</b>${esc(ABOUT.triggers[h.trigger])}${times(t.mult)==='×1'?'':` It counts ${times(t.mult)}.`}</div></div><div class="say" style="color:${ink(h.ability)}">${icon(0,h.ability)}<div><b>${esc(b.name)} ${WAY[h.side]} ${esc(whom(h))}</b><span style="color:var(--ink)">${esc(ABOUT.abilities[h.ability].replaceAll('{n}','n'))}</span></div></div><p class="sum">n = ${esc(sum(h))}</p></section>
+ <div class="edit">${num('p','Power')}${num('hp','HP')}${num('level','Level')}</div><div class="edit two">
+ ${pick('tier','Tier',tiers,v=>TIERS[v-1])}
+ ${pick('trigger','Trigger',triggers,v=>now.triggers[v].name)}
+ ${pick('side','Direction',directions,v=>WAY[v])}
+ ${pick('ability','Ability',abilities,v=>now.abilities[v].name)}</div>
+ <section><div class="say"><span style="color:${tint(h.trigger)}">${icon(1,h.trigger)}</span><div><b>${esc(t.name)}</b>${esc(ABOUT.triggers[h.trigger])}${V2||times(t.mult)==='×1'?'':` It counts ${times(t.mult)}.`}</div></div><div class="say" style="color:${ink(h.ability)}">${icon(0,h.ability)}<div><b>${esc(b.name)} ${WAY[h.side]} ${esc(whom(h))}</b><span style="color:var(--ink)">${esc(ABOUT.abilities[h.ability].replaceAll('{n}','n'))}</span></div></div><p class="sum">n = ${esc(sum(now,h))}</p></section>
  <section><h3>Woken by ${from.length}</h3>${links(from,h.trigger==='start'?'Nobody needed':h.trigger==='strike'?'Its own strikes':h.trigger==='taken'?'Enemy hits':'Nobody yet')}</section><section><h3>Wakes ${to.length}</h3>${links(to,'Nobody')}</section>
- <section><h3>What can hang on ${esc(b.name)}</h3>${sides(h.ability,b.sides)}</section>`;watch()}
+ <section><h3>What can hang on ${esc(b.name)}</h3>${sides(h.ability,b.sides,V2?h.side:undefined)}</section>`;watch()}
 function filters(){const chip=(set,v,body,name,c='')=>`<button class="chip" aria-pressed="${f[set].includes(v)}" data-set="${set}" data-v="${v}" title="${esc(name)}" aria-label="${esc(name)}" style="${c&&`color:${c}`}">${body}</button>`,on=s=>f[s].length?' on':'';
  $('#filters').innerHTML=`<div class="set${on('tiers')}">${TIERS.map((t,i)=>chip('tiers',i+1,t,`Tier ${t}`)).join('')}</div><div class="set${on('triggers')}">${Object.entries(now.triggers).map(([k,d])=>chip('triggers',k,icon(1,k),d.name,tint(k))).join('')}</div><div class="set${on('abilities')}">${Object.entries(now.abilities).map(([k,d])=>chip('abilities',k,icon(0,k),d.name,ink(k))).join('')}</div>${tune.heroes?`<button class="chip" style="padding:0 10px;color:var(--gold)" aria-pressed="${f.changed}" id="changed">Changed</button>`:''}${f.tiers.length||f.triggers.length||f.abilities.length||f.changed||f.q?'<button class="quiet" data-clear>Clear</button>':''}`}
 const TIMES=Object.fromEntries([[1,4],[1,2],[1,1],[2,1],[3,1]].map(m=>[m,times(m)]));
-function rules(){const n=k=>{const list=Array.isArray(BASE[k]),moved=JSON.stringify(BASE[k])!==JSON.stringify(now[k]);return`<label class="${moved?'moved':''}">${esc(ABOUT.rules[k][0])}<input class="field" data-rule="${k}" value="${esc([now[k]].flat().join(' '))}" inputmode="numeric"><small>${moved?`<span class="was">was ${esc([BASE[k]].flat().join(' '))}</span>`:esc(ABOUT.rules[k][1])||'&nbsp;'}</small></label>`};
+function rules(){
+ const n=k=>{
+  const moved=JSON.stringify(BASE[k])!==JSON.stringify(now[k]),value=esc([now[k]].flat().join(' '));
+  const field=V2?`<output class="field">${value}</output>`:`<input class="field" data-rule="${k}" value="${value}" inputmode="numeric">`;
+  return`<label class="${moved?'moved':''}">${esc(ABOUT.rules[k][0])}${field}<small>${moved?`<span class="was">was ${esc([BASE[k]].flat().join(' '))}</span>`:esc(ABOUT.rules[k][1])||'&nbsp;'}</small></label>`};
+ const counts=(k,d)=>{
+  if(V2)return '';
+  const o=BASE.triggers[k].mult,m=String(o)!==String(d.mult);
+  return`<td class="${m?'moved':''}"><select class="field" data-times="${k}" aria-label="How much ${esc(d.name)} counts">${opts(TIMES[d.mult]?TIMES:{...TIMES,[d.mult]:times(d.mult)},String(d.mult))}</select>${m?`<div class="was">was ${times(o)}</div>`:''}`};
  const who=(k,v)=>links(now.heroes.filter(h=>h[k]===v).map(hero=>({hero})),'Nobody');
  $('#rules').innerHTML=`<h2>Numbers</h2><div class="numbers">${Object.keys(ABOUT.rules).map(n).join('')}</div>
- <h2>Triggers</h2><div class="wide"><table><tr><th>Name<th>When, and the number it starts with<th>Counts<th>Whom it can reach<th>Heroes</tr>${Object.entries(now.triggers).map(([k,d])=>{const o=BASE.triggers[k].mult,m=String(o)!==String(d.mult);return`<tr><td style="color:${tint(k)}">${icon(1,k)}${esc(d.name)}<td>${esc(ABOUT.triggers[k])}<td class="${m?'moved':''}"><select class="field" data-times="${k}" aria-label="How much ${esc(d.name)} counts">${opts(TIMES[d.mult]?TIMES:{...TIMES,[d.mult]:times(d.mult)},String(d.mult))}</select>${m?`<div class="was">was ${times(o)}</div>`:''}<td>${sides(k,d.sides)}<td>${who('trigger',k)}</tr>`}).join('')}</table></div>
+ ${V2?`<h2>Chains</h2>
+ <p>Each listener gets the full event value. An ability adds its level and any value it converts, then passes the result <b>n</b> once to each branch. A unit cannot wake itself with its own abilities.</p>
+ <p><b>Source</b> stays with whoever caused the event. <b>Same Target</b> follows the last action on this branch. A missing target stops only that branch.</p>
+ <p>Links assume the acting unit is first, the listener second and another ally third. Dashed links depend on the target, available resources or outcome.</p>`:''}
+ <h2>Triggers</h2><div class="wide"><table><tr><th>Name<th>When, and the number it starts with${V2?'':'<th>Counts'}<th>Whom it can reach<th>Heroes</tr>
+ ${Object.entries(now.triggers).map(([k,d])=>`<tr><td style="color:${tint(k)}">${icon(1,k)}${esc(d.name)}<td>${esc(ABOUT.triggers[k])}${counts(k,d)}<td>${sides(k,d.sides)}<td>${who('trigger',k)}</tr>`).join('')}</table></div>
  <h2>Abilities</h2><div class="wide"><table><tr><th>Name<th>What it does with the number n<th>What can hang on it<th>Heroes</tr>${Object.entries(now.abilities).map(([k,d])=>`<tr><td style="color:${ink(k)}">${icon(0,k)}${esc(d.name)}<td>${esc(ABOUT.abilities[k].replaceAll('{n}','n'))}<td>${sides(k,d.sides)}<td>${who('ability',k)}</tr>`).join('')}</table></div>
  <p class="credit">Some icons by Lorc, Delapouite and sbed, <a href="https://game-icons.net">game-icons.net</a>, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>, changed.</p>`}
 function bar(){const l=told(BASE,tune,ABOUT,whom);$('#changes').hidden=!l.length;$('#changes p').textContent=l.join('; ');$('#try').href=`${PLAY}#tune=${pack(tune)}`;$('#play').href=PLAY}
 function show(){$('#added').hidden=!D.added?.length||tab!=='heroes';$('#tab-heroes').setAttribute('aria-selected',tab==='heroes');$('#tab-rules').setAttribute('aria-selected',tab==='rules');for(const e of[$('#list'),$('aside'),$('#filters'),...document.querySelectorAll('.pick'),$('#q'),$('#count')])e.hidden=tab!=='heroes',e.style.display=tab==='heroes'?'':'none';$('#rules').hidden=tab!=='rules';if(tab==='rules')rules();bar();place()}
 const place=()=>root.setProperty('--top',$('header').offsetHeight+'px');addEventListener('resize',place);new ResizeObserver(place).observe($('header'));
-function all(){now=tuned(BASE,tune);keep.set(KEY,tune);filters();list();detail();show()}
+function all(){if(!tune.heroes)f.changed=false;now=tuned(BASE,tune);keep.set(KEY,tune);filters();list();detail();show()}
 function pickHero(n,open=true){
  me=n;tab='heroes';if(f.added&&!x.added.has(n)){f.added=false;list()}
  try{history.replaceState(null,'','#'+encodeURIComponent(n))}catch{}
@@ -117,8 +135,8 @@ function pickHero(n,open=true){
 }
 addEventListener('hashchange',()=>{const n=linkedHero();if(hero(n))pickHero(n);else if(n==='rules'){tab='rules';show()}});
 function set(kind,name,field,v){
- // A direction the new trigger does not have would be no hero at all.
- tune=change(BASE,tune,kind,name,field,v);if(field==='trigger'){const h=tuned(BASE,tune).heroes.find(h=>h.name===name),s=BASE.triggers[h.trigger].sides;if(!s[h.side])tune=change(BASE,tune,kind,name,'side',s.R?'R':'U')}
+ if(kind==='heroes')tune=editHero(BASE,tune,name,field,v);
+ else if(!V2)tune=change(BASE,tune,kind,name,field,v);
  all()}
 /** The number or list somebody typed, or nothing when the game could not run on it. */
 function read(k,s){const v=s.trim().split(/[\s,]+/).map(Number);if(!s.trim()||v.some(n=>!Number.isInteger(n)||n<0||n>999))return null;

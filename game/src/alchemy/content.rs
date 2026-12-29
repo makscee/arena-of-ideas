@@ -41,13 +41,17 @@ pub fn key(v: impl serde::Serialize) -> String {
     serde_json::to_value(v).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default()
 }
 /// Reads the rules' data the page carries, or what was compiled in.
-pub fn load(json: Option<&str>) {
-    let rules = json.map(al::Content::load).and_then(|c| c.map_err(|e| bevy::log::error!("content: {e}")).ok()).unwrap_or_default();
+pub fn load(json: Option<&str>, trial: bool) {
+    let rules = if trial {
+        al::Content::load_trial(json.expect("trial needs content")).expect("invalid trial roster")
+    } else {
+        json.map(al::Content::load).transpose().expect("invalid roster").unwrap_or_default()
+    };
     put(build(rules));
 }
 /// Other numbers from now on, if the rules can work with them.
 pub fn change(json: &str) {
-    match al::Content::load(json) {
+    match if rules().rules_version == 2 { al::Content::load_trial(json) } else { al::Content::load(json) } {
         Ok(c) => drop(put(build(c))),
         Err(e) => bevy::log::error!("content: {e}"),
     }

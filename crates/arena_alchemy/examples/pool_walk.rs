@@ -85,6 +85,6 @@ fn main() {
     assert!(r.over);
     println!(
         "{}",
-        json!({"seed":seed,"rules_version":meta.get("rules_version").cloned().unwrap_or(json!(1)),"fingerprint":meta["fingerprint"],"steps":steps})
+        json!({"seed":seed,"rules_version":meta.get("rules_version").cloned().unwrap_or(json!(1)),"fingerprint":c.fingerprint(),"steps":steps})
     );
 }

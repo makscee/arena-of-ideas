@@ -2,6 +2,8 @@ use crate::{CAP, RulesResult};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod trial;
+
 macro_rules! names {
     ($name:ident: $($v:ident),+) => {
         #[derive(Clone,Copy,Debug,Serialize,Deserialize,PartialEq,Eq,PartialOrd,Ord,Hash)]
@@ -11,7 +13,7 @@ macro_rules! names {
     }
 }
 names!(Ability: Shot,Ricochet,Split,Shield,Reanimate,Treant,Expose,Heal,Vitality,Bone,Bomb,Plague,Strength,Siphon,Rob,Thorns,Blessing,Grow,
-    Y0,Y1,Y2,Y3,Y4,Y5,Y6,Y7,Y8,Y9,Y10,Y11,Y12,Y13,Y14,Y15,Y16,Y17,Y18,Y19,Y20,Y21,Y22,Y23);
+    Y0,Y1,Y2,Y3,Y4,Y5,Y6,Y7,Y8,Y9,Y10,Y11,Y12,Y13,Y14,Y15,Y16,Y17,Y18,Y19,Y20,Y21,Y22,Y23,Cleanse,Break);
 names!(Trigger: Start,Strike,Dealt,Taken,Asummon,Esummon,Adeath,Edeath,Ashield,Ahp,Apower,Eshield,Ehurt,Emark,Eplague,Drink,Anydeath,Arob,
     X0,X1,X2,X3,X4,X5,X6,X7,X8,X9,X10,X11,X12,X13,X14,X15,X16,X17,X18,X19,X20,X21,X22,X23);
 names!(Where: Any,Near,Front,Kill);
@@ -102,6 +104,7 @@ pub enum Target {
     ThatEnemy,
     Other,
     Same,
+    Source,
 }
 impl Target {
     pub fn word(self) -> &'static str {
@@ -115,6 +118,7 @@ impl Target {
             Self::ThatEnemy => "that-enemy",
             Self::Other => "other",
             Self::Same => "same",
+            Self::Source => "source",
         }
     }
     pub fn foe(self) -> bool {
@@ -129,6 +133,7 @@ pub type Sides = BTreeMap<Side, Target>;
 #[serde(deny_unknown_fields)]
 pub struct TriggerDef {
     pub r#where: Where,
+    #[serde(default = "whole")]
     pub mult: [u32; 2],
     pub name: String,
     pub line: String,
@@ -381,8 +386,10 @@ pub struct Law {
     pub leave: u32,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct Content {
+    #[serde(default = "trial::legacy", skip_serializing_if = "trial::is_legacy")]
+    pub rules_version: u32,
     #[serde(default)]
     pub law: Law,
     /// By floor, the last one repeats.
@@ -423,7 +430,19 @@ impl Default for Content {
 }
 impl Content {
     pub fn load(json: &str) -> RulesResult<Self> {
+        Self::load_for(json, false)
+    }
+
+    pub fn load_trial(json: &str) -> RulesResult<Self> {
+        Self::load_for(json, true)
+    }
+
+    fn load_for(json: &str, trial: bool) -> RulesResult<Self> {
         let c: Self = serde_json::from_str(json).map_err(|e| format!("content: {e}"))?;
+        if trial && c.rules_version != 2 {
+            return Err("trial requires explicit rules_version 2".into());
+        }
+        c.check_fields(json)?;
         c.validate()?;
         Ok(c)
     }
@@ -443,6 +462,11 @@ impl Content {
         self.offers[(floor - 1).min(self.offers.len() - 1)]
     }
     pub fn validate(&self) -> RulesResult<()> {
+        match self.rules_version {
+            1 => {}
+            2 => return self.validate_trial(),
+            v => return Err(format!("unsupported rules_version {v}")),
+        }
         if self.law.probe.mixed_events && self.law.pipe {
             return Err("mixed listeners support only the original copy rules".into());
         }
@@ -552,7 +576,7 @@ impl Content {
             }
             if d.sides
                 .values()
-                .any(|r| matches!(r, Target::Same | Target::Other))
+                .any(|r| matches!(r, Target::Same | Target::Other | Target::Source))
             {
                 return Err(format!("invalid target for {t:?}"));
             }
@@ -564,6 +588,11 @@ impl Content {
                 }
                 continue;
             };
+            if matches!(a, Ability::Cleanse | Ability::Break)
+                || d.sides.values().any(|t| *t == Target::Source)
+            {
+                return Err(format!("v2 ability or target in v1: {a:?}"));
+            }
             check(&d.name, &d.line, &d.sides)?;
             if d.worth[1] == 0 || d.worth.iter().any(|&v| v > CAP) {
                 return Err(format!("invalid worth for {a:?}"));
@@ -578,12 +607,21 @@ impl Content {
                 return Err(format!("missing friendly effect for {a:?}"));
             }
         }
+        self.validate_heroes()
+    }
+
+    fn validate_heroes(&self) -> RulesResult<()> {
         let mut names = BTreeSet::new();
         for h in &self.heroes {
             if h.name.is_empty()
                 || !names.insert(&h.name)
                 || !(1..=self.tiers.len()).contains(&h.tier)
-                || !self.triggers[&h.trigger].sides.contains_key(&h.side)
+                || !self
+                    .triggers
+                    .get(&h.trigger)
+                    .is_some_and(|t| t.sides.contains_key(&h.side))
+                || !self.abilities.contains_key(&h.ability)
+                || (self.rules_version == 2 && (h.name.trim().is_empty() || !self.legal_starter(h)))
                 || [h.hp, h.level, h.p].iter().any(|n| !(1..=CAP).contains(n))
             {
                 return Err(format!("invalid or duplicate hero {}", h.name));

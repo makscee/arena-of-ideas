@@ -38,6 +38,37 @@
   "rob": "Steal up to {n} of the largest bonus on the target. Shield, added power and extra max HP count. With no bonus to steal, hit for {n} instead.",
   "thorns": "Gives {n} Thorns. After hits land, strike each enemy attacker back once for the full stack. Thorns never answer Thorns."
  },
+ "v2": {
+  "houses": {"green": "Death", "grey": "Robots"},
+  "triggers": {
+   "start": "Once, before the first strike. Starts at 0. Battle Start has no Source.",
+   "strike": "Starts with this unit’s current power when it strikes. Source is the striker and Same Target is the unit struck.",
+   "dealt": "Starts with the total damage dealt by neighbours in one batch. The last hit sets Source to the attacker and Same Target to the unit hit.",
+   "taken": "This unit survives damage. Starts with the total hit, including blocked damage. Source is the last attacker.",
+   "asummon": "An ally joins or returns. Starts with its HP. Source is the summoner and Same Target is the new ally.",
+   "esummon": "An enemy joins or returns. Starts with its HP. Source is the summoner and Same Target is the new enemy.",
+   "adeath": "A neighbour dies. Starts with its max HP at death, including modifiers. Source is the killer.",
+   "edeath": "Any enemy dies. Starts with its max HP at death, including modifiers. Source is the killer.",
+   "ashield": "A neighbour gains Shield. Starts with the gain. Source is the giver and Same Target is the neighbour.",
+   "ahp": "An ally gains HP, including HP restored by Cleanse. Starts with the gain. Source is the giver and Same Target is the recipient.",
+   "apower": "A neighbour gains power. Starts with the gain. Source is the giver and Same Target is the neighbour.",
+   "eshield": "An enemy gains Shield. Starts with the gain. Source is the giver and Same Target is the recipient."
+  },
+  "abilities": {
+   "ricochet": "Starts at half of {n}. Each bounce halves the hit, rounding up, until it hits for 1 or runs out of new targets. Same Target stays on the first unit. Passes {n} once.",
+   "split": "Hits the target and one more for half of {n} each, rounded up. Passes the full {n} once. Same Target stays on the first unit.",
+   "break": "Takes all Shield from the target and adds the amount taken to the number passed on.",
+   "reanimate": "The last fallen ally returns at the back with {n} HP, once per ally per fight. It becomes the youngest ally and the Same Target.",
+   "treant": "A Treant with half of {n} as power and {n} HP joins at the front. Same Target follows the Treant.",
+   "vitality": "Restores {n} HP. Any excess increases max HP.",
+   "cleanse": "Removes up to {n} each from Plague, Bomb, Expose and Siphoned Out. Removing Siphoned Out restores that much HP.",
+   "bone": "Sacrifices the youngest other living ally, the last to enter the fight. Adds its remaining HP, hits once for the total and passes it on. Without a sacrifice the branch stops.",
+   "strength": "Adds {n} power.",
+   "siphon": "Takes all current HP above starting HP as a removable debuff. Adds the amount taken to the number passed on. Gives the caster no HP.",
+   "rob": "Steals up to {n} each of Shield, extra power and current HP above starting HP for the caster. Passes {n} on unchanged.",
+   "grow": "Splits {n} between HP and power. HP gets any odd point. Passes the full {n} on."
+  }
+ },
  "rules": {
   "gold": ["Gold by floor", "the last one repeats"],
   "cost": ["New hero", "gold"],

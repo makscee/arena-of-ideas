@@ -57,12 +57,12 @@ These are the agreed outputs for the next build. An output is an available place
 
 **Incoming damage.** On separating reactions by attacker, Maks said “this would make displaying incoming damage more complex or lossy, last attacker is very simple in that sense”. His preference keeps the current grouping. When damage lands together, a survivor with Damage Taken reacts once to its full incoming total, including blocked damage. The last contributing hit sets Source. If A hits for 7 and B adds 2, the trigger gets 9 once with B as Source. The same final hit identifies the killer if the target dies.
 
-**Open for discussion.** The outputs for adjacent Shield and power, how Adjacent Ally Deals Damage identifies Source and Same across several hits, and the seasonal roster are open. Maks suggested a separate colour for both teams and “anyone gains Shield” with only that unit as the target. Agreeing on outputs does not add a card to the roster.
+**Open for discussion.** The seasonal roster remains open. Maks suggested a separate colour for both teams and “anyone gains Shield” with only that unit as the target. Agreeing on outputs does not add a card to the roster.
 
 ### Ability values and Houses (M, 2026-12-29)
 
 - **Pass the full value by default.** On whether Split Shot should pass the whole number, Maks said “I feel like it should passing full value, it is simple to understand, we need to have a very convincing reason to do otherwise”. With 10 coming in, Split Shot at level 2 hits two units for 6 each and passes 12 to each following ability. A survivor hit only by that shot starts Damage Taken at 6. The split belongs to the effect. Each branch still carries the full 12.
-- **Grow.** “this one should split the value between hp and pwr”. At 12, add 6 HP and 6 power and pass 12. Which stat gets an odd point is open.
+- **Grow.** “this one should split the value between hp and pwr”. At 12, add 6 HP and 6 power and pass 12. HP gets an odd point.
 - **Damage across Houses.** Maks wants to be able to fuse different damaging shots because keeping all of them together “kills variety”. Keep one ability per colour. In the [current gallery](gallery/about.json), Magic Missile, Split Shot and Ricochet are all Mages. For the next build they belong to Mages, Rogues and Robots respectively. The current gallery also places Plague in Death Knights, as in 2024, Bone Cannon and Bomb in Warlocks, and Heal and Vitality in Medics.
 
 ### Choosing abilities for the first playtest (M, 2026-12-29)
@@ -113,6 +113,15 @@ These are the agreed outputs for the next build. An output is an available place
 | Death | Plague, Reanimate | Turn an infected enemy into a Skeleton or bring back a fallen ally. |
 
 **A · Before assigning heroes.** The old offers need a target check. Enemy Death now points to Self or the killer. When an ally kills an enemy, the old Rat and Director would have to aim Plague or Split Shot at their own side. Protector's old Shield would help the enemy in the example above. Nurse and Detective use the removed Enemy Hurt trigger. No hero changes are implied by this review.
+
+### First pool rulings (M, 2026-12-29)
+
+Maks chose these worked examples via T3.
+
+- **Adjacent Ally Deals Damage.** Two neighbours hit X for 7 and Y for 2 at once. “Once for 9. Source is the last attacker and Same Target is Y. If Y died, that branch stops.”
+- **Adjacent gains.** A distant unit gives a neighbour Shield or power. “Yes, offer Self, Source and Same Target for both adjacent triggers.”
+- **Bone Cannon.** The incoming arrow aims the shot. A unit alone with 5 incoming, level 3 Bone Cannon and level 2 Missile has nobody to give up. “Keep the sacrifice required. Neither shot fires.”
+- **Odd values.** “Give Grow’s odd point to HP. Ricochet hits 8, 4, 2, 1, stopping after 1.” Thus Grow 1 gives 1 HP and no power. Ricochet 15 rounds each half up and visits each enemy at most once.
 
 ### First pool mission (M, 2026-12-29)
 

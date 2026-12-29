@@ -3,7 +3,7 @@
 // a full storage, and more champions than the tower keeps. Says what is wrong and ends with 1.
 import fs from 'node:fs';import path from 'node:path';import {pathToFileURL} from 'node:url';import {launch,open} from './hand.mjs';import {late} from './late.mjs';
 const page=process.argv[2]||'alchemy/out/index.html',b=await launch(),bad=[];
-const storage=fs.readFileSync(page,'utf8').includes("KEY='arena-alchemy-trial'")?'arena-alchemy-trial':'arena-alchemy';
+const storage=fs.readFileSync(page,'utf8').match(/KEY='(arena-alchemy[^']*)'/)[1];
 const is=(what,ok,more='')=>{console.log(ok?'ok  ':'BAD ',what,more);if(!ok)bad.push(what)};
 const saved=h=>h.p.evaluate(()=>JSON.parse(game.saved)),from=(s,o={})=>open(b,{page,seed:5,hash:'&save='+encodeURIComponent(typeof s==='string'?s:JSON.stringify(s)),...o});
 /** Real pointer events, in the picture's own 1280 × 720. */

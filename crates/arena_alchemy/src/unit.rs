@@ -1,5 +1,6 @@
 use crate::*;
 use serde::{Deserialize, Serialize};
+mod trial;
 pub type Spot = [i8; 2];
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Unit {
@@ -146,17 +147,30 @@ impl Unit {
         {
             return Err(format!("invalid stats or node count on unit {}", self.id));
         }
+        let Some(trigger) = c.triggers.get(&self.trigger) else {
+            return Err(format!("unknown trigger {:?}", self.trigger));
+        };
         for (i, n) in self.nodes.iter().enumerate() {
-            if !(1..=CAP).contains(&n.level)
+            if !c.abilities.contains_key(&n.ability)
+                || !(1..=CAP).contains(&n.level)
                 || self.nodes[..i].iter().any(|o| {
                     o.key == n.key
                         || c.abilities[&o.ability].colour == c.abilities[&n.ability].colour
                 })
             {
                 return Err(format!(
-                    "invalid level, duplicate key or colour at node {i}"
+                    "unknown ability, invalid level, duplicate key or colour at node {i}"
                 ));
             }
+        }
+        if c.rules_version == 2
+            && let Some(house) = trigger.colour
+            && !self
+                .nodes
+                .iter()
+                .any(|n| c.abilities[&n.ability].colour == house)
+        {
+            return Err(format!("missing {house:?} ability for {:?}", self.trigger));
         }
         self.layout(c).map(|_| ())
     }
@@ -164,6 +178,27 @@ impl Unit {
         let mut other = false;
         loop {
             let t = self.sides(c, p)[&d];
+            if c.rules_version == 2 {
+                if t != Target::Same || p < 0 {
+                    return Resolved {
+                        who: t,
+                        side: self.trigger.target_side(t),
+                        fresh: t == Target::Same
+                            && matches!(self.trigger, Trigger::Asummon | Trigger::Esummon),
+                    };
+                }
+                if matches!(
+                    self.nodes[p as usize].ability,
+                    Ability::Treant | Ability::Reanimate
+                ) {
+                    // Same follows the new ally, regardless of the incoming arrow.
+                    return Resolved {
+                        who: t,
+                        side: Affinity::Us,
+                        fresh: true,
+                    };
+                }
+            }
             // Split picks a second unit from the first target's row. Keep the
             // second target's identity even through subsequent Same arrows.
             if t == Target::Other {
@@ -213,7 +248,16 @@ impl Unit {
             }
         }
     }
-    /// The ability above node `i` whose every hit does it again: the nearest Ricochet or Bone Cannon.
+    /// V2 always passes one number to each child, including after both shots.
+    pub fn repeated_by_in(&self, c: &Content, i: usize) -> Option<u32> {
+        if c.rules_version == 2 {
+            None
+        } else {
+            self.repeated_by(i)
+        }
+    }
+
+    /// Historical v1 only. The nearest Ricochet or Bone Cannon repeats node `i`.
     /// Expose and Reanimate happen once, however often they are repeated.
     pub fn repeated_by(&self, i: usize) -> Option<u32> {
         if matches!(self.nodes[i].ability, Ability::Expose | Ability::Reanimate) {
@@ -278,6 +322,11 @@ impl Unit {
         let mut best = None;
         self.ports(c, &pos, |p, d, _, free| {
             if !free {
+                return;
+            }
+            // A player can wire a conditional branch before changing triggers,
+            // but never put a new donor on a known missing Source by default.
+            if want.is_none() && self.missing_source(c, p, d) {
                 return;
             }
             let likes = c.abilities[&a].likes;
@@ -452,6 +501,9 @@ pub fn stack(a: &Unit, b: &Unit) -> RulesResult<Unit> {
     Ok(u)
 }
 pub fn links(c: &Content, team: &[Unit]) -> Vec<Link> {
+    if c.rules_version == 2 {
+        return trial::links(c, team);
+    }
     use Ability::*;
     use Trigger::*;
     let mut out = vec![];

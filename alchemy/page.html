@@ -20,7 +20,7 @@ const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 // Everything is either in this page or, on the site, in a file of its own beside it.
 const unzip=async s=>new Response((s.startsWith('./')?(await fetch(s)).body:new Blob([bytes(s)]).stream()).pipeThrough(new DecompressionStream('gzip')));
 const wasm=unzip('GZIP_WASM'),data=await(await unzip('GZIP_DATA')).json();
-if(tune){const c=JSON.parse(data.content);for(const h of c.heroes)Object.assign(h,tune.heroes?.[h.name]);for(const k in tune.triggers)Object.assign(c.triggers[k]||{},tune.triggers[k]);for(const k in tune.rules)if(k in c)c[k]=tune.rules[k];
+if(tune){if(data.trial===2)data.original=data.content;const c=JSON.parse(data.content);for(const h of c.heroes)Object.assign(h,tune.heroes?.[h.name]);for(const k in tune.triggers)Object.assign(c.triggers[k]||{},tune.triggers[k]);for(const k in tune.rules)if(k in c)c[k]=tune.rules[k];
  data.content=JSON.stringify(c);data.data+=hash.get('tune');const p=document.createElement('p');p.id='tuned';p.textContent='Your numbers';document.body.append(p)}
 // A sandboxed page has no storage: then every visit is a new run.
 let save=null;try{if(!fixed)save=localStorage.getItem(KEY)}catch{}
