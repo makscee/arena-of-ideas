@@ -52,6 +52,7 @@ def assess(out):
         if k in means and means[k] >= means["rollout"]:
             failures.append(k + " viable")
     plays = Counter()
+    peak = {}
     hits = defaultdict(list)
     top = Counter()
     order = 0
@@ -68,6 +69,26 @@ def assess(out):
                     continue
                 if r["won"]:
                     top.update(set(r["floors"][-1]["active"]))
+                last = r["floors"][-1]
+                if r["floor"] == 10 and last["biggest_hit"] > peak.get("peak", -1):
+                    peak = {
+                        k: r[k]
+                        for k in (
+                            "rules_version",
+                            "fingerprint",
+                            "field",
+                            "index",
+                            "seed",
+                            "policy",
+                            "team",
+                        )
+                    }
+                    peak.update(
+                        peak=last["biggest_hit"],
+                        combat_seed=last["seed"],
+                        opponent=r["opponents"][9],
+                        result=last["result"],
+                    )
                 for fight in r["floors"]:
                     plays["fights"] += 1
                     if fight["result"] == "draw":
@@ -83,6 +104,7 @@ def assess(out):
             gap = mean(results[p][j] - results["rollout"][j] for j in range(n)) * 100
             detail[p].setdefault("gap", []).append(round(gap, 3))
     assert top == Counter(data["winning"])
+    save(out / "peak.json", peak)
     for k, item in detail.items():
         if "gap" in item:
             item["gap95"] = interval(item["gap"])

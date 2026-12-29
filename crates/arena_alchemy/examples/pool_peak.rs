@@ -5,10 +5,22 @@ use std::{env, fs, path::PathBuf};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let d = PathBuf::from(env::args().nth(1).expect("roster"));
     let c = Content::load_trial(&fs::read_to_string(d.join("content.json"))?)?;
-    let d = d.join("confirm");
+    let phase = env::args().nth(2).unwrap_or_else(|| "confirm".into());
+    let first = match (c.rules_version, phase.as_str()) {
+        (2, "confirm") => 755800,
+        (3, "confirm") => 1215100,
+        (3, "reserve") => 1226100,
+        _ => return Err("unrecognized frozen study".into()),
+    };
+    let d = d.join(phase);
     let r: Value = serde_json::from_slice(&fs::read(d.join("peak.json"))?)?;
     assert_eq!(r["fingerprint"], c.fingerprint());
-    let field = r["field"].as_u64().unwrap() - 755800;
+    let field = r["field"]
+        .as_u64()
+        .unwrap()
+        .checked_sub(first)
+        .filter(|&i| i < 6)
+        .ok_or("peak is outside the six frozen fields")?;
     let t = Tower::load(
         &c,
         &fs::read_to_string(d.join(field.to_string()).join("tower.json"))?,
