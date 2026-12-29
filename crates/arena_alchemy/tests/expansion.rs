@@ -227,3 +227,58 @@ fn adding_max_hp_before_a_sacrifice_changes_the_victim() {
         }
     }
 }
+
+#[test]
+fn the_component_controls_are_offline_and_one_sided() {
+    let mut c = trial();
+    let normal = serde_json::to_value(&c).unwrap();
+    c.law.probe.component = Some(Component::RobAsHit);
+    assert_eq!(serde_json::to_value(&c).unwrap(), normal);
+    assert!(serde_json::from_str::<Probe>(r#"{"component":"RobAsHit"}"#).is_err());
+    let squad = ["Saboteur", "Distractor"].map(|n| unit(&c, n));
+    let keeper = [unit(&c, "Keeper")];
+    let own = play(&c, &squad, &keeper, 1);
+    assert!(
+        matches!(&action(&own, Rob).kind, E::Node { targets, .. } if matches!(targets[0].effect,Change::Damage{damage:3,..}))
+    );
+    let theirs = play(&c, &keeper, &squad, 0);
+    c.law.probe.component = None;
+    assert_eq!(theirs, play(&c, &keeper, &squad, 0));
+    assert_ne!(own, play(&c, &squad, &keeper, 1));
+    c.law.probe.component = Some(Component::OnlyTheftWakes);
+    assert!(fired(&play(&c, &squad, &keeper, 0), Arob).is_empty());
+    assert_eq!(fired(&play(&c, &squad, &keeper, 1), Arob), [0]);
+}
+
+#[test]
+fn separating_the_two_gains_preserves_the_other_listener() {
+    let mut c = trial();
+    let squad = ["Pleader", "Surgeon", "Ganger"].map(|n| unit(&c, n));
+    for (arm, yes, no) in [
+        (Component::GrowthPower, Apower, Ahp),
+        (Component::GrowthHp, Ahp, Apower),
+    ] {
+        c.law.probe.component = Some(arm);
+        let f = play(&c, &squad, &[unit(&c, "Keeper")], 0);
+        assert!(fired(&f, yes).contains(&3));
+        assert!(fired(&f, no).is_empty());
+    }
+}
+
+#[test]
+fn ignoring_tokens_keeps_regular_death_events() {
+    let mut c = trial();
+    let mut a = unit(&c, "Passer");
+    a.hp = 1;
+    a.p = 50;
+    let s = unit(&c, "Scavenger");
+    let formation = [a.clone(), s.clone()];
+    let mut enemy = ["Planter", "Ganger"].map(|n| unit(&c, n));
+    // Place a real Treant in front before the first simultaneous strikes.
+    enemy[0].trigger = Start;
+    let normal = play(&c, &formation, &enemy, 0);
+    c.law.probe.component = Some(Component::IgnoreSummonedDeaths);
+    let muted = play(&c, &formation, &enemy, 0);
+    assert!(fired(&normal, Anydeath).len() > fired(&muted, Anydeath).len());
+    assert!(!fired(&muted, Anydeath).is_empty());
+}

@@ -820,7 +820,10 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         if self.all_deaths {
             for side in self.order {
                 for w in survivors[side].iter() {
-                    if self.trigger(w) == Some(T::Anydeath) {
+                    let ignore = side == 0
+                        && self.content.law.probe.component == Some(Component::IgnoreSummonedDeaths)
+                        && self.all[id].unit.is_none();
+                    if self.trigger(w) == Some(T::Anydeath) && !ignore {
                         self.push(w, 0, at, None);
                     }
                 }
@@ -1243,6 +1246,11 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 add(from.a, node.level)
             };
             let ability = node.ability;
+            let component = if side == 0 {
+                self.content.law.probe.component
+            } else {
+                None
+            };
             if side == 0
                 && (self.content.law.probe.omit_node == Some(node.key)
                     || self.content.law.probe.mute_colour.is_some_and(|colour| {
@@ -1340,8 +1348,8 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                         .div_ceil(u64::from(den)).min(u64::from(CAP)) as u32;
                     let add_each = mul(amount, n.c);
                     let s = &mut self.all[t].s;
-                    let p = add_each.min(CAP - s.p);
-                    let h = add_each.min(CAP - s.max);
+                    let p = if component == Some(Component::GrowthHp) { 0 } else { add_each.min(CAP - s.p) };
+                    let h = if component == Some(Component::GrowthPower) { 0 } else { add_each.min(CAP - s.max) };
                     s.p += p;
                     s.max += h;
                     s.hp += h as i32;
@@ -1349,6 +1357,9 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 }
                 Siphon => {
                     effect!(t, self.hit(Some(w), OriginNode::Index(i), t, n));
+                    if component == Some(Component::SiphonAsHit) {
+                        gain = 0;
+                    }
                     let s = &mut self.all[w].s;
                     let back = (s.max as i32 - s.hp).min(gain as i32).max(0);
                     s.hp += back;
@@ -1366,7 +1377,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     let x = &mut self.all[t].s;
                     let more = [x.sh, x.p.saturating_sub(own.0), x.max.saturating_sub(own.1)];
                     let best = (0..3).rev().max_by_key(|&k| more[k]).unwrap();
-                    gain = gain.min(more[best]);
+                    gain = if component == Some(Component::RobAsHit) { 0 } else { gain.min(more[best]) };
                     if gain == 0 {
                         effect!(t, self.hit(Some(w), OriginNode::Index(i), t, n));
                     } else {
@@ -1581,7 +1592,9 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     // when the victim has no added resource.
                     let listeners = self.rows[side];
                     for id in listeners.iter() {
-                        if self.trigger(id) == Some(T::Arob) {
+                        if self.trigger(id) == Some(T::Arob)
+                            && (component != Some(Component::OnlyTheftWakes) || robbed.is_some())
+                        {
                             self.push(id, 0, cause, None);
                         }
                     }
@@ -1833,7 +1846,9 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     // Whoever hits a unit with Thorns is hit back, once a slam. Thorns do not answer Thorns.
                     for h in impacts.iter() {
                         let n = self.all[h.target].s.thorns;
-                        if n == 0 {
+                        if n == 0 || (self.all[h.target].side == 0
+                            && self.content.law.probe.component == Some(Component::NoRetaliation))
+                        {
                             continue;
                         }
                         let mut hit = vec![];

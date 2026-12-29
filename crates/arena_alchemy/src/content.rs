@@ -231,6 +231,19 @@ pub enum Shelf {
     SameTier,
 }
 
+/// Change one part of a candidate on team A in a paired offline rematch.
+/// None of these diagnostics is expressible in a saved game or content file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Component {
+    RobAsHit,
+    OnlyTheftWakes,
+    IgnoreSummonedDeaths,
+    SiphonAsHit,
+    NoRetaliation,
+    GrowthPower,
+    GrowthHp,
+}
+
 /// Isolated probes for the second content experiment. No live JSON opts in.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, default)]
@@ -250,6 +263,8 @@ pub struct Probe {
     pub shelf: Option<(Colour, Shelf)>,
     #[serde(skip)]
     pub mute_colour: Option<Colour>,
+    #[serde(skip)]
+    pub component: Option<Component>,
     /// Match authored additions against the native roster in offline trials.
     /// No legacy experiment or live content enables this.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -313,6 +328,7 @@ impl Probe {
             limit_sources: None,
             shelf: None,
             mute_colour: None,
+            component: None,
             ..*self
         } == Self::default()
     }

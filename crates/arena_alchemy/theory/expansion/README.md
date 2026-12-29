@@ -89,3 +89,75 @@ Use fresh results from the larger intake to judge the selected proposal.
 Never count different stats, single-seat repeats or paired initiative as
 independent libraries. The 2024 cards are hypotheses, and every trial
 number remains subject to playtesting.
+
+## Follow-up after the first development field
+
+The initial calibration put Saboteur's Rob near 100% activation. In real
+late battles his original Battle Start mostly hit a bare target. The
+first field also showed that an Ally Summon listener bought during a win
+can be sold, stacked, or have a different trigger by floor nine. A
+purchase and an endgame slot are different observations.
+
+[components.rs](../../examples/components.rs) and [components.py](components.py)
+separate the component of interest from the rest of the action. Reuse
+the ninth-floor formation, opponents, initiative and random draws from
+the common-field test. Verify every unmodified score against the simpler
+yardstick executable before interpreting the log. Change only team A.
+
+| Control | What the difference measures |
+|---|---|
+| Rob always makes its fallback hit | Value of stealing over the available hit. The arrow, level, colour, chain and Ally Uses Rob stay intact. |
+| Only actual theft wakes Distractor | How much it relies on fallback hits. |
+| Siphon only hits | The return from healing and overheal, including what they wake. |
+| Thorns never returns damage | Whether the buff matters after it lands. |
+| Ignore deaths of summoned units | How much Any Death draws from Treants and Skeletons. Original heroes returning via Reanimate still count. |
+| Keep just HP or just power | The marginal effect of the other half of the same buff, including its listeners. These effects overlap. |
+
+A change in either direction is a changed victory, with draws and losses
+both worth zero. Show gains and losses separately. The conditional rate
+uses only surviving formations carrying the component. The contribution
+per start also counts every missing formation as zero. A large gain
+on a rare complete combination can coexist with a small contribution per
+start. The temporary controls cannot be set in game data.
+
+[routes.py](routes.py) counts an independent clear when no Treant or Plague
+resolved and Ally Summon never fired in the last three battles. This is
+a strict description of late actions. It cannot say whether a summon was
+needed earlier or an enemy supplied a useful death. Also grade boards
+without any of those two abilities or the trigger *equipped* against a
+common field. Track purchases, ninth-floor appearances on climbs that
+later win, activity, and activity under a different seal separately.
+A stack contributes levels to the recipient and does not keep a portrait.
+Counts on a unit that reacquired the same trigger are counted as the same
+kind of trigger. The purchase assay traces original components separately.
+
+The second screen includes removals of Saboteur, Custodian or both, two
+different replacements for Saboteur at fixed pool size, growth at one
+quarter with the other numbers selected again, and a Holy comparison.
+See `refinements` in [trials.py](trials.py). Use the same three seeds and
+a separate directory for this exploratory screen. Compare the repeated
+current roster byte for byte. Do not rank on the best observed clear rate.
+Look for a route away from the earlier concentration, genuine contributions
+from the new mechanics, opposition from multiple distinct teams and a
+readable path to the important pairs. Treat tiny differences between
+three sets of opponents as uncertain. Prefer one of the two equivalent
+growth starters. Preserve a new mechanic for a playtest only when its
+costs can be described and tested. Keep the final comparison separate.
+
+```sh
+cargo build --locked --release -p arena_alchemy --example components \
+ --example casebook --example context_swaps
+python3 "$Z/trials.py" screen --refine "$O/refinements" --calibration "$O/calibration" --jobs 2
+python3 "$Z/trials.py" compare "$O/refinements" --fields "$D/fields" --jobs 2
+for folder in "$O/selection" "$O/refinements" ; do
+  cases=$(python3 -c 'import json,sys; print(*(r["case"] for r in json.load(open(sys.argv[1]))["libraries"]))' "$folder/pool/index.json")
+  python3 "$Z/routes.py" "$folder/pool" "$folder/compare" "$folder/routes" --cases $cases --blocks 0 1 2
+  python3 "$Z/components.py" "$folder/pool" "$folder/compare" "$D/fields" "$folder/diagnosis" \
+      --cases $cases --blocks 0 1 2 --compute
+done
+python3 "$Z/swaps.py" "$D/pool/current" "$D/fields" "$O/swaps/current" --compute
+```
+
+See [SWAPS.md](SWAPS.md) for what makes a change of fusion preference count.
+The comparison with sales and a retained body belongs in the shopping
+assay. Neither rematch scores how much fun a person has discovering it.

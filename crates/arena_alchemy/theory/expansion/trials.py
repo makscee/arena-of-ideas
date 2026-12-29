@@ -88,8 +88,46 @@ def proposals(root):
     return cases
 
 
+def refinements(root):
+    # Defined after the first field. Same draws as the initial comparisons.
+    # Preserve the order of common additions. Check how much damage the
+    # Battle Start Rob and the second summon listener do to the available seats.
+    cases = {}
+    choices = select(root)
+    table = read(root / "variants.json")
+    with (root / "ranks.csv").open() as f:
+        for record in csv.DictReader(f):
+            name = record["hero"]
+            if name in DRAGONS and (int(record["tier"]), int(record["den"])) == (
+                TARGETS[name][0],
+                4,
+            ):
+                choices.setdefault(name + "_quarter", int(record["variant"]))
+    spec = {
+        "noStart": [h for h in CORE if h != "Saboteur"] + DRAGONS,
+        "noShield": [h for h in CORE if h != "Custodian"] + DRAGONS,
+        "narrow": [h for h in CORE if h not in ("Saboteur", "Custodian")] + DRAGONS,
+        "bats": [h for h in CORE if h != "Saboteur"] + DRAGONS + ["Zombie_Bat"],
+        "health": [h for h in CORE if h != "Saboteur"] + DRAGONS + ["Pediatrician"],
+        "healthHoly": [h for h in CORE if h != "Saboteur"] + HOLY + ["Pediatrician"],
+        "late": [h for h in CORE if h not in ("Saboteur", "Custodian")]
+        + DRAGONS
+        + ["Pediatrician", "Zombie_Bat"],
+        "quarter": [h for h in CORE if h != "Saboteur"]
+        + [h + "_quarter" for h in DRAGONS]
+        + ["Pediatrician"],
+    }
+    for case, names in spec.items():
+        ids = [choices[name] for name in names]
+        assert [table[i]["hero"]["name"] for i in ids] == [
+            n.removesuffix("_quarter") for n in names
+        ]
+        cases[case] = assemble(root, ids)
+    return cases
+
+
 def screen(args):
-    inputs = proposals(args.calibration)
+    inputs = refinements(args.calibration) if args.refine else proposals(args.calibration)
     root = args.out
     pool = root / "pool"
     cases = {"current": BASE}
@@ -113,6 +151,8 @@ def screen(args):
         "starters",
         *TARGETS,
     ]
+    if args.refine:
+        ordered = list(cases)
     assert set(ordered) == cases.keys()
     cfg = {
         "blocks": args.blocks,
@@ -188,6 +228,7 @@ if __name__ == "__main__":
     p.add_argument("stage", choices=["screen", "compare"])
     p.add_argument("out", type=Path)
     p.add_argument("--calibration", type=Path)
+    p.add_argument("--refine", action="store_true")
     p.add_argument("--fields", type=Path)
     p.add_argument("--blocks", type=int, default=3)
     p.add_argument("--runs", type=int, default=256)
