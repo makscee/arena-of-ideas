@@ -22,12 +22,16 @@ Maks approved the ten pillars below together (via T3, “sounds good, I agree”
 
 ### Targeting and seasons (M, 2026-12-29)
 
-- **Targets.** Maks said “definitely remove this one” about Most Hurt Ally and “front and random should be kept, as well as self, same target, and source”. This removes the targeting option on Heal's left side. Heal itself stays available for discussion.
-- **Predictable outputs.** “we can't make every trigger unique in that sense, because they would be harder to intuitively plan with”. Triggers should share a few familiar arrangements of targets. The exact arrangements are open.
+- **Targets.** “front and random should be kept, as well as self, same target, and source”. Maks answered “yes” to directly targeting the summoner, healer or Shield giver through Source. When A shields B, Source points to A and Same Target to B. When A summons a Treant, Source points to A and Same Target to the Treant.
+- **Heal and Split Shot.** Maks said “definitely remove this one” about Most Hurt Ally and “agree” to both changes. Heal's left output becomes Random Ally, matching Vitality. Split Shot still hits two units. Remove its Second Target output. Same Target continues on the first unit.
+- **Predictable triggers.** “we can't make every trigger unique in that sense, because they would be harder to intuitively plan with”. Triggers should share a few familiar arrangements of targets. Maks is comfortable with a few exceptions (“2-3 exceptions should be fine”).
+- **Ability outputs.** “we should make them mostly similar but weaker abilities could have way better outputs, this would give reasons to take any ability”. A useful choice of targets for the next ability can be a reason to take a piece.
 - **Shield.** For the ability Maks described that “takes all the shield from target and turns into value”, he chose “add for sure”. Add the Shield actually taken to the incoming value along with the ability's level. If a target goes from 20 to 30 Shield, the trigger sees 10. A level 2 ability taking all 30 would pass 42 to the next ability. The trigger alone takes nothing.
 - **Seasons.** Leave room to answer a dominant strategy with new content. Maks gave the example of “punishing any summons heavily if summons become best current strategy” and recalled that seasons “kept it alive”.
 
-**Open for discussion.** Maks suggested a separate colour for both teams and “anyone gains Shield” with only that unit as the target. The visual treatment, exact meaning of Source and Same Target on triggers, replacement for Heal's left output and seasonal roster are open. No new card was approved for release.
+**Open for discussion.** Maks suggested a separate colour for both teams and “anyone gains Shield” with only that unit as the target. The visual treatment, exact trigger layouts and seasonal roster are open. No new card was approved for release.
+
+**Possible exceptions, 2026-12-29.** Maks suggested that Death could “give only killer as the target” and Battle Start could “provide self, random ally and random enemy”. Which death triggers this covers, what happens without a living source and whether Reanimate belongs in the first pool (“maybe Revive shouldn't be in the initial game”) remain open.
 
 ### Content experiments, 2026-12-28
 
@@ -55,7 +59,7 @@ One **trigger**, then **abilities** hanging off it and off each other. Power and
 ## Sides (A, on Maks's "direction is mostly a suggestion")
 Same place, same idea, so it can be learnt: **up** stays (this unit, or the same target), **right** goes to them, **left** goes to ours. **Down is gone.** Three sides at most.
 
-**Current build only.** The trigger and ability tables below describe the playable 37. Trigger fractions, the special kill condition, cases where an ability can wake its own unit and Heal's Most Hurt Ally output predate the foundation above.
+**Current build only.** The trigger and ability tables below describe the playable 37. Trigger fractions, the special kill condition, cases where an ability can wake its own unit, Heal's Most Hurt Ally output and Split Shot's Second Target output predate the foundation above.
 
 | Trigger | When, and the number | Up | Right | Left |
 |---|---|---|---|---|
