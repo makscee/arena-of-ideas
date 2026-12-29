@@ -69,5 +69,12 @@ const all={
   await p.evaluate(()=>{for(const k of Object.keys(localStorage))if(k.startsWith('ballast'))localStorage.removeItem(k)});await roll();const back=await deeds();await p.reload();await ready();
   is('with room again it moves back',await p.evaluate(key=>!!localStorage.getItem(key),storage)&&JSON.parse(await p.evaluate(key=>localStorage.getItem(key),storage)).run.gold===back.gold);await c.close()},
 };
-await Promise.all(Object.entries(all).map(([n,f])=>f().catch(e=>is(n,false,e.message.slice(0,300)))));
+const test=([n,f])=>f().catch(e=>is(n,false,e.message.slice(0,300)));
+if(process.env.ALCHEMY_TRIAL){
+ // Keep independent WebGL pages from competing for GPU memory on large towers.
+ for(const entry of Object.entries(all)){
+  await test(entry);
+  for(const context of b.contexts())await context.close();
+ }
+}else await Promise.all(Object.entries(all).map(test));
 await b.close();console.log(bad.length?`${bad.length} wrong`:'all well');process.exit(bad.length?1:0);

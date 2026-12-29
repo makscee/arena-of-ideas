@@ -2,6 +2,8 @@
 
 One page with the whole game in it: ten floors, a shop and a fight on each. The rules are Rust (`crates/arena_alchemy`), the screens are Rust too (`game/src/alchemy`). Everything here builds, plays, films and measures it.
 
+The standard build uses the 37-hero roster. To try the separate 90- and 72-hero pools, follow the [local playtest instructions](first-pool/RUN.md) and see the [simulation results](first-pool/REPORT.md). Each trial has its own tower, game save and gallery.
+
 ## Build
 Needs Rust with `wasm32-unknown-unknown`, `wasm-bindgen` and Python. Set `CARGO_TARGET_DIR` first if you share a machine.
 ```sh

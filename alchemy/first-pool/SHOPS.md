@@ -7,7 +7,7 @@ Play a regular run in the private build first. Then open the generated `shops.md
 Run from the repository root. Choose a development field from [pool_eval](../../crates/arena_alchemy/examples/pool_eval/FORMAT.md) and a separate trial directory for each roster. Use Python 3 and the [private build prerequisites](../README.md#build). Set `PLAYWRIGHT` to an installed Playwright package directory if Node cannot resolve it.
 
 ```sh
-pool="$HOME/drafts/arena-first-pool-193/access-72"
+pool="${POOL_HOME:?Set POOL_HOME to the completed study directory}/access-72"
 field="$pool/screen/0"
 trial="$PWD/target/first-pool/shops/access-72"
 mkdir -p "$trial"

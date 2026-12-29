@@ -33,6 +33,10 @@ pub const NAMES: &[&str] = &[
     "giant",
     "no_fuse",
     "no_stack",
+    // Exploratory follow-up only, excluded from the frozen 25-policy schedule.
+    "death_trigger",
+    "death_support",
+    "roll_first",
 ];
 
 pub struct Visible<'a> {
@@ -70,6 +74,9 @@ fn priority(policy: &str, t: Trigger, a: Ability) -> i32 {
             matches!(a, Shield | Strength | Grow | Vitality | Treant),
         ),
         "death" => (t == Edeath, matches!(a, Bomb | Plague | Bone)),
+        "death_trigger" => (t == Edeath, false),
+        "death_support" => (false, matches!(a, Bomb | Plague | Bone)),
+        "roll_first" => (false, false),
         "strike_shield" => (a == Shield, t == Strike),
         "summons" => (matches!(a, Treant | Reanimate | Plague), t == Asummon),
         "feed" => (matches!(a, Shield | Break), t == Eshield),

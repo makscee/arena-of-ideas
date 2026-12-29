@@ -1,6 +1,6 @@
 # Private trial log
 
-On 29 December 2026 Maks said “start it all” via T3 after the seven parts were presented. Work starts at 4a5f23443. The source repository is public. Trial changes stay local. The board and trial directories stay private.
+On 29 December 2026 Maks said “start it all” via T3 after the seven parts were presented. Work started at 4a5f23443. The study ran locally. Maks then requested a public source PR to main including the 97 earlier research commits. The playable files and raw runs stay private. The default roster and deployment stay unchanged.
 
 ## Walk
 
@@ -51,3 +51,17 @@ Neon traced Discovery's three or four silent openers to Battle Start on Random A
 ## Freeze before confirmation
 
 Rules v2, Weave 90 b466ccaca3042598 and Bridge 72 102b00d0445bc8d4, with reference c92b0b466068e48e, Clone 90 fe9be5e706548fe4 and Clone 72 bf7d869820d9a04f. Use 755800–755805 with all 25 policies and 256 starts per policy per field, clones on rollout only. Keep the four development bank sources but regrow at 294001. Independent paired panels 652020–652025. Use 853000 for playing and illustrated examples, outside all estimates. Reserve 947600–947605 unused. No tuning on this set. Retain the targets and estimators above. All content and the engine and shopper source revision are in the private freeze file.
+
+## Confirmation and surprises
+
+Neon checked the five frozen content hashes, field counts, per-policy logs and effect rows independently. The final 90 has fewer concentrated heroes and faster fights. The 72 has a smaller Enemy Death advantage. The warning reversed versus the four matched development fields. For the 90, Enemy Death exceeded rollout by ten points in five of six confirmation fields. It did so in none on 72. Keep both provisional. See the [report](REPORT.md).
+
+Neon obtained a larger Ricochet share and a different ranking of link diversity. An independent pass over the raw records exactly reproduced the frozen method. Counting affected targets instead of effective activations put Ricochet on top in 195/493 wins, the same 39.6% Neon found. Counting activations puts Thorns on top in 111/493. Each grouping tells a different story. Keep both, include tie sensitivity and avoid claiming a clear diversity win between the two finalists. Both outperform their respective dilution controls.
+
+After confirmation, paired eight different final-floor opponents per strategy and both initiatives using established boards. Lifeblood answered Enemy Death in 90. Tested new diagnostic shopping preferences in a separate directory. The old death trajectories matched byte for byte including common replays. In 90 only 351 of its 682 winning starts had an effective Enemy Death. The support-only policy cleared 595/1,536, the trigger-only policy 437/1,536. The combination is stronger than either preference. These are exploratory interventions on shopping priorities. They do not prove the intrinsic power of any trigger.
+
+Neon reviewed the billion-point hit. Field 755801, rollout index 45, has opposing summon reactions. Plague Skeletons wake the ally listener. Its Treants grow and feed Enemy Summoned → Bone Cannon. Event 799 sacrifices At83 and reaches the existing cap. The same side won on the other initiative. The full 940-event fight matched Rust and WASM, with 1.0B displayed, 12 turns and no turn above ten triggers. Six of 304,554 fights across all 25 policies on 90 reached the cap. No change to fatigue or the cap.
+
+Both trial pages and both galleries passed. Each saved decision worked in both directions. The normal game and two trials resumed distinct runs and gallery settings in reverse order, with local storage and again with IndexedDB fallback. Two parallel browser cases timed out under concurrent load. Running trial cases one at a time kept the same checks and passed. Neon's readability review found thin forms and letter icons, crowded horizontal wires and a hover target label over a level number. Inspected both actual pages and the saved trigger shop. Preserve the original forms, flag this to Maks and keep an unaided first run ahead of explanations.
+
+Neon's final review identified an opening reroll confound. Counted the actual actions. Enemy Death alone rerolled on every first floor on 90 because Fruiter only appears later. Combined and support-only shoppers both rerolled in 1,009/1,536 openers. Adding the Enemy Death preference gained 87 clears across six fields, with a gain in every field. Treat this as a risk in the combination. There is no clean estimate of a single card's strength here. The duel file compares surviving boards only. Preserve the all-start climb alongside it. Included reroll counts in response.csv and made the main CSV clear counts totals over the same starts as their denominators. Verified every other estimate against the earlier tables.

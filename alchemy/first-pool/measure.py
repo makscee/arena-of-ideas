@@ -120,7 +120,7 @@ def field(args):
             t.update(link_diversity=diversity(links),ability_diversity=diversity(coarse),
                      top_link=max(links.values(),default=0)/max(1,x['won']),
                      top_hero=max(winning.values(),default=0)/max(1,x['won']),
-                     dead=x['dead_rows']/x['rows'],reroll=x['reroll_gold']/n,
+                     dead=x['dead_rows']/x['rows'],reroll_gold=x['reroll_gold']/n,
                      fizzles=x['fizzles']/n,sacrifices=x['sacrifices']/n)
         metrics[policy]=t
     pairs=d/'pairs.json'
@@ -156,8 +156,11 @@ def compare(phase,names):
     for name in names:
         s=summarize(name,phase)
         for policy,m in s['stats'].items():
+            values = {k:v[0] for k,v in m.items()}
+            # The CSV uses totals for counts and field means for rates.
+            values['clears'] = round(values['clears'] * len(s['fields']))
             rows.append(dict(pool=name,policy=policy,rules_version=2,fingerprint=s['fingerprint'],
-                             starts=s['starts_per_policy'],**{k:v[0] for k,v in m.items()}))
+                             starts=s['starts_per_policy'],**values))
         if 'rollout' in s['stats']:
             m=s['stats']['rollout']
             print(name, *(k+'='+str(round(m[k][0]*100,1)) for k in ('clear','draws','late_spent','wake_pair','all5','all10')),
