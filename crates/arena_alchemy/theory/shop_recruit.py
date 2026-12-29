@@ -79,7 +79,8 @@ def summarize(rules, fields, keep, scope):
     return out
 
 
-def evaluate(root, name, path, doc, official):
+def verified_rows(root, name, path, doc, official):
+    """Read the six evaluation fields and the frozen choices they must reproduce."""
     if doc["content"] != hashfile(path) or doc["features"] != hashfile(
         Path(shop_features.__file__)
     ):
@@ -88,10 +89,19 @@ def evaluate(root, name, path, doc, official):
     if set(doc["dev"]) & set(BLOCKS) or panels.intersection(doc["fields"]):
         raise ValueError("repeated development fields")
     with official.open() as f:
-        previous = {r["hero"]: r for r in csv.DictReader(f)}
+        recorded = list(csv.DictReader(f))
+        previous = {r["hero"]: r for r in recorded}
+    if len(recorded) != len(previous):
+        raise ValueError("duplicate hero in decision table")
     rules = doc["rules"]
     if set(data) != set(rules) or set(data) != set(previous):
         raise ValueError("incomplete set of measurements")
+    return data, previous
+
+
+def evaluate(root, name, path, doc, official):
+    data, previous = verified_rows(root, name, path, doc, official)
+    rules = doc["rules"]
     tables = {}
     for h, v in data.items():
         by = defaultdict(list)

@@ -66,6 +66,22 @@ Only the combined trial describes the proposed game.
 
 ## Read the evidence
 
+In a full assessment, start with **Did the effect help? Was it worth buying?**
+in `choices.html`. These are the six fields kept out of rule training.
+The hero lookup also uses the four training fields. Check both shoppers.
+A benefit over a silent body tells you what the effect did after you spent
+the gold. Passing keeps the gold and the option of another purchase. The
+same offer can return. A unit that helps after purchase can still cost wins
+against passing. A strong purchase may just as easily live on its stats.
+
+Each offer shows the affordable rows per start, purchase sample, comparison
+with a real rival, fight one and final clears, roles after fusion and stacks
+where legal. The hints require the same direction in both individual 95%
+intervals. Each shopper has six fields. The intervals are descriptive,
+with no adjustment across offers. A rare use can disappear in the mean.
+Check the saved shops and wider library before proposing a change. The
+[raw comparison](shop_purchases.py) is in `proposal/purchases.json`.
+
 1. **Can I start?** Look at affordable rows, the first two eligible
    floors and chances to stack. Follow one saved shop in **Shops**. Does
    the plan need a particular first donor? Try the same setup without it.

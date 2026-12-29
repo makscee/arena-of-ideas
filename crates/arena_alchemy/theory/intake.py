@@ -108,6 +108,7 @@ def finish(folder, a):
     if a.mode == "full":
         for name in ("middle", "unbiased"):
             run("shop_recruit.py", folder, name, "--intake")
+        run("shop_purchases.py", folder)
         if (folder / "history.json").exists():
             run(
                 "shop_limits.py",

@@ -198,6 +198,8 @@ for stage in "$@"; do
     python3 "$T/shop_recruit.py" "$D" "$study"
     python3 "$T/shop_recruit.py" "$O/intake" "$study" --intake
   done
+  python3 "$T/shop_purchases.py" "$O/intake"
+  python3 "$T/shop_view.py" "$O/intake" "$O/choices.html"
   ;;
  refresh)
   for step in current expanded score; do

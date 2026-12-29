@@ -10,6 +10,7 @@ from html import escape
 from pathlib import Path
 
 from proposals import digest, read
+from shop_purchases import panel as purchase_panel
 from shop_review import owners, table
 from shop_starters import panel as starter_panel
 from shop_stories import hook, name, roster
@@ -391,11 +392,15 @@ h1{font-size:1.52rem;margin:.5rem 0}p{margin:.5rem 0}
 .trial summary{font-weight:600;cursor:pointer}.trial h2{font-size:1.05rem}
 .trial small{font-size:.87rem;color:var(--dim)}.trial ul{margin:.5rem 0;padding:0;list-style:none}
 .trial li{padding:.45rem 0;border-top:1px solid var(--line);font-size:.96rem}
+.purchases details{margin-top:.65rem;border-top:1px solid var(--line);padding:.5rem 0}
+.purchases .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:.5rem}
+.purchases .row>span{min-width:0}.purchases a{color:var(--acc)}
 .trial li b{font-weight:600}.trial li span{display:block;font-variant-numeric:tabular-nums}
 </style></head>
 <body><main><h1>What changes when you buy this hero?</h1><p>"""
         + escape(info["status"])
         + "</p>"
+        + purchase_panel(root)
         + starter_panel(root)
         + library_panel(root)
         + response_panel(root)
