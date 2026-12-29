@@ -64,6 +64,8 @@ async function open(save){
   page=await browser.newPage(touch?{viewport:{width:844,height:390},isMobile:true,hasTouch:true,deviceScaleFactor:3}:{viewport:{width:1280,height:720}});
   page.on('pageerror',err=>errors.push(err.message));
   cdp=await page.context().newCDPSession(page);
+  // #hold installs its own requestAnimationFrame after navigation.
+  await page.addInitScript(()=>{globalThis.testPaint=requestAnimationFrame.bind(window)});
   await page.goto(url+'#seed='+seed+'&hold'+(save?'&save='+encodeURIComponent(JSON.stringify(save)):''));
   await page.waitForFunction(()=>globalThis.game?.frames>0,null,{timeout:120000,polling:50});
   assert.equal(await page.evaluate(()=>JSON.parse(gameSetup()).data),bundle.data);
@@ -105,7 +107,7 @@ async function menus(){
   await page.locator('#book iframe').waitFor({state:'detached'});
   // game.step drives the engine only. Give Chromium a paint after the
   // nested gallery frame disappears before dispatching another touch.
-  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+  await page.evaluate(()=>new Promise(resolve=>testPaint(()=>testPaint(()=>resolve()))));
   await step(4);
   assert.deepEqual(await saved(),before);
 }
