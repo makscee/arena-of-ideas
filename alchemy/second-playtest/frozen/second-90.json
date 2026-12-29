@@ -219,10 +219,10 @@
     },
     {
       "ability": "grow",
-      "hp": 11,
-      "level": 1,
+      "hp": 10,
+      "level": 4,
       "name": "Bolla",
-      "p": 1,
+      "p": 2,
       "side": "U",
       "tier": 1,
       "trigger": "start"

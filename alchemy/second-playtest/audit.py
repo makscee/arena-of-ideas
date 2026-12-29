@@ -137,7 +137,7 @@ if __name__ == "__main__":
             from study import control
 
             prepare("control", control())
-            data = load(HERE / "frozen/second-90.json")
+            data = load(HERE / "frozen/reserve-90.json")
             assert dict(data, heroes=[]) == load(HERE / "rules.json")
             prepare("selected", data)
         elif args.stage == "control":

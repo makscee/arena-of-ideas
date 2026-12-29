@@ -371,6 +371,8 @@ pub struct Table {
     /// A tap inspects a node. Movement still picks up the original piece.
     tap_node: Option<Held>,
     tap_field: bool,
+    /// True for the check and false for the cross, until the pointer lifts.
+    pressed_decision: Option<bool>,
     pub hand: Hand,
     /// How fast it moves, in pixels a second.
     pace: f32,
@@ -479,9 +481,12 @@ impl Board {
         }
         all
     }
-    /// The two seats under an open fusion: the other trigger, and the seal.
-    pub fn seat(&self, seal: bool) -> Vec2 {
-        vec2(if seal { 0.62 } else { -0.62 } * self.g.rest, self.g.rest_y - self.g.unit_y + self.g.rest * 0.06)
+    /// Leave room for both decisions even if the two triggers are identical.
+    pub fn rival(&self) -> Vec2 {
+        vec2(0., self.g.rest_y - self.g.unit_y + self.g.rest * 0.06)
+    }
+    fn decision(&self, seal: bool) -> Vec2 {
+        self.rival() + vec2(if seal { 1.10 } else { -1.10 } * self.g.rest, 0.)
     }
     /// Middle of a constellation, and how far it reaches.
     pub fn middle(&self, u: &ShopUnit) -> (Vec2, f32) {
@@ -548,6 +553,7 @@ impl Table {
             moved: false,
             tap_node: None,
             tap_field: false,
+            pressed_decision: None,
             hand: Hand::default(),
             pace: 0.,
             sky: false,
@@ -982,7 +988,7 @@ impl Table {
                 continue;
             }
             let shown = self.shown(u);
-            let up = if self.merge.as_ref().is_some_and(|m| m.into == *id && m.ways[0].trigger != m.ways[1].trigger) { vec2(0., -LOFT * b.g.rest) } else { Vec2::ZERO };
+            let up = if self.merge.as_ref().is_some_and(|m| m.into == *id) { vec2(0., -LOFT * b.g.rest) } else { Vec2::ZERO };
             for g in b.goals(shown, &u.data) {
                 if g.key == "t" {
                     s.marks.push(*at + g.off + up + vec2(0., g.size * 0.5 + 20.));
@@ -990,8 +996,8 @@ impl Table {
                 s.tiles.push((id.clone(), g.key, *at + g.off + up, g.size * 0.5));
             }
             if up != Vec2::ZERO {
-                for x in [false, true] {
-                    s.tiles.push((id.clone(), "seat".into(), *at + b.seat(x), b.g.rest * 0.42));
+                for offset in [b.decision(false), b.rival(), b.decision(true)] {
+                    s.tiles.push((id.clone(), "seat".into(), *at + offset, b.g.rest * 0.42));
                 }
             }
             s.bodies.push((*at, b.g.r * 1.1));
@@ -1210,9 +1216,14 @@ impl Table {
         }
         Some(Lift { bare, places })
     }
-    pub fn seal_at(&self) -> Option<Pos2> {
+    pub fn decision_at(&self, seal: bool) -> Option<Pos2> {
         let m = self.open()?;
-        Some(self.unit(&m.into)?.at.x + self.b.seat(true))
+        Some(self.unit(&m.into)?.at.x + self.b.decision(seal))
+    }
+    fn decision_under(&self, p: Pos2) -> Option<bool> {
+        [false, true].into_iter().find(|&seal| {
+            self.decision_at(seal).is_some_and(|s| s.distance(p) < self.b.g.rest * 0.53)
+        })
     }
     /// New offers, for a coin.
     pub fn reroll(&mut self) {
@@ -1254,14 +1265,19 @@ impl Table {
         self.moved = false;
         self.tap_field = false;
         self.tap_node = None;
+        self.pressed_decision = None;
         self.refused = None;
         if self.fight.is_some() {
             return;
         }
         self.onward();
         if self.merge.is_some() {
-            self.hurry();
-            self.press_open(p);
+            // A tap that only skipped the whirl never presses a still invisible button.
+            if self.open().is_none() {
+                self.hurry();
+            } else {
+                self.press_open(p);
+            }
             return;
         }
         if (p - self.b.roll()).length() < 36. {
@@ -1349,7 +1365,6 @@ impl Table {
         m.t = t - WHIRL;
         m.open = Some(t);
         let into = m.into.clone();
-        let one = m.ways[0].trigger == m.ways[1].trigger;
         let u = self.unit_mut(&into).unwrap();
         if !landed {
             (u.p.v, u.hp.v) = (u.data.p, u.data.hp);
@@ -1357,17 +1372,14 @@ impl Table {
             u.squash.v += 9.;
         }
         self.note("open");
-        if one {
-            self.seal();
-        }
     }
     /// While a fusion is open only that unit answers. Reaching for anything else rings its seal, nothing more.
     fn press_open(&mut self, p: Pos2) {
         let t = self.t;
         let Some(m) = self.open() else { return };
         let into = m.into.clone();
-        if self.seal_at().is_some_and(|s| (s - p).length() < self.b.g.rest * 0.52) {
-            self.seal();
+        self.pressed_decision = self.decision_under(p);
+        if self.pressed_decision.is_some() {
             return;
         }
         match self.under(p) {
@@ -1431,6 +1443,31 @@ impl Table {
         let f = self.run.fusion.as_ref().expect("open fusion");
         [rules::view(self.run.at(f.unit).expect("its unit")), rules::view(&f.other)]
     }
+    fn cancel_fusion(&mut self) {
+        if self.open().is_none() || !self.act(Action::Cancel) {
+            return;
+        }
+        let m = self.merge.take().unwrap();
+        self.held = None;
+        self.hover = None;
+        self.near = None;
+        // The fused portrait owns both sets of tiles, possibly rearranged.
+        // Rebuild both from the engine snapshot, including the original bench.
+        let at = self.unit(&m.into).unwrap().at.x;
+        self.units.retain(|u| u.id != m.into);
+        self.sync();
+        for id in [&m.into, &m.ghost.id] {
+            let u = self.unit_mut(id).unwrap();
+            let shift = at - u.at.x;
+            u.at = Spring::at(at);
+            u.air = false;
+            for x in &mut u.tiles {
+                x.at = Spring::at(x.at.x + shift);
+            }
+            u.p.at.x += shift;
+            u.hp.at.x += shift;
+        }
+    }
     fn seal(&mut self) {
         let t = self.t;
         if self.merge.is_none() || !self.act(Action::Seal) {
@@ -1439,6 +1476,9 @@ impl Table {
         let m = self.merge.take().unwrap();
         self.held = None;
         self.hover = None;
+        if self.best.unit == m.ghost.id {
+            self.best.unit = m.into.clone();
+        }
         let only = m.ways[0].trigger == m.ways[1].trigger;
         let u = self.unit_mut(&m.into).unwrap();
         u.sealed = t;
@@ -1459,6 +1499,16 @@ impl Table {
     }
     /// The hand opens. `lost`: not on purpose, so everything is as it was before it closed.
     fn release(&mut self, lost: bool) {
+        if let Some(seal) = self.pressed_decision.take() {
+            if !lost && self.decision_under(self.hand.at) == Some(seal) {
+                if seal {
+                    self.seal();
+                } else {
+                    self.cancel_fusion();
+                }
+            }
+            return;
+        }
         if lost {
             self.aim = Aim::Home;
         }
@@ -1554,9 +1604,6 @@ impl Table {
                     if self.act(a) {
                         self.pay = Some(host.clone());
                         self.bought = true;
-                        if self.best.unit == id {
-                            self.best.unit = host.clone();
-                        }
                         self.join(&id, &host, (*j).clone());
                     }
                 }
@@ -1672,19 +1719,20 @@ impl Table {
     }
     pub fn state(&self) -> serde_json::Value {
         let p = |p: Pos2| [p.x, p.y];
+        let units = self.units.iter().filter(|u| u.gone.is_none()).map(|u| serde_json::json!({
+            "id": u.id, "home": format!("{:?}", u.home), "there": self.there(u), "at": p(u.at.x), "size": u.size.x, "lum": u.lum, "frozen": u.frozen, "data": u.data.raw, "sky": p(u.at.x + self.b.middle(&u.data).0 * self.span(u) + self.loft(u)),
+            "tiles": u.tiles.iter().map(|x| serde_json::json!({"key": x.key, "at": p(x.at.x), "loose": x.loose})).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>();
         serde_json::json!({
             "t": self.t, "gold": self.face.gold, "lives": self.face.lives, "floor": self.face.floor, "over": self.run.over, "won": self.run.won,
             // Where the ability in the hand could go, as the rules name it.
             "tos": self.lift.as_ref().map(|l| l.places.iter().map(|p| serde_json::json!(p.to)).collect::<Vec<_>>()),
             "whom": self.lift.as_ref().map(|l| l.places.iter().map(|p| p.whom.clone()).collect::<Vec<_>>()), "fight": self.fight.is_some(), "held": self.held.as_ref().map(|h| format!("{h:?}")), "aim": format!("{:?}", self.aim),
-            "roll": p(self.b.roll()), "start": p(self.b.start()), "coins": p(self.b.coins()), "bench": (0..self.run.bench.len()).map(|i| self.seated(i).then(|| p(self.seat(i)))).collect::<Vec<_>>(), "seal": self.seal_at().map(p), "merge": self.merge.as_ref().map(|m| &m.into), "open": self.open().is_some(),
+            "roll": p(self.b.roll()), "start": p(self.b.start()), "coins": p(self.b.coins()), "bench": (0..self.run.bench.len()).map(|i| self.seated(i).then(|| p(self.seat(i)))).collect::<Vec<_>>(), "seal": self.decision_at(true).map(p), "cancel": self.decision_at(false).map(p), "merge": self.merge.as_ref().map(|m| &m.into), "open": self.open().is_some(),
             "scale": self.scale.x, "links": self.links.len(), "ropes": self.ropes.iter().filter(|r| r.real).map(|r| r.k).collect::<Vec<_>>(),
             "log": self.deeds, "last": self.log.last(), "legal": self.run.legal_actions(data()),
             "places": self.lift.as_ref().and_then(|l| self.held.as_ref().and_then(|h| self.unit(h.unit())).map(|u| l.places.iter().map(|x| p(self.place_at(u, x))).collect::<Vec<_>>())),
-            "units": self.units.iter().filter(|u| u.gone.is_none()).map(|u| serde_json::json!({
-                "id": u.id, "home": format!("{:?}", u.home), "there": self.there(u), "at": p(u.at.x), "size": u.size.x, "lum": u.lum, "frozen": u.frozen, "data": u.data.raw, "sky": p(u.at.x + self.b.middle(&u.data).0 * self.span(u) + self.loft(u)),
-                "tiles": u.tiles.iter().map(|x| serde_json::json!({"key": x.key, "at": p(x.at.x), "loose": x.loose})).collect::<Vec<_>>(),
-            })).collect::<Vec<_>>(),
+            "units": units,
         })
     }
     fn ends(&mut self, won: bool) {
@@ -1748,7 +1796,7 @@ impl Table {
         let whirl = self.merge.as_ref().is_some_and(|m| m.open.is_none());
         let crowned = self.over() && self.run.won;
         // While a reason is being read nothing else speaks.
-        if self.held.is_none() && self.fight.is_none() && !whirl && !self.hand.down && !crowned && self.why().is_none() {
+        if self.held.is_none() && self.fight.is_none() && !whirl && !self.hand.down && !crowned && self.why().is_none() && self.decision_under(p).is_none() {
             let mut best = 1e9;
             for u in self.units.iter().filter(|u| self.there(u)) {
                 for x in u.tiles.iter().filter(|x| x.burn.is_none()) {
@@ -1759,7 +1807,7 @@ impl Table {
                     }
                 }
             }
-            if now.is_none() && !self.seal_at().is_some_and(|s| (s - p).length() < self.b.g.rest * 0.52) {
+            if now.is_none() {
                 now = self.units.iter().filter(|u| self.there(u) && !u.air).find(|u| (u.at.x - p).length() < self.b.g.r * 1.05 * if u.benched() { u.size.x } else { 1. }).map(|u| (u.id.clone(), String::new()));
             }
         }
@@ -1979,7 +2027,7 @@ impl Table {
             }
             _ => Vec2::ZERO,
         };
-        let merge = self.merge.as_ref().map(|m| (m.into.clone(), t - m.t, m.open.is_some(), m.ways[0].trigger != m.ways[1].trigger));
+        let merge = self.merge.as_ref().map(|m| (m.into.clone(), t - m.t, m.open.is_some()));
         let floor = self.floor.clone();
         let floor_at = |x: f32| floor[(x / 10.).clamp(0., FLOOR as f32 - 1.) as usize];
         let fight = self.fight.is_some();
@@ -2095,11 +2143,10 @@ impl Table {
             ease(&mut u.open, on(could), 9.);
             ease(&mut u.caught, on(caught), 12.);
             ease(&mut u.shun, on(shoved), 12.);
-            let two = merging.is_some_and(|w| w.3);
-            ease(&mut u.apart, on(merging.is_some_and(|w| w.2) && two), 8.);
+            ease(&mut u.apart, on(merging.is_some_and(|w| w.2)), 8.);
             // Sealed, it waits a moment for the other trigger to burn out from under it, then drops home.
             let burns = t - u.sealed < 0.36 && u.loft.x > 0.3;
-            u.loft.pull(on(merging.is_some_and(|w| w.1 > WHIRL * 0.35) && two || burns), if merging.is_some() { 1.9 } else { 3.6 }, if merging.is_some() { 0.8 } else { 0.5 });
+            u.loft.pull(on(merging.is_some_and(|w| w.1 > WHIRL * 0.35) || burns), if merging.is_some() { 1.9 } else { 3.6 }, if merging.is_some() { 0.8 } else { 0.5 });
             let whirl = merging.is_some_and(|w| w.1 < WHIRL * BURST);
             let well: f32 = if me && matches!(aim, Aim::Shun(_)) { -0.5 } else if me { 1. } else if caught { 0.42 } else if shoved { -0.55 } else if could { 0.34 } else if whirl { 1.5 } else if merging.is_some() { 0.3 } else { 0. };
             let rate = if well.abs() > u.well.abs() { 7. } else { 10. };
@@ -2154,12 +2201,9 @@ impl Table {
             m.open = Some(t);
             self.merge = Some(m);
             self.note("open");
-            if self.merge.as_ref().is_some_and(|m| m.ways[0].trigger == m.ways[1].trigger) {
-                self.seal();
-            }
             return;
         }
-        let near = self.unit(&m.into).map_or(0., |u| 1. - ramp((u.at.x + self.b.seat(true) - self.hand.at).length(), self.b.g.rest * 0.4, self.b.g.rest * 0.35));
+        let near = self.unit(&m.into).map_or(0., |u| 1. - ramp((u.at.x + self.b.decision(true) - self.hand.at).length(), self.b.g.rest * 0.4, self.b.g.rest * 0.35));
         ease(&mut m.near, near * on(m.open.is_some() && self.held.is_none()), 14.);
         self.merge = Some(m);
     }
@@ -2236,9 +2280,9 @@ impl Table {
             let into = into.map(|_| ()).or(onto.map(|_| ()));
             let k = if into.is_some() { whole } else if u.benched() && !mine { u.size.x } else { 0.36 + 0.64 * u.size.x };
             let whirl = merge.as_ref().filter(|m| m.into == u.id && m.open.is_none());
-            let rival = merge.as_ref().filter(|m| m.into == u.id).is_some();
+            let rival = merge.as_ref().is_some_and(|m| m.into == u.id && m.ways[0].trigger != m.ways[1].trigger);
             if rival {
-                goals.push(Goal { key: "r".into(), off: b.seat(false) - loft, size: b.size() * 0.86 });
+                goals.push(Goal { key: "r".into(), off: b.rival() - loft, size: b.size() * 0.86 });
             }
             if mine && into.is_some() {
                 goals.push(Goal { key: "t".into(), off: u.at.x + vec2(0., -b.g.r * 0.78) - root, size: b.size() * 0.62 });
@@ -2292,7 +2336,7 @@ impl Table {
                 }
                 if swap && x.key == "t" {
                     // It makes way for the one that is coming.
-                    to += (root + b.seat(false) - loft - to) * 0.45;
+                    to += (root + b.rival() - loft - to) * 0.45;
                     size *= 0.9;
                 }
                 if into.is_some() {
@@ -2558,6 +2602,55 @@ mod tests {
             u.nodes[0].key = 900 + i;
             u
         }).collect()
+    }
+    #[test]
+    fn matching_triggers_wait_for_a_deliberate_choice() {
+        let mut t = table();
+        let veteran = |id, name| arena_alchemy::Unit {
+            battles: 1,
+            ..arena_alchemy::make(data(), id, data().hero(name).unwrap())
+        };
+        t.run.team = vec![veteran(901, "Keeper"), veteran(902, "Coach")];
+        t.best.unit = "902".into();
+        t.sync();
+        rest(&mut t);
+        let before = serde_json::to_value(&t.run).unwrap();
+        let join_pair = |t: &mut Table| {
+            let host = t.unit("901").unwrap();
+            let at = host.at.x + t.b.middle(&host.data).0;
+            drop(t, 902, at);
+            assert!(t.merge.is_some());
+        };
+        join_pair(&mut t);
+        rest(&mut t);
+        assert!(t.open().is_some() && t.unit("901").unwrap().tile("r").is_none());
+        for seal in [true, false] {
+            let at = t.decision_at(seal).unwrap();
+            t.step(Hand { at, down: true, lost: false });
+            t.step(Hand { at, down: false, lost: true });
+            assert!(t.open().is_some(), "losing the pointer must leave the choice open");
+        }
+        let cancel = t.decision_at(false).unwrap();
+        moved(&mut t, cancel, false);
+        moved(&mut t, cancel, true);
+        moved(&mut t, cancel, false);
+        rest(&mut t);
+        assert_eq!(serde_json::to_value(&t.run).unwrap(), before);
+        assert_eq!(t.best.unit, "902");
+        assert_eq!(t.team(), t.run.team);
+        assert!(t.row().iter().all(|u| u.tiles.len() == 2));
+        join_pair(&mut t);
+        t.hurry();
+        assert!(t.open().is_some());
+        rest(&mut t);
+        let seal = t.decision_at(true).unwrap();
+        moved(&mut t, seal, false);
+        moved(&mut t, seal, true);
+        moved(&mut t, seal, false);
+        rest(&mut t);
+        assert!(t.merge.is_none() && t.run.fusion.is_none());
+        assert_eq!(t.run.team.len(), 1);
+        assert_eq!(t.best.unit, "901");
     }
     #[test]
     fn nothing_lands_off_the_board() {

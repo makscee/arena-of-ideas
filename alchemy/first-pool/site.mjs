@@ -11,7 +11,7 @@ const second=process.argv.includes('--second');
 const version=second?3:2;
 const roster=second?'alchemy/second-playtest/frozen/second-90.json':'alchemy/first-pool/frozen/weave-90.json';
 const expected=fs.readFileSync(roster,'utf8');
-const fingerprint=second?JSON.parse(fs.readFileSync('alchemy/second-playtest/frozen/study.json','utf8')).fingerprint:'b466ccaca3042598';
+const fingerprint=second?'fa45e42796a89630':'b466ccaca3042598';
 const read=f=>fs.readFileSync(root+'/'+f,'utf8');
 const home=read('index.html'), gallery=read('heroes.html');
 const file=home.match(/\.\/assets\/data\.[a-f0-9]+\.gz/)[0];

@@ -197,6 +197,7 @@ function sample(save){
 }
 async function bench(save){
   const setup=sample(save);
+  setup.best={hit:42,unit:'21'};
   await fresh({save:setup,frames:90});
   assert.equal(row().length,5);
   assert(st.bench.every(Boolean));
@@ -217,8 +218,18 @@ async function bench(save){
   const pending=await saved();
   assert.equal(pending.run.bench[0].id,26);assert(!pending.run.bench[1]);
   await shot('bench-promoted');
+  assert(st.cancel&&st.seal,'an open fusion needs both choices');
+  await click(row()[0].tiles.find(t=>t.key==='r').at);await step(45);
+  assert.notEqual(row()[0].data.trigger,pending.run.team[0].trigger);
+  await click(st.cancel);await step(75);
+  assert.deepEqual(await saved(),before,'cancel restores the entire shop after changing triggers');
+  assert.deepEqual(row().map(u=>u.data),before.run.team);
+  assert.deepEqual(st.units.filter(u=>u.home.startsWith('Bench')).sort((a,b)=>a.home.localeCompare(b.home)).map(u=>u.data),before.run.bench);
+  assert(!st.open&&!st.cancel&&!st.seal);
+  await press(row()[1].at);await move(row()[0].sky);await step(9);await drop();await step(76);
   await click(st.seal);await step(70);
   assert(!st.open);assert.equal(row()[4].id,'25');
+  assert.deepEqual((await saved()).best,{hit:42,unit:'20'});
   assert(!st.legal.some(a=>a.Fuse&&(a.Fuse.from===4||a.Fuse.into===4)),'bench time counted as combat');
   await press(row()[3].at);await move(st.bench[1]);await step(8);
   assert.equal(st.aim,'Home','empty bench must decline a row unit');
@@ -236,9 +247,48 @@ async function bench(save){
   await press(row()[2].at);await move(st.units.find(u=>u.id==='23').sky);await step(10);await drop();await step(78);
   assert(st.open);assert.equal(st.merge,'23');assert.equal(row()[4].id,'23');
   assert.equal((await saved()).run.bench[0].id,26);
+  await click(st.cancel);await step(70);
+  assert.equal((await saved()).run.bench[0].id,23);
+  assert.equal(row()[3].id,'25');
+  await press(row()[2].at);await move(st.units.find(u=>u.id==='23').sky);await step(10);await drop();await step(78);
   await click(st.seal);await step(60);assert(!st.open);
   assert.equal(row()[4].data.nodes.length,2,'bench fusion must follow the promoted host');
   console.log('Stack price and level, promoted bench on fuse and sell, seal, reload cancellation, no free fights');
+}
+async function plague(save){
+  const setup=sample(save);
+  const r=setup.run;
+  r.team=r.team.slice(0,2);
+  r.bench=[null,null];
+  // Two veterans share Battle Start. Putting Plague above the ally buff
+  // changes its target to our own unit, even without a trigger swap.
+  r.team[0].trigger='start';
+  Object.assign(r.team[0].nodes[0],{ability:'plague',dir:'R'});
+  await fresh({save:setup,frames:80,width:844,height:390,mobile:true});
+  const before=setup;
+  assert.deepEqual(row().map(u=>u.data),before.run.team);
+  const combine=async()=>{
+    await touch('touchStart',row()[0].at);await touch('touchMove',row()[1].sky);
+    await step(12);await touch('touchEnd');await step(105);
+    assert(st.open&&st.cancel&&st.seal,'matching triggers must still wait for confirmation');
+    assert(!row()[0].tiles.some(t=>t.key==='r'),'no duplicate trigger');
+  };
+  await combine();
+  const [x,y]=row()[0].tiles.find(t=>t.key==='20').at;
+  await touch('touchStart',[x,y]);await touch('touchMove',[x+8,y-32]);await step(15);
+  const i=st.tos.findIndex(a=>a.Arrow?.from===21&&a.Arrow.dir==='U');
+  assert(i>=0,'attach Plague to Shield');
+  await touch('touchMove',st.places[i]);await step(15);await touch('touchEnd');await step(60);
+  assert.equal(row()[0].data.nodes.find(n=>n.key===20).parent,0);
+  await shot('plague-cancel');
+  await touch('touchStart',st.cancel);await touch('touchEnd');await step(75);
+  assert.deepEqual(await saved(),before);
+  assert.deepEqual(row().map(u=>u.data),before.run.team);
+  await combine();
+  await touch('touchStart',st.seal);await touch('touchEnd');await step(65);
+  assert(!st.open&&!st.cancel&&!st.seal);
+  assert.equal(row().length,1);assert.equal(row()[0].data.nodes.length,2);
+  console.log('Matching triggers, Plague on Self, touch cancel restores both veterans, explicit seal works');
 }
 try{
   if(baseline||!runCase||runCase==='edge'){
@@ -246,7 +296,11 @@ try{
     assert.deepEqual([above,direct],baseline?[4,1]:[2,2]);
   }
   if(!baseline){
-    if(!runCase||runCase==='bench')await bench(await shop());
+    if(!runCase||runCase==='bench'){
+      const save=await shop();
+      await bench(save);
+      await plague(save);
+    }
     if(!runCase||runCase==='touch'){await fingers();await shelf()}
   }
   assert.deepEqual(errors,[]);

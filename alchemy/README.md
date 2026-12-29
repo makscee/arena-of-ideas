@@ -22,6 +22,8 @@ After approval, `alchemy/deploy.sh` puts the staged site online and verifies the
 ## Play
 Open the page. It keeps the run, also after closing. Drag to buy, order, fuse and sell. **Space** fights or pauses, **R** rerolls, **M** mutes, **F** shows the speed. `#seed=7` starts a certain run.
 
+When fusing, inspect the combined abilities first. Swap the trigger if there are two different ones. Tap **×** to put both units back or **✓** to keep the fusion. Matching triggers still give you this choice. Stacking a matching ability happens immediately.
+
 ## Look at every hero, try other numbers
 The gallery (`/heroes` on the site) shows all heroes as the shop shows them, by tier, House, trigger or ability, with filters, sorting and who wakes whom. Every number, trigger, direction and ability can be changed there, and the rules too. **Play with these** opens the game with the changes (`#tune=…`, a run of its own). **Copy for the chat** writes them down for an agent, who puts them into `content.json`. Nothing changes for other players.
 The heroes are drawn by the game itself in a frame (`index.html#show`). Only the large portrait beside the numbers is a small film of the game's own: `node alchemy/cast.mjs` makes it again after a hero or a colour changed.

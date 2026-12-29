@@ -1,6 +1,6 @@
 # Second playtest review
 
-29 December 2026. **Hold public release.** The playable build uses roster `97fa8b0c2e130079`. The public release used as the control uses `b466ccaca3042598`. This review covers the [frozen revision](frozen/second-90.json), its two packaged games and their shared tower. [How to reproduce](README.md) · [Original criteria](MISSION.md)
+29 December 2026. **Hold public release.** The build reviewed here used roster `97fa8b0c2e130079`. The public release used as the control uses `b466ccaca3042598`. This review covers the [frozen revision](frozen/reserve-90.json), its two packaged games and their shared tower. See [opening checks](OPENINGS.md) for the later Bolla change. [How to reproduce](README.md) · [Original criteria](MISSION.md)
 
 ## What changes in play
 

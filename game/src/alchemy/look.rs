@@ -307,7 +307,7 @@ impl Look<'_, '_, '_> {
                 let to = match (aim, tb.place()) {
                     (Aim::Put(_), Some(p)) => tb.place_at(u, p),
                     (Aim::Swap, _) => u.at.x + tb.loft(u) + self.b.cell(&u.data, [0, 0]),
-                    _ if key == "r" => u.at.x + self.b.seat(false),
+                    _ if key == "r" => u.at.x + self.b.rival(),
                     _ => u.at.x + tb.loft(u) + self.b.goals(&u.data, &u.data).iter().find(|g| g.key == *key)?.off,
                 };
                 Some((t.at.x, to, 1.))
@@ -1139,7 +1139,7 @@ impl Look<'_, '_, '_> {
         if k > 0. {
             let goals = self.b.goals(&u.data, &u.data);
             for x in &u.tiles {
-                let end = if x.key == "r" { self.b.seat(false) } else { match goals.iter().find(|g| g.key == x.key) { Some(g) => g.off + self.tb.loft(u), None => continue } };
+                let end = if x.key == "r" { self.b.rival() } else { match goals.iter().find(|g| g.key == x.key) { Some(g) => g.off + self.tb.loft(u), None => continue } };
                 let Some((_, from, _)) = m.start.iter().find(|s| s.0 == x.key) else { continue };
                 let col = if x.kind == Kind::Ability { bright(ability_rgb(&x.icon)) } else { LEFT };
                 let pts: Vec<_> = (0..=22).map(|i| {
@@ -1183,7 +1183,7 @@ impl Look<'_, '_, '_> {
         }
     }
 
-    /// An open fusion: the two triggers that trade places, and the one thing that ends it.
+    /// An open fusion: swap the trigger if possible, cancel or seal.
     fn sealing(&self) {
         let tb = self.tb;
         let Some(m) = tb.open() else { return };
@@ -1212,9 +1212,12 @@ impl Look<'_, '_, '_> {
                 self.pen.s.paint.add(Shape::mesh(mesh));
             }
         }
-        let Some(at) = tb.seal_at() else { return };
+        let (Some(at), Some(cancel)) = (tb.decision_at(true), tb.decision_at(false)) else { return };
         let r = self.b.g.rest * 0.4 * mix(0.6, 1., back(k));
-        seal(&self.pen, at, r, t, m.near, nudge, k * if tb.held.is_some() { 0.3 } else { 1. });
+        let alpha = k * if tb.held.is_some() { 0.3 } else { 1. };
+        seal(&self.pen, at, r, t, m.near, nudge, alpha);
+        let near = 1. - ramp(cancel.distance(tb.hand.at), self.b.g.rest * 0.4, self.b.g.rest * 0.35);
+        cancel_mark(&self.pen, cancel, r, near, alpha);
         if nudge > 0. {
             // Not now: this one waits for you.
             self.pen.trail(&[(m.reach, 0.), (mixp(m.reach, at, 0.7), 0.5 * nudge), (at, 0.9 * nudge)], 4., GOLD);
@@ -1310,7 +1313,9 @@ impl Look<'_, '_, '_> {
         let tb = self.tb;
         let Some((m, u)) = tb.open().and_then(|m| Some((m, tb.unit(&m.into)?))) else { return vec![] };
         let k = ramp(self.t, m.open.unwrap(), 0.35);
-        taken.extend(tb.seal_at().map(|at| Rect::from_center_size(at, Vec2::splat(self.b.g.rest * 0.9))));
+        for seal in [false, true] {
+            taken.extend(tb.decision_at(seal).map(|at| Rect::from_center_size(at, Vec2::splat(self.b.g.rest))));
+        }
         let mut out = vec![];
         for n in tb.shown(u).nodes.iter().filter(|n| content::aims(&n.ability) && m.turned(n)) {
             let Some(x) = u.tile(&n.key).filter(|_| tb.held_tile(&u.id) != Some(&n.key)) else { continue };

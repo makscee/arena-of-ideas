@@ -131,6 +131,19 @@ pub fn seal(pen: &Pen, at: Pos2, r: f32, t: f32, near: f32, nudge: f32, k: f32) 
     let pts: Vec<Pos2> = [q(-0.3, 0.02), q(-0.08, 0.24), q(0.34, -0.24)].iter().map(|p| pen.cam.at(*p)).collect();
     pen.s.paint.add(Shape::line(pts, Stroke::new(w, fade(c, k))));
 }
+/// The close mark opposite the gold check returns both units.
+pub fn cancel_mark(pen: &Pen, at: Pos2, r: f32, near: f32, k: f32) {
+    if k < 0.01 {
+        return;
+    }
+    pen.glow(at, r * 2.6, LIFE, (0.18 + 0.35 * near) * k);
+    pen.plate(Rect::from_center_size(at, Vec2::splat(r * 2.)), r * pen.cam.zoom, fade(tint(INK, LIFE, 0.16 + 0.6 * near), k), fade(LIFE, k), 2.);
+    let ink = tint(LIFE, INK, smooth(near));
+    for d in [vec2(1., 1.), vec2(1., -1.)] {
+        let arm = d * (0.36 * r);
+        pen.line(at - arm, at + arm, (r * 0.17).max(2.), ink, k);
+    }
+}
 /// It may fuse: two rings that hold each other.
 pub fn fuses(pen: &Pen, at: Pos2, r: f32, c: Color32, k: f32) {
     pen.s.paint.circle_filled(pen.cam.at(at), r * 1.18, fade(INK, k));

@@ -1,6 +1,6 @@
 # Second playtest
 
-Start with the [independent playtest review](REVIEW.md). The [mission](MISSION.md) gives the requirements, including those a public release still needs to meet. The [frozen manifest](frozen/study.json) identifies the reserve candidate. The single-file game includes its own matching gallery.
+The [current private roster](frozen/second-90.json) includes the approved Bolla change. The [opening checks](OPENINGS.md) compare it with the [reserve roster](frozen/reserve-90.json) used in the [independent review](REVIEW.md). The [frozen manifest](frozen/study.json) identifies that earlier roster. The [mission](MISSION.md) gives the requirements, including those a public release still needs to meet. The single-file game includes its own matching gallery.
 
 ## Build and check
 

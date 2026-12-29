@@ -19,6 +19,35 @@ fn veteran(c: &Content, name: &str, id: u32) -> Unit {
     }
 }
 
+#[test]
+fn bolla_opens_at_four_twelve_and_donates_only_four_levels() {
+    let c = Content::load_trial(include_str!(
+        "../../../alchemy/second-playtest/frozen/second-90.json"
+    ))
+    .unwrap();
+    let bolla = make(&c, 1, c.hero("Bolla").unwrap());
+    let folla = make(&c, 2, c.hero("Folla").unwrap());
+    assert_eq!((bolla.p, bolla.hp, bolla.nodes[0].level), (2, 10, 4));
+    let result = fight(
+        &c,
+        std::slice::from_ref(&bolla),
+        std::slice::from_ref(&folla),
+        7,
+        Log::Full,
+    );
+    let grow = result
+        .events
+        .iter()
+        .find(|e| matches!(&e.kind, E::Node { unit, ability: Ability::Grow, .. } if unit == "A1"))
+        .unwrap();
+    let body = grow.after["A1"];
+    assert_eq!((body.p, body.hp, body.max), (4, 12, 12));
+    let stacked = stack(&folla, &bolla).unwrap();
+    let mut expected = folla;
+    expected.nodes[0].level += 4;
+    assert_eq!(stacked, expected);
+}
+
 fn full(c: &Content, t: &Tower) -> Run {
     let mut r = Run::new(c, t, 3);
     r.team = ["Battle_Mage", "Fighter", "Fighter", "Injector", "Keeper"]

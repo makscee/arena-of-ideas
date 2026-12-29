@@ -17,6 +17,16 @@ Maks, via T3, after playing the released 90. These changes supersede the corresp
 
 [Second playtest mission](second-playtest/MISSION.md) · **A** · Candidate assignments, balance and presentation remain subject to testing.
 
+### Cancelling a fusion (M, 2026-12-30)
+
+Maks, via T3, “there should be a button to cancel fusion, I just added plague with no way to target anything but my allies, which broken my team”.
+
+**A** · Keep the preview open even when both triggers match. The cross restores the shop as it was before the drop, including changes to the bench and any edits made during the preview. The check confirms the fusion. The player can still deliberately target an ally. This does not undo a confirmed fusion or a stack.
+
+### Bolla (M, 2026-12-30)
+
+Maks, via T3, “2 power, 10 HP, Grow +4. Opens at 4/12. Smaller stack bonus.” Use these numbers in the private 90. Battle Start supplies zero and Grow adds two power and two HP. A second Bolla stacked onto the first adds four levels, keeping the first unit's base stats and trigger. Folla keeps Damage Taken and Grow +3.
+
 ## Foundation for the next playable build (M, 2026-12-29)
 
 Maks approved the first ten pillars together (via T3, “sounds good, I agree”) and answered “yes” to the eleventh on removable modifiers and effective max HP at death. He wants to invite players to break the game “not only by playing but with their ideas as well”. These decisions take precedence over the earlier experiments and the current build where they differ.

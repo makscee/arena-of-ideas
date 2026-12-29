@@ -122,9 +122,19 @@ try{
   await h.step(105);
   assert.deepEqual(h.row().map(u=>u.data),team);
   await collect('shop',60);
-  await h.p.setViewportSize({width:390,height:844});await h.step(12);
+  // The held engine clock can run twelve steps before Chromium delivers
+  // a resize. Wait for the actual drawing buffer before taking a crop.
+  const resize=async(width,height)=>{
+   await h.p.setViewportSize({width,height});
+   await h.p.waitForFunction(w=>{
+    game.step();
+    return document.getElementById('arena').width===Math.round(w*devicePixelRatio);
+   },width,{polling:25,timeout:10000});
+   await h.step(12);
+  };
+  await resize(390,844);
   await collect('phone',20);
-  await h.p.setViewportSize({width:1280,height:720});await h.step(12);
+  await resize(1280,720);
   await h.key('p');
   await h.step(65);
   for(let i=0;i<15&&!h.st.playing;i++)await h.step();

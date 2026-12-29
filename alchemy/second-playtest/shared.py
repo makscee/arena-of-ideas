@@ -49,7 +49,7 @@ def load_pool(name, scores, rows):
     elif name == 'control':
         assert data == dict(load(HERE / 'rules.json'), heroes=frozen['heroes'])
     else:
-        assert data == load(HERE / 'frozen/second-90.json')
+        assert data == load(HERE / 'frozen/reserve-90.json')
     heroes = {h['name']: h for h in data['heroes']}
     kinds = {h: (('hero', h), ('ability', v['ability']), ('trigger', v['trigger']),
                  ('colour', data['abilities'][v['ability']]['colour'])) for h, v in heroes.items()}
