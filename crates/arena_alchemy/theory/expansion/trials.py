@@ -8,6 +8,7 @@ import argparse
 import csv
 import subprocess
 import sys
+from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -181,10 +182,34 @@ def trim(root):
     }
 
 
+def roses(root):
+    """Secondary development study. This cannot replace the locked proposal."""
+    base = refinements(root)["health"]
+    result = {"health": base}
+    for key, power, level in [
+        ("level2", 1, 2),
+        ("level3", 1, 3),
+        ("power2", 2, 1),
+        ("both2", 2, 2),
+    ]:
+        other = deepcopy(base)
+        (rose,) = [h for h in other["heroes"] if h["name"] == "Rose"]
+        assert (rose["p"], rose["hp"], rose["level"]) == (1, 5, 1)
+        rose.update(p=power, level=level)
+        result[key] = other
+    return result
+
+
 def screen(args):
-    build = (
-        trim if args.trim else carry if args.carry else refinements if args.refine else proposals
-    )
+    build = proposals
+    if args.refine:
+        build = refinements
+    elif args.carry:
+        build = carry
+    elif args.trim:
+        build = trim
+    elif args.roses:
+        build = roses
     inputs = build(args.calibration)
     root = args.out
     pool = root / "pool"
@@ -209,7 +234,7 @@ def screen(args):
         "starters",
         *TARGETS,
     ]
-    if args.refine or args.carry or args.trim:
+    if build != proposals:
         ordered = list(cases)
     assert set(ordered) == cases.keys()
     cfg = {
@@ -290,6 +315,7 @@ if __name__ == "__main__":
     variants.add_argument("--refine", action="store_true")
     variants.add_argument("--carry", action="store_true")
     variants.add_argument("--trim", action="store_true")
+    variants.add_argument("--roses", action="store_true")
     p.add_argument("--fields", type=Path)
     p.add_argument("--blocks", type=int, default=3)
     p.add_argument("--runs", type=int, default=256)

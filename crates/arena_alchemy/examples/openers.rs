@@ -100,9 +100,82 @@ impl Table {
         penalty
     }
 }
+// Evaluate exactly the printed values, including those outside the original
+// search grid. The trial writer can change one input without editing a roster.
+fn pairs(mut c: Content) {
+    c.law.probe.count_nodes = true;
+    let pool: Vec<_> = c.heroes.iter().filter(|h| h.tier == 1).collect();
+    for a in &pool {
+        let own = [make(&c, 1, a)];
+        for b in &pool {
+            let other = [make(&c, 2, b)];
+            let mut rng = Rng(46971253);
+            let mut r = Outcome::default();
+            let mut active = 0;
+            let mut turns = 0;
+            let mut fatigue = 0;
+            for _ in 0..32 {
+                let key = rng.draw() & !1;
+                for seed in [key, key | 1] {
+                    let f = fight(&c, &own, &other, seed, Log::Result);
+                    r.win += u32::from(f.winner == Winner::A);
+                    r.draw += u32::from(f.winner == Winner::Draw);
+                    r.instant += u32::from(f.turns == 1);
+                    active += u32::from(f.stats[0].completed_nodes > 0);
+                    turns += f.turns;
+                    fatigue += u32::from(f.turns >= c.fatigue_turn);
+                }
+            }
+            println!(
+                "{}",
+                json!({
+                    "own":a.name,"enemy":b.name,"battles":64,"win":r.win,
+                    "draw":r.draw,"first":r.instant,"worked":active,
+                    "turns":turns,"long":fatigue,
+                })
+            );
+        }
+    }
+}
+
+// Recover the hidden floor-one opponent for *finished* simulations only.
+// Run::new draws this opponent before the first offer using the run seed.
+fn picks(c: &Content, a: &[String]) {
+    let tower = Tower::load(c, &fs::read_to_string(&a[2]).unwrap()).unwrap();
+    let start = a[3].parse::<u32>().unwrap();
+    let count = a[4].parse::<u32>().unwrap();
+    for seed in start..start + count {
+        let run = Run::new(c, &tower, seed);
+        let [enemy] = run.opponent.team.as_slice() else {
+            panic!("expected exactly one starter")
+        };
+        let [name] = enemy.looks.as_slice() else {
+            panic!("expected a starter without fusion")
+        };
+        let h = c.heroes.iter().find(|h| &h.name == name).unwrap();
+        let card = make(c, 1, h);
+        assert_eq!(h.tier, 1);
+        assert_eq!((card.p, card.hp), (enemy.p, enemy.hp));
+        assert_eq!(card.trigger, enemy.trigger);
+        assert_eq!(enemy.nodes.len(), 1);
+        assert_eq!(card.nodes[0].ability, enemy.nodes[0].ability);
+        assert_eq!(card.nodes[0].level, enemy.nodes[0].level);
+        assert_eq!(card.nodes[0].dir, enemy.nodes[0].dir);
+        println!("{}", json!({"seed":seed, "enemy": name}));
+    }
+}
+
 fn main() {
     let a: Vec<_> = env::args().skip(1).collect();
     let c = Content::load(&fs::read_to_string(&a[0]).unwrap()).unwrap();
+    if a.get(1).is_some_and(|s| s == "--picks") {
+        picks(&c, &a);
+        return;
+    }
+    if a.get(1).is_some_and(|s| s == "--pairs") {
+        pairs(c);
+        return;
+    }
     let t = Table::new(
         &c,
         a[1].parse().unwrap(),

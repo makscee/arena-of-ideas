@@ -29,7 +29,7 @@ for stage in "$@"; do
     --example choice --example coverage --example answers --example duels --example yardstick \
     --example probe --example components --example context_swaps --example casebook --example calibrate --example inherited --example seals \
     --example death_sources --example avoid --example final_teams --example stack_targets --example theft \
-    --example reply_parts
+    --example reply_parts --example openers
   cargo test --locked -j "$J" -p arena_alchemy --all-targets
   python3 -m unittest discover -s "$T"
   python3 "$Z/provenance.py" | diff - "$Z/provenance.csv"
@@ -47,18 +47,24 @@ for stage in "$@"; do
   python3 "$Z/tune.py" run "$O/calibration" --fields "$D/fields" --blocks 0 1 2 3 --boards 24
   python3 "$Z/tune.py" summarize "$O/calibration"
   ;;
- screen|refine|carry|trim)
+ screen|refine|carry|trim|roses)
   variant=""
   folder=$O/selection
   if [ "$stage" = refine ]; then folder=$O/refinements; variant=--refine; fi
   if [ "$stage" = carry ]; then folder=$O/carry; variant=--carry; fi
   if [ "$stage" = trim ]; then folder=$O/trim; variant=--trim; fi
+  if [ "$stage" = roses ]; then folder=$O/roses; variant=--roses; fi
   python3 "$Z/trials.py" screen "$folder" $variant --calibration "$O/calibration" --jobs "$J"
   python3 "$Z/trials.py" compare "$folder" --fields "$D/fields" --jobs "$J"
   cases=$(python3 -c 'import json,sys; print(*(r["case"] for r in json.load(open(sys.argv[1]))["libraries"]))' "$folder/pool/index.json")
   python3 "$Z/routes.py" "$folder/pool" "$folder/compare" "$folder/routes" --cases $cases --blocks 0 1 2
   python3 "$Z/components.py" "$folder/pool" "$folder/compare" "$D/fields" "$folder/diagnosis" \
       --cases $cases --blocks 0 1 2 --compute
+  ;;
+ opening)
+  python3 "$Z/opening.py" "$O"
+  python3 "$Z/opening.py" "$O" --roses
+  python3 "$Z/opening.py" "$O" --intake
   ;;
  shortlist)
   python3 "$Z/shortlist.py" "$O" --selected "${PROPOSAL:-$Z/selected.json}"

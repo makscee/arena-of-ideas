@@ -206,9 +206,11 @@ set `PROPOSAL` to a validated overlay and use the intake stage directly.
 Z=crates/arena_alchemy/theory/expansion
 bash "$Z/reproduce.sh" "$D" "$O" 3 build tune screen refine carry trim inherited sources solos shortlist
 bash "$Z/reproduce.sh" "$D" "$O" 3 intake audit limits replies alternatives foresight continuity refresh stacks theft recruit
+bash "$Z/reproduce.sh" "$D" "$O" 1 roses opening
 bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance simple bookmarks play
 ```
 
+- [Opening draws](OPENING.md) separates the first floor from later fights and tests four other Rose settings in development only.
 - **Screen and refine** use separate seeds from the final intake. The
   solo stage uses a short test on every candidate. Only the complete
   proposal gets full confirmation. Interpret differences across solos as
