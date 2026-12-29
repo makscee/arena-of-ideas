@@ -11,7 +11,7 @@ Maks approved the first ten pillars together (via T3, “sounds good, I agree”
 
 1. A unit has one trigger and up to three abilities, each a different colour.
 2. Each qualifying trigger gets the full value of the event. Maks answered “yes” to giving up a trigger to preserve full value. Drop trigger multipliers, including halves and quarters.
-3. Each ability adds its level. Each branch gets the whole number.
+3. One number travels down the chain. Each ability adds its level. Each branch gets the whole number once, even after an ability that hits several targets.
 4. Triggers observe events. Abilities change things. Maks answered “yes” to triggers always being observers. If a unit with 20 Shield gains 10, each listener gets 10 and the unit keeps 30. Taking Shield would be an ability.
 5. Trigger reach uses Self, Adjacent, Front and Any. Leave Opposite out (“agree, it is too hard to predict and track”).
 6. A unit cannot directly wake itself through its own abilities (“for sure”). It can still target itself. If another unit gives it Shield, it can react by shielding itself. That second Shield can wake other units.
@@ -63,13 +63,14 @@ These are the agreed outputs for the next build. An output is an available place
 
 - **Pass the full value by default.** On whether Split Shot should pass the whole number, Maks said “I feel like it should passing full value, it is simple to understand, we need to have a very convincing reason to do otherwise”. With 10 coming in, Split Shot at level 2 hits two units for 6 each and passes 12 to each following ability. A survivor hit only by that shot starts Damage Taken at 6. The split belongs to the effect. Each branch still carries the full 12.
 - **Grow.** “this one should split the value between hp and pwr”. At 12, add 6 HP and 6 power and pass 12. Which stat gets an odd point is open.
-- **Damage across Houses.** Maks wants to be able to fuse different damaging shots because keeping all of them together “kills variety”. Keep one ability per colour. The [gallery](gallery/about.json) names the current Houses. Magic Missile, Split Shot and Ricochet are all Mages. Plague belongs to Death Knights, as in the 2024 House definition. Bone Cannon and Bomb are Warlocks, Heal and Vitality are Medics.
+- **Damage across Houses.** Maks wants to be able to fuse different damaging shots because keeping all of them together “kills variety”. Keep one ability per colour. In the [current gallery](gallery/about.json), Magic Missile, Split Shot and Ricochet are all Mages. For the next build they belong to Mages, Rogues and Robots respectively. The current gallery also places Plague in Death Knights, as in 2024, Bone Cannon and Bomb in Warlocks, and Heal and Vitality in Medics.
 
 ### Choosing abilities for the first playtest (M, 2026-12-29)
 
 - **Strength** gives the full number as power. Maks answered “yes” to “I'd change Strength to give full power.” At 12, Strength adds 12 power and Grow adds 6 HP and 6 power. Both pass 12.
 - **Three shots.** On allowing all three shots on one unit, Maks said “I think so” and “there should be a very specific reason to choose one over another, and split shot vs. magic missile doesn't provide that depth”. Aim for three different colours for Magic Missile, Split Shot and Ricochet. Split Shot in Warriors “doesn't quite match thematically”. Maks said “Rogues fit Split Shot better, even though they already have 2 abilities each is quite different”. Split Shot joins Expose and Rob in Rogues. A unit can carry only one of these three.
-- **Ricochet.** Maks answered “yes” to starting the bouncing shot at half damage, having suggested it “could lose half dmg on each jump”. At 16 the hits would be 8, 4, 2 and 1 on four enemies. Whether the following ability now gets 16 once in place of the old repeats still needs a decision. Bone Cannon's repeat rule is unchanged.
+- **Ricochet (Robots).** Maks answered “yes” to starting at half damage, having suggested it “could lose half dmg on each jump”. At 16 the hits are 8, 4, 2 and 1 on four different enemies. Each following branch receives 16 once.
+- **Bone Cannon (Warlocks).** Sacrifice the other ally with the least HP. Add its remaining HP to the value, fire one shot for the total and pass that total on once. At 15 including the cannon's level, sacrificing an ally at 20/50 gives a 35 damage shot. A level 4 Magic Missile attached to it fires once for 39. Separately, an eligible death trigger gets 50, the fallen ally's effective max HP.
 - **Vitality.** “overheal is good but there must be a way to stack hp”. Maks replied “okay agree” to combining Heal and Vitality and “yes” to naming the single Medic ability Vitality. Restore missing HP first. Excess becomes overheal, a removable bonus to max HP. At 6/10, gaining 8 leaves the unit at 14/14. Another 8 brings it to 22/22.
 - **Rob.** On Shield alone, “it can't depend on other house being in the game”. Maks answered “yes” to the original Rob stealing several bonuses simultaneously. Steal up to the ability's value from each bonus and give the stolen bonuses to the caster. At 8 against 12 Shield, 5 extra power and 20 unspent extra HP, take 8 Shield, 5 power and 8 HP. The chain passes 8 onward.
 - **Siphon.** “it can't depend on summons only, it is the job of trigger”. Maks answered “agree” to taking the full remaining extra HP and “ok agree” to taking zero from a unit that started at 10 HP, grew to 30/30 and is now at 5/30. Only current HP above starting HP is available. Add the amount taken to the chain. At 22/30 with 10 starting HP, Siphon takes 12. With 8 arriving including its level, it passes 20.
@@ -78,7 +79,11 @@ These are the agreed outputs for the next build. An output is an available place
 
 **Worked example.** The unit at 22/30 has 8 wounds. Siphon's −12 HP modifier leaves it at 10/18. After taking 4 more damage it has 12 wounds and sits at 6/18. Removing the modifier leaves those wounds intact, bringing it to 18/30. Ally Gains HP receives 12. If the unit dies with the debuff active, death triggers receive 18. If it dies after removal, they receive 30, assuming no further stat changes.
 
-**Still under discussion.** Ricochet's House and how Rob treats suppressed bonuses are open. Adding the drained HP to the caster as well as the chain was suggested earlier and remains open. The earlier Shield conversion example illustrates how to add a resource to the chain. Maks suggested Plague's House “should be called Death and have the reanimate ability”. Reanimate stays in the pool. Its House is open. Grow, Rob and Siphon are private trial abilities.
+**Available bonuses and chain values (M, 2026-12-29).** Maks replied “agree with all” to the shared availability rule for Rob and Siphon, moving Ricochet to Robots and adding the sacrificed HP to Bone Cannon's value. This retires the old rule that repeated every ability following either shot.
+
+**Order matters.** Rob can only take bonuses still available after losses and debuffs. Rob and Siphon both count only current HP above starting HP. Against a unit with 10 starting HP now at 30/30, Rob 8 followed by Siphon transfers 8 HP and adds 12 to the chain. In reverse order Siphon adds 20 and Rob finds 0 HP to steal.
+
+**Still under discussion.** Adding the drained HP to the caster as well as the chain was suggested earlier and remains open. The earlier Shield conversion example illustrates how to add a resource to the chain. Maks suggested Plague's House “should be called Death and have the reanimate ability”. Reanimate stays in the pool. Its House is open. Grow, Rob and Siphon are private trial abilities.
 
 ### Content experiments, 2026-12-28
 
@@ -151,7 +156,9 @@ Maks approved the last four names on 2026-12-28.
 Plague's Skeleton is the real game's rule (2024), lost in the experiment. Bomb is Maks's note of 27 December. A unit touched by a "same" side on an enemy keeps hitting that enemy, on an ally keeps helping it.
 
 ## The number (M)
-`a × c`. Every ability adds its level to `a`. Ricochet moves `a` into `c`. Bone Cannon multiplies `c` by the HP given up. A branch copies the whole number to each side. Nothing goes past 1e9.
+For the next build, add the ability's level to the incoming value. Add any amount the ability explicitly converts into value. Each connected branch receives the result once. A later trigger can still wake the unit again within the shared turn budget. Nothing goes past 1e9.
+
+**Current build only, superseded 2026-12-29.** The playable 37 still use `a × c`. Ricochet moves `a` into the repeat count `c`. Bone Cannon multiplies `c` by the HP sacrificed.
 
 ## A turn (M)
 1. Turn 1 only: Battle Start triggers queue, front to back, sides alternating, and act before anyone strikes.
