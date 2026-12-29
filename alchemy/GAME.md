@@ -7,7 +7,7 @@ You are an alchemist. You see a part, imagine the chain it could join, and build
 
 ## Foundation for the next playable build (M, 2026-12-29)
 
-Maks approved the ten pillars below together (via T3, “sounds good, I agree”). He wants to invite players to break the game “not only by playing but with their ideas as well”. These decisions take precedence over the earlier experiments and the current build where they differ.
+Maks approved the first ten pillars together (via T3, “sounds good, I agree”) and answered “yes” to the eleventh on removable modifiers and effective max HP at death. He wants to invite players to break the game “not only by playing but with their ideas as well”. These decisions take precedence over the earlier experiments and the current build where they differ.
 
 1. A unit has one trigger and up to three abilities, each a different colour.
 2. Each qualifying trigger gets the full value of the event. Maks answered “yes” to giving up a trigger to preserve full value. Drop trigger multipliers, including halves and quarters.
@@ -19,6 +19,7 @@ Maks approved the ten pillars below together (via T3, “sounds good, I agree”
 8. Team order determines relationships. Ability placement determines targeting.
 9. Fusion combines abilities and keeps one trigger. Stacking increases only the matching ability's level.
 10. Houses specialize. Players discover strategies by combining them.
+11. In battle, stat changes are removable modifiers. Damage adds wounds and healing removes them. Death triggers use the unit's effective max HP with all active modifiers applied.
 
 ### Targeting and seasons (M, 2026-12-29)
 
@@ -52,7 +53,7 @@ These are the agreed outputs for the next build. An output is an available place
 - **Damage.** Maks answered “agree” to removing Front Enemy Takes Damage (Enemy Hurt) from the initial build. Keep Adjacent Ally Deals Damage.
 - **Resources.** Maks answered “agree” to keeping all four resource triggers, keeping both Shield triggers exclusive to Paladins and using adjacency by default for allied Shield and power gains. Check whether the **recipient** is next to the listener when the gain happens. The giver can be anywhere. Enemy Shield and allied HP gain keep their team-wide reach.
 - **Summons.** Maks answered “agree” to keeping both Ally Summoned and Enemy Summoned. Each hears the whole relevant team and gets the summon's full HP.
-- **Deaths.** Maks answered “agree” to using “the fallen unit's max HP universally” and to “Enemy Death would simply hear an enemy dying”. All death triggers get the fallen unit's full max HP at death. Enemy Death no longer requires a kill by this unit or a neighbour. The rule against waking yourself through your own abilities still applies. The killer determines Source only. If there is no living killer, other branches still work.
+- **Deaths.** Maks answered “agree” to using “the fallen unit's max HP universally” and to “Enemy Death would simply hear an enemy dying”. All death triggers get the fallen unit's full effective max HP at death, including buffs and debuffs. Enemy Death no longer requires a kill by this unit or a neighbour. The rule against waking yourself through your own abilities still applies. The killer determines Source only. If there is no living killer, other branches still work.
 
 **Incoming damage.** On separating reactions by attacker, Maks said “this would make displaying incoming damage more complex or lossy, last attacker is very simple in that sense”. His preference keeps the current grouping. When damage lands together, a survivor with Damage Taken reacts once to its full incoming total, including blocked damage. The last contributing hit sets Source. If A hits for 7 and B adds 2, the trigger gets 9 once with B as Source. The same final hit identifies the killer if the target dies.
 
@@ -69,12 +70,15 @@ These are the agreed outputs for the next build. An output is an available place
 - **Strength** gives the full number as power. Maks answered “yes” to “I'd change Strength to give full power.” At 12, Strength adds 12 power and Grow adds 6 HP and 6 power. Both pass 12.
 - **Three shots.** On allowing all three shots on one unit, Maks said “I think so” and “there should be a very specific reason to choose one over another, and split shot vs. magic missile doesn't provide that depth”. Aim for three different colours for Magic Missile, Split Shot and Ricochet. Split Shot in Warriors “doesn't quite match thematically”. Maks said “Rogues fit Split Shot better, even though they already have 2 abilities each is quite different”. Split Shot joins Expose and Rob in Rogues. A unit can carry only one of these three.
 - **Ricochet.** Maks answered “yes” to starting the bouncing shot at half damage, having suggested it “could lose half dmg on each jump”. At 16 the hits would be 8, 4, 2 and 1 on four enemies. Whether the following ability now gets 16 once in place of the old repeats still needs a decision. Bone Cannon's repeat rule is unchanged.
-- **Durability.** “overheal is good but there must be a way to stack hp”. Maks replied “okay agree” to combining Heal and Vitality into one ability. Restore missing HP first. Excess becomes overheal, adding to both current and max HP for the fight. At 6/10, gaining 8 leaves the unit at 14/14. Another 8 brings it to 22/22. The name is open because “when I read Heal I think only about healing damage, not adding hp”.
+- **Vitality.** “overheal is good but there must be a way to stack hp”. Maks replied “okay agree” to combining Heal and Vitality and “yes” to naming the single Medic ability Vitality. Restore missing HP first. Excess becomes overheal, a removable bonus to max HP. At 6/10, gaining 8 leaves the unit at 14/14. Another 8 brings it to 22/22.
 - **Rob.** On Shield alone, “it can't depend on other house being in the game”. Maks answered “yes” to the original Rob stealing several bonuses simultaneously. Steal up to the ability's value from each bonus and give the stolen bonuses to the caster. At 8 against 12 Shield, 5 extra power and 20 unspent extra HP, take 8 Shield, 5 power and 8 HP. The chain passes 8 onward.
 - **Siphon.** “it can't depend on summons only, it is the job of trigger”. Maks answered “agree” to taking the full remaining extra HP and “ok agree” to taking zero from a unit that started at 10 HP, grew to 30/30 and is now at 5/30. Only current HP above starting HP is available. Add the amount taken to the chain. At 22/30 with 10 starting HP, Siphon takes 12. With 8 arriving including its level, it passes 20.
 - **Removable HP debuff.** Maks said “it should take it via a debuff as well, just like additional hp works, so you can possibly remove that debuff to get more hp”. Siphon leaves the original HP bonus in place and applies a negative HP modifier. Removing that modifier gives the HP back.
+- **Ally Gains HP.** Maks answered “yes” to removing Siphon's debuff activating Ally Gains HP. Each eligible listener gets the HP actually restored. If A removes the debuff from B, Source points to A and Same Target to B. The usual rule against waking yourself through your own abilities applies.
 
-**Still under discussion.** Ricochet's House, how Rob treats suppressed bonuses and whether Siphon affects the max HP used by death triggers are open. Adding the drained HP to the caster as well as the chain was suggested earlier and remains open. The earlier Shield conversion example illustrates how to add a resource to the chain. Maks suggested Plague's House “should be called Death and have the reanimate ability”. Reanimate stays in the pool. Its House is open. Grow, Rob and Siphon are private trial abilities.
+**Worked example.** The unit at 22/30 has 8 wounds. Siphon's −12 HP modifier leaves it at 10/18. After taking 4 more damage it has 12 wounds and sits at 6/18. Removing the modifier leaves those wounds intact, bringing it to 18/30. Ally Gains HP receives 12. If the unit dies with the debuff active, death triggers receive 18. If it dies after removal, they receive 30, assuming no further stat changes.
+
+**Still under discussion.** Ricochet's House and how Rob treats suppressed bonuses are open. Adding the drained HP to the caster as well as the chain was suggested earlier and remains open. The earlier Shield conversion example illustrates how to add a resource to the chain. Maks suggested Plague's House “should be called Death and have the reanimate ability”. Reanimate stays in the pool. Its House is open. Grow, Rob and Siphon are private trial abilities.
 
 ### Content experiments, 2026-12-28
 
