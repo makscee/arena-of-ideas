@@ -221,3 +221,80 @@ class IncomingChoices(unittest.TestCase):
         self.assertIsNone(
             next(r["gain"] for r in rows if r["arm"] == "RobAsHit" and r["scope"] == "summoning")
         )
+
+
+class PlayableSeals(unittest.TestCase):
+    @staticmethod
+    def panel(a, b):
+        # a and b are the first option's win margins at each layout in points.
+        return {"n": 100, "wins": [[50 + a] * 2, [50] * 2, [50 + b] * 2, [50] * 2]}
+
+    def row(self, a, b, owner="Keeper", ally="Planter"):
+        return {
+            "owner": 1,
+            "team": [[ally], [owner, "Gardener"], ["Coach"]],
+            "panels": [self.panel(a, -a), self.panel(b, -b)],
+        }
+
+    def test_select_once_per_kind_by_worst_discovery_margin(self):
+        from expansion.seals import choose
+
+        A = self.row(20, 5, owner="Rose")
+        B = self.row(7, 6, owner="Bat")
+        C = self.row(-8, -9, ally="Rose")
+        D = self.row(-5, -5)
+        E = self.row(10, -10)
+        F = self.row(6, 7, owner="Rose")
+        b = choose([A, B, C, D, E, F], {"Rose", "Bat"})
+        self.assertEqual(b["configurations"], 6)
+        self.assertEqual([x["choice"] for x in b["picks"]], [B, C, D])
+        self.assertEqual([x["sign"] for x in b["picks"]], [1, -1, -1])
+        self.assertEqual([x["key"] for x in b["picks"]], ["seal-new", "seal-ally", "seal-original"])
+
+    def test_empty_and_no_flip_are_valid(self):
+        from expansion.seals import choose
+
+        fixed = {**self.row(10, 11), "panels": [self.panel(10, 7), self.panel(11, 8)]}
+        for data in ([], [fixed, self.row(-8, 8), self.row(4, 8)]):
+            self.assertEqual(choose(data, set())["picks"], [])
+
+    def test_strong_pooled_win_cannot_hide_crossed_initiative_or_reversed_choice(self):
+        from expansion.seals import confirm
+
+        selected = {"key": "seal-original", "sign": 1}
+        good = self.panel(5, -9)
+        result = confirm(selected, [good] * 10)
+        self.assertEqual((result["kept"], result["moved"], result["n"]), (5, 9, 2000))
+        self.assertTrue(result["confirmed"])
+        crossed = self.panel(15, -9)
+        crossed["wins"][0] = [95, 35]
+        for x in [crossed, self.panel(14, -4), self.panel(-12, 10)]:
+            self.assertFalse(confirm(selected, [x] * 10)["confirmed"])
+        with self.assertRaises(ValueError):
+            confirm(selected, [{"n": 0, "wins": []}])
+
+    def test_frozen_examples_reject_modified_shop_or_hidden_opponent(self):
+        from expansion.seals import examples
+        from shop_test import hashfile, write_data
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lib, trace = root / "content.json", root / "discovery.jsonl"
+            keep(lib, {"heroes": []})
+            shop = {"run": {"seed": 95, "opponent": {"team": []}}, "actions": []}
+            write_data(trace, [shop])
+            seal = {"key": "seal-ally", "choice": {"row": 0, "seed": 95, "from": 1, "into": 2}}
+            freeze = root / "seals/selected.json"
+            chosen = {"library": hashfile(lib), "traces": hashfile(trace), "picks": [seal]}
+            keep(freeze, chosen)
+            self.assertEqual(next(iter(examples(root)))["next"], {"Fuse": {"from": 1, "into": 2}})
+            with self.assertRaisesRegex(ValueError, "experiment inputs changed"):
+                keep(freeze, dict(chosen, picks=[]))
+            shop["run"]["opponent"]["team"].append({"name": "Keeper"})
+            write_data(trace, [shop])
+            with self.assertRaises(AssertionError):
+                list(examples(root))
+            freeze.unlink()
+            keep(freeze, dict(chosen, traces=hashfile(trace)))
+            with self.assertRaises(AssertionError):
+                list(examples(root))

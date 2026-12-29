@@ -1,7 +1,9 @@
 """Private bookmarks for a new build, selected from visible shops only.
 
 Save the first eligible snapshot of each type in seed / floor order. Pair the
-purchase at each bookmarked shop on new opponents. No cherry-picking wins.
+purchase at each bookmarked shop on new opponents. These selections do not use outcomes.
+Extra fusion examples from seals.py deliberately seek a crossover on two
+practice panels and report independent rematches, including failures.
 A link never carries a hidden opponent or overwrites a player's normal save.
 """
 
@@ -14,6 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from expansion.seals import examples as seal_cases
 from field import ROOT
 from proposals import read
 from shop_stories import condense, visible
@@ -117,6 +120,8 @@ def real_cases(rows, content):
 def selection(root):
     content = read(root / "content.json")
     rows = list(real_cases(stream(root / "discovery.jsonl"), content))
+    # Optional fusion illustrations chosen against separate practice fields.
+    rows.extend(seal_cases(root))
     assert rows and len({r["key"] for r in rows}) == len(rows)
     write_data(root / "picks.jsonl", rows)
     # A companion export always replays the complete action list on the selected tower.

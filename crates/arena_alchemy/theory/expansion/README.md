@@ -207,6 +207,9 @@ bash "$Z/reproduce.sh" "$D" "$O" 3 tower balance bookmarks play
   opponents using 24 matched continuations. Scores describe that one shop.
   The actual hidden encounter can go either way. Fights and fusions in the
   bookmarks are situations to try and have no inferred shopping scores.
+  Additional [trigger-choice examples](SEALS.md) deliberately seek a
+  switch on practice panels and check it on ten further panels. These
+  examples use the actual saved shop and both possible seal actions.
 - **Play** requires the usual WASM target, matching wasm-bindgen, Playwright
   and ffmpeg. It writes only to the trial directory. Walkthrough links use
   `play.html#seed=SEED&try=KEY` with the values from `index.json`. These links

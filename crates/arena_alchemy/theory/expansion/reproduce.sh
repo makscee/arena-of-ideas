@@ -27,7 +27,7 @@ for stage in "$@"; do
  build)
   cargo build --locked --release -j "$J" -p arena_alchemy --bin alchemy --bin balance \
     --example choice --example coverage --example answers --example duels --example yardstick \
-    --example probe --example components --example context_swaps --example casebook --example calibrate --example inherited
+    --example probe --example components --example context_swaps --example casebook --example calibrate --example inherited --example seals
   cargo test --locked -j "$J" -p arena_alchemy --all-targets
   python3 -m unittest discover -s "$T"
   python3 "$Z/provenance.py" | diff - "$Z/provenance.csv"
@@ -92,6 +92,8 @@ for stage in "$@"; do
   ;;
  bookmarks)
   casebook trace "$P/content.json" "$P/tower.json" 93187601 192 "$P/discovery.jsonl"
+  python3 "$Z/seals.py" pick "$P" "$O/intake/proposal/fields"
+  python3 "$Z/seals.py" verify "$P" "$O/intake/proposal/fields"
   python3 "$Z/book.py" pick "$P"
   python3 "$Z/book.py" score "$P" --field "$O/intake/proposal/fields/0" --reps 24 --jobs "$J"
   ;;

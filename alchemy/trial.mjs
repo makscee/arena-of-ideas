@@ -49,6 +49,49 @@ async function isolated(){
  await p.close();
  console.log('ok private viewer, saved shop and embedded gallery with no storage or external files');
 }
+async function trySeals(key){
+ const {choice:q}=load(path.join(root,'seals/selected.json')).picks.find(item=>item.key===key);
+ for(let swap=0;swap<2;swap++){
+  const h=await open(b,{page,seed:q.seed,hash:'&try='+key});
+  const teams=()=>h.row().map(u=>u.data.looks);
+  const checkChoice=()=>{
+    const u=h.place(q.owner).data;
+    assert.equal(u.trigger,q.triggers[swap],key);
+    assert.deepEqual(u.nodes.map(({ability,dir,key,level,parent})=>({ability,dir,key,level,parent})),q.nodes,key);
+    assert(!h.st.opponent,key);
+  };
+  try{
+   await h.step(65);
+   assert(h.st.legal.some(a=>a.Fuse?.from===q.from&&a.Fuse?.into===q.into),key);
+   const id=h.place(q.into).id;
+   await h.drag(h.place(q.from).at,()=>h.unit(id).sky);
+   for(let i=0;i<24&&h.st.aim!=='Fuse("'+id+'")';i++)await h.run(h.path(h.unit(id).sky,3,1));
+   assert.equal(h.st.aim,'Fuse("'+id+'")',key);await h.drop();await h.step(70);
+   for(let i=0;i<15&&!h.st.open;i++)await h.step(8);
+   assert(h.st.open,key);
+   if(swap){await h.click(h.unit(h.st.merge).tiles.find(t=>t.key==='r').at);await h.step(48)}
+   if(capture)await h.shot(path.join(capture,key+'-option-'+swap+'.png'));
+   await h.click(h.st.seal);await h.step(70);
+   assert(!h.st.open,key);assert.deepEqual(teams(),q.team,key);checkChoice();
+   if(capture)await h.shot(path.join(capture,key+'-kept-'+swap+'.png'));
+   const j=q.swap,to=j+1,unit=h.place(j),rest=h.row().filter(u=>u.id!==unit.id);
+   const x=to===rest.length?rest.at(-1).at[0]-95:(rest[to-1].at[0]+rest[to].at[0])/2;
+   const y=h.st.start[1]-8, slot='Slot('+to+')';
+   await h.drag(unit.at,[Math.max(58,x),y]);
+   for(let i=0;i<40&&h.st.aim!==slot;i++){
+    const current=+(/Slot\((\d+)\)/.exec(h.st.aim)?.[1]??to);
+    const step=current<to?-16:current>to?16:(i%2?1:-1)*7*(i+1);
+    await h.run(h.path([Math.max(40,Math.min(h.st.start[0],h.at[0]+step)),y],3,1));
+   }
+   assert.equal(h.st.aim,slot,key);await h.drop();await h.step(70);
+   const after=q.team.slice();[after[j],after[to]]=[after[to],after[j]];
+   assert.deepEqual(teams(),after,key);checkChoice();
+   assert.deepEqual(h.st.bad,[],key);assert.deepEqual(h.errors,[]);
+   if(capture)await h.shot(path.join(capture,key+'-moved-'+swap+'.png'));
+   console.log('ok played',key,q.triggers[swap],'in both layouts');
+  }finally{await h.p.close()}
+ }
+}
 try{
  for(const key of (keys.length ? keys : Object.keys(saved))){
    const {run:r,best}=saved[key],entry=index.find(q=>q.key===key);
@@ -88,6 +131,7 @@ try{
     assert.equal(await h.p.evaluate(()=>localStorage.getItem('arena-alchemy')),null);
     assert.deepEqual(h.errors,[]);
     console.log('ok',key,'floor',r.floor,'gold',r.gold);
+    if(key.startsWith('seal-'))await trySeals(key);
    }finally{await h.p.close()}
  }
  if(args.includes('--isolated'))await isolated();
