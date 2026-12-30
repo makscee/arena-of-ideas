@@ -1,0 +1,169 @@
+<style>
+body{grid-template-rows:auto minmax(0,1fr);color:#e2ebff;font:14px/1.35 ui-monospace,monospace}
+#stage{width:min(100vw,calc((100vh - var(--rail,52px))*16/9));height:auto;aspect-ratio:16/9}
+#rail{box-sizing:border-box;width:100%;padding:5px 48px;display:flex;align-items:center;justify-content:center;gap:4px 10px;flex-wrap:wrap;background:#101425}
+#rail[hidden],#rail [hidden],#browse{display:none}
+#rail button,#choice button{border:1px solid #536585;border-radius:6px;padding:8px 11px;background:#1a253c;color:#c4d6ff;font:inherit;min-height:40px;touch-action:manipulation}
+#rail button:hover,#choice button:hover,#rail strong{color:#4fe0c8}
+#rail small{color:#a7b9d9}
+#choice{max-width:min(400px,80vw);border:1px solid #536585;border-radius:10px;background:#101425;color:#e2ebff;line-height:1.55}
+#choice::backdrop{background:#050712c9}
+@media(max-width:600px){#rail{font-size:12px;padding:6px 10px}#rail strong{width:100%;text-align:center}}
+</style>
+<header id="rail" hidden>
+  <strong id="standing"></strong><small id="lineup"></small>
+  <button id="watch" hidden>Replay defense</button>
+  <button id="swap" hidden>Swap first two</button>
+  <button id="rerun" hidden>Rerun</button>
+  <button id="reset" hidden>Reset</button>
+  <button id="again" hidden>Start again</button>
+</header>
+<dialog id="choice">
+  <form method="dialog">
+    <strong>Count this test visit?</strong>
+    <p>Count loading, opening the shop, buying and fighting with a random ID for up to 30 days. Only anonymous totals remain after that. You can play either way.</p>
+    <button value="yes">Allow counts</button> <button value="no">No thanks</button>
+  </form>
+</dialog>
+<script type="module">
+const guestView = await (async () => {
+  const snapshot = /* OFFLINE_DEFENSE */null;
+  const el = id => document.getElementById(id);
+  const rail = el('rail');
+  const pending = [], actions = [];
+  let view, draft, busy = false, stopped = false;
+  const names = team => team.map(u => u.looks.join('+')).join(' · ');
+  function show() {
+    const {holder, guest, defense, run, boss} = view;
+    const owner = holder === guest ? 'You hold' : holder ? 'Guest '+holder+' holds' : 'Seeded team holds';
+    const loss = defense ? 'Guest '+defense.attacker+' took floor 6 from you' : '';
+    el('standing').textContent = draft ? 'Local defense · Guest '+defense.attacker+' vs you'
+      : loss && holder === defense.attacker ? loss : [loss, owner+' floor 6'].filter(Boolean).join('. ');
+    el('lineup').textContent = names(draft ? draft.b : boss);
+    el('watch').hidden = !defense || !!draft;
+    for (const id of ['swap','rerun','reset']) el(id).hidden = !draft;
+    el('again').hidden = !!snapshot || (!draft && !run.over);
+    rail.hidden = false;
+  }
+  new ResizeObserver(() => document.body.style.setProperty('--rail',rail.offsetHeight+'px')).observe(rail);
+  for (const event of ['pointerdown','pointermove','pointerup','keydown']) {
+    rail.addEventListener(event, e => e.stopPropagation());
+  }
+  // The game also listens on window, outside the inert canvas.
+  for (const event of ['pointerdown','keydown']) {
+    addEventListener(event, e => {
+      if (el('stage').inert && !rail.contains(e.target)) e.stopImmediatePropagation();
+    }, true);
+  }
+  function replay() {
+    pending.push(JSON.stringify({...view, battle:draft, local:true}));
+    show();
+  }
+  el('watch').onclick = el('reset').onclick = () => { draft = structuredClone(view.defense); replay(); };
+  el('swap').onclick = () => {
+    const b = draft.b;
+    if (b.length > 1) [b[0], b[1]] = [b[1], b[0]];
+    show();
+  };
+  el('rerun').onclick = replay;
+  function block(value) {
+    el('stage').inert = rail.inert = value;
+  }
+  globalThis.guestReceive = () => {
+    const next = pending.shift();
+    if (next && !pending.length && !busy) block(false);
+    return next || '';
+  };
+  if (snapshot) {
+    view = snapshot;
+    globalThis.guestSend = () => {};
+    show();
+    return view;
+  }
+  if (location.hash || location.search) {
+    location.replace('/local'+location.search+location.hash);
+    return new Promise(() => {});
+  }
+
+  // A separate, non-blocking queue. Even the cookies for /guest stay out.
+  let analytics = Promise.resolve(), consent;
+  const key = 'guest-test-counts';
+  try { consent = JSON.parse(localStorage.getItem(key)); } catch {}
+  if (!consent || consent.until <= Date.now()) {
+    const dialog = el('choice');
+    dialog.showModal();
+    await new Promise(resolve => dialog.onclose = resolve);
+    consent = {until:Date.now()+30*86400_000, id:null};
+    if (dialog.returnValue === 'yes') {
+      try { consent.id = crypto.randomUUID(); } catch {}
+    }
+    try { localStorage.setItem(key,JSON.stringify(consent)); } catch {}
+  }
+  function count(stage) {
+    if (!consent.id || consent.until <= Date.now()) return;
+    analytics = analytics.then(async () => {
+      for (let attempt=0; attempt<2; attempt++) {
+        try {
+          const r = await fetch('/test-count', {method:'POST', credentials:'omit', referrerPolicy:'no-referrer',
+            headers:{'Content-Type':'application/json'}, signal:AbortSignal.timeout(1500),
+            body:JSON.stringify({id:consent.id,stage})});
+          if (r.ok) return;
+        } catch {}
+      }
+    });
+  }
+  count('load');
+  async function send(command) {
+    const response = await fetch('/guest',{method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(command), signal:AbortSignal.timeout(10000)});
+    if (!response.ok) throw Error('Shop changed or disconnected');
+    return response.json();
+  }
+  function failed() {
+    rail.hidden = false;
+    rail.textContent = 'Reconnect to your saved game. ';
+    const button = document.createElement('button');
+    button.textContent = 'Reload';
+    button.onclick = () => location.reload();
+    rail.append(button);
+  }
+  try {
+    view = await send({});
+    if (view.run.fusion) view = await send({revision:view.revision,action:'Cancel'});
+  } catch (error) { failed(); el('wait').remove(); throw error; }
+  show();
+  const ready = new MutationObserver(() => {
+    if (!el('wait')) {
+      ready.disconnect();
+      if (!view.run.over) count('shop');
+    }
+  });
+  ready.observe(document.body,{childList:true});
+  // One frame can emit several commands, including an automatic Seal.
+  // Send them against consecutive revisions and consume replies in order.
+  async function commit(command) {
+    if (stopped) return;
+    if (command === 'Restart') stopped = true;
+    actions.push(command);
+    if (busy) return;
+    busy = true;
+    block(true);
+    try {
+      while (actions.length) {
+        const action = actions.shift();
+        const restart = action === 'Restart';
+        view = await send({revision:view.revision,...(restart ? {restart:true} : {action})});
+        if (restart) return location.reload();
+        if (action.Buy || action.BuyAndStack) count('buy');
+        if (view.battle) count('battle');
+        if (view.battle || action === 'Reroll') pending.push(JSON.stringify(view));
+        show();
+      }
+      busy = false;
+      if (!pending.length) block(false);
+    } catch { stopped = true; rail.inert = false; failed(); }
+  }
+  el('again').onclick = () => commit('Restart');
+  globalThis.guestSend = raw => { if (!draft) commit(JSON.parse(raw)); };
+  return view;
+})();

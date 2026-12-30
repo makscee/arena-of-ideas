@@ -44,6 +44,8 @@ pub mod page {
         pub fn gameAsked() -> bool;
         pub fn gameState(s: &str);
         pub fn gameSave(s: &str);
+        pub fn guestSend(command: &str);
+        pub fn guestReceive() -> String;
         pub fn gameTrace(s: &str);
         /// What starts to sound on this frame, as JSON.
         pub fn gameSound(s: &str);
@@ -74,6 +76,8 @@ pub mod page {
     }
     pub fn gameState(_: &str) {}
     pub fn gameSave(_: &str) {}
+    pub fn guestSend(_: &str) {}
+    pub fn guestReceive() -> String { String::new() }
     pub fn gameTrace(_: &str) {}
     pub fn gameSound(_: &str) {}
     pub fn gameShelf() -> String {
@@ -112,12 +116,16 @@ fn main() {
     // Always check their fingerprint against the original roster before tuning.
     let original = v["original"].as_str().map(arena_alchemy::Content::load_trial).transpose().expect("invalid original roster");
     let c = original.as_ref().unwrap_or_else(|| content::rules());
-    let tower = match v["tower"].as_str() {
-        Some(t) => arena_alchemy::Tower::load(c, t).expect("invalid tower"),
-        None if trial => panic!("missing trial tower"),
-        None => arena_alchemy::Tower::default(),
+    let game = if !v["guest"].is_null() {
+        game::Game::guest(v["guest"].clone())
+    } else {
+        let tower = match v["tower"].as_str() {
+            Some(t) => arena_alchemy::Tower::load(c, t).expect("invalid tower"),
+            None if trial => panic!("missing trial tower"),
+            None => arena_alchemy::Tower::default(),
+        };
+        game::Game::new(v["seed"].as_u64().unwrap_or(1) as u32, v["data"].as_str().unwrap_or("").into(), tower, v["save"].as_str())
     };
-    let game = game::Game::new(v["seed"].as_u64().unwrap_or(1) as u32, v["data"].as_str().unwrap_or("").into(), tower, v["save"].as_str());
     let cast = v["cast"].as_array().map(|a| a.iter().filter_map(|n| n.as_str().map(String::from)).collect());
     App::new()
         .insert_resource(ClearColor(Color::BLACK))

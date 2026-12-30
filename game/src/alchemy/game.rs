@@ -58,6 +58,7 @@ pub struct Game {
 }
 pub(super) const MAX_CHAMPIONS: usize = 40;
 mod restore;
+mod guest;
 
 impl Game {
     /// `data` names the content and the tower, `save` is what the browser kept.
@@ -66,13 +67,19 @@ impl Game {
         let base = tower.floors.len();
         let (run, best, path) = save.and_then(|s| restore::load(&mut tower, &data, s))
             .unwrap_or_else(|| (Run::new(rules(), &tower, seed), Best::default(), vec![]));
-        let hand = Hand { at: pos2(640., 300.), ..Default::default() };
         let mut table = Table::new(run, tower);
         (table.best, table.path) = (best, path);
+        Self::at_table(table, data, base, seed)
+    }
+    fn at_table(table: Table, data: String, base: usize, seed: u32) -> Self {
+        let hand = Hand { at: pos2(640., 300.), ..Default::default() };
         Self { table, fight: None, data, base, seed, twice: false, now: None, debt: 0., hand, ear: Ear::default(), kept: Some(0), said: vec![], bad: vec![] }
     }
     /// `events` are x, y, down since the last frame.
     pub fn frame(&mut self, s: &mut Stage, now: f64, events: &[f32], keys: &str) {
+        if self.table.guest {
+            self.receive();
+        }
         let dt = (now - self.now.unwrap_or(now)).clamp(0., 0.05) as f32;
         self.now = Some(now);
         // Only the last of several moves counts, but every press and release does, right where it happened.
@@ -115,15 +122,15 @@ impl Game {
             self.debt -= steps as f32 * DT;
             for i in 0..steps {
                 self.table.step(hands[i * hands.len() / steps]);
-                if self.table.fight.is_some() && self.fight.is_none() {
-                    self.call();
+                if !self.table.guest && self.table.fight.is_some() && self.fight.is_none() {
+                    self.call(None);
                 }
             }
             (self.said, self.bad) = draw_table(&self.table, s);
             let cries = std::mem::take(&mut self.table.cries);
             self.ear.hear(cries.iter(), 1. - self.table.shop, 0.);
         }
-        if self.kept != Some(self.table.deeds) {
+        if !self.table.guest && self.kept != Some(self.table.deeds) {
             self.kept = Some(self.table.deeds);
             self.store();
         }
@@ -144,6 +151,10 @@ impl Game {
         }
     }
     fn again(&mut self) {
+        if self.table.guest {
+            page::guestSend(r#""Restart""#);
+            return;
+        }
         self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
         let (tower, hand) = (self.table.tower.clone(), self.table.hand);
         self.table = Table::new(Run::new(rules(), &tower, self.seed), tower);
@@ -152,10 +163,16 @@ impl Game {
         self.kept = None;
     }
     /// The run fights now. What the table shows of it waits for the end of the film.
-    fn call(&mut self) {
+    fn call(&mut self, shared: Option<(Vec<arena_alchemy::Unit>, Vec<arena_alchemy::Unit>, arena_alchemy::Fight)>) {
         let tb = &mut self.table;
-        let (team, foes) = (tb.run.team.clone(), tb.run.opponent.team.clone());
-        let fought = match tb.run.act(rules(), &tb.tower, Action::StartFight) {
+        let (team, foes, result) = if let Some((a, b, film)) = shared {
+            (a, b, Ok(Some(film)))
+        } else {
+            let team = tb.run.team.clone();
+            let foes = tb.run.opponent.team.clone();
+            (team, foes, tb.run.act(rules(), &tb.tower, Action::StartFight))
+        };
+        let fought = match result {
             Ok(Some(f)) => f,
             other => {
                 bevy::log::error!("ALCHEMY no fight: {:?}", other.err());
@@ -167,7 +184,7 @@ impl Game {
         if page::gameAsked() {
             page::gameTrace(&serde_json::to_string(&fought).expect("fight trace"));
         }
-        if tb.run.won {
+        if !tb.guest && tb.run.won {
             if let Err(e) = tb.tower.promote(rules(), &tb.run, "player") {
                 bevy::log::error!("ALCHEMY promote: {e}");
             }
