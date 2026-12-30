@@ -11,7 +11,9 @@ fi
 tree=$(git merge-tree --write-tree HEAD "$pin") || { echo "$tree" >&2; exit 1; }
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+# Both checkouts build alchemy.wasm. Keep the second roster's output
+# separate even if the host exports a machine-wide Cargo directory.
+export CARGO_TARGET_DIR="$PWD/target/guest-combined"
 git archive "$tree" | tar -xf - -C "$scratch"
 cd "$scratch"
 if [ "$#" -gt 0 ]; then
