@@ -7,7 +7,7 @@ import {readFileSync} from 'node:fs';
 import {once} from 'node:events';
 import {Counts} from './counts.mjs';
 
-export async function start({walk = false} = {}) {
+export async function start({walk = false, draw = () => randomInt(2**32)} = {}) {
   const dir = 'target/guest-test';
   const pages = new Map([['/', 'guest'], ['/local', 'local'], ['/visual-lab', 'visual-lab']].map(([url, name]) =>
     [url, readFileSync(dir+'/out/'+name+'.html')]));
@@ -41,16 +41,20 @@ export async function start({walk = false} = {}) {
       const body = JSON.parse(raw);
       if (req.url === '/test-count') return fail(counts.record(body) ? 204 : 400);
       if (!body || Array.isArray(body) || typeof body !== 'object' ||
-          Object.keys(body).some(k => !['action','restart','revision'].includes(k))) return fail(400);
-      let token = req.headers.cookie?.match(/(?:^|; )arena_test=([a-f0-9]+)/)?.[1];
+          Object.keys(body).some(k => !['action','restart','revision','choice','player'].includes(k))) return fail(400);
+      const cookie = 'arena_test_'+server.address().port;
+      let token = req.headers.cookie?.split('; ').find(s => s.startsWith(cookie+'='))?.slice(cookie.length+1);
       if (!sessions.has(token)) {
         if (Object.keys(body).length) return fail(409);
         token = randomBytes(24).toString('hex');
         sessions.set(token, sessions.size + 1);
-        res.setHeader('Set-Cookie', 'arena_test='+token+'; Path=/guest; HttpOnly; SameSite=Strict; Max-Age=2592000');
+        res.setHeader('Set-Cookie', cookie+'='+token+'; Path=/guest; HttpOnly; SameSite=Strict; Max-Age=2592000');
       }
+      // A stale tab must never play under a replacement cookie.
+      if (Object.keys(body).length && body.player !== sessions.get(token)) return fail(409);
+      delete body.player;
       if (engine.exitCode !== null) return fail(503);
-      const request = {...body, guest:sessions.get(token), entropy:randomInt(2**32)};
+      const request = {...body, guest:sessions.get(token), entropy:draw()};
       const result = await new Promise(done => {
         pending.push(done);
         engine.stdin.write(JSON.stringify(request)+'\n');
