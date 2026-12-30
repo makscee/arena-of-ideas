@@ -37,6 +37,7 @@ small{color:#b8c9ea;overflow-wrap:anywhere}
 <main><canvas id="arena" tabindex="0"></canvas></main>
 <dialog id="editor">
   <h2>Local copy · Starting teams</h2>
+  <div>Front to back. Replace a unit or edit its starting stats and connections. One ability per colour.</div>
   <small id="versions"></small>
   <div id="setup"></div>
   <footer>
@@ -106,6 +107,7 @@ el('reset').onclick = () => replay(original);
 // can start on the trigger or any preceding ability with an available side.
 let draft, nextKey;
 const heroes = [...content.heroes].sort((a,b) => a.name.localeCompare(b.name));
+const byName = new Map(heroes.map(h=>[h.name,h]));
 const roster = heroes.map(h => [h.name,h.name.replaceAll('_',' ')]);
 const options = dict => Object.entries(dict).map(([k,v])=>[k,v.name]);
 const targets = {self:'Self',same:'Same target',source:'Source',ally:'Random ally',enemy:'Random enemy',front:'Front enemy'};
@@ -138,7 +140,7 @@ function number(root, title, obj, key, min, max = 1000000000) {
   input.oninput = () => obj[key] = input.value === '' ? '' : input.valueAsNumber;
 }
 function base(name) {
-  const h = heroes.find(h=>h.name===name);
+  const h = byName.get(name);
   const id = nextKey++;
   return {id,looks:[name],p:h.p,hp:h.hp,trigger:h.trigger,battles:0,
     nodes:[{key:id,ability:h.ability,level:h.level,parent:-1,dir:h.side}]};
@@ -175,6 +177,14 @@ function unit(root, team, u, i) {
       const [parent,dir] = v.split(':');
       Object.assign(n,{parent:Number(parent),dir});
     });
+    if (j) button(branch,'Move up',()=>{
+      // Keep references to the same parent after swapping independent nodes.
+      [u.nodes[j-1],u.nodes[j]] = [u.nodes[j],u.nodes[j-1]];
+      for (const child of u.nodes) {
+        if (child.parent === j) child.parent--;
+        else if (child.parent === j-1) child.parent++;
+      }
+    },n.parent === j-1);
     button(branch,'Remove ability',()=>{
       u.nodes.splice(j,1);
       u.looks.splice(j,1);
@@ -187,12 +197,14 @@ function unit(root, team, u, i) {
   });
   if (u.nodes.length < content.max_abilities) {
     const fusion = row(box);
-    const choice = select(fusion,'Fuse from',roster,roster[0][0]);
+    const colours = u.nodes.map(n=>content.abilities[n.ability].colour);
+    const available = roster.filter(([name])=>!colours.includes(content.abilities[byName.get(name).ability].colour));
+    const choice = select(fusion,'Fuse from',available,available[0][0]);
     button(fusion,'Add ability',()=>{
       const extra = base(choice.value);
       const n = extra.nodes[0];
       n.parent = u.nodes.length-1;
-      n.dir = Object.keys(content.abilities[u.nodes.at(-1).ability].sides)[0];
+      n.dir = 'U';
       u.nodes.push(n);
       u.looks.push(extra.looks[0]);
     });
