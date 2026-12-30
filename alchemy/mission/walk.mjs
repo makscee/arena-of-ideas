@@ -185,7 +185,7 @@ try {
   fs.writeFileSync('target/guest-test/out/defense.html',template.replace('/* OFFLINE_DEFENSE */null',JSON.stringify(returned)));
   await first.locator('#again').tap();
   await first.waitForLoadState('load');
-  await wait(first, () => globalThis.game?.state()?.floor===1);
+  await wait(first, () => globalThis.game?.state?.()?.floor===1);
   const fresh = await view(first);
   assert.equal(fresh.holder,takeover.guest);
   assert.deepEqual(fresh.defense,returned.defense);
