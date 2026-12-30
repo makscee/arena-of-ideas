@@ -180,27 +180,30 @@ impl Arena {
         if req.restart {
             next = self.start(entropy);
         } else if req.action == Some(Action::StartFight) {
+            if next.over || next.fusion.is_some() {
+                return Err("fight requires an active run and a closed fusion".into());
+            }
+            if next.team.is_empty()
+                && (next.gold >= self.content.cost || next.bench.iter().any(Option::is_some))
+            {
+                return Err("choose a team".into());
+            }
             let floor = next.floor;
             let summit = floor == self.summit().floor;
             let challenge = match (&req.choice, self.walk, floor) {
                 (None, true, _) => summit,
                 (None, false, 1..=2) => false,
                 (Some(choice), false, 3..) if choice.floor == floor => {
-                    if self.titles[floor - 3].version != choice.version {
-                        return Ok(self.view(id, None, true));
-                    }
                     if summit && !choice.challenge {
                         return Err("challenge the champion".into());
+                    }
+                    if self.titles[floor - 3].version != choice.version {
+                        return Ok(self.view(id, None, true));
                     }
                     choice.challenge
                 }
                 _ => return Err("invalid floor choice".into()),
             };
-            if next.team.is_empty()
-                && (next.gold >= self.content.cost || next.bench.iter().any(Option::is_some))
-            {
-                return Err("choose a team".into());
-            }
             battle = Some(self.fight(id, &mut next, challenge, entropy)?);
         } else {
             next.act(&self.content, &self.tower, req.action.clone().unwrap())?;
@@ -314,10 +317,15 @@ impl Arena {
 
     fn view(&self, id: usize, battle: Option<usize>, changed: bool) -> Value {
         let g = &self.guests[&id];
+        let board = if self.walk {
+            std::slice::from_ref(self.summit())
+        } else {
+            &self.titles[..]
+        };
         let record = |i: usize| &self.history[i - 1];
         json!({
             "guest":id, "revision":g.revision, "run":shop(&g.run), "path":g.path,
-            "height":self.summit().floor, "board":self.titles, "walk":self.walk,
+            "height":self.summit().floor, "board":board, "walk":self.walk,
             "holder":self.summit().holder, "boss":self.summit().team,
             "defense":g.defense.map(record), "battle":battle.map(record), "changed":changed,
             "last": g.last.map(|i| json!({"crown":record(i).crown, "winner":record(i).winner})),

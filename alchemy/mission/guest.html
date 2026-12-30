@@ -101,6 +101,7 @@ const guestView = await (async () => {
     const crown = view.board.at(-1);
     el('change').textContent = view.changed ? 'Title changed. Your shop is unchanged. Choose again. '+
       (view.grew ? title(crown)+' · '+names(crown.team) : '') : '';
+    view.changed = view.grew = false;
     el('defender').replaceChildren(lineup(t));
     el('climb').hidden = t.floor === view.height;
     el('challenge').textContent = t.floor === view.height ? 'Challenge champion' : 'Challenge boss';

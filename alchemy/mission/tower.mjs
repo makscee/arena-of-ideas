@@ -70,6 +70,7 @@ try {
   assert.equal(won.battle.winner,'A');
   assert.deepEqual(won.board[0].team,second.run.team);
   assert.equal(won.board[0].holder,second.guest);
+  await send(b,{...claim,revision:won.revision},409); // Over, even with an old title version.
   await b.clearCookies();
   await send(b,claim,409);
   const replacement=await send(b);
@@ -84,6 +85,8 @@ try {
   await p.waitForFunction(()=>!document.querySelector('#stage').inert && !game.state().fight);
   assert.deepEqual((await send(a)).run,first.run);
   await p.keyboard.press('Space');
+  await p.locator('#challenge').waitFor();
+  assert.equal(await p.locator('#change').textContent(),'');
   let dropped;
   await p.route('**/guest',async route=>{
     if (dropped) return route.continue();

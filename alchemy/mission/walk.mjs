@@ -55,6 +55,7 @@ async function climb(p) {
   const initial = await p.evaluate(() => JSON.parse(gameSetup()));
   assert(!initial.save && !initial.tower);
   hidden(initial.guest.run);
+  assert.deepEqual(initial.guest.board.map(t=>t.floor),[6]);
   for (let floor=1; floor<=6; floor++) {
     const s = await state(p);
     console.log('Guest', initial.guest.guest, 'floor',floor, 'hearts',s.lives);
@@ -93,7 +94,9 @@ async function climb(p) {
     await wait(p, () => game.state().done);
     await tap(p,(await state(p)).onward);
     await wait(p, () => !game.state().fighting && game.state().units.some(u=>u.home==='Offer(0)'));
-    await p.waitForTimeout(1700);
+    // Slow frames advance the game clock by at most 50 ms each. Let the
+    // offers settle in game time before reading the next drag coordinates.
+    await p.waitForFunction(t => game.state().t >= t, (await state(p)).t + 1.7);
   }
 }
 try {
