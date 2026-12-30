@@ -1,11 +1,13 @@
 <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Arena</title>
 <style>html,body{height:100%;margin:0;overflow:hidden;background:#000}body{display:grid;place-items:center}#stage{width:min(100vw,177.778vh);height:min(56.25vw,100vh);cursor:none;touch-action:none}canvas{display:block;outline:none;cursor:none!important}
 .show,.show body{height:auto;overflow:visible}.show body{display:block;place-items:normal}.show #all{min-height:100vh;width:100%}.show #stage{position:sticky;top:0;width:100%;height:100vh;touch-action:pan-y}
-#wait{position:fixed;left:50%;top:50%;width:44px;height:44px;margin:-22px;border-radius:50%;border:2px solid #c4d6ff55;box-sizing:border-box;animation:b 1.2s infinite ease-in-out}@keyframes b{50%{opacity:.25}}
+#wait{position:fixed;inset:0;z-index:1;display:grid;place-items:center;background:#000;color:#c4d6ff;font:15px ui-monospace,monospace}
+#wait progress{width:min(60vw,260px);height:8px;accent-color:#4fe0c8;border:0;border-radius:4px;overflow:hidden;background:#262c40}
+#wait progress::-webkit-progress-bar{background:#262c40}#wait progress::-webkit-progress-value{background:#4fe0c8}#wait progress::-moz-progress-bar{background:#4fe0c8}
 #speed{position:fixed;left:8px;bottom:8px;margin:0;padding:8px 12px;background:#000c;color:#fff;font:14px/1.4 ui-monospace,monospace;border:1px solid #445;border-radius:6px;pointer-events:none}
 #tuned{position:fixed;left:50%;top:10px;translate:-50%;margin:0;color:#ffc94d;font:13px ui-monospace,monospace;pointer-events:none}
 #mute{position:fixed;right:18px;top:16px;width:34px;height:34px;opacity:0;transition:opacity .25s;pointer-events:none;stroke:#c4d6ff;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}#mute .x{display:none}#mute.off .x{display:block}#mute.off .on{display:none}</style>
-<div id="stage"><canvas id="arena" tabindex="0"></canvas></div><div id="wait"></div><svg id="mute" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="on" d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/><path class="x" d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
+<div id="stage"><canvas id="arena" tabindex="0"></canvas></div><div id="wait"><progress aria-label="Loading Arena" max="100"></progress></div><svg id="mute" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="on" d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/><path class="x" d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
 <script type="application/json" id="noise">SOUND_FILES</script>
 <script type="module">
 // `#seed=7` starts a run of its own and stores nothing. `#seed=7&hold` also stops the clock: `game.step(n)` then draws
@@ -16,10 +18,34 @@ const hash=new URLSearchParams(location.hash.slice(1)),show=hash.has('show'),fix
 let tune=null;try{tune=hash.has('tune')&&JSON.parse(atob(hash.get('tune').replaceAll('-','+').replaceAll('_','/')))}catch{}
 const KEY='arena-alchemy'+(tune?'-tune':'');addEventListener('hashchange',()=>location.reload());
 const game=globalThis.game={frames:0,born:performance.now(),ready:0,events:[],keys:'',stamp:0,drawn:0,last:[640,300,0]};
-const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const wait=document.getElementById('wait'),bar=wait.querySelector('progress');
+const failed=()=>{wait.textContent='Arena could not load. Reload to try again.'};
+const bytes=s=>Uint8Array.fromBase64?Uint8Array.fromBase64(s):Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 // Everything is either in this page or, on the site, in a file of its own beside it.
-const unzip=async s=>new Response((s.startsWith('./')?(await fetch(s)).body:new Blob([bytes(s)]).stream()).pipeThrough(new DecompressionStream('gzip')));
-const wasm=unzip('GZIP_WASM'),data=await(await unzip('GZIP_DATA')).json();
+async function unzip(s){
+ const source=s.startsWith('./')?await fetch(s):new Response(bytes(s));
+ if(!source.ok)throw Error('Asset request failed: '+source.status);
+ return new Response(source.body.pipeThrough(new DecompressionStream('gzip')));
+}
+// Count decompressed bytes, even through proxies without Content-Length. Let the
+// browser compile as they arrive, leaving the last part for the first frames.
+const engineFile='GZIP_WASM',dataFile='GZIP_DATA';
+async function compile(){
+ const response=await unzip(engineFile);
+ let read=0;
+ const stream=response.body.pipeThrough(new TransformStream({transform(chunk,out){
+  read+=chunk.byteLength;
+  const value=Math.floor(80*read/WASM_SIZE);
+  if(value>bar.value)bar.value=value;
+  out.enqueue(chunk);
+ }}));
+ const wasm=new Response(stream,{headers:{'Content-Type':'application/wasm'}});
+ return WebAssembly.compileStreaming?WebAssembly.compileStreaming(wasm):WebAssembly.compile(await wasm.arrayBuffer());
+}
+const [module,mod,data,sound]=await Promise.all([
+ compile(),import('BINDGEN_JS'),unzip(dataFile).then(r=>r.json()),show?{}:import('SOUND_JS')
+]).catch(e=>{failed();throw e});
+bar.value=84;
 if(tune){if(data.trial>=2)data.original=data.content;const c=JSON.parse(data.content);for(const h of c.heroes)Object.assign(h,tune.heroes?.[h.name]);for(const k in tune.triggers)Object.assign(c.triggers[k]||{},tune.triggers[k]);for(const k in tune.rules)if(k in c)c[k]=tune.rules[k];
  data.content=JSON.stringify(c);data.data+=hash.get('tune');const p=document.createElement('p');p.id='tuned';p.textContent='Your numbers';document.body.append(p)}
 // A sandboxed page has no storage: then every visit is a new run.
@@ -42,7 +68,15 @@ globalThis.gameSave=s=>{game.saved=s;if(fixed)return;
  try{localStorage.setItem(KEY,s);if(moved){moved=false;big('readwrite',b=>b.delete(0)).catch(()=>{})}}
  // What the small one still holds is older: it goes once the big one has the new one.
  catch{moved=true;big('readwrite',b=>b.put(s,0)).then(()=>{if(moved)localStorage.removeItem(KEY)}).catch(()=>{})}};
-globalThis.gameFrame=()=>{if(!game.frames++){game.ready=performance.now();document.getElementById('wait').remove()}};
+globalThis.gameCovered=()=>false;
+globalThis.gameFrame=left=>{
+ if(left){bar.value=100-left;return}
+ if(!game.frames++){
+  game.ready=performance.now();bar.value=100;wait.remove();
+  if(show&&parent!==window)parent.postMessage({arena:'drawn'},'*');
+  if(!hold&&!show)setTimeout(prepareAudio,0);
+ }
+};
 globalThis.gameKeys=()=>{const k=game.keys;game.keys='';return k};
 addEventListener('keydown',e=>{const k={Space:'p',KeyR:'r',KeyS:'s',ArrowLeft:'b',ArrowRight:'n'}[e.code];if(!k||show||e.repeat&&!/[bn]/.test(k)||e.metaKey||e.ctrlKey||e.altKey)return;e.preventDefault();game.keys+=k});
 // `game.state()` is the last frame's state. It is only written down while somebody asks.
@@ -50,7 +84,7 @@ let clock=0,state=null,asked=-1e9;game.state=()=>{asked=performance.now();return
 globalThis.gameState=s=>{state=JSON.parse(s)};
 globalThis.gameTrace=s=>{if(hold)game.trace=JSON.parse(s)};
 // Sound. A browser only lets a page speak after the first click or key. M mutes, and that is remembered.
-const {mixer,decode,render,wav}=await import('SOUND_JS');
+const {mixer,decode,render,wav}=sound;
 let heard=null;const noise=()=>heard||=(async()=>{const n=JSON.parse(document.getElementById('noise').textContent);return n.from?(await unzip(n.from)).json():n})();
 let mute=false,ctx=null,mix=null,mood=null;
 const levels={sound:100,music:100};
@@ -65,9 +99,10 @@ function setVolume(k,value){
  try{localStorage.setItem(KEY+'-levels',JSON.stringify(levels))}catch{}}
 globalThis.gameSound=s=>{const e=JSON.parse(s);if(e.mood)mood=e.mood;if(hold){game.sounds.push([clock,e]);return}
  if(!mix||ctx.state!=='running')return;const t=ctx.currentTime+.004;if(e.mood)mix.mood(t,...e.mood);for(const p of e.play||[])mix.play(t,p)};
-// Opening the device holds up a picture or five, so that happens early and asleep. The first click or key only wakes it.
+// Leave bandwidth to the game until the first frame, unless a gesture wakes audio earlier.
+let prepareAudio;
 if(!hold&&!show){let woken=false,made=null;const make=()=>made||=(async()=>{try{const c=new AudioContext({latencyHint:'interactive'});ctx=c;c.onstatechange=()=>{if(c.state==='running'&&mix&&mood)mix.mood(c.currentTime+.02,...mood)};
-  const m=mixer(c,await decode(await noise()),gains());m.start(c.currentTime+.05);if(mood)m.mood(c.currentTime+.05,...mood);mix=m}catch{}})();setTimeout(make,900);
+  const m=mixer(c,await decode(await noise()),gains());m.start(c.currentTime+.05);if(mood)m.mood(c.currentTime+.05,...mood);mix=m}catch{}})();prepareAudio=make;
  const wake=()=>{woken=true;make();if(ctx?.state==='suspended'&&!document.hidden)ctx.resume()};
  for(const e of['pointerdown','pointerup','keydown'])addEventListener(e,wake,true);
  document.addEventListener('visibilitychange',()=>{if(ctx&&woken)document.hidden?ctx.suspend():ctx.resume()});}
@@ -98,7 +133,7 @@ game.hand=(x,y,down)=>game.events.push(game.last=[x,y,down]);
 let wish='';globalThis.gameShelf=()=>{const w=wish;wish='';return w};globalThis.gameScroll=()=>scrollY;
 if(show){game.zoom=1;document.documentElement.classList.add('show');const all=document.createElement('div');all.id='all';document.body.append(all);all.append(document.getElementById('stage'));
  const c=JSON.parse(data.content);game.show=w=>{wish=JSON.stringify({content:data.content,...w})};
- game.show({groups:[1,2,3,4].map(t=>({title:'Tier '+['I','II','III','IV'][t-1],tier:t,names:c.heroes.filter(h=>h.tier===t).map(h=>h.name)}))});
+ if(parent===window)game.show({groups:[1,2,3,4].map(t=>({title:'Tier '+['I','II','III','IV'][t-1],tier:t,names:c.heroes.filter(h=>h.tier===t).map(h=>h.name)}))});
  let seen='';globalThis.gameTold=s=>{const m=JSON.parse(s);if(m.click)return parent.postMessage({arena:'pick',hero:m.click},'*');game.zoom=m.zoom;all.style.height=m.tall+'px';
   if(m.see&&m.chosen!==seen){const[a,b]=m.see;if(a<scrollY||b>scrollY+innerHeight)scrollTo({top:Math.max(0,a-60),behavior:seen?'smooth':'auto'})}seen=m.chosen};
  addEventListener('message',e=>{if(e.source===parent&&e.data?.arena==='show')game.show(e.data.wish)});
@@ -134,6 +169,6 @@ if(data.trial===3&&!show&&!hash.has('cast')){
  };
  /* GAME_CORNERS */
 }
-const mod=await import('BINDGEN_JS');
-await mod.default({module_or_path:await(await wasm).arrayBuffer()});
+bar.value=87;
+await mod.default({module_or_path:module}).catch(e=>{failed();throw e});
 </script>

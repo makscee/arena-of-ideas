@@ -72,10 +72,14 @@ pub struct Marks<'a> {
     pub changed: &'a [String],
 }
 /// One row of the shelf, `y` lower than a table stands: the units as the shop shows them, and what the hand rests on.
-pub fn draw_row(tb: &Table, s: &mut Stage, y: f32, bottom: f32, marks: &Marks) -> (Vec<String>, Vec<String>) {
+pub fn draw_row(tb: &Table, s: &mut Stage, y: f32, bottom: f32, marks: &Marks, inspect: bool) -> (Vec<String>, Vec<String>) {
     let pen = Pen::new(Cam { shift: vec2(0., y), zoom: 1., about: Pos2::ZERO }, s);
     let mut look = Look { tb, b: tb.b, t: tb.t, pen, words: vec![], dots: vec![], low: bottom - y };
     look.stand(marks);
+    // Text collection and pairwise overlap checks are only for game.state().
+    if !inspect {
+        return (vec![], vec![]);
+    }
     let said = look.pen.seen.borrow().iter().map(|s| s.what.clone()).collect();
     (said, look.pen.check())
 }

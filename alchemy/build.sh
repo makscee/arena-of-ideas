@@ -100,6 +100,7 @@ noise={f:b64(open(f'game/assets/sfx/{f}.ogg','rb').read()) for f in files}
 noise['music']=b64(open('alchemy/sound/music.ogg','rb').read())
 parts={'SOUND_JS':('sound.js',js.encode()),'SOUND_FILES':('sounds.gz',json.dumps(noise).encode()),'GZIP_DATA':('data.gz',json.dumps(data).encode()),
  'BINDGEN_JS':('game.js',open(d+'game.js','rb').read()),'GZIP_WASM':('game.gz',open(d+'game_bg.wasm','rb').read())}
+page=page.replace('WASM_SIZE',str(len(parts['GZIP_WASM'][1])))
 def fill(how):
     out=page
     for k,(name,b) in parts.items():

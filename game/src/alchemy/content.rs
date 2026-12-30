@@ -176,10 +176,6 @@ pub fn look_rgb(look: &str) -> [u8; 3] {
 pub fn house_rgb(house: &str) -> [u8; 3] {
     all().ui.colours.get(house).map_or([0xf2; 3], |h| rgb(h))
 }
-/// Every portrait that can ever be on the table.
-pub fn heroes() -> impl Iterator<Item = &'static String> {
-    all().looks.keys()
-}
 /// Family colours, lifted so they glow on black.
 pub fn bright(c: [u8; 3]) -> Color32 {
     super::pen::tint(super::kit::color(c), Color32::WHITE, 0.16)

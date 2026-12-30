@@ -594,8 +594,9 @@ impl Table {
         t
     }
     /// Units that only stand there, as offers do, and have always done so.
-    pub fn shelf(run: &Run, tower: &Tower, units: &[arena_alchemy::Unit], scale: f32, room: f32, t: f32) -> Self {
-        let mut tb = Self::new(run.clone(), tower.clone());
+    pub fn shelf(run: &Run, units: &[arena_alchemy::Unit], scale: f32, room: f32, t: f32) -> Self {
+        // Read-only rows never fight. Avoid duplicating the entire opponent pool per row.
+        let mut tb = Self::new(run.clone(), Tower { floors: vec![] });
         tb.units.clear();
         tb.coins.clear();
         tb.cries.clear();
@@ -1883,6 +1884,13 @@ impl Table {
             self.release(lost);
         }
         self.watch();
+        if self.b.shelf.is_some() {
+            // The shelf only animates offers and their nodes, never shop actions.
+            self.stats();
+            self.bodies();
+            self.stars();
+            return;
+        }
         self.roll.pull(self.rolls, 1.9, 0.62);
         self.settle();
         let b = self.b;

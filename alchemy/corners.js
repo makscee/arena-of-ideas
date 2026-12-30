@@ -99,6 +99,7 @@ document.addEventListener('keydown',e=>{
  if(e.code!=='KeyM'&&(panel.open||e.code==='Space'&&corners.contains(e.target)))e.stopPropagation();
 });
 let gallery;
+globalThis.gameCovered=()=>!!gallery;
 function closeMenu(){
  if(gallery){
   if(gallery.src.startsWith('blob:'))URL.revokeObjectURL(gallery.src.split('#')[0]);

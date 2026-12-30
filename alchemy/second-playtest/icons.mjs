@@ -23,8 +23,8 @@ const unpack=prefix=>{
  const from=at+prefix.length;
  return gunzipSync(Buffer.from(html.slice(from,html.indexOf("'",from)),'base64'));
 };
-const binary=unpack("wasm=unzip('");
-const setup=JSON.parse(unpack("data=await(await unzip('"));
+const binary=unpack("engineFile='");
+const setup=JSON.parse(unpack("dataFile='"));
 const c=JSON.parse(setup.content),tower=JSON.parse(setup.tower);
 assert.equal(c.rules_version,3);
 assert.deepEqual({...c,heroes:[]},rules);

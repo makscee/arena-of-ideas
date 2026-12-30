@@ -22,7 +22,7 @@ const out=fs.mkdtempSync(path.join(parent,touch?'touch-':'desktop-'));
 console.log('Evidence',out);
 const write=(name,body)=>fs.writeFileSync(path.join(out,name),body);
 const html=fs.readFileSync(host?path.join(artifact,'index.html'):artifact,'utf8');
-const compressed=html.match(/,data=await\(await unzip\('([^']+)'\)\).json\(\)/)?.[1];
+const compressed=html.match(/dataFile='([^']+)'/)?.[1];
 assert(compressed,'cannot find the packaged roster and tower');
 if(host)assert.match(compressed,/^\.\/assets\/data\.[a-f0-9]+\.gz$/);
 const bundle=JSON.parse(gunzipSync(host?fs.readFileSync(path.join(artifact,compressed)):Buffer.from(compressed,'base64')));

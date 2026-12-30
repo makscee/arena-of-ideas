@@ -35,6 +35,10 @@ try{
   page.on('pageerror',err=>errors.push(err.message));
   page.on('response',r=>{if(r.status()>=400)errors.push(r.status()+' '+r.url())});
   await page.addInitScript(()=>{
+    window.progressValues=[];
+    new MutationObserver(changes=>{
+      for(const {target} of changes)if(target.matches('#wait progress'))progressValues.push(target.value);
+    }).observe(document,{subtree:true,attributes:true,attributeFilter:['value']});
     if(localStorage.getItem('arena-alchemy')===null){
       localStorage.setItem('arena-alchemy','old run');
       localStorage.setItem('arena-gallery','old edits');
@@ -50,6 +54,11 @@ try{
     });
   }
   const first=await shop();
+  const values=await page.evaluate(()=>progressValues);
+  assert(values.some(v=>v>0&&v<80),'progress during engine download');
+  assert(values.some(v=>v>85&&v<100),'progress during renderer startup');
+  assert.deepEqual(values,values.toSorted((a,b)=>a-b));
+  assert.equal(await page.locator('#wait').count(),0);
   assert.equal(first.content,expected);
   assert.equal(first.fingerprint,fingerprint);
   assert(!first.save);
@@ -68,6 +77,20 @@ try{
   const frame=await page.locator('#shelf').elementHandle().then(el=>el.contentFrame());
   await frame.waitForFunction(()=>globalThis.game?.frames>0,null,{timeout:60000});
   assert.equal(frame.url(),url+'#show');
+  // A real wheel over the heroes must move the shelf, and the next click must
+  // select the unit at its new position. Run this on the live build too.
+  const box=await page.locator('#shelf').boundingBox();
+  await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+  await page.mouse.wheel(0,420);
+  await frame.waitForFunction(()=>scrollY>250&&game.state()?.units.length===90);
+  const target=await frame.evaluate(()=>{
+    const {units,chosen}=game.state();
+    const unit=units.find(u=>u.name!==chosen&&u.at[1]*game.zoom>50&&u.at[1]*game.zoom<innerHeight-50);
+    return {name:unit.name,x:unit.at[0]*game.zoom,y:unit.at[1]*game.zoom};
+  });
+  await page.mouse.click(box.x+target.x,box.y+target.y);
+  await page.waitForFunction(name=>document.querySelector('aside canvas')?.dataset.look===name,target.name);
+  await page.waitForFunction(()=>document.querySelector('#cast').readyState>=2);
   await page.selectOption('#sort','hp');
   assert.equal(await page.evaluate(k=>JSON.parse(localStorage.getItem(k+'-view')).sort,galleryKey),'hp');
   if(second){

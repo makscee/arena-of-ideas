@@ -67,10 +67,18 @@ for key in ('blessing','grow'):
         assert num == 1
         amount = '{n}' if den == 1 else '{n} / '+str(den)+', rounded up'
         about['abilities'][key] = about['abilities'][key].replace('{amount}',amount)
+# The large detail portrait is optional until it comes into view. Keep the
+# offline gallery self-contained and let the site cache the film independently.
+movie = open(os.path.join(portraits,'cast.mp4'), 'rb').read()
+if data['play'] == '/':
+    film = './assets/cast.' + hashlib.sha256(movie).hexdigest()[:12] + '.mp4'
+    open(os.path.join('alchemy/out/host', film), 'wb').write(movie)
+else:
+    film = 'data:video/mp4;base64,' + b64(movie)
 for name, value in (
     ('FONT_REGULAR', 'data:font/ttf;base64,' + b64(open('game/assets/fonts/SometypeMono-Regular.ttf', 'rb').read())),
     ('FONT_BOLD', 'data:font/ttf;base64,' + b64(open('game/assets/fonts/SometypeMono-Bold.ttf', 'rb').read())),
-    ('CAST_VIDEO', 'data:video/mp4;base64,' + b64(open(os.path.join(portraits,'cast.mp4'), 'rb').read())),
+    ('CAST_VIDEO', film),
     ('MODEL_JS', re.sub(r'^export (default )?', '', re.sub(r'^export\{.*?\};\n', '', read('alchemy/gallery/model.mjs'), flags=re.M), flags=re.M)),
     ('DATA_JSON', json.dumps(data, ensure_ascii=False).replace('</', '<\\/')),
 ):

@@ -207,7 +207,10 @@ async function shelf(){
   assert(firstRow.at(-1).at[0]*zoom>300,'shelf hit boxes squeezed into left edge');
   await shot('shelf-3x');
   const pick=async unit=>{
+    // postMessage is delivered after the held render step, on its own task.
+    await p.evaluate(()=>{window.lastHero=null});
     await p.touchscreen.tap(...unit.at.map(v=>v*zoom));await step(2);
+    await p.waitForFunction(()=>window.lastHero!==null,null,{polling:25,timeout:3000});
     assert.equal(await p.evaluate(()=>window.lastHero),unit.name);
   };
   await pick(firstRow.at(-1));

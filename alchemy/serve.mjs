@@ -1,6 +1,6 @@
 // The site: node alchemy/serve.mjs DIR PORT [BASE]. Files of one folder, nothing else: no accounts, no database.
 import http from 'node:http';import fs from 'node:fs';import path from 'node:path';import {createHash} from 'node:crypto';import {pathToFileURL} from 'node:url';
-const TYPE={html:'text/html; charset=utf-8',js:'text/javascript',gz:'application/octet-stream'};
+const TYPE={html:'text/html; charset=utf-8',js:'text/javascript',gz:'application/octet-stream',mp4:'video/mp4'};
 export function serve(dir,port,base=''){
  return http.createServer((q,r)=>{
   let p=q.url.split(/[?#]/)[0];if(base&&(p===base||p.startsWith(base+'/')))p=p.slice(base.length)||'/';

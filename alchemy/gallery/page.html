@@ -54,7 +54,7 @@ table{border-collapse:collapse;width:100%}td,th{padding:11px 16px 11px 0;border-
 <div class="end"><button id="added" class="quiet" hidden aria-pressed="false">New only</button><span id="count" class="t"></span><a class="go" id="play">Play</a></div></div><div class="bar" id="filters"></div></header>
 <main><div id="list"><iframe id="shelf" title="Heroes as the game shows them"></iframe><p class="none" hidden>Nobody fits. <button class="quiet" data-clear>Clear filters</button></p></div><aside aria-live="polite"></aside><div id="rules" hidden></div></main>
 <div id="changes" hidden><p></p><button class="quiet" id="undo">Undo all</button><button class="quiet" id="copy">Copy for the chat</button><a class="go" id="try">Play with these</a></div>
-<video id="cast" muted loop playsinline autoplay hidden src="CAST_VIDEO"></video>
+<video id="cast" muted loop playsinline hidden data-src="CAST_VIDEO"></video>
 <script type="module">
 const D=DATA_JSON;
 MODEL_JS
@@ -86,7 +86,7 @@ function list(){$('#added').hidden=!D.added?.length||tab!=='heroes';$('#added').
 function mark(){if(!ready)return;const h=me&&hero(me);
  shelf.contentWindow.postMessage({arena:'show',wish:{content:JSON.stringify(now),groups:order,chosen:me||'',linked:h?[...new Set([...wakes(now,h),...wokenBy(now,h)].map(l=>l.hero.name))]:[],changed:Object.keys(tune.heroes||{})}},'*')}
 const turn=d=>{const all=order.flatMap(g=>g.names),n=all[(all.indexOf(me)+d+all.length)%all.length];if(n)pickHero(n,false)};
-addEventListener('message',e=>{if(e.source!==shelf.contentWindow||!e.data)return;const m=e.data;if(m.arena==='ready'){ready=true;mark()}else if(m.arena==='pick'&&hero(m.hero))pickHero(m.hero);
+addEventListener('message',e=>{if(e.source!==shelf.contentWindow||!e.data)return;const m=e.data;if(m.arena==='ready'){ready=true;mark()}else if(m.arena==='drawn'){drawn=true;syncFilm()}else if(m.arena==='pick'&&hero(m.hero))pickHero(m.hero);
  else if(m.arena==='key')m.key==='/'?$('#q').focus():m.key==='Escape'?escapeGallery():turn(m.key==='ArrowRight'?1:-1)});
 const links=(l,none)=>l.length?`<div class="links">${l.map(l=>`<button data-hero="${l.hero.name}" class="${l.maybe?'maybe':''}" style="--c:${ink(l.hero.ability)}" title="${l.maybe?(V2?'Depends on the target, resources or outcome':'Only if someone falls or gets hurt'):''}">${esc(called(l.hero.name))}</button>`).join('')}</div>`:`<p class="t" style="margin:0">${none}</p>`;
 const sides=(part,s,placed)=>`<div class="sides">${arrows(s,placed).map(([d,t])=>`<span>${WAY[d]}</span><b>${esc(side(part,t))}</b>`).join('')}</div>`;
@@ -172,16 +172,50 @@ addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey||e.altKey)return;const ty
  if(e.key==='/'&&!typing){e.preventDefault();$('#q').focus()}else if(e.key==='Escape'){escapeGallery(typing);if(e.target===$('#q')&&f.q){f.q=$('#q').value='';filters();list()}}
  else if(!typing&&tab==='heroes'&&/^Arrow(Left|Right)$/.test(e.key)){e.preventDefault();turn(e.key==='ArrowRight'?1:-1)}});
 // One film holds every portrait. The large one beside the numbers is its own corner of it.
-const film=$('#cast'),seen=new Set(),eye=new IntersectionObserver(l=>{for(const e of l)e.isIntersecting?(seen.add(e.target),paint(e.target)):seen.delete(e.target)},{rootMargin:'80px'});
-function watch(){for(const c of seen)if(!c.isConnected)seen.delete(c);for(const c of document.querySelectorAll('canvas:not([data-on])')){c.dataset.on=1;eye.observe(c)}}
+const film=$('#cast'),motion=matchMedia('(prefers-reduced-motion:reduce)');
+let drawn=false,face=null,visible=false;
+const eye=new IntersectionObserver(entries=>{
+ for(const e of entries)if(e.target===face){visible=e.isIntersecting;syncFilm()}
+});
+function watch(){
+ eye.disconnect();face=$('canvas[data-look]');visible=false;
+ if(face)eye.observe(face);
+}
+let loading=false;
+async function syncFilm(){
+ if(!drawn||!visible){film.pause();return}
+ if(loading)return;
+ if(!film.src){
+  const src=film.dataset.src;
+  // A local blob lets the video decoder seek without server range support.
+  if(src.startsWith('data:'))film.src=src;
+  else{
+   loading=true;
+   try{
+    const response=await fetch(src);
+    if(!response.ok)return;
+    film.src=URL.createObjectURL(await response.blob());
+   }catch{return}finally{loading=false}
+  }
+ }
+ if(!visible)return;
+ paint(face);
+ if(!motion.matches)film.play().catch(()=>{});
+}
 function paint(c){if(film.readyState<2)return;const i=CAST.indexOf(c.dataset.look),s=film.videoWidth/8,g=c.ctx||=c.getContext('2d');if(i<0)return;g.drawImage(film,i%8*s,Math.floor(i/8)*s,s,s,0,0,c.width,c.height)}
-let last=-1;(function tick(){requestAnimationFrame(tick);if(film.currentTime===last)return;last=film.currentTime;for(const c of seen)paint(c)})();
-film.addEventListener('loadeddata',()=>{for(const c of seen)paint(c)});if(matchMedia('(prefers-reduced-motion:reduce)').matches){film.autoplay=false;film.pause()}else film.play().catch(()=>{});
+film.addEventListener('loadeddata',()=>{if(visible)paint(face)});
+// Keep one callback across pause/resume. A paused film produces no video frames.
+let last=-1;
+(function tick(){
+ if(visible&&last!==film.currentTime){last=film.currentTime;paint(face)}
+ if(film.requestVideoFrameCallback)film.requestVideoFrameCallback(tick);
+ else requestAnimationFrame(tick);
+})();
 $('#group').innerHTML=opts(GROUPS,f.group);$('#sort').innerHTML=opts(Object.fromEntries(Object.entries(SORTS).map(([k,v])=>[k,v[0]])),f.sort);
 if(!me)me=view(now,f,x)[0]?.heroes[0].name||BASE.heroes[0].name;
 all();if(hero(linkedHero()))$('aside').classList.add('open');
 if(D.shelf){
- const bytes=Uint8Array.from(atob(D.shelf),c=>c.charCodeAt(0));
+ const bytes=Uint8Array.fromBase64?Uint8Array.fromBase64(D.shelf):Uint8Array.from(atob(D.shelf),c=>c.charCodeAt(0));
  delete D.shelf;
  new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text().then(html=>shelf.srcdoc=html);
 }else shelf.src=PLAY+'#show';

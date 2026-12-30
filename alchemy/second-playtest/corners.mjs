@@ -15,6 +15,32 @@ const url=server?'http://127.0.0.1:'+server.address().port+'/':pathToFileURL(pat
 const browser=await launch();
 const errors=[];
 const ready=page=>page.waitForFunction(()=>globalThis.game?.frames>0,null,{timeout:90000,polling:50});
+// Exercise native input over the canvas itself. Programmatic scrollTo and
+// dragging the scrollbar both work even if the renderer eats wheel events.
+async function scrollHeroes(page,frame,shelf,mobile){
+ const box=await shelf.locator('#arena').boundingBox();
+ const x=Math.round(box.x+box.width*.45), y=Math.round(box.y+box.height*.7);
+ const name=()=>frame.locator('aside h2').textContent();
+ const first=await name();
+ if(mobile){
+  const session=await page.context().newCDPSession(page);
+  const touch=(type,y)=>session.send('Input.dispatchTouchEvent',{type,touchPoints:y?[{x,y}]:[]});
+  await touch('touchStart',y);
+  for(let i=1;i<=8;i++)await touch('touchMove',y-i*24);
+  await touch('touchEnd');
+  await session.detach();
+ }else{
+  await page.mouse.move(x,y);
+  await page.mouse.wheel(0,320);
+ }
+ await shelf.waitForFunction(()=>scrollY>100,null,{timeout:5000});
+ assert.equal(await name(),first,'scrolling must not pick a hero');
+ if(!mobile){
+  await page.mouse.wheel(0,-320);
+  await shelf.waitForFunction(()=>scrollY===0,null,{timeout:5000});
+  await frame.waitForFunction(()=>document.querySelector('#cast').readyState>=2);
+ }
+}
 async function walk(mobile){
  const context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1280,height:720},hasTouch:mobile,isMobile:mobile});
  let page=await context.newPage();
@@ -104,6 +130,7 @@ async function walk(mobile){
  await ready(shelf);
  assert.equal(await shelf.locator('#corners').count(),0);
  await shot('gallery');console.log('gallery loaded');
+ await scrollHeroes(page,frame,shelf,mobile);
  await frame.locator('#q').pressSequentially('rs');
  assert.notEqual(await frame.locator('#count').textContent(),'90 heroes');
  // Embedded and local frames may reject a history update. The tabs must
