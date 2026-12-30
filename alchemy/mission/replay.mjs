@@ -143,7 +143,8 @@ export async function history(guest, returned, counts) {
     p.on('request',record);
     const response = await p.goto(url+link);
     assert(!response.headers()['set-cookie']);
-    const html = await response.text();
+    // The full player exceeds Chromium's response inspection cache.
+    const html = await (await anon.request.get(url+link)).text();
     const payload = JSON.parse(html.match(/const original = (\{.*\});/)[1]);
     assert.deepEqual(payload,publicFight(returned.defense));
     assert.doesNotMatch(html,/\/guest|\/test-count|localStorage|indexedDB|document\.cookie/);
@@ -155,7 +156,9 @@ export async function history(guest, returned, counts) {
     assert.deepEqual(await run(p,'reset'),original);
     assert.deepEqual(await anon.storageState({indexedDB:true}),{cookies:[],origins:[]});
     assert.deepEqual(requests,[['GET',url+'/guest/history'],['GET',url+link]]);
-    assert.equal(await (await anon.request.get(url+link)).text(),html);
+    const download = guest.waitForEvent('download');
+    await rows.getByText('Save replay').tap();
+    assert.equal(fs.readFileSync(await (await download).path(),'utf8'),html);
     fs.writeFileSync(dir+'out/shared.html',html);
   } finally {
     await anon.close();
