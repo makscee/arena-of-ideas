@@ -9,17 +9,21 @@ body{grid-template-rows:auto minmax(0,1fr);color:#e2ebff;font:14px/1.35 ui-monos
 dialog.tower{max-width:min(400px,80vw);border:1px solid #536585;border-radius:10px;background:#101425;color:#e2ebff;line-height:1.55}
 dialog.tower::backdrop{background:#050712c9}
 @media(max-width:600px){#rail{font-size:12px;padding:6px 10px}#rail strong{width:100%;text-align:center}}
-#standings,#decide{width:min(540px,85vw);max-width:85vw;max-height:80vh;padding:14px}
+#standings,#records,#decide{width:min(540px,85vw);max-width:85vw;max-height:80vh;padding:14px}
 .tower h2{margin:0 0 6px;font-size:16px;color:#4fe0c8}
 .tower summary{cursor:pointer;padding:7px 0}
 .tower details{border-top:1px solid #354159}
 .tower ol{margin:5px 0;padding-left:28px;color:#c4d6ff}
 .tower form{position:sticky;bottom:0;background:#101425;padding-top:6px}
+#records article{border-top:1px solid #354159;margin-top:8px;padding:8px 0;overflow-wrap:anywhere}
+#records a{display:inline-block;color:#4fe0c8;padding:10px 6px}
+#records select,#records input{font:inherit;padding:8px}
 #change{color:#ffd595}
 </style>
 <header id="rail" hidden>
   <button id="board" hidden>Holders</button>
   <strong id="standing"></strong><small id="lineup"></small>
+  <button id="history" hidden>History</button>
   <button id="lab" hidden>Visual Lab</button>
   <button id="watch" hidden>Replay defense</button>
   <button id="swap" hidden>Swap first two</button>
@@ -27,6 +31,15 @@ dialog.tower::backdrop{background:#050712c9}
   <button id="reset" hidden>Reset</button>
   <button id="again" hidden>Start again</button>
 </header>
+<dialog id="records" class="tower">
+  <h2>Battle history</h2>
+  <select id="which" aria-label="Show fights">
+    <option value="all">All fights</option><option value="attack">Attacks</option><option value="defense">Defenses</option>
+  </select>
+  <p>Links work while this arena is running. Save a replay to share the original fight offline.</p>
+  <div id="battles"></div>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
 <dialog id="standings" class="tower">
   <h2>Floor holders</h2>
   <div id="floors"></div>
@@ -72,6 +85,66 @@ const guestView = await (async () => {
     }
     return list;
   }
+  el('history').onclick = async () => {
+    const list = el('battles');
+    list.textContent = 'Loading…';
+    el('records').showModal();
+    try {
+      const response = await fetch('/guest/history',{signal:AbortSignal.timeout(10000)});
+      if (!response.ok) throw Error();
+      const fights = await response.json();
+      const name = id => id === view.guest ? 'You' : id ? 'Guest '+id : 'Seeded team';
+      const filter = el('which');
+      filter.onchange = () => {
+        list.replaceChildren();
+        for (const f of fights) {
+          const attack = f.attacker === view.guest, defense = f.defender === view.guest;
+          if (filter.value === 'attack' && !attack || filter.value === 'defense' && !defense) continue;
+          const row = document.createElement('article');
+          const result = document.createElement('strong');
+          const role = attack && defense ? 'Attack & defense' : attack ? 'Attack' : 'Defense';
+          const won = f.winner === 'A';
+          const outcome = f.winner === 'draw' ? 'Draw' : name(won ? f.attacker : f.defender)+' won';
+          const taken = won && f.challenge ? ' · '+name(f.attacker)+' took '+
+            (f.crown ? 'the crown on '+(f.floor+1) : 'floor '+f.floor) : '';
+          result.textContent = role+' · Floor '+f.floor+' · '+outcome+taken;
+          row.append(result);
+          for (const [id, team] of [[f.attacker,f.left],[f.defender,f.right]]) {
+            const line = document.createElement('div');
+            line.textContent = name(id)+' · '+(team.join(' · ') || 'Empty team');
+            row.append(line);
+          }
+          const open = document.createElement('a');
+          open.href = f.link;
+          open.target = '_blank';
+          open.rel = 'noopener noreferrer';
+          open.textContent = 'Watch & edit';
+          const copy = document.createElement('button');
+          copy.textContent = 'Copy link';
+          copy.onclick = async () => {
+            try {
+              await navigator.clipboard.writeText(open.href);
+              copy.textContent = 'Copied';
+            } catch {
+              const field = document.createElement('input');
+              field.readOnly = true;
+              field.value = open.href;
+              copy.replaceWith(field);
+              field.select();
+            }
+          };
+          const file = document.createElement('a');
+          file.href = f.link;
+          file.download = 'floor-'+f.floor+'.html';
+          file.textContent = 'Save replay';
+          row.append(open,copy,file);
+          list.append(row);
+        }
+        if (!list.childElementCount) list.textContent = 'No fights here yet.';
+      };
+      filter.onchange();
+    } catch { list.textContent = 'History unavailable. Reopen to retry.'; }
+  };
   el('board').onclick = async () => {
     if (!snapshot) {
       block(true);
@@ -131,7 +204,7 @@ const guestView = await (async () => {
   }
   new ResizeObserver(() => document.body.style.setProperty('--rail',rail.offsetHeight+'px')).observe(rail);
   for (const event of ['pointerdown','pointermove','pointerup','keydown']) {
-    for (const panel of [rail, el('standings'), el('decide')]) {
+    for (const panel of [rail, el('records'), el('standings'), el('decide')]) {
       panel.addEventListener(event, e => e.stopPropagation());
     }
   }
@@ -226,7 +299,7 @@ const guestView = await (async () => {
     if (view.run.fusion) view = await send({revision:view.revision,action:'Cancel'});
   } catch (error) { failed(); el('wait').remove(); throw error; }
   show();
-  el('lab').hidden = false;
+  el('history').hidden = el('lab').hidden = false;
   el('lab').onclick = () => window.open('/visual-lab', '_blank', 'noopener,noreferrer');
   const ready = new MutationObserver(() => {
     if (!el('wait')) {
