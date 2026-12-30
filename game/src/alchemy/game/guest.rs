@@ -53,6 +53,6 @@ impl Game {
             self.table.run = projected(view["run"].clone());
         }
         let result = fight(rules(), &a, &b, seed, Log::Full);
-        self.show_fight(a, b, result);
+        self.call(Some((a, b, result)));
     }
 }

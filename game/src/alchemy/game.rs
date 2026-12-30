@@ -123,7 +123,7 @@ impl Game {
             for i in 0..steps {
                 self.table.step(hands[i * hands.len() / steps]);
                 if !self.table.guest && self.table.fight.is_some() && self.fight.is_none() {
-                    self.call();
+                    self.call(None);
                 }
             }
             (self.said, self.bad) = draw_table(&self.table, s);
@@ -163,10 +163,16 @@ impl Game {
         self.kept = None;
     }
     /// The run fights now. What the table shows of it waits for the end of the film.
-    fn call(&mut self) {
+    fn call(&mut self, shared: Option<(Vec<arena_alchemy::Unit>, Vec<arena_alchemy::Unit>, arena_alchemy::Fight)>) {
         let tb = &mut self.table;
-        let (team, foes) = (tb.run.team.clone(), tb.run.opponent.team.clone());
-        let fought = match tb.run.act(rules(), &tb.tower, Action::StartFight) {
+        let (team, foes, result) = if let Some((a, b, film)) = shared {
+            (a, b, Ok(Some(film)))
+        } else {
+            let team = tb.run.team.clone();
+            let foes = tb.run.opponent.team.clone();
+            (team, foes, tb.run.act(rules(), &tb.tower, Action::StartFight))
+        };
+        let fought = match result {
             Ok(Some(f)) => f,
             other => {
                 bevy::log::error!("ALCHEMY no fight: {:?}", other.err());
@@ -174,10 +180,6 @@ impl Game {
                 return;
             }
         };
-        self.show_fight(team, foes, fought);
-    }
-    fn show_fight(&mut self, team: Vec<arena_alchemy::Unit>, foes: Vec<arena_alchemy::Unit>, fought: arena_alchemy::Fight) {
-        let tb = &mut self.table;
         let won = fought.winner == Winner::A;
         if page::gameAsked() {
             page::gameTrace(&serde_json::to_string(&fought).expect("fight trace"));
