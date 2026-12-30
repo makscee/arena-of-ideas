@@ -555,6 +555,8 @@ fn hero_draft_survives_switching_and_reset_restores_the_original() {
     };
     v.frame(vec![]);
     let rose = v.expression().to_owned();
+    v.chord(egui::Key::Z, egui::Modifiers::COMMAND);
+    assert_eq!(v.expression(), rose);
     let original = v.lab.program.clone();
     v.chord(egui::Key::A, egui::Modifiers::COMMAND);
     v.frame(vec![Event::Paste("Color(Disk(0.7), UnitColor)".into())]);

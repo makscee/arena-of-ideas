@@ -51,20 +51,30 @@ globalThis.labRequest = () => {
   return next;
 };
 globalThis.labDraft = (name, text) => {
+  if (!units.disabled && draft === text && units.value === name) return;
   el('wait')?.remove();
-  if (draft !== text || units.value !== name) el('status').textContent = 'Local drafts · Copy before closing';
+  el('status').textContent = 'Local drafts · Copy before closing';
   draft = text;
   units.value = name;
   units.disabled = edit.disabled = false;
   copy.disabled = !draft;
 };
 globalThis.web_selection = value => { selected = value; };
-addEventListener('copy', e => {
-  if (!dialog.open && selected && e.clipboardData) {
+// Keep native editing in the dialog out of bevy_egui's document listeners.
+for (const type of ['copy','cut','paste']) dialog.addEventListener(type, e => e.stopPropagation());
+// As in 2b2a644a:game/web/index.html, let the browser deliver clipboard
+// events before winit cancels the chord. A cut still needs to reach egui.
+el('arena').addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && /^[cxv]$/i.test(e.key)) e.stopImmediatePropagation();
+}, true);
+for (const type of ['copy','cut']) {
+  document.addEventListener(type, e => {
+    if (dialog.open || !selected || !e.clipboardData) return;
     e.clipboardData.setData('text/plain', selected);
     e.preventDefault();
-  }
-});
+    if (type === 'copy') e.stopImmediatePropagation();
+  }, true);
+}
 units.onchange = () => { request = units.value; el('arena').focus(); };
 function textEditor(hint) {
   source.value = draft;

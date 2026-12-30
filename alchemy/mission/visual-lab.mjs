@@ -38,6 +38,20 @@ export async function visualLab(guest, counts) {
     const portrait = () => lab.screenshot({clip:{x:50,y:165,width:80,height:80}});
     const rose = await copy();
     assert.match(rose,/Index \* 0\.1 \* sin\(Time\)/);
+    // winit must leave the native clipboard action enabled on the canvas.
+    for (const key of ['c','x','v']) {
+      assert(await lab.locator('#arena').evaluate((canvas, key) =>
+        canvas.dispatchEvent(new KeyboardEvent('keydown',{key,code:'Key'+key.toUpperCase(),
+          ctrlKey:true,bubbles:true,cancelable:true})),key));
+    }
+    await lab.locator('#edit').tap();
+    await lab.locator('#source').evaluate(el => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain','Circle');
+      el.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,clipboardData}));
+    });
+    await lab.getByText('Cancel').tap();
+    assert.equal(await copy(),rose,'cancelled paste escaped the text dialog');
     await lab.touchscreen.tap(29,360); // Pause, so identical frames mean identical drawings.
     await lab.waitForTimeout(500);
     const original = await portrait();

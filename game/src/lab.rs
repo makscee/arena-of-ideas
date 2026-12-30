@@ -160,7 +160,8 @@ impl Lab {
         );
         for (side, name) in [(1, "Fighter"), (0, "Rose")] {
             lab.side = side;
-            lab.open_hero(visual_index(name).unwrap());
+            let visual = VISUALS[visual_index(name).unwrap()];
+            lab.editors[side] = Some(expression_editor::Editor::start(visual, &mut lab));
         }
         lab
     }

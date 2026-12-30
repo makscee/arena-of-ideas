@@ -253,6 +253,13 @@ impl Editor {
             selection_visible: false,
         }
     }
+    pub(super) fn start(visual: Visual, lab: &mut Lab) -> Self {
+        let mut editor = Self::new();
+        editor.load(visual);
+        editor.past.clear();
+        editor.update(lab);
+        editor
+    }
     pub(super) fn owner(&self) -> Option<Visual> {
         self.owner
     }
