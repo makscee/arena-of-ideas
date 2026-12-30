@@ -331,6 +331,7 @@ pub struct Face {
     pub floor: usize,
 }
 pub struct Table {
+    pub guest: bool,
     pub run: Run,
     pub tower: Tower,
     pub face: Face,
@@ -515,6 +516,7 @@ fn side(d: &str) -> arena_alchemy::Side {
 impl Table {
     pub fn new(run: Run, tower: Tower) -> Self {
         let mut t = Self {
+            guest: false,
             run,
             tower,
             face: Face::default(),
@@ -601,6 +603,9 @@ impl Table {
     fn act(&mut self, a: Action) -> bool {
         match self.run.act(data(), &self.tower, a.clone()) {
             Ok(_) => {
+                if self.guest {
+                    super::page::guestSend(&serde_json::to_string(&a).unwrap());
+                }
                 let s = format!("{a:?}");
                 self.note(s.split([' ', '{']).next().unwrap_or(""));
                 true
@@ -1189,6 +1194,11 @@ impl Table {
         if self.held.is_some() || self.merge.is_some() || self.fight.is_some() || self.run.over {
             return;
         }
+        // The next offers depend on private RNG. Wait for the server.
+        if self.guest && self.run.gold >= data().reroll {
+            super::page::guestSend(&serde_json::to_string(&Action::Reroll).unwrap());
+            return;
+        }
         if self.act(Action::Reroll) {
             self.rolls += 1.;
             self.rolled = self.t;
@@ -1212,6 +1222,9 @@ impl Table {
         // An empty row may only go when nothing can be bought any more.
         if self.row().is_empty() && (self.rich() || self.units.iter().any(|u| u.benched())) {
             return;
+        }
+        if self.guest {
+            super::page::guestSend(&serde_json::to_string(&Action::StartFight).unwrap());
         }
         self.fight = Some(self.t);
         self.say("go", 1., 0., W * 0.5);
