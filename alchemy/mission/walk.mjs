@@ -35,14 +35,13 @@ async function buy(p) {
   const s = await state(p);
   const row = s.units.filter(u => u.home.startsWith('Row'));
   const from = s.units.find(u => u.home === 'Offer(0)').at;
-  const to = [row.length ? Math.max(40, Math.min(...row.map(u=>u.at[0]))-60) : 480, s.start[1]];
+  const to = [605, s.start[1]]; // Front of the left team, nearest the center.
   const cdp = await p.context().newCDPSession(p);
   const touch = async (type, at) => cdp.send('Input.dispatchTouchEvent',
     {type,touchPoints:at ? [{...await point(p,at),id:1}] : []});
   await touch('touchStart',from);
   await touch('touchMove',to);
-  await p.waitForTimeout(220);
-  console.log('drag',from,to, (await state(p)).held,(await state(p)).aim);
+  await p.waitForFunction(() => game.state().aim === 'Slot(0)',null,{timeout:3000});
   await touch('touchEnd');
   await cdp.detach();
   await p.waitForFunction(n => game.state().units.filter(u => u.home.startsWith('Row')).length === n
@@ -100,7 +99,7 @@ async function climb(p) {
 try {
   const a = await context(), b = await context();
   let first = await a.newPage();
-  console.log("local"); await first.goto(url+'/local');
+  await first.goto(url+'/local');
   await ready(first);
   await buy(first);
   const save = p => p.evaluate(() => Object.entries(localStorage).filter(([k])=>k.startsWith('arena-alchemy')));
@@ -117,7 +116,7 @@ try {
     }
     await route.continue();
   });
-  console.log('guest'); await first.goto(url);
+  await first.goto(url);
   await first.getByText('Allow counts').tap();
   await ready(first);
   for (const body of [{seed:4954},{run:JSON.parse(prior[0][1]).run},{entropy:42}]) {
@@ -150,7 +149,7 @@ try {
   await second.close();
 
   first = await a.newPage();
-  console.log('guest'); await first.goto(url);
+  await first.goto(url);
   await ready(first);
   const returned = await view(first);
   assert.equal(returned.guest,win.guest);
@@ -184,7 +183,7 @@ try {
   assert.equal(fresh.holder,takeover.guest);
   assert.deepEqual(fresh.defense,returned.defense);
   assert.equal(fresh.run.team.length,0);
-  console.log("local"); await first.goto(url+'/local');
+  await first.goto(url+'/local');
   await ready(first);
   assert.deepEqual(await save(first),prior);
   assert.equal((await state(first)).units.filter(u=>u.home.startsWith('Row')).length,1);
@@ -195,7 +194,7 @@ try {
 } catch (error) {
   for (const c of browser.contexts()) for (const p of c.pages()) {
     console.error(p.url(), await p.evaluate(()=>{const s=globalThis.game?.state();return [document.body.innerText.slice(0,200),game?.frames,s?.t,s?.aim,s?.held,s?.floor,s?.fighting,s?.done,s?.last]}).catch(String));
-    await p.screenshot({path:process.env.D+'/debug.png'});
+    await p.screenshot({path:'target/guest-test/failure.png'});
   }
   throw error;
 } finally {
