@@ -261,3 +261,21 @@ If a target needs it, change numbers first, then heroes, then what an ability do
 - `crates/arena_alchemy`: all rules in plain Rust, no engine: `content` (data in `content.json`), `unit` (building), `fight`, `run`, `tower`, `bot`. Integers only, one seeded generator, same seed same result everywhere.
 - `game/src/alchemy`: the screens. They call the crate directly. No JavaScript rules.
 - All words in one file. Names and lines about half of the lab's length.
+
+## First public season · [mission 203](https://github.com/makscee/games/issues/203) (M, 2026-12-30)
+
+Maks, via T3. These decisions apply to the shared game. The existing local game and its saves remain separate.
+
+- “basically our first goal is to have a game people want to come back to”
+- “Play and claim as a guest. Naming and linking stay optional.” “Discord first, email code as fallback, and restore Telegram.”
+- “Just invite people into Discord for now.”
+- “Have Keeper protect Bolla.” This is the first-run test at local seed 4954.
+- “champions and bosses are the exception, they are always visible” including their teams. Ordinary opponents remain hidden until commitment. If the holder changes, “Keep my shop and team. Show the change and let me choose again.”
+- “Edit the full starting setup and rerun from the start.” Experiments stay local.
+- “Everyone can experiment locally and copy their work.”
+- “The run is archived at 8. Past fights still replay. Start fresh in the new season.”
+- “★ Approve v3 and start nine strict tasks. One final PR. No live changes or #1105 merge.”
+
+The [approved split](https://github.com/makscee/games/issues/203#issuecomment-8229221638) keeps the 90, shop and combat. Clearing guest storage loses unlinked access. Holders defend until beaten or season end. Each crown win adds a floor defended by the winning team. Start shared runs on the server. Keep tests, experiments and imported saves outside real play and counts. Count only consenting visits with first-party random IDs. After 30 days keep anonymous totals only.
+
+**Proposal (A)** · The separate early playtest update with measurement, a Discord invitation and help if ready requires its own approval.
