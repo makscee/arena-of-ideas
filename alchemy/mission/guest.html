@@ -35,8 +35,9 @@ const guestView = await (async () => {
   function show() {
     const {holder, guest, defense, run, boss} = view;
     const owner = holder === guest ? 'You hold' : holder ? 'Guest '+holder+' holds' : 'Seeded team holds';
+    const loss = defense ? 'Guest '+defense.attacker+' took floor 6 from you' : '';
     el('standing').textContent = draft ? 'Local defense · Guest '+defense.attacker+' vs you'
-      : (defense ? 'Guest '+defense.attacker+' took floor 6 from you. ' : '') + owner+' floor 6';
+      : loss && holder === defense.attacker ? loss : [loss, owner+' floor 6'].filter(Boolean).join('. ');
     el('lineup').textContent = names(draft ? draft.b : boss);
     el('watch').hidden = !defense || !!draft;
     for (const id of ['swap','rerun','reset']) el(id).hidden = !draft;
@@ -46,6 +47,12 @@ const guestView = await (async () => {
   new ResizeObserver(() => document.body.style.setProperty('--rail',rail.offsetHeight+'px')).observe(rail);
   for (const event of ['pointerdown','pointermove','pointerup','keydown']) {
     rail.addEventListener(event, e => e.stopPropagation());
+  }
+  // The game also listens on window, outside the inert canvas.
+  for (const event of ['pointerdown','keydown']) {
+    addEventListener(event, e => {
+      if (busy && !rail.contains(e.target)) e.stopImmediatePropagation();
+    }, true);
   }
   function replay() {
     pending = JSON.stringify({...view, battle:draft, local:true});
@@ -82,7 +89,10 @@ const guestView = await (async () => {
     const dialog = el('choice');
     dialog.showModal();
     await new Promise(resolve => dialog.onclose = resolve);
-    consent = {until:Date.now()+30*86400_000, id:dialog.returnValue === 'yes' ? crypto.randomUUID() : null};
+    consent = {until:Date.now()+30*86400_000, id:null};
+    if (dialog.returnValue === 'yes') {
+      try { consent.id = crypto.randomUUID(); } catch {}
+    }
     try { localStorage.setItem(key,JSON.stringify(consent)); } catch {}
   }
   function count(stage) {

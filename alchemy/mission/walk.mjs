@@ -99,6 +99,13 @@ async function climb(p) {
 try {
   const a = await context(), b = await context();
   let first = await a.newPage();
+  let posts = 0;
+  first.on('request', r => { if (r.method()==='POST') posts++; });
+  await first.goto(url+'/#seed=4954');
+  await first.waitForURL(url+'/local#seed=4954');
+  await ready(first);
+  assert.equal(await first.evaluate(()=>JSON.parse(gameSetup()).seed),4954);
+  assert.equal(posts,0);
   await first.goto(url+'/local');
   await ready(first);
   await buy(first);
