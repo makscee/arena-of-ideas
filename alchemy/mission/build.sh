@@ -15,3 +15,4 @@ cargo build --quiet --locked --release -p arena_alchemy --example guest --exampl
 "$CARGO_TARGET_DIR/release/examples/pool_eval" "$roster" "$ALCHEMY_TRIAL" 853000 0 rollout
 cp "$CARGO_TARGET_DIR/release/examples/guest" "$ALCHEMY_TRIAL/guest"
 ALCHEMY_WALK=1 bash alchemy/build.sh
+bash alchemy/mission/visual-lab.sh

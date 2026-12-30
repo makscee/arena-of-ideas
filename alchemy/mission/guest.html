@@ -12,6 +12,7 @@ body{grid-template-rows:auto minmax(0,1fr);color:#e2ebff;font:14px/1.35 ui-monos
 </style>
 <header id="rail" hidden>
   <strong id="standing"></strong><small id="lineup"></small>
+  <button id="lab" hidden>Visual Lab</button>
   <button id="watch" hidden>Replay defense</button>
   <button id="swap" hidden>Swap first two</button>
   <button id="rerun" hidden>Rerun</button>
@@ -132,6 +133,8 @@ const guestView = await (async () => {
     if (view.run.fusion) view = await send({revision:view.revision,action:'Cancel'});
   } catch (error) { failed(); el('wait').remove(); throw error; }
   show();
+  el('lab').hidden = false;
+  el('lab').onclick = () => window.open('/visual-lab', '_blank', 'noopener,noreferrer');
   const ready = new MutationObserver(() => {
     if (!el('wait')) {
       ready.disconnect();
