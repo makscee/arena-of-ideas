@@ -14,6 +14,7 @@ export class Counts {
 
   record(event, now = Date.now()) {
     this.expire(now);
+    if (!event || typeof event !== 'object' || Array.isArray(event)) return false;
     const {id, stage} = event;
     if (Object.keys(event).length !== 2 || typeof id !== 'string' ||
         !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(id) || !stages.includes(stage)) return false;

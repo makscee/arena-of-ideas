@@ -5,6 +5,7 @@ import {Counts, retention} from './counts.mjs';
 
 test('consenting guests, ordered stages, retries and anonymous totals after 30 days', () => {
   const sink = new Counts(), id = randomUUID(), other = randomUUID();
+  assert.equal(sink.record(null), false);
   assert.equal(sink.record({stage:'load', id, guest:1}, 0), false);
   assert.equal(sink.record({stage:'buy', id}, 0), false);
   for (const stage of ['load', 'shop', 'buy', 'battle']) {

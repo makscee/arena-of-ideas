@@ -129,6 +129,7 @@ impl Arena {
                 if challenge
                     && won
                     && let Some(former) = self.holder.replace(id)
+                    && former != id
                 {
                     self.guests.get_mut(&former).unwrap().defense = Some(record.clone());
                 }

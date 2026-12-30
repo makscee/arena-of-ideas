@@ -101,6 +101,10 @@ try {
   let first = await a.newPage();
   let posts = 0;
   first.on('request', r => { if (r.method()==='POST') posts++; });
+  for (const path of ['/?seed=4954','/local?seed=4954']) {
+    const r = await fetch(url+path,{redirect:'manual'});
+    assert.equal(r.headers.get('location'),'/local#seed=4954');
+  }
   await first.goto(url+'/#seed=4954');
   await first.waitForURL(url+'/local#seed=4954');
   await ready(first);
@@ -183,13 +187,21 @@ try {
   assert.deepEqual(await save(first),prior);
   const template = fs.readFileSync('target/guest-test/out/guest.html','utf8');
   fs.writeFileSync('target/guest-test/out/defense.html',template.replace('/* OFFLINE_DEFENSE */null',JSON.stringify(returned)));
-  await first.locator('#again').tap();
-  await first.waitForLoadState('load');
-  await wait(first, () => globalThis.game?.state?.()?.floor===1);
+  await Promise.all([first.waitForEvent('load'), first.locator('#again').tap()]);
+  await ready(first);
   const fresh = await view(first);
   assert.equal(fresh.holder,takeover.guest);
   assert.deepEqual(fresh.defense,returned.defense);
   assert.equal(fresh.run.team.length,0);
+  assert.equal(fresh.run.floor,1);
+  // Two keys arrive within the same frame. The fight must follow the reroll.
+  await buy(first);
+  await first.evaluate(() => { game.keys += 'rp'; });
+  await wait(first, () => game.state().playing);
+  const buffered = await view(first);
+  assert.equal(buffered.revision, fresh.revision+3);
+  assert.equal(buffered.run.floor,2);
+  assert.deepEqual(buffered.defense,returned.defense);
   await first.goto(url+'/local');
   await ready(first);
   assert.deepEqual(await save(first),prior);

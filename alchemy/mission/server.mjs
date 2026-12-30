@@ -23,8 +23,12 @@ export async function start({walk = false} = {}) {
     res.setHeader('Cache-Control', 'no-store');
     const fail = code => res.writeHead(code).end();
     if (req.headers.host !== new URL(url).host) return fail(403);
-    if (req.method === 'GET' && pages.has(req.url)) {
-      return res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'}).end(pages.get(req.url));
+    if (req.method === 'GET') {
+      const [path, query] = req.url.split('?');
+      if (!pages.has(path)) return fail(404);
+      const seed = new URLSearchParams(query).get('seed');
+      if (seed !== null) return res.writeHead(302, {Location:'/local#seed='+encodeURIComponent(seed)}).end();
+      return res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'}).end(pages.get(path));
     }
     if (req.method !== 'POST' || !['/guest', '/test-count'].includes(req.url)) return fail(404);
     if (req.headers.origin !== url || req.headers['content-type'] !== 'application/json') return fail(403);

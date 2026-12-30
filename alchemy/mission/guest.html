@@ -30,7 +30,8 @@ const guestView = await (async () => {
   const snapshot = /* OFFLINE_DEFENSE */null;
   const el = id => document.getElementById(id);
   const rail = el('rail');
-  let view, draft, pending = '', busy = false;
+  const pending = [], actions = [];
+  let view, draft, busy = false, stopped = false;
   const names = team => team.map(u => u.looks.join('+')).join(' · ');
   function show() {
     const {holder, guest, defense, run, boss} = view;
@@ -51,11 +52,11 @@ const guestView = await (async () => {
   // The game also listens on window, outside the inert canvas.
   for (const event of ['pointerdown','keydown']) {
     addEventListener(event, e => {
-      if (busy && !rail.contains(e.target)) e.stopImmediatePropagation();
+      if (el('stage').inert && !rail.contains(e.target)) e.stopImmediatePropagation();
     }, true);
   }
   function replay() {
-    pending = JSON.stringify({...view, battle:draft, local:true});
+    pending.push(JSON.stringify({...view, battle:draft, local:true}));
     show();
   }
   el('watch').onclick = el('reset').onclick = () => { draft = structuredClone(view.defense); replay(); };
@@ -65,10 +66,13 @@ const guestView = await (async () => {
     show();
   };
   el('rerun').onclick = replay;
+  function block(value) {
+    el('stage').inert = rail.inert = value;
+  }
   globalThis.guestReceive = () => {
-    const result = pending;
-    pending = '';
-    return result;
+    const next = pending.shift();
+    if (next && !pending.length && !busy) block(false);
+    return next || '';
   };
   if (snapshot) {
     view = snapshot;
@@ -135,21 +139,29 @@ const guestView = await (async () => {
     }
   });
   ready.observe(document.body,{childList:true});
-  async function commit(action) {
+  // One frame can emit several commands, including an automatic Seal.
+  // Send them against consecutive revisions and consume replies in order.
+  async function commit(command) {
+    if (stopped) return;
+    if (command === 'Restart') stopped = true;
+    actions.push(command);
     if (busy) return;
     busy = true;
-    el('stage').inert = rail.inert = true;
+    block(true);
     try {
-      const restart = action === 'Restart';
-      view = await send({revision:view.revision,...(restart ? {restart:true} : {action})});
-      if (restart) return location.reload();
-      if (action.Buy || action.BuyAndStack) count('buy');
-      if (view.battle) count('battle');
-      if (view.battle || action === 'Reroll') pending = JSON.stringify(view);
-      show();
+      while (actions.length) {
+        const action = actions.shift();
+        const restart = action === 'Restart';
+        view = await send({revision:view.revision,...(restart ? {restart:true} : {action})});
+        if (restart) return location.reload();
+        if (action.Buy || action.BuyAndStack) count('buy');
+        if (view.battle) count('battle');
+        if (view.battle || action === 'Reroll') pending.push(JSON.stringify(view));
+        show();
+      }
       busy = false;
-      el('stage').inert = rail.inert = false;
-    } catch { rail.inert = false; failed(); }
+      if (!pending.length) block(false);
+    } catch { stopped = true; rail.inert = false; failed(); }
   }
   el('again').onclick = () => commit('Restart');
   globalThis.guestSend = raw => { if (!draft) commit(JSON.parse(raw)); };
