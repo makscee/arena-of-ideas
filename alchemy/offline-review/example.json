@@ -1,0 +1,73 @@
+{
+  "source": "Excluded touch fixture only · second-90 · 9d9eab033",
+  "counts": {
+    "visit": 1,
+    "firstVisit": 1,
+    "shop": 3,
+    "visitsWith/shop": 1,
+    "offers": 3,
+    "offered/Bolla": 2,
+    "offered/Rod": 1,
+    "moveAvailable": 9,
+    "buy": 2,
+    "visitsWith/buy": 1,
+    "picked/Bolla": 1,
+    "fight": 2,
+    "visitsWith/fight": 1,
+    "floor/1": 1,
+    "result": 2,
+    "win": 1,
+    "offered/Keeper": 1,
+    "offered/Spy": 2,
+    "offered/Battle_Mage": 1,
+    "picked/Keeper": 1,
+    "moveAttempt": 1,
+    "move": 1,
+    "visitsWith/move": 1,
+    "floor/2": 1,
+    "loss": 1,
+    "fusionAvailable": 2,
+    "offered/Protector": 1,
+    "offered/Nurse": 1,
+    "offered/Divinity": 1,
+    "offered/Saboteur": 1,
+    "fusionAttempt": 2,
+    "fusionCancel": 1,
+    "fusion": 1,
+    "visitsWith/fusion": 1
+  },
+  "layout": [
+    {
+      "row": "Row",
+      "slot": 0,
+      "names": [
+        "Bolla"
+      ],
+      "trigger": "start",
+      "nodes": [
+        {
+          "ability": "grow",
+          "level": 4,
+          "parent": -1,
+          "dir": "U"
+        }
+      ]
+    },
+    {
+      "row": "Row",
+      "slot": 1,
+      "names": [
+        "Keeper"
+      ],
+      "trigger": "start",
+      "nodes": [
+        {
+          "ability": "shield",
+          "level": 4,
+          "parent": -1,
+          "dir": "L"
+        }
+      ]
+    }
+  ]
+}
