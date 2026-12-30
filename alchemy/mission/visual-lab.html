@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Arena · Visual Lab</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);background:black;color:#e6ebf3;font:14px system-ui}
+header,dialog{background:#13171d;color:inherit;padding:8px}
+header,form{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+strong{color:#70e2cf;margin:0 6px}
+button,select,textarea{font:inherit;color:inherit;background:#202731;border:1px solid #536585;border-radius:5px;padding:8px;min-height:38px}
+select{max-width:35vw}
+button:hover,select:hover{color:#70e2cf}
+small{color:#aabaca}
+main{min-height:0;min-width:0}
+canvas{outline:none;display:block;touch-action:none}
+dialog{border:1px solid #536585;width:min(94vw,560px);border-radius:8px}
+dialog::backdrop{background:#0009}
+textarea{width:100%;height:min(40dvh,230px);font:16px/1.4 monospace;margin:8px 0}
+#wait{position:fixed;inset:40% 0 auto;text-align:center}
+@media(max-width:620px){strong{display:none}header{justify-content:center}header small{font-size:11px}}
+</style>
+<header>
+  <strong>Visual Lab</strong>
+  <select id="units" aria-label="Unit" disabled><option value="">Units</option></select>
+  <button id="edit" disabled>Edit text</button>
+  <button id="copy" disabled>Copy</button>
+  <small id="status" role="status">Local drafts · Copy before closing</small>
+</header>
+<main><canvas id="arena" tabindex="0"></canvas></main>
+<div id="wait">Opening Visual Lab…</div>
+<dialog id="dialog">
+  <form method="dialog">
+    <label for="source">Expression</label>
+    <textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+    <button value="apply">Apply</button><button value="cancel">Cancel</button>
+    <small id="hint"></small>
+  </form>
+</dialog>
+<script type="module">
+const el = id => document.getElementById(id);
+const units = el('units'), copy = el('copy'), edit = el('edit'), dialog = el('dialog'), source = el('source');
+let draft = '', selected = '', request = '';
+globalThis.labUnits = names => {
+  for (const name of names.split('\n')) units.add(new Option(name, name));
+};
+globalThis.labRequest = () => {
+  const next = request;
+  request = '';
+  return next;
+};
+globalThis.labDraft = (name, text) => {
+  if (!units.disabled && draft === text && units.value === name) return;
+  el('wait')?.remove();
+  el('status').textContent = 'Local drafts · Copy before closing';
+  draft = text;
+  units.value = name;
+  units.disabled = edit.disabled = false;
+  copy.disabled = !draft;
+};
+globalThis.web_selection = value => { selected = value; };
+// Keep native editing in the dialog out of bevy_egui's document listeners.
+for (const type of ['copy','cut','paste']) dialog.addEventListener(type, e => e.stopPropagation());
+// As in 2b2a644a:game/web/index.html, let the browser deliver clipboard
+// events before winit cancels the chord. A cut still needs to reach egui.
+el('arena').addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && /^[cxv]$/i.test(e.key)) e.stopImmediatePropagation();
+}, true);
+for (const type of ['copy','cut']) {
+  document.addEventListener(type, e => {
+    if (dialog.open || !selected || !e.clipboardData) return;
+    e.clipboardData.setData('text/plain', selected);
+    e.preventDefault();
+    if (type === 'copy') e.stopImmediatePropagation();
+  }, true);
+}
+units.onchange = () => { request = units.value; el('arena').focus(); };
+function textEditor(hint) {
+  source.value = draft;
+  el('hint').textContent = hint;
+  dialog.returnValue = '';
+  dialog.showModal();
+  source.focus();
+  source.select();
+}
+edit.onclick = () => textEditor('');
+dialog.onclose = () => {
+  if (dialog.returnValue === 'apply') request = '=' + source.value;
+  el('arena').focus();
+};
+copy.onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(draft);
+    el('status').textContent = 'Copied';
+  } catch {
+    textEditor('Copy the selected text with your device’s Copy command.');
+  }
+};
+const bytes = Uint8Array.from(atob('LAB_WASM'), c => c.charCodeAt(0));
+const wasm = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+const mod = await import('data:text/javascript;base64,LAB_JS');
+await mod.default({module_or_path:await new Response(wasm).arrayBuffer()});
+</script>
+</html>

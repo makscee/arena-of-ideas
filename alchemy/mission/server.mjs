@@ -9,7 +9,7 @@ import {Counts} from './counts.mjs';
 
 export async function start({walk = false, draw = () => randomInt(2**32)} = {}) {
   const dir = 'target/guest-test';
-  const pages = new Map([['/', 'guest'], ['/local', 'local']].map(([url, name]) =>
+  const pages = new Map([['/', 'guest'], ['/local', 'local'], ['/visual-lab', 'visual-lab']].map(([url, name]) =>
     [url, readFileSync(dir+'/out/'+name+'.html')]));
   const engine = spawn('./guest', ['content.json', 'tower.json', ...(walk ? ['--walk'] : [])],
     {cwd:dir, stdio:['pipe','pipe','inherit']});
