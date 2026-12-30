@@ -28,6 +28,18 @@ The tests play both races on the server and drop a response in a touch browser. 
 
 For the short return walk use `node alchemy/mission/server.mjs --walk`. Drag only the leftmost offer to the front of the team once per floor on 1–5. Fight on every floor including 6. Close the tab after taking 6. Repeat in a second browser profile. Reopen in the first profile. Choose **Replay defense**, **Swap first two**, **Rerun**, **Reset**, then **Start again**. The second guest still holds 6. The walk also writes a standalone local replay to `target/guest-test/out/defense.html`.
 
+## Phone check and newcomer handoff
+
+After building the rehearsal, run `node alchemy/mission/phone.mjs` on m4. The scripted check uses Chromium touch emulation with disposable storage. It intercepts the Discord navigation before it can leave the browser. A passing run verifies the gestures and game state only.
+
+For a separate discovery test, open `target/guest-test/out/keeper.html` on a landscape phone. The file reopens a local, seeded shop after both purchases. Reload to reset. Give a newcomer only this goal before play.
+
+> Have Keeper protect Bolla.
+
+Let them think aloud. Do not demonstrate the gesture, show the approval film or point out the icons. Before the fight, record which unit they expect to benefit. After the fight, record what they saw and how they checked it. Note a missed prediction as unknown if they started the fight before giving one. Keep the result anonymous and separate from automation. If they needed coaching, record where they stopped.
+
+For the observer, success means independently moving Keeper’s owned Shield, predicting Bolla and noticing the gain of 4 Shield. The pinned second 90 offers Keeper immediately on floor two at seed 4954. The earlier 90 needs four paid rerolls there. Both use the same local game rules as their respective rosters. The separate level-only stacking check uses seed 10.
+
 ## Visual Lab
 
 Choose **Visual Lab** on the guest bar or open `/visual-lab` directly without a session. The standalone file is `target/guest-test/out/visual-lab.html`. It includes the [original editor](https://github.com/makscee/arena-of-ideas/blob/2b2a644a/VISUAL_LAB.md), both independent sides and all 101 original expressions. These are the 2024 visuals and stats, separate from the playable 90. No game state, saved drafts or analytics. Copy before closing.
