@@ -271,7 +271,7 @@ impl Arena {
                 .filter(|b| b.floor == floor && !b.challenge && b.attacker != id && !b.a.is_empty())
                 .take(40)
                 .collect();
-            if !players.is_empty() && rng.index(4) != 0 {
+            if rng.index(4) != 0 && !players.is_empty() {
                 let b = players[rng.index(players.len())];
                 run.opponent.team.clone_from(&b.a);
                 defender = Some(b.attacker);
@@ -337,3 +337,7 @@ fn main() {
         println!("{}", result.unwrap_or_else(|error| json!({"error":error})));
     }
 }
+
+#[cfg(test)]
+#[path = "guest/tests.rs"]
+mod tests;

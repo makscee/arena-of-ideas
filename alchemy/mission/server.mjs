@@ -7,7 +7,7 @@ import {readFileSync} from 'node:fs';
 import {once} from 'node:events';
 import {Counts} from './counts.mjs';
 
-export async function start({walk = false} = {}) {
+export async function start({walk = false, draw = () => randomInt(2**32)} = {}) {
   const dir = 'target/guest-test';
   const pages = new Map([['/', 'guest'], ['/local', 'local']].map(([url, name]) =>
     [url, readFileSync(dir+'/out/'+name+'.html')]));
@@ -54,7 +54,7 @@ export async function start({walk = false} = {}) {
       if (Object.keys(body).length && body.player !== sessions.get(token)) return fail(409);
       delete body.player;
       if (engine.exitCode !== null) return fail(503);
-      const request = {...body, guest:sessions.get(token), entropy:randomInt(2**32)};
+      const request = {...body, guest:sessions.get(token), entropy:draw()};
       const result = await new Promise(done => {
         pending.push(done);
         engine.stdin.write(JSON.stringify(request)+'\n');

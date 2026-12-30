@@ -1,0 +1,157 @@
+use super::*;
+
+#[allow(dead_code)]
+#[path = "../pool_eval/shop.rs"]
+mod buyer;
+
+fn arena() -> Arena {
+    let dir = env::var("ARENA_TEST_FIELD").unwrap();
+    let content =
+        Content::load_trial(&fs::read_to_string(format!("{dir}/content.json")).unwrap()).unwrap();
+    let tower = Tower::load(
+        &content,
+        &fs::read_to_string(format!("{dir}/tower.json")).unwrap(),
+    )
+    .unwrap();
+    Arena::new(content, tower, false)
+}
+
+fn send(arena: &mut Arena, guest: usize, entropy: u32, mut body: Value) -> Value {
+    body["guest"] = json!(guest);
+    body["entropy"] = json!(entropy);
+    arena.handle(serde_json::from_value(body).unwrap()).unwrap()
+}
+
+fn command(view: &Value, challenge: bool) -> Value {
+    let floor = view["run"]["floor"].as_u64().unwrap() as usize;
+    let mut body = json!({"revision":view["revision"],"action":"StartFight"});
+    if floor >= 3 {
+        body["choice"] = json!({"floor":floor, "version":view["board"][floor-3]["version"],"challenge":challenge});
+    }
+    body
+}
+
+// Server draws for two legal runs through field 853000. Both guests see
+// the same offers and seeded climbs. Only the test controls these draws.
+fn arrive(arena: &mut Arena, id: usize, target: usize, wanted: Winner) -> Value {
+    let (seed, draws): (u32, &[u32]) = match (arena.content.rules_version, target, wanted) {
+        (2, 3, Winner::B) => (0, &[8, 39]),
+        (2, 3, Winner::Draw) => (1, &[8, 63]),
+        (2, 3 | 10, Winner::A) => (2, &[8, 63, 8, 8, 7, 7, 63, 7, 15]),
+        (2, 11, Winner::A) => (3, &[53, 63, 8, 7, 15, 7, 9, 8, 9, 8]),
+        (3, 3, Winner::B) => (6, &[15, 7]),
+        (3, 3, Winner::Draw) => (10, &[15, 8]),
+        (3, 3 | 10, Winner::A) => (0, &[15, 8, 7, 7, 7, 7, 7, 7, 15]),
+        (3, 11, Winner::A) => (1, &[15, 8, 7, 7, 7, 7, 7, 8, 8, 15]),
+        _ => panic!("missing rehearsal route"),
+    };
+    let mut v = send(arena, id, seed, json!({}));
+    let c = arena.content.clone();
+    for floor in 1..=target {
+        assert_eq!(v["run"]["floor"], floor);
+        assert_eq!(v["run"]["over"], false);
+        let mut bot = buyer::Shopper {
+            c: &c,
+            policy: "careful",
+            practice: vec![],
+            rolls: 0,
+        };
+        'shop: for _ in 0..100 {
+            let r = &arena.guests[&id].run;
+            for action in bot.next(buyer::Visible {
+                floor,
+                gold: r.gold,
+                team: &r.team,
+                bench: &r.bench,
+                offers: &r.offers,
+            }) {
+                if action == Action::StartFight {
+                    break 'shop;
+                }
+                v = send(
+                    arena,
+                    id,
+                    0,
+                    json!({"revision":v["revision"],"action":action}),
+                );
+                let shop = v["run"].to_string();
+                for private in ["opponent", "seed", "rng"] {
+                    assert!(!shop.contains(&format!("\"{private}\"")));
+                }
+            }
+        }
+        if floor < target {
+            v = send(arena, id, draws[floor - 1], command(&v, false));
+        }
+    }
+    v
+}
+
+#[test]
+#[ignore = "walk.sh supplies the generated field"]
+fn competing_boss_and_crown_claims() {
+    let mut a = arena();
+    for floor in [3, 10, 11] {
+        let id = floor * 2;
+        let shop = arrive(&mut a, id, floor, Winner::A);
+        let other = arrive(&mut a, id + 1, floor, Winner::A);
+        let take = command(&shop, true);
+        let before = a.history.len();
+        let win = send(&mut a, id, 123, take.clone());
+        assert_eq!(win["battle"]["winner"], "A");
+        assert_eq!(win["battle"]["a"], shop["run"]["team"]);
+        assert_eq!(win["battle"]["b"], shop["board"][floor - 3]["team"]);
+        assert_eq!(win["run"]["over"], true);
+        let held = if floor == 3 { 3 } else { floor + 1 };
+        assert_eq!(win["board"][held - 3]["team"], win["battle"]["a"]);
+        assert_eq!(win["board"][held - 3]["holder"], id);
+        assert_eq!(win["height"], held.max(10));
+        assert_eq!(send(&mut a, id, 456, take), win);
+        for challenge in [true, false] {
+            let stale = send(&mut a, id + 1, 0, command(&other, challenge));
+            assert_eq!(stale["changed"], true);
+            assert!(stale["battle"].is_null());
+            for k in ["run", "revision", "path"] {
+                assert_eq!(stale[k], other[k]);
+            }
+            assert_eq!(stale["board"], win["board"]);
+        }
+        assert_eq!(a.history.len(), before + 1);
+        let fresh = send(&mut a, id + 1, 0, json!({}));
+        let up = send(&mut a, id + 1, 23, command(&fresh, false));
+        assert_eq!(up["battle"]["challenge"], false);
+        assert_eq!(up["run"]["floor"], floor + 1);
+    }
+    let returned = send(&mut a, 20, 0, json!({}));
+    assert_eq!(returned["defense"]["floor"], 11);
+    assert_eq!(returned["defense"]["b"], returned["board"][8]["team"]);
+    assert_eq!(returned["defense"]["a"], returned["board"][9]["team"]);
+    fs::write(
+        format!("{}/crown.json", env::var("ARENA_TEST_FIELD").unwrap()),
+        returned.to_string(),
+    )
+    .unwrap();
+    for b in &a.history {
+        assert_eq!(
+            fight(&a.content, &b.a, &b.b, b.seed, Log::Full).winner,
+            b.winner
+        );
+        assert_eq!(b.engine.len(), 64);
+        assert_eq!(b.rules, a.content.rules_version);
+        assert_eq!(b.content, a.content.fingerprint());
+    }
+}
+
+#[test]
+#[ignore = "walk.sh supplies the generated field"]
+fn losses_and_draws_end_challenges_without_a_title() {
+    let mut a = arena();
+    for (id, outcome) in [(1, Winner::B), (2, Winner::Draw)] {
+        let shop = arrive(&mut a, id, 3, outcome);
+        let end = send(&mut a, id, 0, command(&shop, true));
+        assert_eq!(end["battle"]["winner"], json!(outcome));
+        assert_eq!(end["run"]["over"], true);
+        assert_eq!(end["run"]["won"], false);
+        assert_eq!(end["board"], shop["board"]);
+    }
+}
