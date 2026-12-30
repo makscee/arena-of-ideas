@@ -155,3 +155,75 @@ fn losses_and_draws_end_challenges_without_a_title() {
         assert_eq!(end["board"], shop["board"]);
     }
 }
+
+#[test]
+#[ignore = "walk.sh supplies the generated field"]
+fn stack_only_levels_and_fusion_requires_both_fights() {
+    let mut a = arena();
+    let mut stacked = false;
+    let mut fused = false;
+    for id in 1..=64 {
+        send(&mut a, id, id as u32, json!({}));
+        send(
+            &mut a,
+            id,
+            0,
+            json!({"revision":0,"action":{"Buy":{"offer":0,"place":0}}}),
+        );
+        let v = send(&mut a, id, 7, json!({"revision":1,"action":"StartFight"}));
+        let base = &a.guests[&id].run.team[0];
+        let offers = &a.guests[&id].run.offers;
+        if !stacked
+            && let Some(i) = offers
+                .iter()
+                .position(|o| o.as_ref().unwrap().unit.nodes[0].ability == base.nodes[0].ability)
+        {
+            let mut expected = base.clone();
+            expected.nodes[0].level += offers[i].as_ref().unwrap().unit.nodes[0].level;
+            let after = send(
+                &mut a,
+                id,
+                0,
+                json!({"revision":2,"action":{"BuyAndStack":{"offer":i,"into":0}}}),
+            );
+            assert_eq!(after["run"]["team"], json!([expected]));
+            stacked = true;
+        } else if !fused
+            && let Some(i) = offers.iter().position(|o| {
+                let mut unit = o.as_ref().unwrap().unit.clone();
+                unit.battles = 1;
+                can_fuse(&a.content, base, &unit)
+            })
+        {
+            assert_eq!(v["run"]["team"][0]["battles"], 1);
+            let before = send(
+                &mut a,
+                id,
+                0,
+                json!({"revision":2,"action":{"Buy":{"offer":i,"place":1}}}),
+            );
+            for from in [0, 1] {
+                let req = json!({"guest":id,"entropy":0,"revision":3,"action":{"Fuse":{"from":from,"into":1-from}}});
+                assert!(a.handle(serde_json::from_value(req).unwrap()).is_err());
+                assert_eq!(send(&mut a, id, 0, json!({})), before);
+            }
+            send(&mut a, id, 7, json!({"revision":3,"action":"StartFight"}));
+            let preview = send(
+                &mut a,
+                id,
+                0,
+                json!({"revision":4,"action":{"Fuse":{"from":1,"into":0}}}),
+            );
+            let saved = &preview["run"]["fusion"]["before"];
+            assert!(saved.is_object());
+            for key in ["seed", "rng", "opponent"] {
+                assert!(saved.get(key).is_none());
+            }
+            fused = true;
+        }
+        if stacked && fused {
+            return;
+        }
+    }
+    panic!("missing shop case")
+}

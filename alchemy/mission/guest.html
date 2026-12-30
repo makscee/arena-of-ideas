@@ -71,7 +71,21 @@ const guestView = await (async () => {
     }
     return list;
   }
-  el('board').onclick = () => {
+  el('board').onclick = async () => {
+    if (!snapshot) {
+      block(true);
+      try {
+        const latest = await send({});
+        if (latest.revision !== view.revision) return location.reload();
+        view = latest;
+        show();
+      } catch {
+        rail.inert = false;
+        failed();
+        return;
+      }
+      block(false);
+    }
     el('floors').replaceChildren(...view.board.slice().reverse().map(t => {
       const row = document.createElement('details'), label = document.createElement('summary');
       label.textContent = title(t)+' · '+names(t.team);
@@ -84,7 +98,9 @@ const guestView = await (async () => {
   async function decide() {
     const t = current(), dialog = el('decide');
     el('target').textContent = title(t);
-    el('change').textContent = view.changed ? 'Title changed. Your shop is unchanged. Choose again.' : '';
+    const crown = view.board.at(-1);
+    el('change').textContent = view.changed ? 'Title changed. Your shop is unchanged. Choose again. '+
+      (view.grew ? title(crown)+' · '+names(crown.team) : '') : '';
     el('defender').replaceChildren(lineup(t));
     el('climb').hidden = t.floor === view.height;
     el('challenge').textContent = t.floor === view.height ? 'Challenge champion' : 'Challenge boss';
@@ -97,12 +113,13 @@ const guestView = await (async () => {
   }
   function show() {
     const {defense, run} = view;
-    const t = run.over && (defense?.crown || view.battle?.crown) ? view.board.at(-1) : current() || view.board.at(-1);
+    const t = run.over && view.last?.crown ? view.board.at(-1) : current() || view.board.at(-1);
+    const result = run.over && view.last ? ({A:'Win',B:'Loss',draw:'Draw'})[view.last.winner] : '';
     const loss = defense ? 'Guest '+defense.attacker+' took '+
       (defense.crown ? 'the crown' : 'floor '+defense.floor)+' from you' : '';
     el('board').hidden = !!draft && !snapshot;
     el('standing').textContent = draft ? 'Local defense · Guest '+defense.attacker+' vs you'
-      : [loss, title(t)].filter(Boolean).join('. ');
+      : [result, loss, title(t)].filter(Boolean).join('. ');
     el('lineup').textContent = names(draft ? draft.b : t.team);
     el('watch').hidden = !defense || !!draft;
     for (const id of ['swap','rerun','reset']) el(id).hidden = !draft;
@@ -235,8 +252,10 @@ const guestView = await (async () => {
             continue;
           }
         }
+        const height = view.height;
         view = await send(request);
         if (view.changed) {
+          view.grew = view.height > height;
           show();
           actions.unshift(action);
           continue;

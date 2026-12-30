@@ -320,7 +320,7 @@ impl Arena {
             "height":self.summit().floor, "board":self.titles, "walk":self.walk,
             "holder":self.summit().holder, "boss":self.summit().team,
             "defense":g.defense.map(record), "battle":battle.map(record), "changed":changed,
-            "last": g.last.map(|i| json!({"id":i, "winner":record(i).winner})),
+            "last": g.last.map(|i| json!({"crown":record(i).crown, "winner":record(i).winner})),
         })
     }
 }
