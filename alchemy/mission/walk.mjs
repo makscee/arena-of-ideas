@@ -1,3 +1,4 @@
+import {history} from './replay.mjs';
 import {visualLab} from './visual-lab.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -172,6 +173,7 @@ try {
   assert.deepEqual(returned.defense,takeover.battle);
   assert.match(await first.locator('#standing').innerText(), new RegExp('Guest '+takeover.guest+' took floor 6'));
   await visualLab(first, counts);
+  await history(first, returned, counts);
   assert.deepEqual(await view(first),returned);
   assert.deepEqual(await save(first),prior);
   let writes = 0;

@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Arena · Battle replay</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;background:#000;color:#e2ebff;font:14px/1.4 system-ui;display:grid;grid-template-rows:auto minmax(0,1fr)}
+header,dialog,footer{background:#101425;color:inherit;padding:8px}
+header,footer,.row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+header{justify-content:center}
+strong,h2,button:hover{color:#4fe0c8}
+h2{font-size:16px;margin:6px 0}
+button,select,input{font:inherit;font-size:16px;color:#e2ebff;background:#1a253c;border:1px solid #536585;border-radius:6px;padding:7px;min-height:40px;max-width:100%}
+button{cursor:pointer;touch-action:manipulation}
+button:disabled{opacity:.45}
+main{align-self:center;justify-self:center;aspect-ratio:16/9;width:min(100vw,calc((100dvh - var(--rail,64px))*16/9))}
+canvas{display:block;touch-action:none;outline:none}
+dialog{border:1px solid #536585;border-radius:10px;width:min(960px,96vw);max-width:96vw;max-height:94dvh;padding:0 12px}
+dialog::backdrop{background:#050712c9}
+label{display:grid;gap:2px;color:#b8c9ea;min-width:0}
+input{width:8em}
+section{margin:12px 0}
+article{border-top:1px solid #354159;padding:10px 0}
+.row{margin:5px 0;align-items:flex-end}
+footer{position:sticky;bottom:0;padding:8px 0;border-top:1px solid #536585}
+#error{color:#ffd595;flex:1}
+small{color:#b8c9ea;overflow-wrap:anywhere}
+</style>
+<header>
+  <strong id="record"></strong>
+  <span id="result" role="status">Opening replay…</span>
+  <button id="edit" disabled>Edit teams</button>
+  <button id="play" disabled>Rerun</button>
+  <button id="reset" disabled>Reset</button>
+</header>
+<main><canvas id="arena" tabindex="0"></canvas></main>
+<dialog id="editor">
+  <h2>Local copy · Starting teams</h2>
+  <small id="versions"></small>
+  <div id="setup"></div>
+  <footer>
+    <button id="run">Rerun from start</button>
+    <button id="cancel">Cancel</button>
+    <span role="alert" id="error"></span>
+  </footer>
+</dialog>
+<script type="module">
+const versions = REPLAY_VERSIONS;
+const original = /* RECORDED_FIGHT */null;
+const content = REPLAY_CONTENT;
+const el = id => document.getElementById(id);
+const editor = el('editor'), stage = document.querySelector('main');
+const outcome = w => ({A:'Attack won', B:'Defense won', draw:'Draw'})[w];
+el('record').textContent = 'Floor '+original.floor+' · Original: '+outcome(original.winner);
+el('versions').textContent = 'Rules '+versions.rules+' · Roster '+versions.content+' · Engine '+versions.engine;
+new ResizeObserver(([e]) => document.body.style.setProperty('--rail',e.target.offsetHeight+'px'))
+  .observe(document.querySelector('header'));
+
+// Only a blank table is needed to play the real guest film. There is no
+// session, shop response, storage, network or counter in this player.
+const table = {local:true,height:Math.max(content.floors,original.floor),path:[],
+  run:{floor:original.floor,gold:0,lives:content.lives,wins:0,losses:0,spare:0,
+    team:[],offers:[],fusion:null,over:true,won:false,next_id:1}};
+let pending = '', trace = null, keys = '', hand = [], current = original;
+globalThis.gameSetup = () => JSON.stringify({content:JSON.stringify(content),trial:versions.rules,guest:table});
+globalThis.gameTime = () => performance.now()/1000;
+globalThis.gameStageWidth = () => stage.clientWidth;
+globalThis.gameCovered = () => false;
+globalThis.gameFrame = globalThis.gameSave = globalThis.gameSound = globalThis.guestSend = () => {};
+globalThis.guestReceive = () => { const next = pending; pending = ''; return next; };
+globalThis.gameAsked = () => !trace;
+globalThis.gameState = () => {};
+globalThis.gameTrace = raw => {
+  trace = JSON.parse(raw);
+  el('result').textContent = current === original
+    ? trace.winner === original.winner ? 'Replay' : 'Result mismatch'
+    : 'Local: '+outcome(trace.winner);
+  for (const id of ['edit','play','reset']) el(id).disabled = false;
+};
+globalThis.gameKeys = () => { const k = keys; keys = ''; return k; };
+globalThis.gameHand = () => new Float32Array(hand.splice(0));
+addEventListener('keydown', e => {
+  if (editor.open || e.target.closest('button,input,select') || e.metaKey || e.ctrlKey) return;
+  const k = {Space:'p',KeyS:'s',ArrowLeft:'b',ArrowRight:'n'}[e.code];
+  if (k) { e.preventDefault(); keys += k; }
+});
+for (const type of ['pointerdown','pointermove','pointerup','pointercancel']) {
+  stage.addEventListener(type, e => {
+    if (!e.isPrimary || editor.open) return;
+    if (type === 'pointerdown') stage.setPointerCapture(e.pointerId);
+    const r = stage.getBoundingClientRect();
+    hand.push((e.clientX-r.left)*1280/r.width,(e.clientY-r.top)*720/r.height,type === 'pointercancel' ? -1 : e.buttons&1);
+  });
+}
+function replay(fight) {
+  mod.check_replay(JSON.stringify(fight));
+  current = fight;
+  trace = null;
+  pending = JSON.stringify({...table,battle:fight});
+}
+el('play').onclick = () => replay(current);
+el('reset').onclick = () => replay(original);
+
+// Keep a separate, cancelable draft. Node order is topological: a branch
+// can start on the trigger or any preceding ability with an available side.
+let draft, nextKey;
+const heroes = [...content.heroes].sort((a,b) => a.name.localeCompare(b.name));
+const roster = heroes.map(h => [h.name,h.name.replaceAll('_',' ')]);
+const options = dict => Object.entries(dict).map(([k,v])=>[k,v.name]);
+const targets = {self:'Self',same:'Same target',source:'Source',ally:'Random ally',enemy:'Random enemy',front:'Front enemy'};
+function add(root, tag, text = '') {
+  const e = document.createElement(tag);
+  e.textContent = text;
+  root.append(e);
+  return e;
+}
+function row(root) {
+  const line = add(root,'div');
+  line.className = 'row';
+  return line;
+}
+function button(root, name, action, disabled = false) {
+  const btn = add(root,'button',name);
+  btn.disabled = disabled;
+  btn.onclick = () => { action(); draw(); };
+}
+function select(root, title, values, value, change) {
+  const s = add(add(root,'label',title),'select');
+  for (const [k,v] of values) s.add(new Option(v,k));
+  s.value = value;
+  if (change) s.onchange = () => { change(s.value); draw(); };
+  return s;
+}
+function number(root, title, obj, key, min, max = 1000000000) {
+  const input = add(add(root,'label',title),'input');
+  Object.assign(input,{type:'number',inputMode:'numeric',min,max,required:true,value:obj[key]});
+  input.oninput = () => obj[key] = input.value === '' ? '' : input.valueAsNumber;
+}
+function base(name) {
+  const h = heroes.find(h=>h.name===name);
+  const id = nextKey++;
+  return {id,looks:[name],p:h.p,hp:h.hp,trigger:h.trigger,battles:0,
+    nodes:[{key:id,ability:h.ability,level:h.level,parent:-1,dir:h.side}]};
+}
+function sources(u, i) {
+  const choices = [];
+  for (let p = -1; p < i; p++) {
+    const src = p < 0 ? content.triggers[u.trigger] : content.abilities[u.nodes[p].ability];
+    for (const [dir,target] of Object.entries(src.sides)) {
+      choices.push([p+':'+dir,(p < 0 ? 'Trigger' : (p+1)+' '+src.name)+' · '+dir+' → '+targets[target]]);
+    }
+  }
+  return choices;
+}
+function unit(root, team, u, i) {
+  const box = add(root,'article');
+  const bar = row(box);
+  const replace = select(bar,'Unit '+(i+1),roster,u.looks[0]);
+  button(bar,'Replace',()=>team[i]=base(replace.value));
+  button(bar,'Earlier',()=>team.splice(i-1,0,...team.splice(i,1)),!i);
+  button(bar,'Later',()=>team.splice(i+1,0,...team.splice(i,1)),i===team.length-1);
+  button(bar,'Remove',()=>team.splice(i,1));
+  const stats = row(box);
+  number(stats,'Power',u,'p',0);
+  number(stats,'HP',u,'hp',1);
+  select(stats,'Trigger',options(content.triggers),u.trigger,v=>u.trigger=v);
+  u.nodes.forEach((n,j) => {
+    const branch = row(box);
+    select(branch,'Ability '+(j+1),options(content.abilities),n.ability,v=>n.ability=v);
+    number(branch,'Level',n,'level',1);
+    const from = sources(u,j), at = n.parent+':'+n.dir;
+    if (!from.some(([v])=>v===at)) from.unshift([at,'Choose a target']);
+    select(branch,'Branch & target',from,at,v=>{
+      const [parent,dir] = v.split(':');
+      Object.assign(n,{parent:Number(parent),dir});
+    });
+    button(branch,'Remove ability',()=>{
+      u.nodes.splice(j,1);
+      u.looks.splice(j,1);
+      if (n.key === u.id) u.id = u.nodes[0].key;
+      for (const child of u.nodes) {
+        if (child.parent === j) child.parent = -1;
+        else if (child.parent > j) child.parent--;
+      }
+    },u.nodes.length===1);
+  });
+  if (u.nodes.length < content.max_abilities) {
+    const fusion = row(box);
+    const choice = select(fusion,'Fuse from',roster,roster[0][0]);
+    button(fusion,'Add ability',()=>{
+      const extra = base(choice.value);
+      const n = extra.nodes[0];
+      n.parent = u.nodes.length-1;
+      n.dir = Object.keys(content.abilities[u.nodes.at(-1).ability].sides)[0];
+      u.nodes.push(n);
+      u.looks.push(extra.looks[0]);
+    });
+  }
+}
+function draw() {
+  const root = el('setup');
+  root.replaceChildren();
+  el('error').textContent = '';
+  number(row(root),'Fight seed',draft,'seed',0,4294967295);
+  for (const [key,label] of [['a','Attacker'],['b','Defender']]) {
+    const team = draft[key], section = add(root,'section');
+    const bar = row(section);
+    add(bar,'h2',label+' · '+team.length+'/'+content.team_size);
+    button(bar,'Clear',()=>team.length=0);
+    button(bar,'Restore side',()=>draft[key]=structuredClone(original[key]));
+    team.forEach((u,i)=>unit(section,team,u,i));
+    if (team.length < content.team_size) {
+      const line = row(section);
+      const hero = select(line,'Hero',roster,roster[0][0]);
+      button(line,'Add unit',()=>team.push(base(hero.value)));
+    }
+  }
+}
+el('edit').onclick = () => {
+  draft = structuredClone(current);
+  nextKey = 1+Math.max(0,...[original,draft].flatMap(f=>[...f.a,...f.b].flatMap(u=>u.nodes.map(n=>n.key))));
+  draw();
+  editor.showModal();
+  editor.scrollTop = 0;
+};
+el('cancel').onclick = () => editor.close();
+el('run').onclick = () => {
+  for (const input of editor.querySelectorAll('input')) if (!input.reportValidity()) return;
+  try {
+    replay(draft);
+    editor.close();
+  } catch (e) { el('error').textContent = String(e); }
+};
+const bytes = Uint8Array.from(atob('REPLAY_WASM'), c => c.charCodeAt(0));
+const wasm = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+const mod = await import('data:text/javascript;base64,REPLAY_JS');
+await mod.default({module_or_path:await new Response(wasm).arrayBuffer()});
+replay(original);
+</script>
+</html>
