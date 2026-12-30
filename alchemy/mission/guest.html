@@ -3,14 +3,22 @@ body{grid-template-rows:auto minmax(0,1fr);color:#e2ebff;font:14px/1.35 ui-monos
 #stage{width:min(100vw,calc((100vh - var(--rail,52px))*16/9));height:auto;aspect-ratio:16/9}
 #rail{box-sizing:border-box;width:100%;padding:5px 48px;display:flex;align-items:center;justify-content:center;gap:4px 10px;flex-wrap:wrap;background:#101425}
 #rail[hidden],#rail [hidden],#browse{display:none}
-#rail button,#choice button{border:1px solid #536585;border-radius:6px;padding:8px 11px;background:#1a253c;color:#c4d6ff;font:inherit;min-height:40px;touch-action:manipulation}
-#rail button:hover,#choice button:hover,#rail strong{color:#4fe0c8}
+#rail button,dialog.tower button{border:1px solid #536585;border-radius:6px;padding:8px 11px;background:#1a253c;color:#c4d6ff;font:inherit;min-height:40px;touch-action:manipulation}
+#rail button:hover,dialog.tower button:hover,#rail strong{color:#4fe0c8}
 #rail small{color:#a7b9d9}
-#choice{max-width:min(400px,80vw);border:1px solid #536585;border-radius:10px;background:#101425;color:#e2ebff;line-height:1.55}
-#choice::backdrop{background:#050712c9}
+dialog.tower{max-width:min(400px,80vw);border:1px solid #536585;border-radius:10px;background:#101425;color:#e2ebff;line-height:1.55}
+dialog.tower::backdrop{background:#050712c9}
 @media(max-width:600px){#rail{font-size:12px;padding:6px 10px}#rail strong{width:100%;text-align:center}}
+#standings,#decide{width:min(540px,85vw);max-width:85vw;max-height:80vh;padding:14px}
+.tower h2{margin:0 0 6px;font-size:16px;color:#4fe0c8}
+.tower summary{cursor:pointer;padding:7px 0}
+.tower details{border-top:1px solid #354159}
+.tower ol{margin:5px 0;padding-left:28px;color:#c4d6ff}
+.tower form{position:sticky;bottom:0;background:#101425;padding-top:6px}
+#change{color:#ffd595}
 </style>
 <header id="rail" hidden>
+  <button id="board" hidden>Holders</button>
   <strong id="standing"></strong><small id="lineup"></small>
   <button id="watch" hidden>Replay defense</button>
   <button id="swap" hidden>Swap first two</button>
@@ -18,7 +26,23 @@ body{grid-template-rows:auto minmax(0,1fr);color:#e2ebff;font:14px/1.35 ui-monos
   <button id="reset" hidden>Reset</button>
   <button id="again" hidden>Start again</button>
 </header>
-<dialog id="choice">
+<dialog id="standings" class="tower">
+  <h2>Floor holders</h2>
+  <div id="floors"></div>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<dialog id="decide" class="tower">
+  <h2 id="target"></h2>
+  <strong id="change" role="status"></strong>
+  <div id="defender"></div>
+  <p>A challenge ends your run. Win to take the title.</p>
+  <form method="dialog">
+    <button value="shop">Back to shop</button>
+    <button value="climb" id="climb">Climb</button>
+    <button value="challenge" id="challenge">Challenge</button>
+  </form>
+</dialog>
+<dialog id="choice" class="tower">
   <form method="dialog">
     <strong>Count this test visit?</strong>
     <p>Count loading, opening the shop, buying and fighting with a random ID for up to 30 days. Only anonymous totals remain after that. You can play either way.</p>
@@ -33,26 +57,87 @@ const guestView = await (async () => {
   const pending = [], actions = [];
   let view, draft, busy = false, stopped = false;
   const names = team => team.map(u => u.looks.join('+')).join(' · ');
+  const current = () => view.board.find(t => t.floor === view.run.floor);
+  const title = t => (t.floor === view.height && !view.walk ? 'Crown' : 'Boss')+' · Floor '+t.floor+
+    ' · '+(t.holder === view.guest ? 'You' : t.holder ? 'Guest '+t.holder : 'Seeded team');
+  function lineup(t) {
+    const list = document.createElement('ol');
+    for (const u of t.team) {
+      const row = document.createElement('li');
+      const nodes = u.nodes.map(n => n.ability+' '+n.level+' ('+
+        (n.parent < 0 ? u.trigger : u.nodes[n.parent].ability)+' → '+n.dir+')');
+      row.textContent = u.looks.join('+')+' · '+u.p+'/'+u.hp+' · '+nodes.join(', ');
+      list.append(row);
+    }
+    return list;
+  }
+  el('board').onclick = async () => {
+    if (!snapshot) {
+      block(true);
+      try {
+        const latest = await send({});
+        if (latest.revision !== view.revision) return location.reload();
+        view = latest;
+        show();
+      } catch {
+        rail.inert = false;
+        failed();
+        return;
+      }
+      block(false);
+    }
+    el('floors').replaceChildren(...view.board.slice().reverse().map(t => {
+      const row = document.createElement('details'), label = document.createElement('summary');
+      label.textContent = title(t)+' · '+names(t.team);
+      row.open = t === current();
+      row.append(label,lineup(t));
+      return row;
+    }));
+    el('standings').showModal();
+  };
+  async function decide() {
+    const t = current(), dialog = el('decide');
+    el('target').textContent = title(t);
+    const crown = view.board.at(-1);
+    el('change').textContent = view.changed ? 'Title changed. Your shop is unchanged. Choose again. '+
+      (view.grew ? title(crown)+' · '+names(crown.team) : '') : '';
+    view.changed = view.grew = false;
+    el('defender').replaceChildren(lineup(t));
+    el('climb').hidden = t.floor === view.height;
+    el('challenge').textContent = t.floor === view.height ? 'Challenge champion' : 'Challenge boss';
+    dialog.returnValue = 'shop';
+    dialog.showModal();
+    dialog.scrollTop = 0;
+    await new Promise(resolve => dialog.onclose = resolve);
+    if (dialog.returnValue === 'shop') return null;
+    return {floor:t.floor, version:t.version, challenge:dialog.returnValue === 'challenge'};
+  }
   function show() {
-    const {holder, guest, defense, run, boss} = view;
-    const owner = holder === guest ? 'You hold' : holder ? 'Guest '+holder+' holds' : 'Seeded team holds';
-    const loss = defense ? 'Guest '+defense.attacker+' took floor 6 from you' : '';
+    const {defense, run} = view;
+    const t = run.over && view.last?.crown ? view.board.at(-1) : current() || view.board.at(-1);
+    const result = run.over && view.last ? ({A:'Win',B:'Loss',draw:'Draw'})[view.last.winner] : '';
+    const loss = defense ? 'Guest '+defense.attacker+' took '+
+      (defense.crown ? 'the crown' : 'floor '+defense.floor)+' from you' : '';
+    el('board').hidden = !!draft && !snapshot;
     el('standing').textContent = draft ? 'Local defense · Guest '+defense.attacker+' vs you'
-      : loss && holder === defense.attacker ? loss : [loss, owner+' floor 6'].filter(Boolean).join('. ');
-    el('lineup').textContent = names(draft ? draft.b : boss);
+      : [result, loss, title(t)].filter(Boolean).join('. ');
+    el('lineup').textContent = names(draft ? draft.b : t.team);
     el('watch').hidden = !defense || !!draft;
     for (const id of ['swap','rerun','reset']) el(id).hidden = !draft;
+    el('again').textContent = draft && !run.over ? 'Back to shop' : 'Start again';
     el('again').hidden = !!snapshot || (!draft && !run.over);
     rail.hidden = false;
   }
   new ResizeObserver(() => document.body.style.setProperty('--rail',rail.offsetHeight+'px')).observe(rail);
   for (const event of ['pointerdown','pointermove','pointerup','keydown']) {
-    rail.addEventListener(event, e => e.stopPropagation());
+    for (const panel of [rail, el('standings'), el('decide')]) {
+      panel.addEventListener(event, e => e.stopPropagation());
+    }
   }
   // The game also listens on window, outside the inert canvas.
   for (const event of ['pointerdown','keydown']) {
     addEventListener(event, e => {
-      if (el('stage').inert && !rail.contains(e.target)) e.stopImmediatePropagation();
+      if (el('stage').inert && !rail.contains(e.target) && !el('decide').contains(e.target)) e.stopImmediatePropagation();
     }, true);
   }
   function replay() {
@@ -114,10 +199,18 @@ const guestView = await (async () => {
   }
   count('load');
   async function send(command) {
-    const response = await fetch('/guest',{method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify(command), signal:AbortSignal.timeout(10000)});
-    if (!response.ok) throw Error('Shop changed or disconnected');
-    return response.json();
+    const body = JSON.stringify(view ? {...command, player:view.guest} : command);
+    for (let attempt=0; ; attempt++) {
+      try {
+        const response = await fetch('/guest',{method:'POST', headers:{'Content-Type':'application/json'},
+          body, signal:AbortSignal.timeout(10000)});
+        if (!response.ok) break;
+        return await response.json();
+      } catch (error) {
+        if (attempt || !view) throw error;
+      }
+    }
+    throw Error('Shop changed or disconnected');
   }
   function failed() {
     rail.hidden = false;
@@ -152,7 +245,22 @@ const guestView = await (async () => {
       while (actions.length) {
         const action = actions.shift();
         const restart = action === 'Restart';
-        view = await send({revision:view.revision,...(restart ? {restart:true} : {action})});
+        const request = {revision:view.revision,...(restart ? {restart:true} : {action})};
+        if (action === 'StartFight' && !view.walk && current()) {
+          request.choice = await decide();
+          if (!request.choice) {
+            pending.push(JSON.stringify({...view, battle:null, cancelled:true}));
+            continue;
+          }
+        }
+        const height = view.height;
+        view = await send(request);
+        if (view.changed) {
+          view.grew = view.height > height;
+          show();
+          actions.unshift(action);
+          continue;
+        }
         if (restart) return location.reload();
         if (action.Buy || action.BuyAndStack) count('buy');
         if (view.battle) count('battle');
@@ -163,7 +271,7 @@ const guestView = await (async () => {
       if (!pending.length) block(false);
     } catch { stopped = true; rail.inert = false; failed(); }
   }
-  el('again').onclick = () => commit('Restart');
+  el('again').onclick = () => draft && !view.run.over ? location.reload() : commit('Restart');
   globalThis.guestSend = raw => { if (!draft) commit(JSON.parse(raw)); };
   return view;
 })();

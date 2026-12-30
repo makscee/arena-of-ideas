@@ -11,7 +11,9 @@ if [ -f alchemy/second-playtest/frozen/second-90.json ]; then
 fi
 echo "Guest rehearsal with $roster"
 cp "$roster" "$ALCHEMY_TRIAL/content.json"
+export ARENA_ENGINE="$(find crates/arena_alchemy/src -name '*.rs' | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256 | cut -d" " -f1)"
 cargo build --quiet --locked --release -p arena_alchemy --example guest --example pool_eval
 "$CARGO_TARGET_DIR/release/examples/pool_eval" "$roster" "$ALCHEMY_TRIAL" 853000 0 rollout
 cp "$CARGO_TARGET_DIR/release/examples/guest" "$ALCHEMY_TRIAL/guest"
+ARENA_TEST_FIELD="$ALCHEMY_TRIAL" cargo test --quiet --locked --release -p arena_alchemy --example guest -- --ignored
 ALCHEMY_WALK=1 bash alchemy/build.sh

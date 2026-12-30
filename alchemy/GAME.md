@@ -278,6 +278,8 @@ Maks, via T3. These decisions apply to the shared game. The existing local game 
 
 The [approved split](https://github.com/makscee/games/issues/203#issuecomment-8229221638) keeps the 90, shop and combat. Clearing guest storage loses unlinked access. Holders defend until beaten or season end. Each crown win adds a floor defended by the winning team. Start shared runs on the server. Keep tests, experiments and imported saves outside real play and counts. Count only consenting visits with first-party random IDs. After 30 days keep anonymous totals only.
 
+**Shared tower (M, approved v3, 2026-12-30)** · Ten seeded floors. Player teams enter on floor 1. Climb only on 1–2. From 3 below the summit, climb or challenge. A challenge ends the run regardless of the result. Only a win takes the title. The winning lineup on 10 defends 11. The winning lineup on 11 defends 12. The board shows current floor holders only.
+
 **Separate playtest (M, 2026-12-30)** · “★ Prepare the separate update for review only.” [Games #213](https://github.com/makscee/games/issues/213) owns that work.
 
 **Build host (M, 2026-12-30)** · “the work should be done on m4, it should be available for picking up cards now, make sure the following threads that do work and specifically compile the game work on m4 and not m1”

@@ -35,6 +35,10 @@ impl Game {
             return;
         }
         let view: Value = serde_json::from_str(&message).unwrap();
+        self.table.tower.floors.resize(view["height"].as_u64().unwrap() as usize, vec![]);
+        if view["cancelled"] == true {
+            self.table.fight = None;
+        }
         let battle = &view["battle"];
         if battle.is_null() {
             self.table.run = projected(view["run"].clone());
