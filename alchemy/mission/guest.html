@@ -3,8 +3,10 @@ body{grid-template-rows:auto minmax(0,1fr);color:#e2ebff;font:14px/1.35 ui-monos
 #stage{width:min(100vw,calc((100vh - var(--rail,52px))*16/9));height:auto;aspect-ratio:16/9}
 #rail{box-sizing:border-box;width:100%;padding:5px 48px;display:flex;align-items:center;justify-content:center;gap:4px 10px;flex-wrap:wrap;background:#101425}
 #rail[hidden],#rail [hidden],#browse{display:none}
-#rail button,dialog.tower button{border:1px solid #536585;border-radius:6px;padding:8px 11px;background:#1a253c;color:#c4d6ff;font:inherit;min-height:40px;touch-action:manipulation}
-#rail button:hover,dialog.tower button:hover,#rail strong{color:#4fe0c8}
+#rail button,#rail a,dialog.tower button{border:1px solid #536585;border-radius:6px;padding:8px 11px;background:#1a253c;color:#c4d6ff;font:inherit;min-height:40px;touch-action:manipulation}
+#rail a:hover,#rail button:hover,dialog.tower button:hover,#rail strong{color:#4fe0c8}
+#rail a{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;text-decoration:none}
+#rail a img{width:20px;height:20px}
 #rail small{color:#a7b9d9}
 dialog.tower{max-width:min(400px,80vw);border:1px solid #536585;border-radius:10px;background:#101425;color:#e2ebff;line-height:1.55}
 dialog.tower::backdrop{background:#050712c9}
@@ -21,6 +23,8 @@ dialog.tower::backdrop{background:#050712c9}
   <button id="board" hidden>Holders</button>
   <strong id="standing"></strong><small id="lineup"></small>
   <button id="lab" hidden>Visual Lab</button>
+  <!-- 2024 title, aaa319acf src/plugins/title.rs. A guest chooses to leave in this tab. -->
+  <a id="invite" hidden href="https://discord.gg/c3UT58M9wb" rel="noreferrer"><img src="DISCORD_ICON" alt="">Discord</a>
   <button id="watch" hidden>Replay defense</button>
   <button id="swap" hidden>Swap first two</button>
   <button id="rerun" hidden>Rerun</button>
@@ -123,6 +127,7 @@ const guestView = await (async () => {
     el('standing').textContent = draft ? 'Local defense · Guest '+defense.attacker+' vs you'
       : [result, loss, title(t)].filter(Boolean).join('. ');
     el('lineup').textContent = names(draft ? draft.b : t.team);
+    el('invite').hidden = !!snapshot || !!draft;
     el('watch').hidden = !defense || !!draft;
     for (const id of ['swap','rerun','reset']) el(id).hidden = !draft;
     el('again').textContent = draft && !run.over ? 'Back to shop' : 'Start again';

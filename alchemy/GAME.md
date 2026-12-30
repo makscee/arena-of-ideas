@@ -284,4 +284,6 @@ The [approved split](https://github.com/makscee/games/issues/203#issuecomment-82
 
 **Build host (M, 2026-12-30)** · “the work should be done on m4, it should be available for picking up cards now, make sure the following threads that do work and specifically compile the game work on m4 and not m1”
 
+**First run (M, 2026-12-30)** · Maks, via T3 on [#203](https://github.com/makscee/games/issues/203), “★ Start #210 replay editor and #208 phone prep now. Keep recovery after analytics.” The [original Discord invitation](https://github.com/makscee/arena-of-ideas/blob/aaa319acf7fc1eed930d97959b9982d439a948b6/src/plugins/title.rs#L56-L62) is independent of signing in.
+
 **Proposal (A)** · The early playtest could include measurement, a Discord invitation and help if ready. A release needs separate approval.
