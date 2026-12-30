@@ -93,8 +93,12 @@ async function climb(p) {
     await tap(p,(await state(p)).skip);
     await wait(p, () => game.state().done);
     await tap(p,(await state(p)).onward);
-    await wait(p, () => !game.state().fighting && game.state().units.some(u=>u.home==='Offer(0)'));
-    await p.waitForTimeout(1700);
+    // On a slow frame the next shop exists while its offers are still falling.
+    // Read the drag origin only once the first portrait reaches the row.
+    await wait(p, () => {
+      const s = game.state(), offer = s.units.find(u => u.home === 'Offer(0)');
+      return !s.fighting && offer?.there && Math.abs(offer.at[1] - s.start[1]) < 3;
+    });
   }
 }
 try {
