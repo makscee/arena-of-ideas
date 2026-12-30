@@ -52,7 +52,7 @@ test('late opt-in ignores earlier actions, drag cancellation and level-only stac
   const sample = observe(content,(kind,fields)=>events.push({kind,...fields}));
   const shop = {log:1,last:['Buy'],floor:1,units:[unit,{...unit,home:'Offer(0)'}],legal:[]};
   sample(shop);
-  sample({...shop,held:'Tile("1")'});
+  sample({...shop,held:'Tile("1", "1", [0.0 0.1])'});
   sample(shop);
   const stack = structuredClone(unit);
   stack.data.nodes[0].level += 4;
@@ -60,4 +60,14 @@ test('late opt-in ignores earlier actions, drag cancellation and level-only stac
   assert.deepEqual(events.map(e=>e.kind),['shop','offers','moveAttempt','moveCancel','buy','stack']);
   assert.equal(events.at(-2).hero,'Bolla');
   assert.equal(events.at(-1).team[0].nodes[0].level,8);
+});
+
+test('swapping the rival trigger is not an ability drag', () => {
+  const events = [];
+  const sample = observe(content,kind=>events.push(kind));
+  const preview = {log:3,last:['open'],floor:3,units:[unit],legal:[]};
+  sample(preview);
+  sample({...preview,held:'Tile("1", "r", [0.0 0.1])'});
+  sample({...preview,log:4,last:['SwapTrigger']});
+  assert.deepEqual(events,['shop','offers','swapTrigger']);
 });

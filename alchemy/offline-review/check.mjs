@@ -100,6 +100,13 @@ try {
   await p.click('allow');
   const hero = await p.buy();
   await p.fight();
+  // Recap exit writes the already-saved battle result. Without the debug
+  // reader's three-second override, that identical write must request a frame.
+  await p.page.waitForFunction(() => !gameAsked());
+  assert(await p.page.evaluate(() => {
+    gameSave(game.saved);
+    return gameAsked();
+  }), 'missed a same-value save on recap exit');
   const outcome = (await p.saved()).path[0];
   await p.click('menu-button');
   const popup = p.page.waitForEvent('popup');

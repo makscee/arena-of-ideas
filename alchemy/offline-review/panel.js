@@ -112,20 +112,25 @@ if (!ordinary && !fixture) {
   else if (!preference.declined) reportMenu();
 
   // Ask the game for snapshots only at input/save boundaries and during a film.
-  // Leave the page's original state reader and all save paths intact.
+  // The recap writes the same save as the fight start. Observe each write
+  // so even immediate input on the next floor sees a fresh shop snapshot.
+  const saveGame = globalThis.gameSave;
+  globalThis.gameSave = value => {
+    saveGame(value);
+    if (sample) needFrame = true;
+  };
   const asked = globalThis.gameAsked, receive = globalThis.gameState;
-  let seenSave, nextFilmCheck = 0;
+  let nextFilmCheck = 0;
   globalThis.gameAsked = () => asked() || !!sample &&
-    (needFrame || game.saved !== seenSave || game.last[2] === 1 ||
+    (needFrame || game.last[2] === 1 ||
      inFight && performance.now() >= nextFilmCheck);
   globalThis.gameState = raw => {
     receive(raw);
     if (sample) safe(() => {
-      seenSave = game.saved;
       needFrame = !!state.held;
       inFight = state.fighting;
       if (inFight) nextFilmCheck = performance.now() + 200;
-      sample(state, seenSave);
+      sample(state, game.saved);
     });
   };
   const expire = () => safe(() => {

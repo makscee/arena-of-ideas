@@ -99,7 +99,8 @@ export function observe(content, emit) {
     const changed = log !== s.log;
     // Opting in midway must not replay the preceding action.
     const action = log !== undefined && changed && s.last?.[0];
-    const tile = !!s.held?.startsWith('Tile(');
+    // Owned ability keys are numeric. The rival trigger is a tile keyed "r".
+    const tile = /^Tile\("[^"]+", "\d+",/.test(s.held);
     if (tile && !moving) emit('moveAttempt');
     if (!tile && moving && action !== 'MoveAbility') emit('moveCancel');
     if (action === 'MoveAbility' && !moving) emit('moveAttempt');
