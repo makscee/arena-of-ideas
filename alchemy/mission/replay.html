@@ -12,7 +12,9 @@ header{justify-content:center}
 strong,h2,button:hover{color:#4fe0c8}
 h2{font-size:16px;margin:6px 0}
 button,select,input{font:inherit;font-size:16px;color:#e2ebff;background:#1a253c;border:1px solid #536585;border-radius:6px;padding:7px;min-height:40px;max-width:100%}
-button{cursor:pointer;touch-action:manipulation}
+button,summary{cursor:pointer;touch-action:manipulation}
+summary{color:#b8c9ea;padding:5px 0}
+label select{max-width:min(80vw,22em)}
 button:disabled{opacity:.45}
 main{align-self:center;justify-self:center;aspect-ratio:16/9;width:min(100vw,calc((100dvh - var(--rail,64px))*16/9))}
 canvas{display:block;touch-action:none;outline:none}
@@ -38,7 +40,7 @@ small{color:#b8c9ea;overflow-wrap:anywhere}
 <dialog id="editor">
   <h2>Local copy · Starting teams</h2>
   <div>Front to back. Replace a unit or edit its starting stats and connections. One ability per colour.</div>
-  <small id="versions"></small>
+  <details><summary>Fight versions</summary><small id="versions"></small></details>
   <div id="setup"></div>
   <footer>
     <button id="run">Rerun from start</button>
@@ -129,6 +131,7 @@ function button(root, name, action, disabled = false) {
 }
 function select(root, title, values, value, change) {
   const s = add(add(root,'label',title),'select');
+  s.setAttribute('aria-label',title);
   for (const [k,v] of values) s.add(new Option(v,k));
   s.value = value;
   if (change) s.onchange = () => { change(s.value); draw(); };
@@ -158,7 +161,8 @@ function sources(u, i) {
 function unit(root, team, u, i) {
   const box = add(root,'article');
   const bar = row(box);
-  const replace = select(bar,'Unit '+(i+1),roster,u.looks[0]);
+  add(bar,'strong',(i+1)+' · '+u.looks.join(' + ').replaceAll('_',' '));
+  const replace = select(bar,'Hero to use',roster,u.looks[0]);
   button(bar,'Replace',()=>team[i]=base(replace.value));
   button(bar,'Earlier',()=>team.splice(i-1,0,...team.splice(i,1)),!i);
   button(bar,'Later',()=>team.splice(i+1,0,...team.splice(i,1)),i===team.length-1);

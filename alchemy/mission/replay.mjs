@@ -60,6 +60,14 @@ async function example() {
     assert(!other.units.some(u=>u.id==='A3'));
     assert.deepEqual(await run(p,'reset'),start);
 
+    for (const [side,winner] of [[left,'B'],[right,'A']]) {
+      await edit();
+      await tap(side,'Clear');
+      const empty = await run(p,'run');
+      assert.equal(empty.winner,winner);
+      assert.equal(empty.turns,0);
+      assert.deepEqual(await run(p,'reset'),start);
+    }
     await edit();
     for (const side of [left,right]) {
       await tap(side,'Clear');

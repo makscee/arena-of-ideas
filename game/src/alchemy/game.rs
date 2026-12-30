@@ -194,8 +194,8 @@ impl Game {
             }
         }
         self.kept = None;
-        if team.is_empty() {
-            // Nobody to send: the floor is lost where they stand.
+        if team.is_empty() || foes.is_empty() {
+            // An empty side has a real result but no action to animate.
             return tb.back(won);
         }
         let b = view::battle(&fought, [&team, &foes]);
