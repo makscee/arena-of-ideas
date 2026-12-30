@@ -160,7 +160,7 @@ fn setup(
     commands.spawn((Camera2d, Msaa::Off));
     ensure_fallback_spirit_shader(&mut shaders);
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
-    // place() creates and caches only portraits the current view needs.
+    // The game creates portraits on demand. Only the gallery needs the whole roster.
     commands.insert_resource(Cast { quad, of: HashMap::new() });
 }
 fn portrait(commands: &mut Commands, quad: &Handle<Mesh>, look: &str, shaders: &mut Assets<Shader>, materials: &mut Assets<Spirit>) -> Entity {
@@ -215,13 +215,17 @@ fn fit(window: Single<&Window>, play: Res<Play>, mut settings: Query<&mut EguiCo
     }
 }
 
+// Break gallery setup into batches behind the progress bar. Compiling a new
+// row during a wheel gesture stalls the browser on slower CPUs.
+const WARMUP: u32 = 12;
+
 fn draw(mut contexts: EguiContexts, window: Single<&Window>, mut play: ResMut<Play>) -> Result {
     let ctx = contexts.ctx_mut()?;
     kit::install_fonts(ctx);
     let play = &mut *play;
     play.frames += 1;
     // Keep the first offers still while their shaders and the font atlas warm up.
-    let ready = play.frames > 12;
+    let ready = play.frames > WARMUP;
     let t = if ready { page::gameTime() } else { 0. };
     let mut bodies = vec![];
     CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
@@ -251,7 +255,7 @@ fn draw(mut contexts: EguiContexts, window: Single<&Window>, mut play: ResMut<Pl
         play.game.frame(&mut Stage::new(ui, &mut bodies), t, &page::gameHand(), &page::gameKeys());
     });
     play.bodies = bodies;
-    page::gameFrame(13u32.saturating_sub(play.frames));
+    page::gameFrame((WARMUP + 1).saturating_sub(play.frames));
     Ok(())
 }
 
@@ -295,12 +299,16 @@ fn place(
             }
         }
     }
-    // Give the next rows a head start, one shader per frame. A tiny quad
-    // starts the pipeline without paying for a whole new row on a scroll.
-    if let Some(shelf) = &play.shelf {
-        if let Some(look) = shelf.upcoming().find(|look| !cast.of.contains_key(*look)) {
-            let entity = portrait(&mut commands, &cast.quad, look, &mut shaders, &mut materials);
-            cast.of.insert(look.to_owned(), vec![entity]);
+    if play.shelf.is_some() && play.frames < WARMUP {
+        // New portraits have a one-pixel quad for their first render pass.
+        // Leave the last warmup frame for the final pipelines to come through.
+        let heroes = &content::rules().heroes;
+        let batch = heroes.len().div_ceil((WARMUP - 1) as usize);
+        for hero in heroes.iter().skip((play.frames - 1) as usize * batch).take(batch) {
+            if !cast.of.contains_key(&hero.name) {
+                let entity = portrait(&mut commands, &cast.quad, &hero.name, &mut shaders, &mut materials);
+                cast.of.insert(hero.name.clone(), vec![entity]);
+            }
         }
     }
     for (look, all) in &cast.of {

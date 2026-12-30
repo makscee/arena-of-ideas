@@ -70,7 +70,6 @@ pub struct Shelf {
     rows: Vec<Row>,
     heads: Vec<Head>,
     tall: f32,
-    viewport: std::ops::Range<f32>,
     /// How wide it was laid out for.
     room: f32,
     t: f32,
@@ -83,7 +82,7 @@ pub struct Shelf {
 }
 impl Shelf {
     pub fn new() -> Self {
-        Self { wish: Wish::default(), rows: vec![], heads: vec![], tall: 0., viewport: 0.0..0.0, room: 0., t: 0., now: None, debt: 0., hand: Hand { at: pos2(-999., -999.), ..Default::default() }, pressed: None, told: String::new() }
+        Self { wish: Wish::default(), rows: vec![], heads: vec![], tall: 0., room: 0., t: 0., now: None, debt: 0., hand: Hand { at: pos2(-999., -999.), ..Default::default() }, pressed: None, told: String::new() }
     }
     fn lay(&mut self, room: f32, run: &Run) {
         self.room = room;
@@ -156,7 +155,6 @@ impl Shelf {
         self.debt -= steps as f32 * DT;
         self.t += steps as f32 * DT;
         let top = page::gameScroll() / zoom;
-        self.viewport = top..top + s.size.y;
         let mut chosen = None;
         let mut over = None;
         for (i, r) in self.rows.iter_mut().enumerate() {
@@ -190,12 +188,6 @@ impl Shelf {
             page::gameTold(&serde_json::json!({ "click": name }).to_string());
         }
         self.draw(s, top, over);
-    }
-    /// Only prepare the two rows just beyond either edge, starting below.
-    pub fn upcoming(&self) -> impl Iterator<Item = &str> {
-        let below = self.rows.iter().filter(|r| r.from > self.viewport.end).take(2);
-        let above = self.rows.iter().rev().filter(|r| r.to < self.viewport.start).take(2);
-        below.chain(above).flat_map(|r| &r.table.units).map(|u| u.data.looks[0].as_str())
     }
     fn draw(&self, s: &mut Stage, top: f32, over: Option<usize>) {
         let still = Cam { shift: Vec2::ZERO, zoom: 1., about: Pos2::ZERO };

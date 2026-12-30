@@ -35,6 +35,10 @@ try{
   page.on('pageerror',err=>errors.push(err.message));
   page.on('response',r=>{if(r.status()>=400)errors.push(r.status()+' '+r.url())});
   await page.addInitScript(()=>{
+    // Count work, not wall-clock time, so a busy test machine is fine.
+    window.links=0;
+    const gl=WebGL2RenderingContext.prototype,link=gl.linkProgram;
+    gl.linkProgram=function(...args){window.links++;return link.apply(this,args)};
     window.progressValues=[];
     new MutationObserver(changes=>{
       for(const {target} of changes)if(target.matches('#wait progress'))progressValues.push(target.value);
@@ -54,7 +58,7 @@ try{
     });
   }
   const first=await shop();
-  const values=await page.evaluate(()=>progressValues);
+  const [values,shopLinks]=await page.evaluate(()=>[progressValues,window.links]);
   assert(values.some(v=>v>0&&v<80),'progress during engine download');
   assert(values.some(v=>v>85&&v<100),'progress during renderer startup');
   assert.deepEqual(values,values.toSorted((a,b)=>a-b));
@@ -77,6 +81,8 @@ try{
   const frame=await page.locator('#shelf').elementHandle().then(el=>el.contentFrame());
   await frame.waitForFunction(()=>globalThis.game?.frames>0,null,{timeout:60000});
   assert.equal(frame.url(),url+'#show');
+  const readyLinks=await frame.evaluate(()=>window.links);
+  assert(shopLinks>0&&shopLinks<readyLinks/2,'the shop must not warm the gallery roster');
   // A real wheel over the heroes must move the shelf, and the next click must
   // select the unit at its new position. Run this on the live build too.
   const box=await page.locator('#shelf').boundingBox();
@@ -91,6 +97,10 @@ try{
   await page.mouse.click(box.x+target.x,box.y+target.y);
   await page.waitForFunction(name=>document.querySelector('aside canvas')?.dataset.look===name,target.name);
   await page.waitForFunction(()=>document.querySelector('#cast').readyState>=2);
+  // A fast jump into unseen rows must reuse prepared portraits.
+  await frame.evaluate(()=>scrollTo(0,document.documentElement.scrollHeight));
+  await frame.waitForFunction(n=>game.frames>n+6,await frame.evaluate(()=>game.frames));
+  assert.equal(await frame.evaluate(()=>window.links),readyLinks,'no compilation during scrolling');
   await page.selectOption('#sort','hp');
   assert.equal(await page.evaluate(k=>JSON.parse(localStorage.getItem(k+'-view')).sort,galleryKey),'hp');
   if(second){
