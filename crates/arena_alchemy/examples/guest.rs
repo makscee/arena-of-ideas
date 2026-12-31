@@ -315,6 +315,22 @@ impl Arena {
         })
     }
 
+    // Transport-only facts. Derive opportunities from this roster's real rules.
+    fn options(&self, id: usize) -> Value {
+        let run = &self.guests[&id].run;
+        let actions = run.legal_actions(&self.content);
+        let moves = actions.iter().any(|action| {
+            let &Action::MoveAbility { unit, key, to } = action else {
+                return false;
+            };
+            let u = run.at(unit).unwrap();
+            u.move_ability(&self.content, key, to)
+                .is_ok_and(|edited| edited.nodes != u.nodes)
+        });
+        let fuse = actions.iter().any(|a| matches!(a, Action::Fuse { .. }));
+        json!({"moves":moves, "fuse":fuse})
+    }
+
     fn view(&self, id: usize, battle: Option<usize>, changed: bool) -> Value {
         let g = &self.guests[&id];
         let board = if self.walk {
@@ -341,7 +357,21 @@ fn main() {
     for line in io::stdin().lock().lines().map_while(Result::ok) {
         let result = serde_json::from_str(&line)
             .map_err(|_| "invalid command".to_owned())
-            .and_then(|req| arena.handle(req));
+            .and_then(|req: Request| {
+                let id = req.guest;
+                let before = arena.guests.get(&id).map(|g| g.revision);
+                let mut result = arena.handle(req)?;
+                let guest = &arena.guests[&id];
+                if before != Some(guest.revision) {
+                    result["options"] = arena.options(id);
+                    result["command"] = match &guest.previous {
+                        None => json!("Start"),
+                        Some(r) if r.restart => json!("Restart"),
+                        Some(r) => json!(r.action),
+                    };
+                }
+                Ok(result)
+            });
         println!("{}", result.unwrap_or_else(|error| json!({"error":error})));
     }
 }

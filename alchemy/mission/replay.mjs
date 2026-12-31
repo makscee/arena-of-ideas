@@ -181,13 +181,17 @@ export async function history(guest, returned, counts) {
   const rows = guest.locator('#battles article');
   await rows.first().waitFor();
   assert.equal(await rows.count(),6);
-  await guest.locator('#which').selectOption('defense');
-  assert.equal(await rows.count(),1);
-  assert.match(await rows.innerText(),new RegExp('Guest '+returned.defense.attacker+' took floor 6'));
-  const link = await rows.locator('a').first().getAttribute('href');
+  const fight = returned.defense ?? returned.battle;
+  if (returned.defense) {
+    await guest.locator('#which').selectOption('defense');
+    assert.equal(await rows.count(),1);
+    assert.match(await rows.innerText(),new RegExp('Guest '+fight.attacker+' took floor 6'));
+  }
+  const row = rows.filter({hasText:'Floor 6'});
+  const link = await row.locator('a').first().getAttribute('href');
   assert.match(link,/^\/replay\/[a-f0-9]{36}$/);
   await guest.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:s=>window.copied=s}}));
-  await rows.getByText('Copy link').tap();
+  await row.getByText('Copy link').tap();
   assert.equal(await guest.evaluate(()=>window.copied),url+link);
   const anon = await browser.newContext(phone);
   try {
@@ -201,10 +205,10 @@ export async function history(guest, returned, counts) {
     // The full player exceeds Chromium's response inspection cache.
     const html = await (await anon.request.get(url+link)).text();
     const payload = JSON.parse(html.match(/const original = (\{.*\});/)[1]);
-    assert.deepEqual(payload,publicFight(returned.defense));
+    assert.deepEqual(payload,publicFight(fight));
     assert.doesNotMatch(html,/\/guest|\/test-count|localStorage|indexedDB|document\.cookie/);
     const original = await ready(p);
-    assert.equal(original.winner,returned.defense.winner);
+    assert.equal(original.winner,fight.winner);
     await p.locator('#edit').tap();
     await p.locator('#team-a .stats button:last-child').first().tap();
     await p.locator('.num input').fill('301');
@@ -213,7 +217,7 @@ export async function history(guest, returned, counts) {
     assert.deepEqual(await anon.storageState({indexedDB:true}),{cookies:[],origins:[]});
     assert.deepEqual(requests,[['GET',url+'/guest/history'],['GET',url+link]]);
     const download = guest.waitForEvent('download');
-    await rows.getByText('Save replay').tap();
+    await row.getByText('Save replay').tap();
     assert.equal(fs.readFileSync(await (await download).path(),'utf8'),html);
     fs.writeFileSync(dir+'out/shared.html',html);
   } finally {
@@ -224,6 +228,6 @@ export async function history(guest, returned, counts) {
   assert.deepEqual(await context.storageState({indexedDB:true}),before);
   assert.deepEqual(counts.report(),totals);
   assert.deepEqual(errors,[]);
-  console.log('History OK: 6 attacks, 1 defense, anonymous public replay, zero writes');
+  console.log('History OK: 6 attacks, anonymous public replay, zero writes',returned.defense?'after takeover':'with measurement active');
 }
 if (import.meta.main) await example();
