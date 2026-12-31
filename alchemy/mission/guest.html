@@ -19,7 +19,7 @@ dialog.tower::backdrop{background:#050712c9}
 .tower form{position:sticky;bottom:0;background:#101425;padding-top:6px}
 #records article{border-top:1px solid #354159;margin-top:8px;padding:8px 0;overflow-wrap:anywhere}
 #records a{display:inline-block;color:#4fe0c8;padding:10px 6px}
-#records select,#records input{font:inherit;padding:8px}
+.tower select,#records input{font:inherit;padding:8px}
 #change{color:#ffd595}
 #profile{max-height:82dvh;width:400px;padding:14px}
 #profile fieldset{margin:0;padding:0;border:0;min-width:0}
@@ -78,6 +78,7 @@ dialog.tower::backdrop{background:#050712c9}
 </dialog>
 <dialog id="standings" class="tower">
   <h2>Floor holders</h2>
+  <select id="boards" aria-label="Standings by season" hidden></select>
   <div id="floors"></div>
   <form method="dialog"><button>Close</button></form>
 </dialog>
@@ -122,11 +123,14 @@ dialog.tower::backdrop{background:#050712c9}
   </header>
   <nav aria-label="Period">
     <button id="current">This season</button><button id="career">Career</button>
+    <select id="past" aria-label="Previous seasons" hidden></select>
   </nav>
   <section id="record" aria-live="polite"></section>
 </dialog>
 <script type="module">
 const guestView = await (async () => {
+  const season = /* SEASON */null;
+  const headers = {'Content-Type':'application/json','X-Arena-Season':String(season)};
   const snapshot = /* OFFLINE_DEFENSE */null;
   const el = id => document.getElementById(id);
   const rail = el('rail');
@@ -134,7 +138,7 @@ const guestView = await (async () => {
   let view, draft, busy = false, stopped = false;
   const names = team => team.map(u => u.looks.join('+')).join(' · ');
   const current = () => view.board.find(t => t.floor === view.run.floor);
-  const title = t => (t.floor === view.height && !view.walk ? 'Crown' : 'Boss')+' · Floor '+t.floor+
+  const title = (t,height=view.height) => (t.floor === height && !view.walk ? 'Crown' : 'Boss')+' · Floor '+t.floor+
     ' · '+(t.holder === view.guest ? 'You' : t.holder ? 'Guest '+t.holder : 'Seeded team');
   function lineup(t) {
     const list = document.createElement('ol');
@@ -176,7 +180,7 @@ const guestView = await (async () => {
           const outcome = f.winner === 'draw' ? 'Draw' : name(won ? f.attacker : f.defender)+' won';
           const taken = won && f.challenge ? ' · '+name(f.attacker)+' took '+
             (f.crown ? 'the crown on '+(f.floor+1) : 'floor '+f.floor) : '';
-          result.textContent = role+' · Floor '+f.floor+' · '+outcome+taken;
+          result.textContent = 'Season '+f.season+' · '+role+' · Floor '+f.floor+' · '+outcome+taken;
           row.append(result);
           for (const [id, team] of [[f.attacker,f.left],[f.defender,f.right]]) {
             const line = document.createElement('div');
@@ -229,13 +233,21 @@ const guestView = await (async () => {
       }
       block(false);
     }
-    el('floors').replaceChildren(...view.board.slice().reverse().map(t => {
-      const row = document.createElement('details'), label = document.createElement('summary');
-      label.textContent = title(t)+' · '+names(t.team);
-      row.open = t === current();
-      row.append(label,lineup(t));
-      return row;
-    }));
+    const boards = el('boards'), finals = view.finals ?? [];
+    boards.hidden = !finals.length;
+    boards.replaceChildren(new Option('Season '+season+' · current'),
+      ...finals.map(f=>new Option('Season '+f.season+' · final')));
+    boards.onchange = () => {
+      const board = boards.selectedIndex ? finals[boards.selectedIndex-1].board : view.board;
+      el('floors').replaceChildren(...board.toReversed().map(t => {
+        const row = document.createElement('details'), label = document.createElement('summary');
+        label.textContent = title(t,board.at(-1).floor)+' · '+names(t.team);
+        row.open = t === current();
+        row.append(label,lineup(t));
+        return row;
+      }));
+    };
+    boards.onchange();
     el('standings').showModal();
   };
   async function decide() {
@@ -342,7 +354,7 @@ const guestView = await (async () => {
     controls.disabled = true;
     notice('');
     try {
-      const response = await fetch('/guest/profile',{method:'POST',headers:{'Content-Type':'application/json'},
+      const response = await fetch('/guest/profile',{method:'POST',headers,
         body:JSON.stringify({op,player:view?.guest ?? null,...fields}),signal:AbortSignal.timeout(6000)});
       const reply = await response.json();
       if (reply.error) {
@@ -406,9 +418,15 @@ const guestView = await (async () => {
       n.textContent = text;
       return n;
     };
+    const past = el('past');
+    past.hidden = !stats.past.length;
+    past.replaceChildren(new Option('Past seasons'),...stats.past.map(p=>new Option('Season '+p.season)));
+    past.options[0].disabled = true;
+    past.onchange = () => display('past');
     function display(period) {
       for (const id of ['current','career']) el(id).setAttribute('aria-pressed',id === period);
-      const s = stats[period];
+      if (period !== 'past') past.selectedIndex = 0;
+      const s = period === 'past' ? stats.past[past.selectedIndex-1].record : stats[period];
       const numbers = node('div','');
       numbers.className = 'numbers';
       for (const [label,value] of [['Runs',s.runs],['Best floor',s.best],['Titles taken',s.titles]]) {
@@ -420,6 +438,7 @@ const guestView = await (async () => {
       record.replaceChildren(numbers,
         node('p',s.fights ? 'Won '+s.wins+' of '+s.fights+' fights · '+s.draws+' drawn' : 'No fights yet'),
         node('p',s.defenses ? 'Held '+s.held+' of '+s.defenses+' defenses' : 'No defenses yet'));
+      if (s.archivedFloor) record.append(node('p','Run archived at floor '+s.archivedFloor));
       const heroes = Object.entries(s.heroes);
       if (!heroes.length) return;
       const table = document.createElement('table');
@@ -438,7 +457,7 @@ const guestView = await (async () => {
   el('mine').onclick = async () => {
     el('mine').disabled = true;
     try {
-      const response = await fetch('/guest/stats',{method:'POST',headers:{'Content-Type':'application/json'},
+      const response = await fetch('/guest/stats',{method:'POST',headers,
         body:JSON.stringify({player:view.guest}),signal:AbortSignal.timeout(6000)});
       if (!response.ok) throw Error();
       scorecard(await response.json());
@@ -452,7 +471,7 @@ const guestView = await (async () => {
     const body = JSON.stringify(view ? {...command, player:view.guest} : command);
     for (let attempt=0; ; attempt++) {
       try {
-        const response = await fetch('/guest',{method:'POST', headers:{'Content-Type':'application/json'},
+        const response = await fetch('/guest',{method:'POST', headers,
           body, signal:AbortSignal.timeout(10000)});
         if (!response.ok) break;
         return await response.json();

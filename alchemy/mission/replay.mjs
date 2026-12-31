@@ -169,6 +169,29 @@ async function example() {
   } finally { await browser.close(); }
 }
 
+export async function checkReplay(anon,url,fight,record) {
+  const p = await anon.newPage();
+  await watch(p);
+  if (record) p.on('request',record);
+  const response = await p.goto(url);
+  assert(!response.headers()['set-cookie']);
+  // The full player exceeds Chromium's response inspection cache.
+  const html = await (await anon.request.get(url)).text();
+  const payload = JSON.parse(html.match(/const original = (\{.*\});/)[1]);
+  assert.deepEqual(payload,publicFight(fight));
+  assert.doesNotMatch(html,/\/guest|\/test-count|localStorage|indexedDB|document\.cookie/);
+  const original = await ready(p);
+  assert.equal(original.winner,fight.winner);
+  await p.locator('#edit').tap();
+  await p.locator('#team-a .stats button:last-child').first().tap();
+  await p.locator('.num input').fill('301');
+  assert.equal((await run(p,'run')).events[0].after.A1.hp,301);
+  assert.deepEqual(await run(p,'reset'),original);
+  await p.close();
+  assert.deepEqual(errors,[]);
+  return {html,original};
+}
+
 export async function history(guest, returned, counts) {
   const context = guest.context(), browser = context.browser();
   const before = await context.storageState({indexedDB:true}), totals = counts.report();
@@ -203,23 +226,7 @@ export async function history(guest, returned, counts) {
       'X-Arena-Player':String(returned.guest+1)
     }})).status(),403);
     assert.equal((await anon.request.get(url+'/replay/1')).status(),404);
-    const p = await anon.newPage();
-    await watch(p);
-    p.on('request',record);
-    const response = await p.goto(url+link);
-    assert(!response.headers()['set-cookie']);
-    // The full player exceeds Chromium's response inspection cache.
-    const html = await (await anon.request.get(url+link)).text();
-    const payload = JSON.parse(html.match(/const original = (\{.*\});/)[1]);
-    assert.deepEqual(payload,publicFight(fight));
-    assert.doesNotMatch(html,/\/guest|\/test-count|localStorage|indexedDB|document\.cookie/);
-    const original = await ready(p);
-    assert.equal(original.winner,fight.winner);
-    await p.locator('#edit').tap();
-    await p.locator('#team-a .stats button:last-child').first().tap();
-    await p.locator('.num input').fill('301');
-    assert.equal((await run(p,'run')).events[0].after.A1.hp,301);
-    assert.deepEqual(await run(p,'reset'),original);
+    const {html} = await checkReplay(anon,url+link,fight,record);
     assert.deepEqual(await anon.storageState({indexedDB:true}),{cookies:[],origins:[]});
     assert.deepEqual(requests,[['GET',url+'/guest/history'],['GET',url+link]]);
     const download = guest.waitForEvent('download');

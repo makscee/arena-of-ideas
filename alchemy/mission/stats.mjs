@@ -14,9 +14,17 @@ export class Records {
     return [p.career, p.seasons.get(season)];
   }
 
+  archive(season, unfinished) {
+    for (const [id,floor] of Object.entries(unfinished)) {
+      this.#profiles.get(Number(id)).seasons.get(season).archivedFloor = floor;
+    }
+  }
+
   read(player, season) {
     const [career, current] = this.#both(player,season);
-    return {current,career};
+    const past = [...this.#profiles.get(player).seasons]
+      .filter(([id])=>id !== season).map(([id,record])=>({season:id,record})).reverse();
+    return {current,career,past};
   }
 
   // Called exactly once for each Rust commit, including opening a new run.
