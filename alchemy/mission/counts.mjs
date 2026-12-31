@@ -87,7 +87,7 @@ export class Counts {
   #profile(player,now) {
     let p = this.#people.get(player);
     if (!p || now >= p.until) {
-      p = {person:randomUUID(),run:randomUUID(),visit:randomUUID(),until:now+retention};
+      p = {person:randomUUID(),run:randomUUID(),visit:randomUUID(),until:now+retention,floor:null};
       this.#people.set(player,p);
     }
     return p;

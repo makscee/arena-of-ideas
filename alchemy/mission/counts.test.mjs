@@ -183,6 +183,11 @@ test('confirmed login can precede play, including after the research key expires
   assert.equal(first.length,1);
   await read(retention);
   c.login(7);
+  send({error:'rejected'});
+  send({changed:true});
+  const early = await c.query('SELECT kind FROM events WHERE floor IS NULL ORDER BY seq');
+  assert.deepEqual(early.map(e=>e.kind),['Login','Rejected','TitleChanged']);
+  assert.equal(c.report().lost,0);
   send({run},retention+1);
   send(buy);
   assert.equal((await read(retention+2)).logins,1);
