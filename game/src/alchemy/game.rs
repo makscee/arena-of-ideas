@@ -194,11 +194,12 @@ impl Game {
             }
         }
         self.kept = None;
-        if team.is_empty() {
+        // Local replays can also clear the defending side. There is no film for a zero-turn result.
+        if team.is_empty() || foes.is_empty() {
             // Nobody to send: the floor is lost where they stand.
             return tb.back(won);
         }
-        let b = view::battle(&fought, [&team, &foes]);
+        let b = view::battle_in(tb.replay.as_deref().unwrap_or_else(|| rules()), &fought, [&team, &foes]);
         let mut best = tb.best.clone();
         if let (hit, Some(by)) = proudest(&b) {
             if hit > best.hit {

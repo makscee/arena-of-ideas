@@ -5,6 +5,7 @@ import {createInterface} from 'node:readline';
 import {createHash, randomBytes, randomInt} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {once} from 'node:events';
+import {History, player} from './history.mjs';
 import {Records} from './stats.mjs';
 import {Counts} from './counts.mjs';
 
@@ -12,11 +13,16 @@ export async function start({walk = false, draw = () => randomInt(2**32), season
   const dir = 'target/guest-test';
   const pages = new Map([['/', 'guest'], ['/local', 'local'], ['/visual-lab', 'visual-lab']].map(([url, name]) =>
     [url, readFileSync(dir+'/out/'+name+'.html')]));
+  const history = new History(), render = player(readFileSync(dir+'/out/replay.html','utf8'));
   const engine = spawn('./guest', ['content.json', 'tower.json', ...(walk ? ['--walk'] : [])],
     {cwd:dir, stdio:['pipe','pipe','inherit']});
   const pending = [];
   const lines = createInterface({input:engine.stdout});
-  lines.on('line', line => pending.shift()(JSON.parse(line)));
+  lines.on('line', line => {
+    const result = JSON.parse(line);
+    if (result.battle) history.record(result.battle, render);
+    pending.shift()(result);
+  });
   lines.on('close', () => pending.splice(0).forEach(done => done({error:'arena stopped'})));
   const sessions = new Map(), records = new Records();
   const build = createHash('sha256').update(readFileSync(dir+'/guest'))
@@ -27,7 +33,19 @@ export async function start({walk = false, draw = () => randomInt(2**32), season
     res.setHeader('Cache-Control', 'no-store');
     const fail = code => res.writeHead(code).end();
     if (req.headers.host !== new URL(url).host) return fail(403);
+    const cookie = 'arena_test_'+server.address().port;
+    let token = req.headers.cookie?.split('; ').find(s => s.startsWith(cookie+'='))?.slice(cookie.length+1);
     if (req.method === 'GET') {
+      if (req.url === '/guest/history') {
+        const guest = sessions.get(token);
+        if (!guest || req.headers['x-arena-player'] !== String(guest)) return fail(403);
+        return res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify(history.forGuest(guest)));
+      }
+      if (req.url.startsWith('/replay/')) {
+        const html = history.open(req.url);
+        if (!html) return fail(404);
+        return res.writeHead(200, {'Content-Type':'text/html; charset=utf-8','Referrer-Policy':'no-referrer'}).end(html);
+      }
       const [path, query] = req.url.split('?');
       if (!pages.has(path)) return fail(404);
       const seed = new URLSearchParams(query).get('seed');
@@ -45,8 +63,6 @@ export async function start({walk = false, draw = () => randomInt(2**32), season
       const body = JSON.parse(raw);
       if (!body || Array.isArray(body) || typeof body !== 'object' ||
           Object.keys(body).some(k => !['action','restart','revision','choice','player'].includes(k))) return fail(400);
-      const cookie = 'arena_test_'+server.address().port;
-      let token = req.headers.cookie?.split('; ').find(s => s.startsWith(cookie+'='))?.slice(cookie.length+1);
       if (req.url === '/guest/stats') {
         const player = sessions.get(token);
         if (!player || player !== body.player || Object.keys(body).length !== 1) return fail(403);
