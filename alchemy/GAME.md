@@ -285,3 +285,9 @@ The [approved split](https://github.com/makscee/games/issues/203#issuecomment-82
 **Build host (M, 2026-12-30)** · “the work should be done on m4, it should be available for picking up cards now, make sure the following threads that do work and specifically compile the game work on m4 and not m1”
 
 **Proposal (A)** · The early playtest could include measurement, a Discord invitation and help if ready. A release needs separate approval.
+
+## Private records and measurement rehearsal (M, 2026-12-31)
+
+Maks, via T3 on games #206, for disposable fixtures only. “Include a private My stats view with runs, best floor, fight record, titles, defenses and hero records.” This season and career summaries stay with the profile. “Approve server-only measurement and the 30-day detail limit.” No analytics prompt. “Use Rust, Node and SQLite on one host. Measure write delays and storage before scaling.” No live collection or deployment.
+
+**A** · Credit a hero once per attacking fight in which it was fielded, including its part in a fusion. Keep title defenses separate from attacking fights. A draw holds the title. Record server transitions without inferring local gestures or time spent looking at the screen.
