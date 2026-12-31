@@ -8,10 +8,9 @@ export CARGO_TARGET_DIR="$PWD/target"
 cargo test --locked -p arena_alchemy
 cargo test --locked -p arena --bin alchemy --bin visual_lab
 bash alchemy/mission/seasons.sh
-# expect: Seasons OK
-bash alchemy/mission/combined.sh
+# expect: Floor 6 OK on the pinned playtest, then Seasons OK
 bash alchemy/mission/walk.sh
-# expect: each walk ends with Floor 6 OK
+# expect: Floor 6 OK on the mission build
 ```
 
 The mission alone uses the frozen first 90. The combined command fetches draft #1105 and checks its head against the #201 deployment at `9d9eab03383b5de725ef4eb592756a37b7ab533c`. It merges **committed HEAD** and the pin in memory with Git, extracts that tree to a temporary directory, runs the same walk with the second 90 and removes the directory. No commit, checkout change or push. Report drift or a merge conflict to #203. To run another check there, pass the command and its arguments, for example `bash alchemy/mission/combined.sh cargo test --locked -p arena_alchemy`.
