@@ -4,7 +4,7 @@ use super::*;
 #[path = "../pool_eval/shop.rs"]
 mod buyer;
 
-fn arena() -> Arena {
+fn field() -> (Content, Tower) {
     let dir = env::var("ARENA_TEST_FIELD").unwrap();
     let content =
         Content::load_trial(&fs::read_to_string(format!("{dir}/content.json")).unwrap()).unwrap();
@@ -13,6 +13,11 @@ fn arena() -> Arena {
         &fs::read_to_string(format!("{dir}/tower.json")).unwrap(),
     )
     .unwrap();
+    (content, tower)
+}
+
+fn arena() -> Arena {
+    let (content, tower) = field();
     Arena::new(content, tower, false)
 }
 
@@ -226,4 +231,44 @@ fn stack_only_levels_and_fusion_requires_both_fights() {
         }
     }
     panic!("missing shop case")
+}
+
+#[test]
+#[ignore = "walk.sh supplies the generated field"]
+fn local_replay_example() {
+    // Offline only. Reproduce the actual three shops, including RNG consumed by
+    // the first two fights. Do not feed a chosen seed into the shared arena.
+    let (content, tower) = field();
+    let c = &content;
+    let mut run = Run::new(c, &tower, 4954);
+    for (place, hero) in ["Bolla", "Keeper", "Nurse"].into_iter().enumerate() {
+        let offer = if c.rules_version == 3 {
+            run.offers
+                .iter()
+                .position(|o| o.as_ref().is_some_and(|o| o.unit.looks[0] == hero))
+                .unwrap()
+        } else {
+            0
+        };
+        run.act(c, &tower, Action::Buy { offer, place }).unwrap();
+        let left = run.team.clone();
+        let right = run.opponent.team.clone();
+        let f = run
+            .act_with_log(c, &tower, Action::StartFight, Log::Full)
+            .unwrap()
+            .unwrap();
+        if place == 2 {
+            let sample = json!({
+                "floor": 3, "a":left, "b":right, "seed":f.seed, "winner":f.winner,
+                "rules": c.rules_version, "engine":option_env!("ARENA_ENGINE").unwrap(), "content":c.fingerprint()
+            });
+            let dir = env::var("ARENA_TEST_FIELD").unwrap();
+            fs::write(format!("{dir}/sample.json"), sample.to_string()).unwrap();
+            fs::write(
+                format!("{dir}/trace.json"),
+                serde_json::to_string(&f).unwrap(),
+            )
+            .unwrap();
+        }
+    }
 }

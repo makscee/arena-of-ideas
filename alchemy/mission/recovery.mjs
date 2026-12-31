@@ -1,6 +1,7 @@
 // The simulator inbox is accessible only to this test, never over HTTP.
 import assert from 'node:assert/strict';
 import {writeFileSync} from 'node:fs';
+import {publicFight} from './history.mjs';
 import {launch} from '../hand.mjs';
 import {day,retention} from './counts.mjs';
 import {report} from './report.mjs';
@@ -147,6 +148,11 @@ try {
   assert.equal(rival.holder,rival.guest);
   const defended = await shop(phone);
   assert.deepEqual(defended.defense,rival.battle);
+  const history = p=>p.request.get(url+'/guest/history',{headers:{'X-Arena-Player':String(player)}});
+  const fights = await (await history(phone)).json();
+  assert.equal(fights.length,7);
+  assert.equal(fights[0].defender,player);
+  assert.equal((await history(other)).status(),403);
   const record = await stats(phone,player);
   assert.equal(record.career.defenses,1);
   assert.equal(record.current.titles,1);
@@ -174,6 +180,12 @@ try {
   const telegram = await recover('Telegram');
   assert.deepEqual(await shop(telegram),defended);
   assert.deepEqual(await stats(telegram,player),record);
+  assert.deepEqual(await (await history(telegram)).json(),fights);
+  assert.equal((await history(phone)).status(),403);
+  const replay = await (await phone.request.get(url+fights[0].link)).text();
+  const payload = JSON.parse(replay.match(/const original = (\{.*\});/)[1]);
+  assert.deepEqual(payload,publicFight(defended.defense));
+  privateCheck([fights,payload]);
   assert.deepEqual(await profile(telegram,player),{name:'PrivateFox',linked:['Discord','Email','Telegram']});
   assert.equal((await stats(other,fresh.guest)).career.fights,0);
   await post(other,'/stats',{player},403);

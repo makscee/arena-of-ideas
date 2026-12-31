@@ -1,3 +1,4 @@
+import {history} from './replay.mjs';
 import {visualLab} from './visual-lab.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -155,6 +156,11 @@ try {
   assert.equal(r.funnel.battle.count,1);
   console.log('Walk fixture only',r.funnel,await counts.measure());
   console.log(await winsByFloor(counts,now));
+  // Check real SQLite rows while measurement is still available.
+  const events = await counts.query('SELECT * FROM events');
+  await history(first, win, counts);
+  assert.deepEqual(await counts.query('SELECT * FROM events'),events);
+  assert.deepEqual(await record(a,win.guest),earned);
   await first.close();
   now += retention;
   counts.expire();
@@ -192,6 +198,10 @@ try {
   await panel.getByText('Close',{exact:true}).tap();
   assert.deepEqual(counts.report(),before);
   await visualLab(first, counts);
+  const bothRecords = () => Promise.all([record(a,win.guest),record(b,takeover.guest)]);
+  const priorRecords = await bothRecords();
+  await history(first, returned, counts);
+  assert.deepEqual(await bothRecords(),priorRecords);
   assert.deepEqual(await view(first),returned);
   assert.deepEqual(await save(first),prior);
   let writes = 0;
