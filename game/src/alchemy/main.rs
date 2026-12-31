@@ -10,6 +10,8 @@ mod kit;
 mod look;
 mod marks;
 mod pen;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod practice;
 mod ropes;
 mod rules;
 mod score;

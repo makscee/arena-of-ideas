@@ -29,6 +29,26 @@ The tests play both races on the server and drop a response in a touch browser. 
 
 For the short return walk use `node alchemy/mission/server.mjs --walk`. Drag only the leftmost offer to the front of the team once per floor on 1–5. Fight on every floor including 6. Close the tab after taking 6. Repeat in a second browser profile. Reopen in the first profile. Choose **Replay defense**, **Swap first two**, **Rerun**, **Reset**, then **Start again**. The second guest still holds 6. The walk also writes a standalone local replay to `target/guest-test/out/defense.html`.
 
+## Help and practice
+
+Open **?** on the shop to point at a purchase, formation, ability target, stack, fusion or chain on your board. During a fight Help pauses playback and points at the timeline. After the fight it shows where to inspect the graph.
+
+From shop Help, tap **Challenges** for all six puzzles or **Practice** to try just the selected rule. Drag a portrait or tile, or tap it and then the destination. **Test** checks that move in a separate Rust shop and battle with Pearl, Flint and Slate. **Replay** shows the relevant opening effects. Reset or leave at any time. The live team, battle history, gold and offers stay put.
+
+Each completed puzzle earns a check on this browser. Seeded games and the return walk keep checks only until reload. A private preview with blocked storage does the same. No challenge or Help action calls the guest server. Discord is an ordinary link. Direct clicks are unavailable.
+
+## Phone check and newcomer handoff
+
+After building the rehearsal, run `node alchemy/mission/phone.mjs` on m4. The scripted check uses Chromium touch emulation with disposable storage. It intercepts the Discord navigation before it can leave the browser. A passing run verifies the gestures and game state only.
+
+For a separate discovery test, open `target/guest-test/out/keeper.html` on a landscape phone. The file reopens a local, seeded shop after both purchases. Reload to reset. Give a newcomer only this goal before play.
+
+> Have Keeper protect Bolla.
+
+Let them think aloud. Do not demonstrate the gesture, show the approval film or point out the icons. Before the fight, record which unit they expect to benefit. After the fight, record what they saw and how they checked it. Note a missed prediction as unknown if they started the fight before giving one. Keep the result anonymous and separate from automation. If they needed coaching, record where they stopped.
+
+For the observer, success means independently moving Keeper’s owned Shield, predicting Bolla and noticing the gain of 4 Shield. The pinned second 90 offers Keeper immediately on floor two at seed 4954. The earlier 90 needs four paid rerolls there. Both use the same local game rules as their respective rosters. The separate level-only stacking check uses seed 10.
+
 ## Guest recovery
 
 Play immediately. **My save** offers a private nickname and optional recovery. A nickname alone cannot restore access. Clearing browser data loses an unlinked guest, whose team defends until beaten or the season ends. The holder list continues to show guest numbers. Neither a name nor an identity enters a game message.
