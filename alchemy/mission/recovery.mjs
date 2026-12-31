@@ -21,7 +21,7 @@ async function device(phone=false) {
   return page;
 }
 async function post(p,path,data,status=200) {
-  const r = await p.request.post(url+'/guest'+path,{headers:{Origin:url},data});
+  const r = await p.request.post(url+'/guest'+path,{headers:{Origin:url,'X-Arena-Season':'1'},data});
   assert.equal(r.status(),status);
   if (status===200) return r.json();
 }

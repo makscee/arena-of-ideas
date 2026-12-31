@@ -20,7 +20,7 @@ const context = async () => {
 const wait = (p, fn) => p.waitForFunction(fn, null, {timeout:90000});
 const state = p => p.evaluate(() => game.state());
 const view = p => p.evaluate(async () => (await fetch('/guest',{method:'POST',
-  headers:{'Content-Type':'application/json'},body:JSON.stringify({player:JSON.parse(gameSetup()).guest.guest})})).json());
+  headers:{'Content-Type':'application/json','X-Arena-Season':'1'},body:JSON.stringify({player:JSON.parse(gameSetup()).guest.guest})})).json());
 async function ready(p) {
   await wait(p, () => globalThis.game?.frames && game.state()?.t > .8);
   await p.evaluate(() => {
@@ -132,11 +132,11 @@ try {
   await ready(first);
   for (const body of [{seed:4954},{run:JSON.parse(prior[0][1]).run},{entropy:42}]) {
     const status = await first.evaluate(async body => (await fetch('/guest',{method:'POST',
-      headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).status,body);
+      headers:{'Content-Type':'application/json','X-Arena-Season':'1'},body:JSON.stringify(body)})).status,body);
     assert.equal(status,400);
   }
   const win = await climb(first);
-  const stats = (ctx,player) => ctx.request.post(url+'/guest/stats',{headers:{Origin:url},data:{player}});
+  const stats = (ctx,player) => ctx.request.post(url+'/guest/stats',{headers:{Origin:url,'X-Arena-Season':'1'},data:{player}});
   const record = async (ctx,player) => {
     const response = await stats(ctx,player);
     assert.equal(response.status(),200);

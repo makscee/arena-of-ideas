@@ -1,35 +1,48 @@
-// Test-only loopback transport. One Rust arena and one private counter per process.
+// Test-only loopback transport. Only the terminal can switch seasons.
 import {createServer} from 'node:http';
-import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
-import {createHash, randomInt} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {randomInt} from 'node:crypto';
 import {once} from 'node:events';
+import {readFileSync} from 'node:fs';
 import {Profiles} from './profiles.mjs';
-import {History, player} from './history.mjs';
+import {History} from './history.mjs';
 import {Records} from './stats.mjs';
-import {Counts} from './counts.mjs';
+import {openSeason} from './season.mjs';
 
 export async function start({walk = false, draw = () => randomInt(2**32), season = 1, now, deliver} = {}) {
+  // Shared seasons never replace the standalone game or its save key.
   const dir = 'target/guest-test';
-  const pages = new Map([['/', 'guest'], ['/local', 'local'], ['/visual-lab', 'visual-lab']].map(([url, name]) =>
-    [url, readFileSync(dir+'/out/'+name+'.html')]));
-  const history = new History(), render = player(readFileSync(dir+'/out/replay.html','utf8'));
-  const engine = spawn('./guest', ['content.json', 'tower.json', ...(walk ? ['--walk'] : [])],
-    {cwd:dir, stdio:['pipe','pipe','inherit']});
-  const pending = [];
-  const lines = createInterface({input:engine.stdout});
-  lines.on('line', line => {
-    const result = JSON.parse(line);
-    if (result.battle) history.record(result.battle, render);
-    pending.shift()(result);
-  });
-  lines.on('close', () => pending.splice(0).forEach(done => done({error:'arena stopped'})));
-  const profiles = new Profiles(now, deliver), records = new Records();
-  const build = createHash('sha256').update(readFileSync(dir+'/guest'))
-    .update(readFileSync(dir+'/content.json')).digest('hex').slice(0,16);
-  const counts = new Counts({build,season,source:walk ? 'walk-fixture' : 'tower-fixture',now});
-  const sweep = setInterval(() => { profiles.expire(); counts.expire(); }, 60_000);
+  const pages = new Map([['/local',readFileSync(dir+'/out/local.html')],
+    ['/visual-lab',readFileSync(dir+'/out/visual-lab.html')]]);
+  let active = await openSeason(dir,season,walk,now);
+  const history = new History(), profiles = new Profiles(now, deliver), records = new Records();
+  const finals = [], reports = [active.counts];
+  const sweep = setInterval(() => { profiles.expire(); for (const c of reports) c.expire(); }, 60_000);
+
+  let switching = false;
+  async function switchSeason(dir) {
+    if (switching || walk) throw Error('Cannot switch this arena now');
+    switching = true;
+    let next;
+    try {
+      next = await openSeason(dir,active.season+1,false,now);
+      // POSTs are paused. All previously accepted turns precede this snapshot
+      // on the same pipe, including commands whose HTTP client disconnected.
+      const {board,unfinished,error} = await active.send('snapshot');
+      if (error) throw Error(error);
+      records.archive(active.season,unfinished);
+      finals.unshift({season:active.season,board});
+      active.stop();
+      active = next;
+      reports.push(active.counts);
+      return active.season;
+    } catch (error) {
+      next?.stop();
+      next?.counts.close();
+      throw error;
+    } finally { switching = false; }
+  }
+
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const fail = code => res.writeHead(code).end();
@@ -48,11 +61,11 @@ export async function start({walk = false, draw = () => randomInt(2**32), season
         return res.writeHead(200, {'Content-Type':'text/html; charset=utf-8','Referrer-Policy':'no-referrer'}).end(html);
       }
       const [path, query] = req.url.split('?');
-      if (path === '/recover' && !query) return res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'}).end(pages.get('/'));
-      if (!pages.has(path)) return fail(404);
+      const page = path === '/' || (path === '/recover' && !query) ? active.guest : pages.get(path);
+      if (!page) return fail(404);
       const seed = new URLSearchParams(query).get('seed');
       if (seed !== null) return res.writeHead(302, {Location:'/local#seed='+encodeURIComponent(seed)}).end();
-      return res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'}).end(pages.get(path));
+      return res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'}).end(page);
     }
     if (req.method !== 'POST' || !['/guest', '/guest/stats', '/guest/profile'].includes(req.url)) return fail(404);
     if (req.headers.origin !== url || req.headers['content-type'] !== 'application/json') return fail(403);
@@ -62,6 +75,9 @@ export async function start({walk = false, draw = () => randomInt(2**32), season
         raw += chunk;
         if (raw.length > 4096) return fail(413);
       }
+      // Check after reading the entire body. A slow upload may span a switch.
+      const {season,counts,render,send} = active;
+      if (switching || req.headers['x-arena-season'] !== String(season)) return fail(409);
       const body = JSON.parse(raw);
       if (!body || Array.isArray(body) || typeof body !== 'object') return fail(400);
       const setCookie = value => res.setHeader('Set-Cookie',
@@ -87,12 +103,10 @@ export async function start({walk = false, draw = () => randomInt(2**32), season
       if (Object.keys(body).length && body.player !== player) return fail(409);
       const opening = !Object.keys(body).length;
       delete body.player;
-      if (engine.exitCode !== null) return fail(503);
       const request = {...body, guest:player, entropy:draw()};
-      const result = await new Promise(done => {
-        pending.push(done);
-        engine.stdin.write(JSON.stringify(request)+'\n');
-      });
+      const result = await send(JSON.stringify(request));
+      if (result.battle) history.record(result.battle,render,season);
+      if (result.board && !request.action && !request.restart && finals.length) result.finals = finals;
       if (result.command) records.commit(season,result);
       try { counts.observe(request.guest,result,opening,request.action); }
       catch { counts.close(); } // Losing reports must not lose a committed turn.
@@ -104,12 +118,12 @@ export async function start({walk = false, draw = () => randomInt(2**32), season
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const url = 'http://127.0.0.1:'+server.address().port;
-  return {url, counts, close() {
+  return {url, switchSeason, get counts() { return active.counts; }, close() {
     clearInterval(sweep);
-    counts.close();
+    for (const c of reports) c.close();
     server.close();
     server.closeAllConnections();
-    engine.stdin.end();
+    active.stop();
   }};
 }
 
@@ -119,15 +133,7 @@ if (import.meta.main) {
   const {tmpdir} = await import('node:os');
   const inbox = mkdtempSync(tmpdir()+'/arena-mail-');
   process.on('exit',()=>rmSync(inbox,{recursive:true,force:true}));
-  const terminal = createInterface({input:process.stdin,output:process.stdout});
   let serial = 0, pending;
-  terminal.on('line',line=>{
-    if (pending && line === 'approve '+serial) {
-      pending();
-      pending = null;
-      console.log('Approved. Confirm in the browser.');
-    }
-  });
   const arena = await start({walk:process.argv.includes('--walk'),
     deliver({method,slot,purpose,player,code,approve}) {
       const label = [method,slot,purpose,player ?? ''].join(' ');
@@ -140,6 +146,19 @@ if (import.meta.main) {
         console.log(label,'· type approve',++serial,'to authorize this request');
       }
     }});
+  const terminal = createInterface({input:process.stdin,output:process.stdout});
+  terminal.on('line',async line=>{
+    if (line.startsWith('season ')) {
+      try { console.log('Now in season',await arena.switchSeason(line.slice(7).trim()),'· reload open tabs'); }
+      catch (error) { console.error('Season unchanged',error.message); }
+      return;
+    }
+    if (pending && line === 'approve '+serial) {
+      pending();
+      pending = null;
+      console.log('Approved. Confirm in the browser.');
+    }
+  });
   terminal.on('SIGINT',()=>process.emit('SIGINT'));
   console.log('Disposable arena', arena.url, '· Ctrl-C to discard');
   process.once('SIGINT', () => { terminal.close(); arena.close(); });

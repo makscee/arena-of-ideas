@@ -355,6 +355,23 @@ fn main() {
     let tower = Tower::load(&content, &fs::read_to_string(args.next().unwrap()).unwrap()).unwrap();
     let mut arena = Arena::new(content, tower, args.next().as_deref() == Some("--walk"));
     for line in io::stdin().lock().lines().map_while(Result::ok) {
+        // Operator only. HTTP input is always serialized as a Request object.
+        // This line follows all accepted commands, even if a response was lost.
+        if line == "snapshot" {
+            let unfinished: HashMap<_, _> = arena
+                .guests
+                .iter()
+                .filter(|(_, g)| !g.run.over)
+                .map(|(id, g)| (id, g.run.floor))
+                .collect();
+            let snapshot = json!({
+                "board":arena.titles, "unfinished":unfinished,
+                "rules":arena.content.rules_version, "content":arena.content.fingerprint(),
+                "engine":option_env!("ARENA_ENGINE").unwrap_or("development"),
+            });
+            println!("{snapshot}");
+            continue;
+        }
         let result = serde_json::from_str(&line)
             .map_err(|_| "invalid command".to_owned())
             .and_then(|req: Request| {
