@@ -138,7 +138,8 @@ try {
   await fresh.locator('#board').tap();
   await fresh.locator('#boards').selectOption({index:1});
   assert.match(await fresh.locator('#floors summary').last().innerText(),/Floor 3 · You/);
-  await capture('Season 1 · final holders');
+  await fresh.locator('#standings').evaluate(panel=>panel.scrollTop=panel.scrollHeight);
+  await capture('Season 1 · final holder on floor 3');
   await fresh.locator('#standings button').tap();
   await fresh.locator('#mine').tap();
   await fresh.locator('#past').selectOption({index:1});
@@ -152,7 +153,10 @@ try {
   await fresh.locator('#stats form button').tap();
   const untouched = [first.report(),second.report()];
   await fresh.locator('#history').tap();
-  await fresh.locator('#battles article').first().waitFor();
+  const boundary = fresh.locator('#battles article').nth(2);
+  await boundary.evaluate(row=>row.scrollIntoView({block:'start'}));
+  assert.match(await boundary.innerText(),/Season 2/);
+  assert.match(await fresh.locator('#battles article').nth(3).innerText(),/Season 1/);
   await capture('History · both seasons');
   const after = await checkReplay(anon,oldUrl,old.firstFight);
   assert.deepEqual(after.original,before.original);
