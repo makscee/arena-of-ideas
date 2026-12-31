@@ -18,9 +18,19 @@ function installPractice(mod, game, iconMasks, hold, persist) {
 
   // The earlier roster listens for gestures on window. Leave its event queue
   // intact and keep the underlying canvas alive while the clock is paused.
-  for (const name of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'keydown']) {
+  for (const name of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
     for (const node of [dialog, openButton]) node.addEventListener(name, (e) => e.stopPropagation());
   }
+  // Repainting a focused SVG control can move focus to the document. Stop
+  // shortcuts there too, before they can queue a shop action on window.
+  document.addEventListener('keydown', (e) => {
+    if (e.code === 'KeyM') return;
+    if (dialog.open || dialog.contains(e.target) || (e.target === openButton && e.code === 'Space'))
+      e.stopPropagation();
+  });
+  const keys = globalThis.gameKeys, hand = globalThis.gameHand;
+  globalThis.gameKeys = () => (dialog.open ? '' : keys());
+  globalThis.gameHand = () => (dialog.open ? new Float32Array() : hand());
   let snapshot, frozenTime, request;
   const time = globalThis.gameTime,
     asked = globalThis.gameAsked,

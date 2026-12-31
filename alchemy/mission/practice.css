@@ -1,7 +1,7 @@
 #practice-open {
   position: absolute;
   top: 4px;
-  right: 48px;
+  right: calc(48px + max(12px, env(safe-area-inset-right, 0px)));
   min-width: 42px;
   min-height: 42px;
   border: 1px solid #536585;

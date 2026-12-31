@@ -75,7 +75,12 @@ async function challenges() {
   const before = await snapshot();
   const priorPosts = posts.slice();
   await help();
-  await press('list');
+  // Repainting replaces the focused SVG control. Even if focus falls back
+  // to the document, shop and battle shortcuts must stay inside the modal.
+  await practice.locator('[data-a=list]').focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('r');
+  await page.keyboard.press('Space');
   assert.match(await practice.textContent(), /0 \/ 6/);
   const moves = [
     [744,177,230,346], [216,346,412,346], [222,177,150,247],

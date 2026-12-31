@@ -191,7 +191,7 @@ const guestView = await (async () => {
     view = snapshot;
     globalThis.guestSend = () => {};
     show();
-    return view;
+    return {...view, local:true};
   }
   if (location.hash || location.search) {
     location.replace('/local'+location.search+location.hash);
