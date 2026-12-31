@@ -3,13 +3,18 @@ import {createServer} from 'node:http';
 import {createInterface} from 'node:readline';
 import {randomInt} from 'node:crypto';
 import {once} from 'node:events';
+import {readFileSync} from 'node:fs';
 import {Profiles} from './profiles.mjs';
 import {History} from './history.mjs';
 import {Records} from './stats.mjs';
 import {openSeason} from './season.mjs';
 
 export async function start({walk = false, draw = () => randomInt(2**32), season = 1, now, deliver} = {}) {
-  let active = await openSeason('target/guest-test',season,walk,now);
+  // Shared seasons never replace the standalone game or its save key.
+  const dir = 'target/guest-test';
+  const pages = new Map([['/local',readFileSync(dir+'/out/local.html')],
+    ['/visual-lab',readFileSync(dir+'/out/visual-lab.html')]]);
+  let active = await openSeason(dir,season,walk,now);
   const history = new History(), profiles = new Profiles(now, deliver), records = new Records();
   const finals = [], reports = [active.counts];
   const sweep = setInterval(() => { profiles.expire(); for (const c of reports) c.expire(); }, 60_000);
@@ -45,7 +50,6 @@ export async function start({walk = false, draw = () => randomInt(2**32), season
     const cookie = 'arena_test_'+server.address().port;
     const token = req.headers.cookie?.split('; ').find(s => s.startsWith(cookie+'='))?.slice(cookie.length+1);
     if (req.method === 'GET') {
-      const {pages} = active;
       if (req.url === '/guest/history') {
         const guest = profiles.player(token);
         if (!guest || req.headers['x-arena-player'] !== String(guest)) return fail(403);
@@ -57,11 +61,11 @@ export async function start({walk = false, draw = () => randomInt(2**32), season
         return res.writeHead(200, {'Content-Type':'text/html; charset=utf-8','Referrer-Policy':'no-referrer'}).end(html);
       }
       const [path, query] = req.url.split('?');
-      if (path === '/recover' && !query) return res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'}).end(pages.get('/'));
-      if (!pages.has(path)) return fail(404);
+      const page = path === '/' || (path === '/recover' && !query) ? active.guest : pages.get(path);
+      if (!page) return fail(404);
       const seed = new URLSearchParams(query).get('seed');
       if (seed !== null) return res.writeHead(302, {Location:'/local#seed='+encodeURIComponent(seed)}).end();
-      return res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'}).end(pages.get(path));
+      return res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'}).end(page);
     }
     if (req.method !== 'POST' || !['/guest', '/guest/stats', '/guest/profile'].includes(req.url)) return fail(404);
     if (req.headers.origin !== url || req.headers['content-type'] !== 'application/json') return fail(403);

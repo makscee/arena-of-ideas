@@ -7,6 +7,8 @@ test "$(scutil --get LocalHostName)" = m4
 export CARGO_TARGET_DIR="$PWD/target"
 cargo test --locked -p arena_alchemy
 cargo test --locked -p arena --bin alchemy --bin visual_lab
+bash alchemy/mission/seasons.sh
+# expect: Seasons OK
 bash alchemy/mission/combined.sh
 bash alchemy/mission/walk.sh
 # expect: each walk ends with Floor 6 OK
@@ -67,18 +69,30 @@ Choose **Visual Lab** on the guest bar or open `/visual-lab` directly without a 
 - **Copy** takes the entire draft. If clipboard access is unavailable, use your device’s Copy command on the selection. **Undo** restores the last edit. **Reset** on an edited unit restores its original expression.
 - The top selector reopens local drafts. The editor’s unit menu starts from the original, as in the old Units menu. Switch to **Right** to edit Fighter independently. Close the tab to return to the same guest run.
 
-## Boundaries for later slices
+## Manual season switch
 
-- The HTTP transport and Rust example have only disposable memory. Omitting `--walk` uses random server seeds. Both modes are test-only. The walk fixes the server draws and the final fight at 6. The ordinary rehearsal starts with ten floors from field 853000. Climbs prefer the last 40 eligible guest lineups on that floor, with a one-in-four chance of a seeded opponent as in the old tower. Above 10 the seed fallback comes from floor 10. Durable accounts, history and season changes belong to later slices.
-- The guest page sends shop commands and a revision. The server applies the Rust rules. Ordinary opponents and RNG stay server-side until battle. The browser runs the film from the committed teams and fight seed. The local game at `/local` retains its own save key. Seeded and tuned links go there. Clearing the guest cookie loses access. The title still defends. Each server process is a separate disposable season.
-- Guest writes carry the current public guest number and shop revision. The private cookie determines access. Fights from 3 carry the displayed floor, title version and challenge decision. A changed version returns a fresh board without committing. Only the last accepted write can be retried against its original revision. The server keeps immutable ordered starts, result, seed, rules version, engine source digest and roster fingerprint for every fight in memory.
+Run `bash alchemy/mission/seasons.sh` from the committed slice on m4. It builds both 90-hero rosters, plays the first one to a title and then floor 8 on a second run, switches to the pinned playtest and recovers the guest. The fixture checks both fights numbered 1, including a local edit and reset after research expiry. Open `target/guest-test/out/seasons.html` for the phone screens.
+
+To repeat by hand after that check, start `node alchemy/mission/server.mjs` without `--walk`. Play a few floors. Keep the tab open. In the **server terminal** enter `season target/season-two` once. Wait for “Now in season 2”.
+
+1. Try to reroll in the old tab. The server refuses it. Reload to start on floor 1 with a fresh seeded tower. The same guest keeps any linked methods.
+2. Open **Holders** and select **Season 1 · final**. Check the original holders and teams. In **My stats** select **Season 1** for the prior record and unfinished floor. Compare **This season** and **Career**.
+3. In **History**, open a season 1 fight. Edit it and reset. The original link still opens the same fight with its original rules, content and engine.
+
+Each switch starts a new Rust process and reporting worker. The server checks the new replay versions before retiring the previous arena. It retains final boards, private records, history and the original replay bundles in memory. Ctrl-C discards every season. Only use builds made by this rehearsal. There is no HTTP switch or schedule.
+
+## Rehearsal boundaries
+
+- The HTTP transport and Rust example have only disposable memory. Omitting `--walk` uses random server seeds. Both modes are test-only. The walk fixes the server draws and the final fight at 6. The ordinary rehearsal starts with ten floors from field 853000. Climbs prefer the last 40 eligible guest lineups on that floor, with a one-in-four chance of a seeded opponent as in the old tower. Above 10 the seed fallback comes from floor 10.
+- The guest page sends shop commands and a revision. The server applies the Rust rules. Ordinary opponents and RNG stay server-side until battle. The browser runs the film from the committed teams and fight seed. The local game at `/local` retains its own save key. Seeded and tuned links go there. Clearing the guest cookie loses access. The title still defends.
+- Guest writes carry the season served with the page, the current public guest number and shop revision. The private cookie determines access. Fights from 3 carry the displayed floor, title version and challenge decision. A changed version returns a fresh board without committing. Only the last accepted write can be retried against its original revision. The server keeps immutable ordered starts, result, seed, rules version, engine source digest and roster fingerprint for every fight in memory.
 - For #206 the server derives test counts from confirmed tower play. The rehearsal no longer asks for analytics permission or accepts browser events. The offline playtest, Visual Lab and replays send no measurement. No live collection or external account integration.
 
 ## My stats
 
 Open **My stats** on the guest bar, then **This season** or **Career**. Runs count at the first saved shop and each committed restart. Best floor is the highest reached. Wins, draws and hero records refer to fights you initiated. Each hero on the field counts once per fight, including both parts of a fusion. The bench stays out. Winning a challenge earns a title. A defense is another player's challenge against your title. A draw holds it. Ordinary matchmaking and fighting your own team add no defenses.
 
-The rehearsal has one season per process. The two tabs agree until a season changes. After the walk, open `target/guest-test/out/my-stats.html` for the same panel using two disposable seasons. Switch tabs to compare three fights with nine. This preview contains no sessions or network requests.
+This season and career agree until a season changes. After the walk, open `target/guest-test/out/my-stats.html` for the same panel using two disposable seasons. Switch tabs to compare three fights with nine. This preview contains no sessions or network requests.
 
 - **#209** · The cookie authenticates `POST /guest/stats` with the current public player number as a stale-tab check. It cannot select another guest. A verified return gives the new session the original player number before Records or Counts sees it. Only a confirmed return calls `counts.login(player)`. Linking never creates a login event. The private `POST /guest/profile` accepts a method and disposable slot, never a provider assertion from the client.
 - **#210** · Reading the scorecard never sends a game command. Keep private summaries out of game snapshots, replay payloads and shared links. Local views and edits never commit.
@@ -88,7 +102,7 @@ The rehearsal has one season per process. The two tabs agree until a season chan
 
 Rust attaches a canonical command only when a revision is committed, including a new guest's initial state. Node removes this metadata from responses. Repeated deliveries have no second command. The private scorecard lives with the save in memory independently of the reporting worker. No writes go to live systems. A stalled worker can lose measurements after 1,024 queued events. `counts.report()` shows submitted and lost counts. A worker failure leaves gameplay and the private record available.
 
-One worker per arena holds an isolated in-memory SQLite database. Walk and ordinary tower fixtures have distinct source labels. All traffic here, including scripts, is test traffic. There is no real-player population to mix with offline estimates. Bots and seeds cannot be certified as real people by this harness.
+One worker per season holds an isolated in-memory SQLite database. Walk and ordinary tower fixtures have distinct source labels. All traffic here, including scripts, is test traffic. There is no real-player population to mix with offline estimates. Bots and seeds cannot be certified as real people by this harness.
 
 - The local, read-only `counts.query(sql, ...params)` accepts SELECTs with bound parameters. It has no HTTP route. `events` holds source, build, season, server time in milliseconds, random person/run/visit keys, sequence, action kind, floor and a JSON projection. No guest number, account name, public battle key, IP, seed, credentials or arbitrary request fields. Exact arrangements can still identify rare fights. Keep rows inside the authorized environment.
 - `data.board` contains ordered field and bench. Each unit contains hero names, trigger and ability tuples (ability, level, parent, direction). `data.fight` contains both ordered starts and the result. `offers` records each dealt shop or reroll, including carried frozen offers flagged as frozen. Picks are taken from the previous offer slot. Action gaps measure elapsed server time including idle periods.
