@@ -285,6 +285,8 @@ The [approved split](https://github.com/makscee/games/issues/203#issuecomment-82
 
 **History and replays (M, approved v3, 2026-12-30)** · “Edit the full starting setup and rerun from the start.” Share a fight anyone can watch and try without signing in. Keep both lineups in order, the seed, result and matching rules, engine and content. Local changes never affect progress, titles, the original fight or measurement.
 
+**Local replay editor (M, 2026-12-31)** · “it should allow editing any part of the battle by tap, we should have a common way of displaying a list of options” and “editor should allow breaking the rules of the game, like adding more than 3 abilities to a unit or placing same color abilities”. Maks approved the branching prototype with “actual constellation with editing directions of each ability”. These choices apply only to local starting positions.
+
 **Work order (M, 2026-12-30)** · “★ Start #210 replay editor and #208 phone prep now. Keep recovery after analytics.”
 
 **Proposal (A)** · The early playtest could include measurement, a Discord invitation and help if ready. A release needs separate approval.

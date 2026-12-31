@@ -18,4 +18,5 @@ cp "$CARGO_TARGET_DIR/release/examples/guest" "$ALCHEMY_TRIAL/guest"
 ARENA_TEST_FIELD="$ALCHEMY_TRIAL" cargo test --quiet --locked --release -p arena_alchemy --example guest -- --ignored
 ALCHEMY_WALK=1 bash alchemy/build.sh
 bash alchemy/mission/visual-lab.sh
+python3 alchemy/mission/replay-portraits.py
 node alchemy/mission/build-replay.mjs

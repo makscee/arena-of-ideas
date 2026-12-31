@@ -109,7 +109,10 @@ struct Resolved {
 }
 
 impl Unit {
-    pub(crate) fn sides<'a>(&self, c: &'a Content, p: i8) -> &'a Sides {
+    pub fn sides<'a>(&self, c: &'a Content, p: i8) -> &'a Sides {
+        if let Some(sides) = c.replay_sides.get(&(self.id, p)) {
+            return sides;
+        }
         if p < 0 {
             &c.triggers[&self.trigger].sides
         } else {
@@ -136,6 +139,30 @@ impl Unit {
             pos.push(q)
         }
         Ok(pos)
+    }
+    /// Local experiments need a drawable, acyclic grid and safe numbers.
+    /// They do not need a legal fusion, a matching house or a donor per node.
+    pub fn validate_replay(&self, c: &Content) -> RulesResult<()> {
+        // Parents and grid coordinates are signed bytes. Leave room for an
+        // open arrow one step beyond the last node.
+        if self.nodes.len() >= i8::MAX as usize
+            || self.looks.is_empty()
+            || self.looks.iter().any(|name| c.hero(name).is_none())
+            || !c.triggers.contains_key(&self.trigger)
+            || self.p > CAP
+            || !(1..=CAP).contains(&self.hp)
+        {
+            return Err("invalid replay unit or constellation size".into());
+        }
+        for (i, n) in self.nodes.iter().enumerate() {
+            if !c.abilities.contains_key(&n.ability)
+                || !(1..=CAP).contains(&n.level)
+                || self.nodes[..i].iter().any(|other| other.key == n.key)
+            {
+                return Err(format!("invalid ability, key or level at node {i}"));
+            }
+        }
+        self.layout(c).map(|_| ())
     }
     pub fn validate(&self, c: &Content) -> RulesResult<()> {
         if self.nodes.is_empty()

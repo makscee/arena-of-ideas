@@ -4,30 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Arena · Battle replay</title>
 <style>
-*{box-sizing:border-box}
-body{margin:0;height:100dvh;background:#000;color:#e2ebff;font:14px/1.4 system-ui;display:grid;grid-template-rows:auto minmax(0,1fr)}
-header,dialog,footer{background:#101425;color:inherit;padding:8px}
-header,footer,.row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-header{justify-content:center}
-strong,h2,button:hover{color:#4fe0c8}
-h2{font-size:16px;margin:6px 0}
-button,select,input{font:inherit;font-size:16px;color:#e2ebff;background:#1a253c;border:1px solid #536585;border-radius:6px;padding:7px;min-height:40px;max-width:100%}
-button,summary{cursor:pointer;touch-action:manipulation}
-summary{color:#b8c9ea;padding:5px 0}
-label select{max-width:min(80vw,22em)}
-button:disabled{opacity:.45}
-main{align-self:center;justify-self:center;aspect-ratio:16/9;width:min(100vw,calc((100dvh - var(--rail,64px))*16/9))}
-canvas{display:block;touch-action:none;outline:none}
-dialog{border:1px solid #536585;border-radius:10px;width:min(960px,96vw);max-width:96vw;max-height:94dvh;padding:0 12px}
-dialog::backdrop{background:#050712c9}
-label{display:grid;gap:2px;color:#b8c9ea;min-width:0}
-input{width:8em}
-section{margin:12px 0}
-article{border-top:1px solid #354159;padding:10px 0}
-.row{margin:5px 0;align-items:flex-end}
-footer{position:sticky;bottom:0;padding:8px 0;border-top:1px solid #536585}
-#error{color:#ffd595;flex:1}
-small{color:#b8c9ea;overflow-wrap:anywhere}
+REPLAY_STYLE
 </style>
 <header>
   <strong id="record"></strong>
@@ -37,15 +14,34 @@ small{color:#b8c9ea;overflow-wrap:anywhere}
   <button id="reset" disabled>Reset</button>
 </header>
 <main><canvas id="arena" tabindex="0"></canvas></main>
-<dialog id="editor">
-  <h2>Local copy · Starting teams</h2>
-  <div>Front to back. Replace a unit or edit its starting stats and connections. One ability per colour.</div>
-  <details><summary>Fight versions</summary><small id="versions"></small></details>
-  <div id="setup"></div>
+<dialog id="editor" aria-label="Battle sandbox">
+  <nav>
+    <button id="teams">‹ Teams</button>
+    <strong id="title"></strong>
+    <button id="seed">Seed</button>
+    <button id="undo">Undo</button>
+    <button id="restore">Reset</button>
+  </nav>
+  <div id="grid">
+    <div id="lineups"></div>
+    <div id="left">
+      <div id="path"><div id="space"></div></div>
+      <div class="foot">
+        <button class="stat" id="power"></button>
+        <button id="face"></button>
+        <button class="stat" id="hp"></button>
+      </div>
+    </div>
+    <div id="options">
+      <div id="heading"></div>
+      <input id="search" type="search" autocomplete="off">
+      <div id="choices"></div>
+    </div>
+  </div>
   <footer>
-    <button id="run">Rerun from start</button>
     <button id="cancel">Cancel</button>
     <span role="alert" id="error"></span>
+    <button id="run">▶ Rerun from start</button>
   </footer>
 </dialog>
 <script type="module">
@@ -56,7 +52,7 @@ const el = id => document.getElementById(id);
 const editor = el('editor'), stage = document.querySelector('main');
 const outcome = w => ({A:'Attack won', B:'Defense won', draw:'Draw'})[w];
 el('record').textContent = 'Floor '+original.floor+' · Original: '+outcome(original.winner);
-el('versions').textContent = 'Rules '+versions.rules+' · Roster '+versions.content+' · Engine '+versions.engine;
+const versionsText = 'Rules '+versions.rules+' · Roster '+versions.content+' · Engine '+versions.engine;
 new ResizeObserver(([e]) => document.body.style.setProperty('--rail',e.target.offsetHeight+'px'))
   .observe(document.querySelector('header'));
 
@@ -100,154 +96,14 @@ function replay(fight) {
   mod.check_replay(JSON.stringify(fight));
   current = fight;
   trace = null;
-  pending = JSON.stringify({...table,battle:fight});
+  pending = JSON.stringify({...table,sandbox:true,battle:fight});
 }
 el('play').onclick = () => replay(current);
 el('reset').onclick = () => replay(original);
 
-// Keep a separate, cancelable draft. Node order is topological: a branch
-// can start on the trigger or any preceding ability with an available side.
-let draft, nextKey;
-const heroes = [...content.heroes].sort((a,b) => a.name.localeCompare(b.name));
-const byName = new Map(heroes.map(h=>[h.name,h]));
-const roster = heroes.map(h => [h.name,h.name.replaceAll('_',' ')]);
-const options = dict => Object.entries(dict).map(([k,v])=>[k,v.name]);
-const targets = {self:'Self',same:'Same target',source:'Source',ally:'Random ally',enemy:'Random enemy',front:'Front enemy'};
-function add(root, tag, text = '') {
-  const e = document.createElement(tag);
-  e.textContent = text;
-  root.append(e);
-  return e;
-}
-function row(root) {
-  const line = add(root,'div');
-  line.className = 'row';
-  return line;
-}
-function button(root, name, action, disabled = false) {
-  const btn = add(root,'button',name);
-  btn.disabled = disabled;
-  btn.onclick = () => { action(); draw(); };
-}
-function select(root, title, values, value, change) {
-  const s = add(add(root,'label',title),'select');
-  s.setAttribute('aria-label',title);
-  for (const [k,v] of values) s.add(new Option(v,k));
-  s.value = value;
-  if (change) s.onchange = () => { change(s.value); draw(); };
-  return s;
-}
-function number(root, title, obj, key, min, max = 1000000000) {
-  const input = add(add(root,'label',title),'input');
-  Object.assign(input,{type:'number',inputMode:'numeric',min,max,required:true,value:obj[key]});
-  input.oninput = () => obj[key] = input.value === '' ? '' : input.valueAsNumber;
-}
-function base(name) {
-  const h = byName.get(name);
-  const id = nextKey++;
-  return {id,looks:[name],p:h.p,hp:h.hp,trigger:h.trigger,battles:0,
-    nodes:[{key:id,ability:h.ability,level:h.level,parent:-1,dir:h.side}]};
-}
-function sources(u, i) {
-  const choices = [];
-  for (let p = -1; p < i; p++) {
-    const src = p < 0 ? content.triggers[u.trigger] : content.abilities[u.nodes[p].ability];
-    for (const [dir,target] of Object.entries(src.sides)) {
-      choices.push([p+':'+dir,(p < 0 ? 'Trigger' : (p+1)+' '+src.name)+' · '+dir+' → '+targets[target]]);
-    }
-  }
-  return choices;
-}
-function unit(root, team, u, i) {
-  const box = add(root,'article');
-  const bar = row(box);
-  add(bar,'strong',(i+1)+' · '+u.looks.join(' + ').replaceAll('_',' '));
-  const replace = select(bar,'Hero to use',roster,u.looks[0]);
-  button(bar,'Replace',()=>team[i]=base(replace.value));
-  button(bar,'Earlier',()=>team.splice(i-1,0,...team.splice(i,1)),!i);
-  button(bar,'Later',()=>team.splice(i+1,0,...team.splice(i,1)),i===team.length-1);
-  button(bar,'Remove',()=>team.splice(i,1));
-  const stats = row(box);
-  number(stats,'Power',u,'p',0);
-  number(stats,'HP',u,'hp',1);
-  select(stats,'Trigger',options(content.triggers),u.trigger,v=>u.trigger=v);
-  u.nodes.forEach((n,j) => {
-    const branch = row(box);
-    select(branch,'Ability '+(j+1),options(content.abilities),n.ability,v=>n.ability=v);
-    number(branch,'Level',n,'level',1);
-    const from = sources(u,j), at = n.parent+':'+n.dir;
-    if (!from.some(([v])=>v===at)) from.unshift([at,'Choose a target']);
-    select(branch,'Branch & target',from,at,v=>{
-      const [parent,dir] = v.split(':');
-      Object.assign(n,{parent:Number(parent),dir});
-    });
-    if (j) button(branch,'Move up',()=>{
-      // Keep references to the same parent after swapping independent nodes.
-      [u.nodes[j-1],u.nodes[j]] = [u.nodes[j],u.nodes[j-1]];
-      for (const child of u.nodes) {
-        if (child.parent === j) child.parent--;
-        else if (child.parent === j-1) child.parent++;
-      }
-    },n.parent === j-1);
-    button(branch,'Remove ability',()=>{
-      u.nodes.splice(j,1);
-      u.looks.splice(j,1);
-      if (n.key === u.id) u.id = u.nodes[0].key;
-      for (const child of u.nodes) {
-        if (child.parent === j) child.parent = -1;
-        else if (child.parent > j) child.parent--;
-      }
-    },u.nodes.length===1);
-  });
-  if (u.nodes.length < content.max_abilities) {
-    const fusion = row(box);
-    const colours = u.nodes.map(n=>content.abilities[n.ability].colour);
-    const available = roster.filter(([name])=>!colours.includes(content.abilities[byName.get(name).ability].colour));
-    const choice = select(fusion,'Fuse from',available,available[0][0]);
-    button(fusion,'Add ability',()=>{
-      const extra = base(choice.value);
-      const n = extra.nodes[0];
-      n.parent = u.nodes.length-1;
-      n.dir = 'U';
-      u.nodes.push(n);
-      u.looks.push(extra.looks[0]);
-    });
-  }
-}
-function draw() {
-  const root = el('setup');
-  root.replaceChildren();
-  el('error').textContent = '';
-  number(row(root),'Fight seed',draft,'seed',0,4294967295);
-  for (const [key,label] of [['a','Attacker'],['b','Defender']]) {
-    const team = draft[key], section = add(root,'section');
-    const bar = row(section);
-    add(bar,'h2',label+' · '+team.length+'/'+content.team_size);
-    button(bar,'Clear',()=>team.length=0);
-    button(bar,'Restore side',()=>draft[key]=structuredClone(original[key]));
-    team.forEach((u,i)=>unit(section,team,u,i));
-    if (team.length < content.team_size) {
-      const line = row(section);
-      const hero = select(line,'Hero',roster,roster[0][0]);
-      button(line,'Add unit',()=>team.push(base(hero.value)));
-    }
-  }
-}
-el('edit').onclick = () => {
-  draft = structuredClone(current);
-  nextKey = 1+Math.max(0,...[original,draft].flatMap(f=>[...f.a,...f.b].flatMap(u=>u.nodes.map(n=>n.key))));
-  draw();
-  editor.showModal();
-  editor.scrollTop = 0;
-};
-el('cancel').onclick = () => editor.close();
-el('run').onclick = () => {
-  for (const input of editor.querySelectorAll('input')) if (!input.reportValidity()) return;
-  try {
-    replay(draft);
-    editor.close();
-  } catch (e) { el('error').textContent = String(e); }
-};
+const art = REPLAY_ART;
+REPLAY_EDITOR
+
 const bytes = Uint8Array.from(atob('REPLAY_WASM'), c => c.charCodeAt(0));
 const wasm = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
 const mod = await import('data:text/javascript;base64,REPLAY_JS');

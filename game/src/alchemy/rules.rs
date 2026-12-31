@@ -90,16 +90,13 @@ fn spot(s: &al::Spot) -> [i32; 2] {
     [s[0] as i32, s[1] as i32]
 }
 /// The part whose side decides whom this one touches, with the target's own word.
-fn decides(u: &al::Unit, mut parent: i8, mut dir: al::Side, reach: &al::Reach) -> String {
+fn decides(c: &al::Content, u: &al::Unit, mut parent: i8, mut dir: al::Side, reach: &al::Reach) -> String {
     if reach.who == al::Target::Other && reach.side == al::Affinity::Us {
         return "split:other-ally".into();
     }
     loop {
-        let (part, sides) = if parent < 0 { (key(u.trigger), &rules().triggers[&u.trigger].sides) } else {
-            let a = u.nodes[parent as usize].ability;
-            (key(a), &rules().abilities[&a].sides)
-        };
-        let to = sides[&dir];
+        let part = if parent < 0 { key(u.trigger) } else { key(u.nodes[parent as usize].ability) };
+        let to = u.sides(c, parent)[&dir];
         if parent < 0 || to != al::Target::Same || matches!(part.as_str(), "treant" | "reanimate") {
             return format!("{part}:{}", to.word());
         }
@@ -107,7 +104,10 @@ fn decides(u: &al::Unit, mut parent: i8, mut dir: al::Side, reach: &al::Reach) -
     }
 }
 pub fn view(u: &al::Unit) -> ShopUnit {
-    let v = u.view(rules());
+    view_in(rules(), u)
+}
+pub fn view_in(c: &al::Content, u: &al::Unit) -> ShopUnit {
+    let v = u.view(c);
     let index = |k: Option<u32>| k.map_or(-1, |k| u.nodes.iter().position(|n| n.key == k).unwrap() as i8);
     ShopUnit {
         id: u.id.to_string(),
@@ -124,8 +124,8 @@ pub fn view(u: &al::Unit) -> ShopUnit {
             dir: key(n.node.dir),
             who: n.reach.who.word().into(),
             foe: n.reach.side == al::Affinity::Foe,
-            whom: decides(u, n.node.parent, n.node.dir, &n.reach),
-            every: u.repeated_by_in(rules(), i).and_then(|k| u.nodes.iter().find(|n| n.key == k)).map_or(String::new(), |n| key(n.ability)),
+            whom: decides(c, u, n.node.parent, n.node.dir, &n.reach),
+            every: u.repeated_by_in(c, i).and_then(|k| u.nodes.iter().find(|n| n.key == k)).map_or(String::new(), |n| key(n.ability)),
         }).collect(),
         spots: v.spots.iter().map(spot).collect(),
         arrows: v.arrows.iter().map(|a| Arrow {
@@ -133,7 +133,7 @@ pub fn view(u: &al::Unit) -> ShopUnit {
             dir: key(a.dir),
             at: spot(&a.at),
             foe: a.reach.side == al::Affinity::Foe,
-            says: if a.reach.same { "same".into() } else { decides(u, index(a.from), a.dir, &a.reach) },
+            says: if a.reach.same { "same".into() } else { decides(c, u, index(a.from), a.dir, &a.reach) },
             free: a.free,
         }).collect(),
         raw: u.clone(),
@@ -169,11 +169,15 @@ pub fn without(u: &ShopUnit, node: u32) -> Option<ShopUnit> {
 pub fn shift(u: &ShopUnit, node: u32, to: To) -> Option<ShopUnit> {
     u.raw.move_ability(rules(), node, to).ok().map(|u| view(&u))
 }
-pub fn links(team: &[al::Unit]) -> Vec<Link> {
-    al::links(rules(), team).into_iter().map(|l| Link { from: l.from.to_string(), node: l.node.to_string(), to: l.to.to_string(), trigger: key(l.trigger), maybe: l.maybe }).collect()
+pub fn links(c: &al::Content, team: &[al::Unit]) -> Vec<Link> {
+    al::links(c, team).into_iter().map(|l| Link { from: l.from.to_string(), node: l.node.to_string(), to: l.to.to_string(), trigger: key(l.trigger), maybe: l.maybe }).collect()
 }
 /// The fight's log as the score reads it.
+#[cfg(test)]
 pub fn battle(f: &al::Fight, teams: [&[al::Unit]; 2]) -> Battle {
+    battle_in(rules(), f, teams)
+}
+pub fn battle_in(c: &al::Content, f: &al::Fight, teams: [&[al::Unit]; 2]) -> Battle {
     let mut b: Battle = serde_json::from_value(serde_json::to_value(f).expect("fight")).expect("fight log");
     for e in &mut b.events {
         // Fatigue lands like any other slam.
@@ -184,7 +188,7 @@ pub fn battle(f: &al::Fight, teams: [&[al::Unit]; 2]) -> Battle {
     }
     let raw = teams.iter().flat_map(|t| t.iter());
     for (u, r) in b.units.iter_mut().zip(raw) {
-        for (n, v) in u.nodes.iter_mut().zip(view(r).nodes) {
+        for (n, v) in u.nodes.iter_mut().zip(view_in(c, r).nodes) {
             n.whom = v.whom;
             n.every = v.every;
             n.side = if v.foe { "foe" } else { "us" }.into();

@@ -32,6 +32,7 @@ async function ready(p) {
 async function example() {
   const browser = await launch();
   const p = await browser.newPage(phone);
+  p.setDefaultTimeout(5000);
   try {
     await watch(p);
     const network = [];
@@ -46,15 +47,30 @@ async function example() {
       assert.deepEqual([cleanse.from.a,cleanse.level,cleanse.a,cleanse.targets[0].plague,cleanse.after.A1.plague],[10,3,13,10,0]);
     }
     const edit = ()=>p.locator('#edit').tap();
-    const [left,right] = [0,1].map(i=>p.locator('section').nth(i));
+    const [left,right] = ['a','b'].map(i=>p.locator('#team-'+i));
     const tap = (root,name)=>root.getByRole('button',{name,exact:true}).tap();
+    const choice = text=>p.locator('#choices button').filter({hasText:text}).first().tap();
+    const press = id=>p.locator('#'+id).tap();
+    const tile = name=>tap(p.locator('#space'),name);
+    const arrow = name=>p.locator('#space .arrow[aria-label^="Move '+name+' ·"]').first().tap();
+    const plus = dir=>p.locator('#space .add[aria-label*="· '+dir+' ·"]').tap();
+    const number = async value=>{
+      await p.locator('.num input').fill(String(value));
+      await press('choices .apply');
+    };
+    const find = async name=>{
+      await p.locator('#search').fill(name);
+      await choice(name);
+    };
     await edit();
-    await tap(left.locator('article').nth(2),'Remove');
+    await tap(left,'Nurse');
+    await choice('Remove');
     const without = await run(p,'run');
     assert(!without.units.some(u=>u.id==='A3'));
     assert.notDeepEqual(without,start);
     await edit();
-    await right.getByLabel('HP').first().fill('47');
+    await right.locator('.stats button:last-child').first().tap();
+    await number(47);
     const other = await run(p,'run');
     assert.equal(other.events[0].after.B1.hp,47);
     assert(!other.units.some(u=>u.id==='A3'));
@@ -73,27 +89,30 @@ async function example() {
       await tap(side,'Clear');
       assert.equal(await side.locator('article').count(),0);
       for (const h of ['Keeper','Bolla']) {
-        await side.getByLabel('Hero',{exact:true}).selectOption(h);
-        await tap(side,'Add unit');
+        await tap(side,'+ Unit');
+        await find(h);
       }
-      await tap(side.locator('article').last(),'Earlier');
-      const first = side.locator('article').first();
-      await first.getByLabel('Power').fill('13');
-      await first.getByLabel('Trigger',{exact:true}).selectOption('strike');
-      await first.getByLabel('Ability 1').selectOption('shot');
-      await first.getByLabel('Level').fill('7');
-      await first.getByLabel('Branch & target').selectOption('-1:R');
-      await first.getByLabel('Fuse from').selectOption('Keeper');
-      await tap(first,'Add ability');
-      await first.getByLabel('Branch & target').nth(1).selectOption('0:U');
+      await tap(side,'Bolla');
+      await choice('Earlier');
+      const first=side.locator('article').first();
+      await first.locator('.stats button').first().tap();
+      await number(13);
+      await choice('Change trigger');
+      await find('Strike');
+      await tile('Grow');
+      await choice('Change ability');
+      await find('Magic Missile');
+      await press('space .level');
+      await number(7);
+      await arrow('Magic Missile');
+      await choice('Right');
+      await plus('Up');
+      await choice('Fuse from hero');
+      await find('Keeper');
+      await press('teams');
     }
-    await p.getByLabel('Fight seed').fill('4294967295');
-    const branches = left.getByLabel('Branch & target');
-    await branches.nth(1).selectOption('-1:R');
-    await p.locator('#run').tap();
-    await p.getByText(/occupied grid spot/).waitFor();
-    assert.deepEqual(await trace(p),start);
-    await branches.nth(1).selectOption('0:U');
+    await press('seed');
+    await number(4294967295);
     const rebuilt = await run(p,'run');
     assert.equal(rebuilt.seed,4294967295);
     for (const id of ['A1','B1']) {
@@ -105,9 +124,45 @@ async function example() {
     }
     assert.deepEqual(await run(p,'play'),rebuilt);
     assert.deepEqual(await run(p,'reset'),start);
+    // Build the approved fork on a portrait phone. Two teal abilities, an
+    // extra branch, and two copies of Shield must all reach the real engine.
+    await p.setViewportSize({width:390,height:844});
+    await edit();
+    await tap(left.locator('article').last(),'Cleanse');
+    await plus('Left');await find('Shield');
+    await plus('Up');await find('Vitality');
+    await tile('Cleanse');await plus('Right');await find('Magic Missile');
+    await arrow('Shield');await choice('Same target');
+    await press('undo');
+    await arrow('Shield');await choice('Swap with Magic Missile');
+    await press('undo');
+    await tile('Cleanse');await plus('Up');await find('Shield');
+    // The top Shield's left cell is occupied by Vitality.
+    assert.equal(await p.locator('#choices button').filter({hasText:'Blocked'}).count(),1);
+    await tile('Cleanse');await arrow('Magic Missile');
+    await choice('Change target');await choice('Front enemy');
+    await p.locator('#space .root').tap();await choice('Change trigger');await find('Battle Start');
+    const fork=await run(p,'run');
+    const nurse=fork.units.find(u=>u.id==='A3');
+    assert.deepEqual(nurse.spots,[[0,-1],[-1,-1],[-1,-2],[1,-1],[0,-2]]);
+    assert.equal(nurse.nodes.length,5);
+    const shot=fork.events.find(e=>e.unit==='A3'&&e.ability==='shot');
+    assert.match(shot.targets[0].unit,/^B/);
+    assert.deepEqual(await run(p,'play'),fork);
+    await edit();
+    await tap(left.locator('article').last(),'Cleanse');
+    await arrow('Magic Missile');await choice('Change target');await choice('Self');
+    const self=await run(p,'run');
+    assert.equal(self.events.find(e=>e.unit==='A3'&&e.ability==='shot').targets[0].unit,'A3');
+    await edit();
+    await tap(left.locator('article').last(),'Cleanse');
+    await choice('Remove branch');
+    await press('cancel');
+    assert.deepEqual(await run(p,'play'),self);
+    assert.deepEqual(await run(p,'reset'),start);
     assert.deepEqual(errors,[]);
     assert.deepEqual(network,[]);
-    console.log('Replay OK: native trace, both sides, branches, invalid target, seed and exact reset',record.content);
+    console.log('Replay OK: native trace, both sides, forks, swaps, repeated colours, overrides, seed and exact reset',record.content);
   } catch (e) {
     console.error(await p.locator('body').innerText().then(s=>s.slice(0,600)));
     throw e;
@@ -151,7 +206,8 @@ export async function history(guest, returned, counts) {
     const original = await ready(p);
     assert.equal(original.winner,returned.defense.winner);
     await p.locator('#edit').tap();
-    await p.locator('article').first().getByLabel('HP').fill('301');
+    await p.locator('#team-a .stats button:last-child').first().tap();
+    await p.locator('.num input').fill('301');
     assert.equal((await run(p,'run')).events[0].after.A1.hp,301);
     assert.deepEqual(await run(p,'reset'),original);
     assert.deepEqual(await anon.storageState({indexedDB:true}),{cookies:[],origins:[]});
