@@ -18,13 +18,23 @@ export async function report(counts, cutoff = Date.now()) {
     const d = JSON.parse(data);
     if (kind === 'Rejected' && d.action) tally(rejected,d.action);
     if (['Rejected','TitleChanged','Login'].includes(kind)) continue;
-    if (!people.has(person)) people.set(person,{days:new Set(),runs:0});
+    if (!people.has(person)) people.set(person,{days:new Set(),started:false});
     const p = people.get(person);
-    if (kind === 'Open') continue; // Viewing a save alone isn't another play day.
+    if (kind === 'Open') {
+      // Only the first reload after Restart belongs to that command.
+      const r = runs.get(run);
+      if (r?.reload) {
+        r.visit = visit;
+        r.last = at;
+        r.reload = false;
+      }
+      continue; // Viewing a save alone isn't another play day.
+    }
     if (!runs.has(run)) {
-      runs.set(run,{run,start:at,last:at,visit,actions:0,fights:0,over:false,restart:kind === 'Restart'});
-      if (kind === 'Start' || kind === 'Restart') {
-        p.runs++;
+      runs.set(run,{run,start:at,last:at,visit,fights:0,over:false,reload:kind === 'Restart'});
+      // A restart can outlive the original Start in the rolling window.
+      if (kind === 'Start') p.started = true;
+      if (kind === 'Restart') {
         if (p.battled) p.repeat = true;
         if (p.previous) {
           if (!p.previous.over) p.previous.restarted = true;
@@ -35,8 +45,7 @@ export async function report(counts, cutoff = Date.now()) {
     const r = runs.get(run);
     // Each run contributes at most one return window, from its first
     // observed interruption to its next committed action in a new visit.
-    // Restart automatically reloads the shop before the first move.
-    if (r.visit !== visit && !r.pause && (!r.restart || r.actions)) {
+    if (r.visit !== visit && !r.pause) {
       r.pause = {at:r.last,gap:at-r.last};
     }
     r.last = at;
@@ -45,7 +54,7 @@ export async function report(counts, cutoff = Date.now()) {
     r.over = d.over;
     p.previous = r;
     if (kind !== 'Start' && kind !== 'Restart') {
-      r.actions++;
+      r.reload = false;
       p.days.add(Math.floor(at/day));
     }
     if (d.options?.moves) moves.add(run);
@@ -53,14 +62,14 @@ export async function report(counts, cutoff = Date.now()) {
     if (kind === 'MoveAbility' && moves.has(run)) usedMove.add(run);
     if (kind === 'Seal' && fusions.has(run)) usedFusion.add(run);
     for (const offer of d.offers ?? []) if (offer) tally(offered,offer[0]);
-    if (d.pick) { tally(picked,d.pick); if (p.runs) p.bought = true; }
+    if (d.pick) { tally(picked,d.pick); if (p.started) p.bought = true; }
     if (d.fight) {
       r.fights++;
       if (p.bought) p.battled = true;
     }
   }
 
-  const profiles = [...people.values()].filter(p => p.runs);
+  const profiles = [...people.values()].filter(p => p.started);
   const n = predicate => profiles.filter(predicate).length;
   const bought = n(p=>p.bought), battled = n(p=>p.battled);
   const repeat = n(p=>p.repeat);
@@ -93,7 +102,7 @@ export async function report(counts, cutoff = Date.now()) {
 }
 
 // A saved read-only question for an agent, with a reproducible text graph.
-export async function winsByFloor(counts, cutoff) {
+export async function winsByFloor(counts, cutoff = Date.now()) {
   const rows = await counts.query(`SELECT source,build,season,floor,count(*) AS fights,
       sum(json_extract(data,'$.fight.winner')='A') AS wins
     FROM events WHERE kind='StartFight' AND at<=?

@@ -23,6 +23,7 @@ export class Counts {
     const worker = this.#writer = new Worker(new URL('./writer.mjs',import.meta.url),
       {workerData:{build,season,source,file}});
     worker.on('message', ({id,rows,error,writeMs,bytes}) => {
+      if (!this.#writer) return;
       if (!id) {
         if (writeMs !== undefined) {
           this.#samples.push(writeMs);
@@ -32,7 +33,7 @@ export class Counts {
         if (error) this.#lost++;
         return;
       }
-      this.#bytes = bytes;
+      if (bytes !== undefined) this.#bytes = bytes;
       const job = this.#pending.get(id);
       this.#pending.delete(id);
       if (job) error ? job.reject(Error(error)) : job.resolve(rows);
@@ -83,16 +84,25 @@ export class Counts {
     this.#writer.postMessage({event:{at,person:p.person,run:p.run,visit:p.visit,kind,floor,data}});
   }
 
+  #profile(player,now) {
+    let p = this.#people.get(player);
+    if (!p || now >= p.until) {
+      p = {person:randomUUID(),run:randomUUID(),visit:randomUUID(),until:now+retention};
+      this.#people.set(player,p);
+    }
+    return p;
+  }
+
   // Only for a verified recovery on the same game profile (#209).
   login(player) {
-    const p = this.#people.get(player), now = this.#now();
-    if (p && now < p.until) this.#emit(p,now,'Login',null,{});
+    const now = this.#now();
+    this.#emit(this.#profile(player,now),now,'Login',null,{});
   }
 
   observe(player, result, opening, attempted) {
     const now = this.#now();
-    let p = this.#people.get(player);
     if (result.error || result.changed) {
+      const p = this.#people.get(player);
       if (p && now < p.until) {
         const action = attempted?.MoveAbility ? 'MoveAbility' : attempted?.Fuse ? 'Fuse' : null;
         this.#emit(p,now,result.changed ? 'TitleChanged' : 'Rejected',p.floor,{action});
@@ -102,10 +112,7 @@ export class Counts {
     const {command,run,battle,options} = result;
     // A replay of the last response has a battle but no new Rust command.
     if (!command && !opening) return;
-    if (!p || now >= p.until) {
-      p = {person:randomUUID(),run:randomUUID(),visit:randomUUID(),until:now+retention};
-      this.#people.set(player,p);
-    }
+    const p = this.#profile(player,now);
     if (opening) p.visit = randomUUID();
     let kind = !command ? 'Open' : typeof command === 'string' ? command : Object.keys(command)[0];
     const data = {over:run.over,gold:run.gold,lives:run.lives,shop:run.floor};

@@ -50,6 +50,7 @@ test('projected events, duplicate delivery, days, distinct restarts, read-only S
   assert.equal(r.unfinished,1);
   assert.equal(r.lengths[0].state,'restarted');
   assert.match(await winsByFloor(c,day+20),/floor 1 █+ 1\/1/);
+  assert.match(await winsByFloor(c),/floor 1 █+ 1\/1/);
   const events = await c.query('SELECT * FROM events');
   assert.doesNotMatch(JSON.stringify(events),/guest|attacker|defender|seed|secret|entropy|cookie|profile|email|token|username|\\?"id\\?"/i);
   assert.equal(new Set(events.map(e=>e.person)).size,1);
@@ -134,4 +135,58 @@ test('a verified profile plays on a second device, with no identity payload or d
   assert.equal(r.funnel.firstShopServed,1);
   assert.equal(r.funnel.anotherPlayDay.count,1);
   assert.deepEqual(await c.query('SELECT count(DISTINCT visit) visits FROM events'),[{visits:2}]);
+});
+
+test('a surviving restart never becomes a new first shop after the start expires',async t=>{
+  const {send,read} = fixture(t);
+  send(start);
+  send(buy,100);
+  send(fight,200);
+  send({...start,command:'Restart'},300);
+  const r = await read(retention);
+  assert.equal(r.funnel.firstShopServed,0);
+  assert.deepEqual(r.funnel.buy,{count:0,denominator:0});
+  assert.equal(r.fights,1);
+  assert.equal(r.lengths[0].state,'restarted');
+  send({...start,command:'Restart'},retention+1);
+  assert.equal((await read(retention+2)).funnel.firstShopServed,0);
+});
+
+test('restart absorbs its immediate reload, but a later visit before buying is a return',async t=>{
+  const {send,read} = fixture(t);
+  send(start);
+  send({...start,command:'Restart'},100);
+  send({run},200);
+  // A second player just uses the automatically reloaded shop and finishes.
+  send(start,200,9);
+  send({...start,command:'Restart'},300,9);
+  send({run},400,9);
+  send(buy,500,9);
+  send({...fight,run:{...fight.run,over:true}},600,9);
+  send({run},2*hour);
+  send(buy);
+  send({...fight,run:{...fight.run,over:true}});
+  const r = await read(7*day+200);
+  assert.deepEqual(r.returns,{
+    '1h':{count:0,denominator:1},'24h':{count:1,denominator:1},'7d':{count:1,denominator:1}
+  });
+  assert.equal(r.funnel.anotherPlayDay.count,0);
+});
+
+test('confirmed login can precede play, including after the research key expires',async t=>{
+  const {c,send,read} = fixture(t);
+  c.login(7);
+  send(start);
+  assert.equal((await read(0)).logins,1);
+  const people = () => c.query('SELECT DISTINCT person FROM events');
+  const first = await people();
+  assert.equal(first.length,1);
+  await read(retention);
+  c.login(7);
+  send({run},retention+1);
+  send(buy);
+  assert.equal((await read(retention+2)).logins,1);
+  const next = await people();
+  assert.equal(next.length,1);
+  assert.notDeepEqual(next,first);
 });
