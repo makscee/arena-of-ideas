@@ -48,6 +48,17 @@ Let them think aloud. Do not demonstrate the gesture, show the approval film or 
 
 For the observer, success means independently moving Keeper’s owned Shield, predicting Bolla and noticing the gain of 4 Shield. The pinned second 90 offers Keeper immediately on floor two at seed 4954. The earlier 90 needs four paid rerolls there. Both use the same local game rules as their respective rosters. The separate level-only stacking check uses seed 10.
 
+## Guest recovery
+
+Play immediately. **My save** offers a private nickname and optional recovery. A nickname alone cannot restore access. Clearing browser data loses an unlinked guest, whose team defends until beaten or the season ends. The holder list continues to show guest numbers. Neither a name nor an identity enters a game message.
+
+1. Run the loopback server above in an interactive terminal. Choose **My save**, then **Discord** with test identity A. Approve the numbered request in the server terminal and press **Confirm** in the game. This simulates the provider's approval without joining Discord. **Cancel** discards the attempt and keeps the shop.
+2. **Email** uses a fresh six-digit code. Open the private simulated mailbox file named in the terminal. **Telegram** uses the same approval step as Discord. Each proof works once within five minutes and only in the requesting browser. A wrong or early submission needs a fresh proof.
+3. In a separate browser profile on the same host, open the printed address with `/recover` appended **before** starting a guest. Verify any linked method again. Check the same shop and **My stats**. Recovery refuses to overwrite an existing browser save. Trying to link A from a rival guest also preserves both saves.
+4. Close with Ctrl-C to discard all fixtures. The two test identities per method represent separate disposable accounts. No real mail, bot, provider configuration, invitations or external callbacks. The terminal handles one pending provider approval at a time.
+
+`node alchemy/mission/recovery.mjs` after building exercises separate phone and laptop browser contexts. It writes the offline walkthrough to `target/guest-test/out/recovery.html`. The two devices share a loopback server. This rehearsal has no durable accounts.
+
 ## Battle history and local replay
 
 Open **History** in the guest bar. Filter **Attacks** or **Defenses**. In the return walk the first guest has six attacks and one defense. The defense names the guest who took floor 6. **Watch & edit** opens that exact start in a new tab. **Copy link** works in another browser on the same machine while the disposable arena runs. **Save replay** downloads a self-contained HTML file anyone can open offline, including after the server stops. Both share the original fight, even after local changes.
@@ -78,10 +89,10 @@ Choose **Visual Lab** on the guest bar or open `/visual-lab` directly without a 
 
 ## Boundaries for later slices
 
-- The HTTP transport and Rust example have only disposable memory. Omitting `--walk` uses random server seeds. Both modes are test-only. The walk fixes the server draws and the final fight at 6. The ordinary rehearsal starts with ten floors from field 853000. Climbs prefer the last 40 eligible guest lineups on that floor, with a one-in-four chance of a seeded opponent as in the old tower. Above 10 the seed fallback comes from floor 10. Accounts, durable history and season changes belong to later slices.
+- The HTTP transport and Rust example have only disposable memory. Omitting `--walk` uses random server seeds. Both modes are test-only. The walk fixes the server draws and the final fight at 6. The ordinary rehearsal starts with ten floors from field 853000. Climbs prefer the last 40 eligible guest lineups on that floor, with a one-in-four chance of a seeded opponent as in the old tower. Above 10 the seed fallback comes from floor 10. Durable accounts, history and season changes belong to later slices.
 - The guest page sends shop commands and a revision. The server applies the Rust rules. Ordinary opponents and RNG stay server-side until battle. The browser runs the film from the committed teams and fight seed. The local game at `/local` retains its own save key. Seeded and tuned links go there. Clearing the guest cookie loses access. The title still defends. Each server process is a separate disposable season.
 - Guest writes carry the current public guest number and shop revision. The private cookie determines access. Fights from 3 carry the displayed floor, title version and challenge decision. A changed version returns a fresh board without committing. Only the last accepted write can be retried against its original revision. The server keeps immutable ordered starts, result, seed, rules version, engine source digest and roster fingerprint for every fight in memory.
-- For #206 the server derives test counts from confirmed tower play. The rehearsal no longer asks for analytics permission or accepts browser events. The offline playtest, Visual Lab and replays send no measurement. No live collection or account integration.
+- For #206 the server derives test counts from confirmed tower play. The rehearsal no longer asks for analytics permission or accepts browser events. The offline playtest, Visual Lab and replays send no measurement. No live collection or external account integration.
 
 ## My stats
 
@@ -89,7 +100,7 @@ Open **My stats** on the guest bar, then **This season** or **Career**. Runs cou
 
 The rehearsal has one season per process. The two tabs agree until a season changes. After the walk, open `target/guest-test/out/my-stats.html` for the same panel using two disposable seasons. Switch tabs to compare three fights with nine. This preview contains no sessions or network requests.
 
-- **#209** · The cookie authenticates `POST /guest/stats` with the current public player number as a stale-tab check. It cannot select another guest. After verified recovery, resolve the same internal profile before calling Records and Counts. Call `counts.login(player)` only on confirmed login. There is no login provider here.
+- **#209** · The cookie authenticates `POST /guest/stats` with the current public player number as a stale-tab check. It cannot select another guest. A verified return gives the new session the original player number before Records or Counts sees it. Only a confirmed return calls `counts.login(player)`. Linking never creates a login event. The private `POST /guest/profile` accepts a method and disposable slot, never a provider assertion from the client.
 - **#210** · Reading the scorecard never sends a game command. Keep private summaries out of game snapshots, replay payloads and shared links. Local views and edits never commit.
 - **#208 and #212** · Direct invite clicks, rendered loads, local misses, gesture cancellations and hidden time are unavailable. Do not equate any of these to zero. A server rejection, unchanged placement, accepted move, fusion rollback and seal are separate. Reload can itself roll back a preview.
 

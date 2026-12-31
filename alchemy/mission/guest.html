@@ -21,6 +21,18 @@ dialog.tower::backdrop{background:#050712c9}
 #records a{display:inline-block;color:#4fe0c8;padding:10px 6px}
 #records select,#records input{font:inherit;padding:8px}
 #change{color:#ffd595}
+#profile{max-height:82dvh;width:400px;padding:14px}
+#profile fieldset{margin:0;padding:0;border:0;min-width:0}
+#profile header{display:flex;align-items:center;justify-content:space-between}
+#profile h2{margin:0}
+#profile p{margin:6px 0}
+#profile p:empty{display:none}
+@media(max-height:460px){#profile{max-height:88dvh;line-height:1.35;padding:9px 14px}}
+#profile input,#profile select{font:inherit;background:#090e1b;color:inherit;padding:9px;border:1px solid #536585;border-radius:5px;max-width:60%}
+#profile button{margin:3px 0}
+#profile button:disabled{opacity:.55}
+#profile small{color:#a7b9d9}
+#profile-message{color:#ffd595}
 #stats{width:min(510px,88vw);max-width:88vw;max-height:82dvh;padding:0;overscroll-behavior:contain}
 #stats header,#stats nav,#stats .numbers{display:flex;align-items:center;gap:8px}
 #stats header{padding:10px 16px 0;justify-content:space-between}
@@ -43,6 +55,7 @@ dialog.tower::backdrop{background:#050712c9}
 <header id="rail" hidden>
   <button id="board" hidden>Holders</button>
   <strong id="standing"></strong><small id="lineup"></small>
+  <button id="my-save" hidden>My save</button>
   <button id="history" hidden>History</button>
   <button id="mine" hidden>My stats</button>
   <button id="lab" hidden>Visual Lab</button>
@@ -78,6 +91,30 @@ dialog.tower::backdrop{background:#050712c9}
     <button value="climb" id="climb">Climb</button>
     <button value="challenge" id="challenge">Challenge</button>
   </form>
+</dialog>
+<dialog id="profile" class="tower" aria-labelledby="profile-title">
+  <fieldset>
+    <header><h2 id="profile-title">My save</h2><button id="dismiss">Close</button></header>
+    <section id="save-options">
+      <div id="personal">
+        <p id="protection"></p>
+        <label>Private nickname<br><input id="nickname" maxlength="20" placeholder="Optional" autocomplete="off"></label>
+        <button id="rename">Save name</button>
+      </div>
+      <p id="purpose"></p>
+      <label>Test identity
+        <select id="identity"><option>A</option><option>B</option></select>
+      </label>
+      <p id="methods"><button>Discord</button> <button>Email</button> <button>Telegram</button></p>
+      <small>Simulated only. Discord sign-in never joins a server.</small>
+    </section>
+    <section id="proof" hidden>
+      <p id="instructions"></p>
+      <input id="mail-code" aria-label="One-time code" inputmode="numeric" maxlength="6" autocomplete="off">
+      <button id="confirm">Confirm</button>
+    </section>
+    <p id="profile-message" role="status"></p>
+  </fieldset>
 </dialog>
 <dialog id="stats" class="tower" aria-labelledby="stats-title">
   <header><h2 id="stats-title">My stats</h2>
@@ -224,7 +261,7 @@ const guestView = await (async () => {
     const result = run.over && view.last ? ({A:'Win',B:'Loss',draw:'Draw'})[view.last.winner] : '';
     const loss = defense ? 'Guest '+defense.attacker+' took '+
       (defense.crown ? 'the crown' : 'floor '+defense.floor)+' from you' : '';
-    el('mine').hidden = !!draft || !!snapshot;
+    el('my-save').hidden = el('mine').hidden = !!draft || !!snapshot;
     el('board').hidden = !!draft && !snapshot;
     el('standing').textContent = draft ? 'Local defense · Guest '+defense.attacker+' vs you'
       : [result, loss, title(t)].filter(Boolean).join('. ');
@@ -238,7 +275,7 @@ const guestView = await (async () => {
   }
   new ResizeObserver(() => document.body.style.setProperty('--rail',rail.offsetHeight+'px')).observe(rail);
   for (const event of ['pointerdown','pointermove','pointerup','keydown']) {
-    for (const panel of [rail, el('records'), el('standings'), el('decide'), el('stats')]) {
+    for (const panel of [rail, el('records'), el('standings'), el('decide'), el('profile'), el('stats')]) {
       panel.addEventListener(event, e => e.stopPropagation());
     }
   }
@@ -275,6 +312,90 @@ const guestView = await (async () => {
   }
   if (location.hash || location.search) {
     location.replace('/local'+location.search+location.hash);
+    return new Promise(() => {});
+  }
+
+  // Keep the private panel out of gameSetup, saved fights and local replays.
+  const panel = el('profile'), controls = panel.querySelector('fieldset');
+  const returning = location.pathname === '/recover';
+  const notice = message => el('profile-message').textContent = message;
+  let attempt, personal;
+  function options(profile) {
+    el('personal').hidden = returning;
+    if (profile) {
+      el('nickname').value = profile.name;
+      el('protection').textContent = profile.linked.length
+        ? 'Linked with '+profile.linked.join(', ')+'. On a new device open /recover before playing.'
+        : 'Clearing browser data loses an unlinked save. Your team still defends until beaten or season end.';
+    }
+    el('purpose').textContent = returning ? 'Use a method you already linked.' : 'Link a recovery method (optional)';
+    for (const button of el('methods').children) button.disabled = !!profile?.linked.includes(button.textContent);
+    el('save-options').hidden = false;
+    el('proof').hidden = true;
+    panel.scrollTop = 0;
+    el('dismiss').textContent = returning ? 'Back to game' : 'Close';
+    el('mail-code').value = '';
+    attempt = null;
+  }
+  async function account(op,fields={}) {
+    if (controls.disabled) return;
+    controls.disabled = true;
+    notice('');
+    try {
+      const response = await fetch('/guest/profile',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({op,player:view?.guest ?? null,...fields}),signal:AbortSignal.timeout(6000)});
+      const reply = await response.json();
+      if (reply.error) {
+        notice(reply.error);
+        if (attempt) options(personal);
+        return;
+      }
+      if (reply.recovered) return location.replace('/');
+      if (reply.id) {
+        const email = fields.method === 'Email';
+        attempt = {id:reply.id, method:fields.method};
+        el('save-options').hidden = true;
+        el('proof').hidden = false;
+        panel.scrollTop = 0;
+        el('instructions').textContent = fields.method+' '+fields.slot+' · '+(email
+          ? 'Enter the six-digit code from simulated mail.'
+          : 'Approve in the rehearsal terminal, then confirm here.')+' Expires in five minutes.';
+        el('mail-code').hidden = !email;
+        el('dismiss').textContent = 'Cancel';
+      } else if (reply.cancelled) {
+        options(personal);
+      } else {
+        personal = reply;
+        options(reply);
+        if (op === 'name') notice(reply.name ? 'Name saved.' : 'Name cleared.');
+        if (op === 'confirm') notice('Linked. Your run is unchanged.');
+      }
+    } catch {
+      if (op === 'cancel') options(personal);
+      notice('Connection lost. Reopen to check your save.');
+    } finally { controls.disabled = false; }
+  }
+  el('my-save').onclick = () => {
+    el('save-options').hidden = true;
+    panel.showModal();
+    account('read');
+  };
+  el('rename').onclick = () => account('name',{name:el('nickname').value});
+  for (const button of el('methods').children) button.onclick = () =>
+    account('begin',{method:button.textContent,slot:el('identity').value});
+  el('confirm').onclick = () => account('confirm',{id:attempt.id,
+    ...(attempt.method === 'Email' ? {code:el('mail-code').value} : {})});
+  el('dismiss').onclick = () => {
+    if (attempt) return account('cancel',{id:attempt.id});
+    if (returning) return location.replace('/');
+    panel.close();
+  };
+  panel.oncancel = event => { event.preventDefault(); el('dismiss').click(); };
+  if (returning) {
+    el('wait').remove();
+    el('profile-title').textContent = 'Recover my save';
+    options();
+    panel.showModal();
     return new Promise(() => {});
   }
 
