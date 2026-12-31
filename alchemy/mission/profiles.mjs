@@ -53,8 +53,10 @@ export class Profiles {
     if (actual !== player) return player === null && actual ? conflict : invalid;
     const profile = this.#profiles.get(player);
     if (profile && op === 'read' && matches()) return profile;
-    if (profile && op === 'name' && matches('name') && typeof name === 'string' &&
-        /^[\p{L}\p{N} _-]{0,20}$/u.test(name)) {
+    if (profile && op === 'name' && matches('name') && typeof name === 'string') {
+      if (!/^[\p{L}\p{N} _-]{0,20}$/u.test(name)) {
+        return {error:'Use up to 20 letters, numbers, spaces, underscores or hyphens.'};
+      }
       profile.name = name.trim();
       return profile;
     }

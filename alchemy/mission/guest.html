@@ -18,7 +18,11 @@ dialog.tower::backdrop{background:#050712c9}
 #change{color:#ffd595}
 #profile{max-height:82dvh;width:400px;padding:14px}
 #profile fieldset{margin:0;padding:0;border:0;min-width:0}
-#profile p{margin:8px 0}
+#profile header{display:flex;align-items:center;justify-content:space-between}
+#profile h2{margin:0}
+#profile p{margin:6px 0}
+#profile p:empty{display:none}
+@media(max-height:460px){#profile{max-height:88dvh;line-height:1.35;padding:9px 14px}}
 #profile input,#profile select{font:inherit;background:#090e1b;color:inherit;padding:9px;border:1px solid #536585;border-radius:5px;max-width:60%}
 #profile button{margin:3px 0}
 #profile button:disabled{opacity:.55}
@@ -72,8 +76,8 @@ dialog.tower::backdrop{background:#050712c9}
   </form>
 </dialog>
 <dialog id="profile" class="tower" aria-labelledby="profile-title">
-  <h2 id="profile-title">My save</h2>
   <fieldset>
+    <header><h2 id="profile-title">My save</h2><button id="dismiss">Close</button></header>
     <section id="save-options">
       <div id="personal">
         <p id="protection"></p>
@@ -93,7 +97,6 @@ dialog.tower::backdrop{background:#050712c9}
       <button id="confirm">Confirm</button>
     </section>
     <p id="profile-message" role="status"></p>
-    <button id="dismiss">Close</button>
   </fieldset>
 </dialog>
 <dialog id="stats" class="tower" aria-labelledby="stats-title">
@@ -244,6 +247,7 @@ const guestView = await (async () => {
     for (const button of el('methods').children) button.disabled = !!profile?.linked.includes(button.textContent);
     el('save-options').hidden = false;
     el('proof').hidden = true;
+    panel.scrollTop = 0;
     el('dismiss').textContent = returning ? 'Back to game' : 'Close';
     el('mail-code').value = '';
     attempt = null;
@@ -267,6 +271,7 @@ const guestView = await (async () => {
         attempt = {id:reply.id, method:fields.method};
         el('save-options').hidden = true;
         el('proof').hidden = false;
+        panel.scrollTop = 0;
         el('instructions').textContent = fields.method+' '+fields.slot+' · '+(email
           ? 'Enter the six-digit code from simulated mail.'
           : 'Approve in the rehearsal terminal, then confirm here.')+' Expires in five minutes.';
