@@ -20,10 +20,15 @@ export function player(template) {
   const [before, after] = template.split(marker);
   const versions = JSON.parse(template.match(/const versions = (\{.*\});/)[1]);
   if (!after) throw Error('Missing replay slot');
-  return record => {
+  function check(record) {
     if (Object.keys(versions).some(k => record[k] !== versions[k])) throw Error('Wrong replay build');
+  }
+  function render(record) {
+    check(record);
     return before + JSON.stringify(publicFight(record)).replaceAll('<','\\u003c') + after;
-  };
+  }
+  render.check = check;
+  return render;
 }
 
 export class History {
@@ -33,9 +38,10 @@ export class History {
 
   // Called in commit order, also when the first response never reached the
   // client. A retried fight has the same ID within its season.
-  record(battle, render) {
-    if (this.#ids.has(battle.id)) return;
-    this.#ids.add(battle.id);
+  record(battle, render, season) {
+    const key = season+':'+battle.id;
+    if (this.#ids.has(key)) return;
+    this.#ids.add(key);
     const link = '/replay/'+randomBytes(18).toString('hex');
     const fight = publicFight(battle);
     this.#links.set(link, () => render(fight));
@@ -43,7 +49,7 @@ export class History {
     for (const guest of new Set([attacker, defender])) {
       if (!guest) continue;
       if (!this.#rows.has(guest)) this.#rows.set(guest, []);
-      this.#rows.get(guest).push({attacker, defender, challenge, crown, floor, winner, link,
+      this.#rows.get(guest).push({season, attacker, defender, challenge, crown, floor, winner, link,
         left:fight.a.map(u=>u.looks.join('+')), right:fight.b.map(u=>u.looks.join('+'))});
     }
   }

@@ -20,13 +20,14 @@ test('share only the recorded fight, even after nested private fields are added'
 test('retry, held defense, defeat, unrelated guest and later roster', () => {
   const history = new History();
   const first = structuredClone(fight);
-  history.record(first,render);
-  history.record(first,render);
+  history.record(first,render,1);
+  history.record(first,render,1);
   const old = history.forGuest(7)[0].link;
   first.a[0].nodes[0].level++;
   first.b[0].looks.pop();
-  history.record({...fight,id:2,winner:'B'},render);
-  history.record({...fight,id:3,defender:null,content:'new'},player(template.replace('old','new')));
+  history.record({...fight,id:2,winner:'B'},render,1);
+  history.record({...fight,id:1,defender:null,content:'new'},player(template.replace('old','new')),2);
+  assert.deepEqual(history.forGuest(13).map(f=>f.season),[2,1,1]);
   assert.equal(history.forGuest(13).length,3);
   assert.deepEqual(history.forGuest(7).map(f=>f.winner),['B','A']);
   assert.deepEqual(history.forGuest(1),[]);

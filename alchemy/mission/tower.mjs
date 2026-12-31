@@ -13,7 +13,7 @@ const {url,counts,close} = await start({draw:()=>rules===2 ? 2 : 0});
 const phone = {viewport:{width:844,height:390}, isMobile:true, hasTouch:true};
 const errors = [];
 async function send(c, data = {}, status = 200) {
-  const r = await c.request.post(url+'/guest',{headers:{Origin:url},data});
+  const r = await c.request.post(url+'/guest',{headers:{Origin:url,'X-Arena-Season':'1'},data});
   assert.equal(r.status(),status,JSON.stringify(data));
   if (status !== 200) return;
   const v = await r.json();
@@ -99,9 +99,9 @@ try {
   assert.equal(await p.evaluate(()=>game.trace.seed),dropped.battle.seed);
   const fights = await counts.query("SELECT count(*) n FROM events WHERE kind='StartFight'");
   assert.equal(fights[0].n,6); // two climbs per guest, one title, one retried climb
-  const stats=await a.request.post(url+'/guest/stats',{headers:{Origin:url},data:{player:first.guest}});
+  const stats=await a.request.post(url+'/guest/stats',{headers:{Origin:url,'X-Arena-Season':'1'},data:{player:first.guest}});
   assert.equal((await stats.json()).career.fights,3);
-  assert.equal((await a.request.post(url+'/test-count',{headers:{Origin:url},data:{}})).status(),404);
+  assert.equal((await a.request.post(url+'/test-count',{headers:{Origin:url,'X-Arena-Season':'1'},data:{}})).status(),404);
   await p.close();
 
   const crown=JSON.parse(fs.readFileSync(dir+'crown.json'));
