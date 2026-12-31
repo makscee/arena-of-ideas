@@ -115,7 +115,7 @@ try {
   await demo.locator('#board').tap();
   assert.equal(await demo.locator('#floors details').count(),10);
   assert.match(await demo.locator('#floors summary').first().innerText(),/Crown · Floor 12/);
-  await demo.getByText('Close',{exact:true}).tap();
+  await demo.locator('#standings').getByText('Close',{exact:true}).tap();
   await demo.locator('#watch').tap();
   await demo.waitForFunction(()=>game.trace && game.state().playing);
   assert.equal(await demo.evaluate(()=>game.trace.winner),crown.defense.winner);
