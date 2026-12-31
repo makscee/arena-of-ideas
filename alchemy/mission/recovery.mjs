@@ -89,6 +89,14 @@ try {
   await phone.tap('#dismiss');
   await phone.locator('#methods').waitFor();
   cancelled.approve();
+  await begin(phone,'Telegram');
+  await phone.route('**/guest/profile',route=>route.abort(),{times:1});
+  await phone.tap('#dismiss');
+  await phone.getByText(/Connection lost/).waitFor();
+  assert.equal(await phone.innerText('#dismiss'),'Close');
+  await phone.tap('#dismiss');
+  await phone.locator('#profile').waitFor({state:'hidden'});
+  await phone.tap('#my-save');
   assert.deepEqual(await profile(phone,player),{name:'PrivateFox',linked:[]});
   assert.deepEqual(await post(phone,'',{player}),original);
   for (const method of ['Discord','Email','Telegram']) {

@@ -285,8 +285,10 @@ const guestView = await (async () => {
         if (op === 'name') notice(reply.name ? 'Name saved.' : 'Name cleared.');
         if (op === 'confirm') notice('Linked. Your run is unchanged.');
       }
-    } catch { notice('Connection lost. Reopen to check your save.'); }
-    finally { controls.disabled = false; }
+    } catch {
+      if (op === 'cancel') options(personal);
+      notice('Connection lost. Reopen to check your save.');
+    } finally { controls.disabled = false; }
   }
   el('my-save').onclick = () => {
     el('save-options').hidden = true;
