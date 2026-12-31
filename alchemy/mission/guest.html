@@ -18,10 +18,29 @@ dialog.tower::backdrop{background:#050712c9}
 .tower ol{margin:5px 0;padding-left:28px;color:#c4d6ff}
 .tower form{position:sticky;bottom:0;background:#101425;padding-top:6px}
 #change{color:#ffd595}
+#stats{width:min(510px,88vw);max-width:88vw;max-height:82dvh;padding:0;overscroll-behavior:contain}
+#stats header,#stats nav,#stats .numbers{display:flex;align-items:center;gap:8px}
+#stats header{padding:10px 16px 0;justify-content:space-between}
+#stats h2{margin:0;font-size:19px}
+#stats nav[hidden]{display:none}
+#stats nav{padding:0 16px 8px;border-bottom:1px solid #354159}
+#stats nav button{border:0;background:transparent}
+#stats button[aria-pressed=true]{background:#19423f;color:#89f4db}
+#stats .numbers{margin:14px 12px;text-align:center;align-items:flex-start}
+#stats .numbers span{flex:1;color:#a7b9d9}
+#stats .numbers b{display:block;color:#fff;font-size:20px;line-height:1.2}
+#stats table{width:100%;border-collapse:collapse;text-align:right}
+#stats th,#stats td{padding:6px 16px;border-top:1px solid #293651}
+#stats th{color:#4fe0c8;font-weight:normal;background:#172038}
+#stats tr>:first-child{text-align:left;overflow-wrap:anywhere}
+#stats p{margin:8px 16px;color:#c4d6ff}
+#stats form{padding:0}
+@media(max-height:460px){#stats{max-height:90dvh}#stats .numbers{margin:9px}#stats header{padding-top:4px}}
 </style>
 <header id="rail" hidden>
   <button id="board" hidden>Holders</button>
   <strong id="standing"></strong><small id="lineup"></small>
+  <button id="mine" hidden>My stats</button>
   <button id="lab" hidden>Visual Lab</button>
   <!-- 2024 title, aaa319acf src/plugins/title.rs. A guest chooses to leave in this tab. -->
   <a id="invite" hidden href="https://discord.gg/c3UT58M9wb" rel="noreferrer"><img src="DISCORD_ICON" alt="">Discord</a>
@@ -47,12 +66,14 @@ dialog.tower::backdrop{background:#050712c9}
     <button value="challenge" id="challenge">Challenge</button>
   </form>
 </dialog>
-<dialog id="choice" class="tower">
-  <form method="dialog">
-    <strong>Count this test visit?</strong>
-    <p>Count loading, opening the shop, buying and fighting with a random ID for up to 30 days. Only anonymous totals remain after that. You can play either way.</p>
-    <button value="yes">Allow counts</button> <button value="no">No thanks</button>
-  </form>
+<dialog id="stats" class="tower" aria-labelledby="stats-title">
+  <header><h2 id="stats-title">My stats</h2>
+    <form method="dialog"><button>Close</button></form>
+  </header>
+  <nav aria-label="Period">
+    <button id="current">This season</button><button id="career">Career</button>
+  </nav>
+  <section id="record" aria-live="polite"></section>
 </dialog>
 <script type="module">
 const guestView = await (async () => {
@@ -123,6 +144,7 @@ const guestView = await (async () => {
     const result = run.over && view.last ? ({A:'Win',B:'Loss',draw:'Draw'})[view.last.winner] : '';
     const loss = defense ? 'Guest '+defense.attacker+' took '+
       (defense.crown ? 'the crown' : 'floor '+defense.floor)+' from you' : '';
+    el('mine').hidden = !!draft || !!snapshot;
     el('board').hidden = !!draft && !snapshot;
     el('standing').textContent = draft ? 'Local defense · Guest '+defense.attacker+' vs you'
       : [result, loss, title(t)].filter(Boolean).join('. ');
@@ -136,7 +158,7 @@ const guestView = await (async () => {
   }
   new ResizeObserver(() => document.body.style.setProperty('--rail',rail.offsetHeight+'px')).observe(rail);
   for (const event of ['pointerdown','pointermove','pointerup','keydown']) {
-    for (const panel of [rail, el('standings'), el('decide')]) {
+    for (const panel of [rail, el('standings'), el('decide'), el('stats')]) {
       panel.addEventListener(event, e => e.stopPropagation());
     }
   }
@@ -176,34 +198,55 @@ const guestView = await (async () => {
     return new Promise(() => {});
   }
 
-  // A separate, non-blocking queue. Even the cookies for /guest stay out.
-  let analytics = Promise.resolve(), consent;
-  const key = 'guest-test-counts';
-  try { consent = JSON.parse(localStorage.getItem(key)); } catch {}
-  if (!consent || consent.until <= Date.now()) {
-    const dialog = el('choice');
-    dialog.showModal();
-    await new Promise(resolve => dialog.onclose = resolve);
-    consent = {until:Date.now()+30*86400_000, id:null};
-    if (dialog.returnValue === 'yes') {
-      try { consent.id = crypto.randomUUID(); } catch {}
-    }
-    try { localStorage.setItem(key,JSON.stringify(consent)); } catch {}
-  }
-  function count(stage) {
-    if (!consent.id || consent.until <= Date.now()) return;
-    analytics = analytics.then(async () => {
-      for (let attempt=0; attempt<2; attempt++) {
-        try {
-          const r = await fetch('/test-count', {method:'POST', credentials:'omit', referrerPolicy:'no-referrer',
-            headers:{'Content-Type':'application/json'}, signal:AbortSignal.timeout(1500),
-            body:JSON.stringify({id:consent.id,stage})});
-          if (r.ok) return;
-        } catch {}
+  // Private scorecard. It never becomes part of a replay or gameSetup.
+  function scorecard(stats) {
+    const node = (tag,text) => {
+      const n = document.createElement(tag);
+      n.textContent = text;
+      return n;
+    };
+    function display(period) {
+      for (const id of ['current','career']) el(id).setAttribute('aria-pressed',id === period);
+      const s = stats[period];
+      const numbers = node('div','');
+      numbers.className = 'numbers';
+      for (const [label,value] of [['Runs',s.runs],['Best floor',s.best],['Titles taken',s.titles]]) {
+        const item = node('span',label);
+        item.prepend(node('b',value));
+        numbers.append(item);
       }
-    });
+      const record = el('record');
+      record.replaceChildren(numbers,
+        node('p',s.fights ? 'Won '+s.wins+' of '+s.fights+' fights · '+s.draws+' drawn' : 'No fights yet'),
+        node('p',s.defenses ? 'Held '+s.held+' of '+s.defenses+' defenses' : 'No defenses yet'));
+      const heroes = Object.entries(s.heroes);
+      if (!heroes.length) return;
+      const table = document.createElement('table');
+      table.createTHead().insertRow().append(...['Hero','Fights','Wins'].map(t => node('th',t)));
+      const rows = table.createTBody();
+      for (const [hero,h] of heroes.sort(([a,x],[b,y]) => y.fights-x.fights || a.localeCompare(b))) {
+        rows.insertRow().append(...[hero,h.fights,h.wins].map(t => node('td',t)));
+      }
+      record.append(table);
+    }
+    for (const id of ['current','career']) el(id).onclick = () => display(id);
+    el('stats').querySelector('nav').hidden = false;
+    display('current');
+    el('stats').showModal();
   }
-  count('load');
+  el('mine').onclick = async () => {
+    el('mine').disabled = true;
+    try {
+      const response = await fetch('/guest/stats',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({player:view.guest}),signal:AbortSignal.timeout(6000)});
+      if (!response.ok) throw Error();
+      scorecard(await response.json());
+    } catch {
+      el('stats').querySelector('nav').hidden = true;
+      el('record').textContent = 'Stats unavailable. Reopen the game to reconnect.';
+      el('stats').showModal();
+    } finally { el('mine').disabled = false; }
+  };
   async function send(command) {
     const body = JSON.stringify(view ? {...command, player:view.guest} : command);
     for (let attempt=0; ; attempt++) {
@@ -233,13 +276,6 @@ const guestView = await (async () => {
   show();
   el('lab').hidden = false;
   el('lab').onclick = () => window.open('/visual-lab', '_blank', 'noopener,noreferrer');
-  const ready = new MutationObserver(() => {
-    if (!el('wait')) {
-      ready.disconnect();
-      if (!view.run.over) count('shop');
-    }
-  });
-  ready.observe(document.body,{childList:true});
   // One frame can emit several commands, including an automatic Seal.
   // Send them against consecutive revisions and consume replies in order.
   async function commit(command) {
@@ -270,8 +306,6 @@ const guestView = await (async () => {
           continue;
         }
         if (restart) return location.reload();
-        if (action.Buy || action.BuyAndStack) count('buy');
-        if (view.battle) count('battle');
         if (view.battle || action === 'Reroll') pending.push(JSON.stringify(view));
         show();
       }

@@ -2,11 +2,14 @@ import {visualLab} from './visual-lab.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {launch} from '../hand.mjs';
+import {report,winsByFloor} from './report.mjs';
+import {retention} from './counts.mjs';
 import {start} from './server.mjs';
 
 const phone = {viewport:{width:844,height:390}, isMobile:true, hasTouch:true};
 const browser = await launch();
-const {url, counts, close} = await start({walk:true});
+let now = Date.UTC(2026,11,1);
+const {url, counts, close} = await start({walk:true,now:()=>now});
 const errors = [];
 const context = async () => {
   const c = await browser.newContext(phone);
@@ -16,7 +19,7 @@ const context = async () => {
 const wait = (p, fn) => p.waitForFunction(fn, null, {timeout:90000});
 const state = p => p.evaluate(() => game.state());
 const view = p => p.evaluate(async () => (await fetch('/guest',{method:'POST',
-  headers:{'Content-Type':'application/json'},body:'{}'})).json());
+  headers:{'Content-Type':'application/json'},body:JSON.stringify({player:JSON.parse(gameSetup()).guest.guest})})).json());
 async function ready(p) {
   await wait(p, () => globalThis.game?.frames && game.state()?.t > .8);
   await p.evaluate(() => {
@@ -120,19 +123,11 @@ try {
   const save = p => p.evaluate(() => Object.entries(localStorage).filter(([k])=>k.startsWith('arena-alchemy')));
   const prior = await save(first);
   assert(prior.some(([,s]) => JSON.parse(s).run?.team.length === 1));
-  let attempts = 0;
-  await a.route('**/test-count',async route => {
-    const request = route.request();
-    assert.deepEqual(Object.keys(request.postDataJSON()).sort(), ['id','stage']);
-    assert(!request.headers().cookie);
-    if (attempts++ === 0) {
-      await route.fetch();
-      return route.abort();
-    }
-    await route.continue();
+  const paths = [];
+  for (const context of [a,b]) context.on('request',r=>{
+    if (r.method()==='POST') paths.push(new URL(r.url()).pathname);
   });
   await first.goto(url);
-  await first.getByText('Allow counts').tap();
   await ready(first);
   for (const body of [{seed:4954},{run:JSON.parse(prior[0][1]).run},{entropy:42}]) {
     const status = await first.evaluate(async body => (await fetch('/guest',{method:'POST',
@@ -140,25 +135,39 @@ try {
     assert.equal(status,400);
   }
   const win = await climb(first);
+  const stats = (ctx,player) => ctx.request.post(url+'/guest/stats',{headers:{Origin:url},data:{player}});
+  const record = async (ctx,player) => {
+    const response = await stats(ctx,player);
+    assert.equal(response.status(),200);
+    return response.json();
+  };
+  const earned = await record(a,win.guest);
+  assert.equal(earned.current.fights,6);
+  assert.equal(earned.current.titles,1);
+  assert.equal(earned.current.best,6);
+  assert.equal(earned.current.runs,1);
+  assert(Object.keys(earned.current.heroes).length);
+  assert.equal((await stats(b,win.guest)).status(),403);
+  const r = await report(counts,now);
+  assert.equal(r.source,'walk-fixture');
+  assert.equal(r.fights,6);
+  assert.equal(r.kinds.Buy,5);
+  assert.equal(r.funnel.battle.count,1);
+  console.log('Walk fixture only',r.funnel,await counts.measure());
+  console.log(await winsByFloor(counts,now));
   await first.close();
-  assert(attempts>=5);
-  assert.deepEqual(counts.totals,[1,1,1,1]);
-  console.log('Consenting test guest estimates',counts.report());
-
+  now += retention;
+  counts.expire();
+  assert.deepEqual(await counts.query('SELECT * FROM events'),[]);
+  assert.deepEqual(await record(a,win.guest),earned);
+  counts.close(); // the next player must still be able to play, take a title and return
   const second = await b.newPage();
-  let failed = 0;
-  await b.route('**/test-count',route => { failed++; return route.abort(); });
   await second.goto(url);
-  await second.getByText('No thanks').tap();
   await ready(second);
-  assert.equal(failed,0);
-  await second.evaluate(() => localStorage.removeItem('guest-test-counts'));
-  await second.reload();
-  await second.getByText('Allow counts').tap();
-  await ready(second);
+  assert.equal((await stats(b,win.guest)).status(),403);
   const takeover = await climb(second);
-  assert(failed>=4);
-  assert.deepEqual(counts.totals,[1,1,1,1]);
+  assert.equal((await record(b,takeover.guest)).career.fights,6);
+  assert(counts.report().lost>0);
   assert.notEqual(win.guest,takeover.guest);
   assert.deepEqual(takeover.battle.b,win.boss);
   await second.close();
@@ -171,6 +180,17 @@ try {
   assert.equal(returned.holder,takeover.guest);
   assert.deepEqual(returned.defense,takeover.battle);
   assert.match(await first.locator('#standing').innerText(), new RegExp('Guest '+takeover.guest+' took floor 6'));
+  const before = counts.report();
+  await first.getByRole('button',{name:'My stats'}).tap();
+  const panel = first.locator('#stats');
+  await panel.waitFor();
+  assert.match(await panel.innerText(),/Held 0 of 1 defenses/);
+  assert.equal(await panel.locator('tbody tr').count(),Object.keys(earned.current.heroes).length);
+  await first.locator('#career').tap();
+  assert.equal(await first.locator('#career').getAttribute('aria-pressed'),'true');
+  await first.screenshot({path:'target/guest-test/stats.png'});
+  await panel.getByText('Close',{exact:true}).tap();
+  assert.deepEqual(counts.report(),before);
   await visualLab(first, counts);
   assert.deepEqual(await view(first),returned);
   assert.deepEqual(await save(first),prior);
@@ -190,6 +210,8 @@ try {
   assert.notDeepEqual(changed.units,original.units);
   assert.deepEqual(await replay('reset'),original);
   assert.equal(writes,0);
+  assert.equal((await record(a,win.guest)).career.fights,6);
+  assert.deepEqual(counts.report(),before);
   assert.deepEqual(await view(first),returned);
   assert.deepEqual(await save(first),prior);
   const template = fs.readFileSync('target/guest-test/out/guest.html','utf8');
@@ -215,6 +237,9 @@ try {
   assert.equal((await state(first)).units.filter(u=>u.home.startsWith('Row')).length,1);
   await tap(first,(await state(first)).start);
   await wait(first, () => game.state().playing);
+  assert.equal((await record(a,win.guest)).career.runs,2);
+  assert(paths.every(path=>['/guest','/guest/stats'].includes(path)));
+  assert.equal(await first.evaluate(()=>localStorage.getItem('guest-test-counts')),null);
   assert.deepEqual(errors,[]);
   console.log('Floor 6 OK: two touch guests, outage, return, replay, local edit, reset, restart and separate local save');
 } catch (error) {

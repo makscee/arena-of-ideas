@@ -276,7 +276,7 @@ Maks, via T3. These decisions apply to the shared game. The existing local game 
 - “The run is archived at 8. Past fights still replay. Start fresh in the new season.”
 - “★ Approve v3 and start nine strict tasks. One final PR. No live changes or #1105 merge.”
 
-The [approved split](https://github.com/makscee/games/issues/203#issuecomment-8229221638) keeps the 90, shop and combat. Clearing guest storage loses unlinked access. Holders defend until beaten or season end. Each crown win adds a floor defended by the winning team. Start shared runs on the server. Keep tests, experiments and imported saves outside real play and counts. Count only consenting visits with first-party random IDs. After 30 days keep anonymous totals only.
+The [approved split](https://github.com/makscee/games/issues/203#issuecomment-8229221638) keeps the 90, shop and combat. Clearing guest storage loses unlinked access. Holders defend until beaten or season end. Each crown win adds a floor defended by the winning team. Start shared runs on the server. Keep tests, experiments and imported saves outside real play and counts. Originally, count only consenting visits with first-party random IDs (superseded for the rehearsal below). After 30 days keep anonymous totals only.
 
 **Shared tower (M, approved v3, 2026-12-30)** · Ten seeded floors. Player teams enter on floor 1. Climb only on 1–2. From 3 below the summit, climb or challenge. A challenge ends the run regardless of the result. Only a win takes the title. The winning lineup on 10 defends 11. The winning lineup on 11 defends 12. The board shows current floor holders only.
 
@@ -287,3 +287,9 @@ The [approved split](https://github.com/makscee/games/issues/203#issuecomment-82
 **First run (M, 2026-12-30)** · Maks, via T3 on [#203](https://github.com/makscee/games/issues/203), “★ Start #210 replay editor and #208 phone prep now. Keep recovery after analytics.” The [original Discord invitation](https://github.com/makscee/arena-of-ideas/blob/aaa319acf7fc1eed930d97959b9982d439a948b6/src/plugins/title.rs#L56-L62) is independent of signing in.
 
 **Proposal (A)** · The early playtest could include measurement, a Discord invitation and help if ready. A release needs separate approval.
+
+## Private records and measurement rehearsal (M, 2026-12-31)
+
+Maks, via T3 on games #206, for disposable fixtures only. “Include a private My stats view with runs, best floor, fight record, titles, defenses and hero records.” This season and career summaries stay with the profile. “Approve server-only measurement and the 30-day detail limit.” No analytics prompt. “Use Rust, Node and SQLite on one host. Measure write delays and storage before scaling.” No live collection or deployment.
+
+**A** · Credit a hero once per attacking fight in which it was fielded, including its part in a fusion. Keep title defenses separate from attacking fights. A draw holds the title. Record server transitions without inferring local gestures or time spent looking at the screen.
