@@ -5,6 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import {Counts} from './counts.mjs';
 import {Records} from './stats.mjs';
 import {report,winsByFloor} from './report.mjs';
@@ -37,6 +38,36 @@ try {
   console.log('Disposable SQLite · 40 copies of the six-floor walk',metrics,
     {bytesPerRun:(metrics.bytes-empty.bytes)/runs,drainMs:elapsed});
   console.log(await winsByFloor(counts,cutoff));
+
+  // Restore a consistent copy of the disposable writer, with the original
+  // closed. There is no durable account store or live restore endpoint.
+  const rows = 'SELECT * FROM events ORDER BY seq';
+  const totals = 'SELECT * FROM totals ORDER BY metric';
+  const expected = await counts.query(rows), summary = await counts.query(totals);
+  const reader = new DatabaseSync(join(dir,'report.sqlite'),{readOnly:true});
+  const copy = join(dir,'backup.sqlite');
+  try { reader.prepare('VACUUM INTO ?').run(copy); } finally { reader.close(); }
+  await counts.close();
+  const restored = new DatabaseSync(copy,{readOnly:true});
+  try {
+    assert.equal(restored.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+    assert.deepEqual(restored.prepare(rows).all().map(row=>({...row})),expected);
+    assert.deepEqual(restored.prepare(totals).all().map(row=>({...row})),summary);
+    console.log('Restored report',expected.length,'events and',summary.length,'totals');
+  } finally { restored.close(); }
+
+  // A separate offline game backup. Replay the test inputs into a clean Rust
+  // process and rebuild the private scorecard from its committed turns.
+  const journal = join(dir,'fixture.jsonl');
+  writeFileSync(journal,input);
+  const recovered = execFileSync('./guest',['content.json','tower.json','--walk'],
+    {cwd,input:readFileSync(journal),encoding:'utf8'}).trim().split('\n').map(line=>JSON.parse(line));
+  assert.deepEqual(recovered,turns);
+  const score = new Records();
+  for (const turn of recovered) score.commit(1,turn);
+  assert.equal(score.read(1,1).career.titles,1);
+  assert.equal(score.read(1,1).career.fights,6);
+  console.log('Restored scripted floor 6, including teams, seeds, holder and private record');
 } finally {
   await counts.close();
   rmSync(dir,{recursive:true});

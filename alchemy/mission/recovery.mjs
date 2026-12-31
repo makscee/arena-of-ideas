@@ -143,8 +143,33 @@ try {
   await email.close();
 
   const other = await device();
-  let rival = await shop(other);
-  for (let i=0;i<6;i++) rival = await fight(other,rival);
+  // A fresh desktop uses the mouse and resumes a different guest's own shop.
+  await other.goto(url);
+  await ready(other);
+  const setup = () => other.evaluate(()=>JSON.parse(gameSetup()).guest);
+  const initial = await setup();
+  assert.equal(initial.run.team.length,0);
+  const box = await other.locator('#stage').boundingBox();
+  const [from,to] = await other.evaluate(()=>{
+    const s = game.state();
+    return [s.units.find(u=>u.home==='Offer(0)').at,[605,s.start[1]]];
+  });
+  const move = ([x,y])=>other.mouse.move(box.x+x*box.width/1280,box.y+y*box.height/720);
+  await move(from);
+  await other.mouse.down();
+  await move(to);
+  await other.waitForFunction(()=>game.state().aim==='Slot(0)');
+  const bought = other.waitForResponse(r=>r.url()===url+'/guest');
+  await other.mouse.up();
+  const purchase = await (await bought).json();
+  assert.deepEqual(purchase.run.team,[initial.run.offers[0].unit]);
+  await other.reload();
+  await ready(other);
+  const resumed = await setup();
+  assert.equal(resumed.guest,initial.guest);
+  assert.deepEqual(resumed.run,purchase.run);
+  let rival = await post(other,'',{player:resumed.guest,revision:resumed.revision,action:'StartFight'});
+  for (let i=1;i<6;i++) rival = await fight(other,rival);
   assert.equal(rival.holder,rival.guest);
   const defended = await shop(phone);
   assert.deepEqual(defended.defense,rival.battle);
