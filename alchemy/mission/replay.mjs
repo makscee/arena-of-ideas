@@ -195,7 +195,13 @@ export async function history(guest, returned, counts) {
   assert.equal(await guest.evaluate(()=>window.copied),url+link);
   const anon = await browser.newContext(phone);
   try {
-    assert.equal((await anon.request.get(url+'/guest/history')).status(),403);
+    const historyUrl = url+'/guest/history';
+    const headers = {'X-Arena-Player':String(returned.guest)};
+    assert.equal((await anon.request.get(historyUrl,{headers})).status(),403);
+    // Opening the old tab after another profile replaced its cookie must fail closed.
+    assert.equal((await context.request.get(historyUrl,{headers:{
+      'X-Arena-Player':String(returned.guest+1)
+    }})).status(),403);
     assert.equal((await anon.request.get(url+'/replay/1')).status(),404);
     const p = await anon.newPage();
     await watch(p);

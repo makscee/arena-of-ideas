@@ -37,8 +37,9 @@ export async function start({walk = false, draw = () => randomInt(2**32), season
     let token = req.headers.cookie?.split('; ').find(s => s.startsWith(cookie+'='))?.slice(cookie.length+1);
     if (req.method === 'GET') {
       if (req.url === '/guest/history') {
-        if (!sessions.has(token)) return fail(403);
-        return res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify(history.forGuest(sessions.get(token))));
+        const guest = sessions.get(token);
+        if (!guest || req.headers['x-arena-player'] !== String(guest)) return fail(403);
+        return res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify(history.forGuest(guest)));
       }
       if (req.url.startsWith('/replay/')) {
         const html = history.open(req.url);

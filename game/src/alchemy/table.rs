@@ -1238,7 +1238,8 @@ impl Table {
         let p = self.hand.at;
         self.grip = p;
         self.refused = None;
-        if self.fight.is_some() {
+        // The standalone player edits starting positions through its sandbox only.
+        if self.fight.is_some() || self.replay.is_some() {
             return;
         }
         self.onward();
@@ -2402,6 +2403,17 @@ mod tests {
     }
     fn stands(t: &Table) -> (u32, usize, usize) {
         (t.run.gold, t.run.team.len(), t.run.offers.iter().filter(|o| o.as_ref().is_some_and(|o| !o.frozen)).count())
+    }
+    #[test]
+    fn replay_table_cannot_grab_ability_tiles() {
+        let mut t = table();
+        t.run.over = true;
+        t.replay = Some(Box::new(data().clone()));
+        let tile = t.row()[0].tiles.iter().find(|tile| tile.kind == Kind::Ability).unwrap();
+        t.hand.at = tile.at.x;
+        assert!(matches!(t.under(t.hand.at), Some(Held::Tile(..))));
+        t.press();
+        assert!(t.held.is_none());
     }
     #[test]
     fn a_hand_that_is_taken_away_changes_nothing() {
