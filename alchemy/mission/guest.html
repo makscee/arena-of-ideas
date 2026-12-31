@@ -20,6 +20,7 @@ dialog.tower::backdrop{background:#050712c9}
 #stats header,#stats nav,#stats .numbers{display:flex;align-items:center;gap:8px}
 #stats header{padding:10px 16px 0;justify-content:space-between}
 #stats h2{margin:0;font-size:19px}
+#stats nav[hidden]{display:none}
 #stats nav{padding:0 16px 8px;border-bottom:1px solid #354159}
 #stats nav button{border:0;background:transparent}
 #stats button[aria-pressed=true]{background:#19423f;color:#89f4db}
@@ -224,6 +225,7 @@ const guestView = await (async () => {
       record.append(table);
     }
     for (const id of ['current','career']) el(id).onclick = () => display(id);
+    el('stats').querySelector('nav').hidden = false;
     display('current');
     el('stats').showModal();
   }
@@ -235,6 +237,7 @@ const guestView = await (async () => {
       if (!response.ok) throw Error();
       scorecard(await response.json());
     } catch {
+      el('stats').querySelector('nav').hidden = true;
       el('record').textContent = 'Stats unavailable. Reopen the game to reconnect.';
       el('stats').showModal();
     } finally { el('mine').disabled = false; }

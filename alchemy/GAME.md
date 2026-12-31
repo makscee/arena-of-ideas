@@ -276,7 +276,7 @@ Maks, via T3. These decisions apply to the shared game. The existing local game 
 - “The run is archived at 8. Past fights still replay. Start fresh in the new season.”
 - “★ Approve v3 and start nine strict tasks. One final PR. No live changes or #1105 merge.”
 
-The [approved split](https://github.com/makscee/games/issues/203#issuecomment-8229221638) keeps the 90, shop and combat. Clearing guest storage loses unlinked access. Holders defend until beaten or season end. Each crown win adds a floor defended by the winning team. Start shared runs on the server. Keep tests, experiments and imported saves outside real play and counts. Count only consenting visits with first-party random IDs. After 30 days keep anonymous totals only.
+The [approved split](https://github.com/makscee/games/issues/203#issuecomment-8229221638) keeps the 90, shop and combat. Clearing guest storage loses unlinked access. Holders defend until beaten or season end. Each crown win adds a floor defended by the winning team. Start shared runs on the server. Keep tests, experiments and imported saves outside real play and counts. Originally, count only consenting visits with first-party random IDs (superseded for the rehearsal below). After 30 days keep anonymous totals only.
 
 **Shared tower (M, approved v3, 2026-12-30)** · Ten seeded floors. Player teams enter on floor 1. Climb only on 1–2. From 3 below the summit, climb or challenge. A challenge ends the run regardless of the result. Only a win takes the title. The winning lineup on 10 defends 11. The winning lineup on 11 defends 12. The board shows current floor holders only.
 

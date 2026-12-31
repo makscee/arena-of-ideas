@@ -3,7 +3,7 @@ import {parentPort,workerData} from 'node:worker_threads';
 import {DatabaseSync,constants as c} from 'node:sqlite';
 import {retention} from './counts.mjs';
 
-const db = new DatabaseSync(':memory:');
+const db = new DatabaseSync(workerData.file ?? ':memory:');
 const {source,build,season} = workerData;
 db.exec(`
   PRAGMA secure_delete=ON;

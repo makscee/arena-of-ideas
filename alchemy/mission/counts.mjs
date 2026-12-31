@@ -18,10 +18,10 @@ export class Counts {
   #samples = [];
   #bytes = 0;
   #now;
-  constructor({build,season,source,now=Date.now}) {
+  constructor({build,season,source,now=Date.now,file}) {
     this.#now = now;
     const worker = this.#writer = new Worker(new URL('./writer.mjs',import.meta.url),
-      {workerData:{build,season,source}});
+      {workerData:{build,season,source,file}});
     worker.on('message', ({id,rows,error,writeMs,bytes}) => {
       if (!id) {
         if (writeMs !== undefined) {
@@ -37,17 +37,18 @@ export class Counts {
       this.#pending.delete(id);
       if (job) error ? job.reject(Error(error)) : job.resolve(rows);
     });
-    worker.on('error', () => this.close());
+    worker.on('error', error => { console.error('Reports unavailable',error.message); this.close(); });
     worker.on('exit', () => this.close());
   }
 
   close() {
-    this.#writer?.terminate();
+    const stopped = this.#writer?.terminate();
     this.#writer = null;
     this.#lost += this.#queued;
     this.#queued = 0;
     for (const job of this.#pending.values()) job.reject(Error('reports unavailable'));
     this.#pending.clear();
+    return stopped;
   }
 
   report() { return {submitted:this.#sent, lost:this.#lost}; }
@@ -88,11 +89,14 @@ export class Counts {
     if (p && now < p.until) this.#emit(p,now,'Login',null,{});
   }
 
-  observe(player, result, opening) {
+  observe(player, result, opening, attempted) {
     const now = this.#now();
     let p = this.#people.get(player);
     if (result.error || result.changed) {
-      if (p && now < p.until) this.#emit(p,now,result.changed ? 'TitleChanged' : 'Rejected',p.floor,{});
+      if (p && now < p.until) {
+        const action = attempted?.MoveAbility ? 'MoveAbility' : attempted?.Fuse ? 'Fuse' : null;
+        this.#emit(p,now,result.changed ? 'TitleChanged' : 'Rejected',p.floor,{action});
+      }
       return;
     }
     const {command,run,battle,options} = result;

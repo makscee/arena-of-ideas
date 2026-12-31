@@ -19,7 +19,7 @@ const context = async () => {
 const wait = (p, fn) => p.waitForFunction(fn, null, {timeout:90000});
 const state = p => p.evaluate(() => game.state());
 const view = p => p.evaluate(async () => (await fetch('/guest',{method:'POST',
-  headers:{'Content-Type':'application/json'},body:'{}'})).json());
+  headers:{'Content-Type':'application/json'},body:JSON.stringify({player:JSON.parse(gameSetup()).guest.guest})})).json());
 async function ready(p) {
   await wait(p, () => globalThis.game?.frames && game.state()?.t > .8);
   await p.evaluate(() => {

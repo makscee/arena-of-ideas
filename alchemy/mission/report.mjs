@@ -11,17 +11,21 @@ export async function report(counts, cutoff = Date.now()) {
   const events = await counts.query('SELECT * FROM events WHERE at <= ? ORDER BY seq',cutoff);
   const people = new Map(), runs = new Map(), offered = {}, picked = {}, kinds = {};
   const moves = new Set(), fusions = new Set();
-  for (const {at,person,run,visit,kind,floor,data} of events) {
+  const usedMove = new Set(), usedFusion = new Set();
+  const rejected = {};
+  for (const {at,person,run,visit,kind,data} of events) {
     tally(kinds,kind);
-    if (['Rejected','TitleChanged','Login'].includes(kind)) continue;
     const d = JSON.parse(data);
+    if (kind === 'Rejected' && d.action) tally(rejected,d.action);
+    if (['Rejected','TitleChanged','Login'].includes(kind)) continue;
     if (!people.has(person)) people.set(person,{days:new Set(),runs:0});
     const p = people.get(person);
     if (kind === 'Open') continue; // Viewing a save alone isn't another play day.
     if (!runs.has(run)) {
-      runs.set(run,{run,start:at,last:at,visit,actions:0,fights:0,over:false});
+      runs.set(run,{run,start:at,last:at,visit,actions:0,fights:0,over:false,restart:kind === 'Restart'});
       if (kind === 'Start' || kind === 'Restart') {
         p.runs++;
+        if (p.battled) p.repeat = true;
         if (p.previous) {
           if (!p.previous.over) p.previous.restarted = true;
           if (p.previous.visit === visit) p.sameVisit = true;
@@ -31,8 +35,9 @@ export async function report(counts, cutoff = Date.now()) {
     const r = runs.get(run);
     // Each run contributes at most one return window, from its first
     // observed interruption to its next committed action in a new visit.
-    if (r.visit !== visit && !r.pause && r.actions) {
-      r.pause = {at:r.last,gap:at-r.last,floor:r.floor};
+    // Restart automatically reloads the shop before the first move.
+    if (r.visit !== visit && !r.pause && (!r.restart || r.actions)) {
+      r.pause = {at:r.last,gap:at-r.last};
     }
     r.last = at;
     r.visit = visit;
@@ -45,8 +50,10 @@ export async function report(counts, cutoff = Date.now()) {
     }
     if (d.options?.moves) moves.add(run);
     if (d.options?.fuse) fusions.add(run);
+    if (kind === 'MoveAbility' && moves.has(run)) usedMove.add(run);
+    if (kind === 'Seal' && fusions.has(run)) usedFusion.add(run);
     for (const offer of d.offers ?? []) if (offer) tally(offered,offer[0]);
-    if (d.pick) { tally(picked,d.pick); p.bought = true; }
+    if (d.pick) { tally(picked,d.pick); if (p.runs) p.bought = true; }
     if (d.fight) {
       r.fights++;
       if (p.bought) p.battled = true;
@@ -56,11 +63,11 @@ export async function report(counts, cutoff = Date.now()) {
   const profiles = [...people.values()].filter(p => p.runs);
   const n = predicate => profiles.filter(predicate).length;
   const bought = n(p=>p.bought), battled = n(p=>p.battled);
-  const repeat = n(p=>p.battled && p.runs>1);
+  const repeat = n(p=>p.repeat);
   const all = [...runs.values()];
   const unfinished = all.filter(r=>!r.over && !r.restarted);
   const pauses = all.flatMap(r=> r.pause ? [r.pause] :
-    r.over || r.restarted ? [] : [{at:r.last,floor:r.floor,gap:Infinity}]);
+    r.over || r.restarted ? [] : [{at:r.last,gap:Infinity}]);
   const returns = {};
   for (const [label,window] of [['1h',hour],['24h',day],['7d',7*day]]) {
     const eligible = pauses.filter(p=>cutoff-p.at>=window);
@@ -77,8 +84,8 @@ export async function report(counts, cutoff = Date.now()) {
       sameVisitRestart:n(p=>p.sameVisit)
     },
     runs:all.length,fights:sum(all,'fights'),unfinished:unfinished.length,returns,
-    moves:{eligibleRuns:moves.size,changed:action('MoveAbility'),unchanged:action('Unchanged')},
-    fusion:{eligibleRuns:fusions.size,opened:action('Fuse'),rolledBack:action('Cancel'),sealed:action('Seal')},
+    moves:{use:ratio(usedMove.size,moves.size),rejected:rejected.MoveAbility ?? 0,changed:action('MoveAbility'),unchanged:action('Unchanged')},
+    fusion:{use:ratio(usedFusion.size,fusions.size),rejected:rejected.Fuse ?? 0,opened:action('Fuse'),rolledBack:action('Cancel'),sealed:action('Seal')},
     stacks:action('Stack')+action('BuyAndStack'),logins:action('Login'),offered,picked,kinds,
     lengths:all.map(r=>({run:r.run,elapsedMs:r.last-r.start,fights:r.fights,
       floor:r.floor,state:r.over ? 'finished' : r.restarted ? 'restarted' : 'unfinished'}))

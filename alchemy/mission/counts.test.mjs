@@ -87,16 +87,17 @@ test('first interruption per run, mature windows only and no inferred abandonmen
 });
 
 test('unchanged wiring, preview rollback, seal and stack stay distinct',async t=>{
-  const {send,read} = fixture(t);
+  const {c,send,read} = fixture(t);
   send(start);
+  c.observe(7,{error:'rejected'},false,{MoveAbility:{key:'redacted'}});
   send({...buy,options:{moves:true,fuse:true}});
   send({...buy,command:{MoveAbility:{}}});
   const moved = {...hero,nodes:[{...hero.nodes[0],dir:'U'}]};
   send({...buy,run:{...buy.run,team:[moved]},command:{MoveAbility:{}}});
   for (const command of [{Fuse:{}},'Cancel',{Fuse:{}},'Seal',{Stack:{}}]) send({...buy,command});
   const r = await read(0);
-  assert.deepEqual(r.moves,{eligibleRuns:1,changed:1,unchanged:1});
-  assert.deepEqual(r.fusion,{eligibleRuns:1,opened:2,rolledBack:1,sealed:1});
+  assert.deepEqual(r.moves,{use:{count:1,denominator:1},rejected:1,changed:1,unchanged:1});
+  assert.deepEqual(r.fusion,{use:{count:1,denominator:1},rejected:0,opened:2,rolledBack:1,sealed:1});
   assert.equal(r.stacks,1);
 });
 
@@ -116,4 +117,21 @@ test('private career crosses seasons, counts each fielded hero once, defenses ex
   assert.equal(current.best,1);
   assert.equal(records.read(33,1).career.defenses,2);
   assert.equal(records.read(33,1).career.held,1);
+});
+
+test('a verified profile plays on a second device, with no identity payload or duplicated fight',async t=>{
+  const {c,send,read} = fixture(t);
+  send(start);
+  send(buy);
+  for (let i=0;i<3;i++) send(fight,i+1);
+  c.login(7);
+  send({run:fight.run},day+2);
+  send(fight,day+3);
+  send({...fight,command:undefined},day+4);
+  const r = await read(day+5);
+  assert.equal(r.fights,4);
+  assert.equal(r.logins,1);
+  assert.equal(r.funnel.firstShopServed,1);
+  assert.equal(r.funnel.anotherPlayDay.count,1);
+  assert.deepEqual(await c.query('SELECT count(DISTINCT visit) visits FROM events'),[{visits:2}]);
 });

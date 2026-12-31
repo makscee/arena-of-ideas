@@ -70,7 +70,7 @@ export async function start({walk = false, draw = () => randomInt(2**32), season
         engine.stdin.write(JSON.stringify(request)+'\n');
       });
       if (result.command) records.commit(season,result);
-      try { counts.observe(request.guest,result,opening); }
+      try { counts.observe(request.guest,result,opening,request.action); }
       catch { counts.close(); } // Losing reports must not lose a committed turn.
       delete result.command;
       delete result.options;
