@@ -422,6 +422,9 @@ pub struct Content {
     pub triggers: BTreeMap<Trigger, TriggerDef>,
     pub abilities: BTreeMap<Ability, AbilityDef>,
     pub heroes: Vec<Hero>,
+    /// Private to a single replay. Never read from, or written into, roster data.
+    #[serde(skip)]
+    pub replay_sides: BTreeMap<(u32, i8), Sides>,
 }
 impl Default for Content {
     fn default() -> Self {

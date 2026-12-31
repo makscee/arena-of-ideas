@@ -20,3 +20,7 @@ wasm-bindgen = "0.2"
 [[bin]]
 name = "alchemy"
 path = "src/alchemy/main.rs"
+
+[[bin]]
+name = "visual_lab"
+path = "src/visual_lab.rs"

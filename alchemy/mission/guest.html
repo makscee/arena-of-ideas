@@ -1,0 +1,539 @@
+<style>
+body{grid-template-rows:auto minmax(0,1fr);color:#e2ebff;font:14px/1.35 ui-monospace,monospace}
+#stage{width:min(100vw,calc((100vh - var(--rail,52px))*16/9));height:auto;aspect-ratio:16/9}
+#rail{box-sizing:border-box;width:100%;padding:5px 48px;display:flex;align-items:center;justify-content:center;gap:4px 10px;flex-wrap:wrap;background:#101425}
+#rail[hidden],#rail [hidden],#browse{display:none}
+#rail button,#rail a,dialog.tower button{border:1px solid #536585;border-radius:6px;padding:8px 11px;background:#1a253c;color:#c4d6ff;font:inherit;min-height:40px;touch-action:manipulation}
+#rail a:hover,#rail button:hover,dialog.tower button:hover,#rail strong{color:#4fe0c8}
+#rail a{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;text-decoration:none}
+#rail a img{width:20px;height:20px}
+#rail small{color:#a7b9d9}
+dialog.tower{max-width:min(400px,80vw);border:1px solid #536585;border-radius:10px;background:#101425;color:#e2ebff;line-height:1.55}
+dialog.tower::backdrop{background:#050712c9}
+@media(max-width:600px){#rail{font-size:12px;padding:6px 10px}#rail strong{width:100%;text-align:center}}
+#standings,#records,#decide{width:min(540px,85vw);max-width:85vw;max-height:80vh;padding:14px}
+.tower h2{margin:0 0 6px;font-size:16px;color:#4fe0c8}
+.tower summary{cursor:pointer;padding:7px 0}
+.tower details{border-top:1px solid #354159}
+.tower ol{margin:5px 0;padding-left:28px;color:#c4d6ff}
+.tower form{position:sticky;bottom:0;background:#101425;padding-top:6px}
+#records article{border-top:1px solid #354159;margin-top:8px;padding:8px 0;overflow-wrap:anywhere}
+#records a{display:inline-block;color:#4fe0c8;padding:10px 6px}
+.tower select,#records input{font:inherit;padding:8px}
+#change{color:#ffd595}
+#profile{max-height:82dvh;width:400px;padding:14px}
+#profile fieldset{margin:0;padding:0;border:0;min-width:0}
+#profile header{display:flex;align-items:center;justify-content:space-between}
+#profile h2{margin:0}
+#profile p{margin:6px 0}
+#profile p:empty{display:none}
+@media(max-height:460px){#profile{max-height:88dvh;line-height:1.35;padding:9px 14px}}
+#profile input,#profile select{font:inherit;background:#090e1b;color:inherit;padding:9px;border:1px solid #536585;border-radius:5px;max-width:60%}
+#profile button{margin:3px 0}
+#profile button:disabled{opacity:.55}
+#profile small{color:#a7b9d9}
+#profile-message{color:#ffd595}
+#stats{width:min(510px,88vw);max-width:88vw;max-height:82dvh;padding:0;overscroll-behavior:contain}
+#stats header,#stats nav,#stats .numbers{display:flex;align-items:center;gap:8px}
+#stats header{padding:10px 16px 0;justify-content:space-between}
+#stats h2{margin:0;font-size:19px}
+#stats nav[hidden]{display:none}
+#stats nav{padding:0 16px 8px;border-bottom:1px solid #354159}
+#stats nav button{border:0;background:transparent}
+#stats button[aria-pressed=true]{background:#19423f;color:#89f4db}
+#stats .numbers{margin:14px 12px;text-align:center;align-items:flex-start}
+#stats .numbers span{flex:1;color:#a7b9d9}
+#stats .numbers b{display:block;color:#fff;font-size:20px;line-height:1.2}
+#stats table{width:100%;border-collapse:collapse;text-align:right}
+#stats th,#stats td{padding:6px 16px;border-top:1px solid #293651}
+#stats th{color:#4fe0c8;font-weight:normal;background:#172038}
+#stats tr>:first-child{text-align:left;overflow-wrap:anywhere}
+#stats p{margin:8px 16px;color:#c4d6ff}
+#stats form{padding:0}
+@media(max-height:460px){#stats{max-height:90dvh}#stats .numbers{margin:9px}#stats header{padding-top:4px}}
+</style>
+<header id="rail" hidden>
+  <button id="board" hidden>Holders</button>
+  <strong id="standing"></strong><small id="lineup"></small>
+  <button id="my-save" hidden>My save</button>
+  <button id="history" hidden>History</button>
+  <button id="mine" hidden>My stats</button>
+  <button id="lab" hidden>Visual Lab</button>
+  <!-- 2024 title, aaa319acf src/plugins/title.rs. A guest chooses to leave in this tab. -->
+  <a id="invite" hidden href="https://discord.gg/c3UT58M9wb" rel="noreferrer"><img src="DISCORD_ICON" alt="">Discord</a>
+  <button id="watch" hidden>Replay defense</button>
+  <button id="swap" hidden>Swap first two</button>
+  <button id="rerun" hidden>Rerun</button>
+  <button id="reset" hidden>Reset</button>
+  <button id="again" hidden>Start again</button>
+</header>
+<dialog id="records" class="tower">
+  <h2>Battle history</h2>
+  <select id="which" aria-label="Show fights">
+    <option value="all">All fights</option><option value="attack">Attacks</option><option value="defense">Defenses</option>
+  </select>
+  <p>Links work while this arena is running. Save a replay to share the original fight offline.</p>
+  <div id="battles"></div>
+  <form method="dialog"><button>Close history</button></form>
+</dialog>
+<dialog id="standings" class="tower">
+  <h2>Floor holders</h2>
+  <select id="boards" aria-label="Standings by season" hidden></select>
+  <div id="floors"></div>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<dialog id="decide" class="tower">
+  <h2 id="target"></h2>
+  <strong id="change" role="status"></strong>
+  <div id="defender"></div>
+  <p>A challenge ends your run. Win to take the title.</p>
+  <form method="dialog">
+    <button value="shop">Back to shop</button>
+    <button value="climb" id="climb">Climb</button>
+    <button value="challenge" id="challenge">Challenge</button>
+  </form>
+</dialog>
+<dialog id="profile" class="tower" aria-labelledby="profile-title">
+  <fieldset>
+    <header><h2 id="profile-title">My save</h2><button id="dismiss">Close</button></header>
+    <section id="save-options">
+      <div id="personal">
+        <p id="protection"></p>
+        <label>Private nickname<br><input id="nickname" maxlength="20" placeholder="Optional" autocomplete="off"></label>
+        <button id="rename">Save name</button>
+      </div>
+      <p id="purpose"></p>
+      <label>Test identity
+        <select id="identity"><option>A</option><option>B</option></select>
+      </label>
+      <p id="methods"><button>Discord</button> <button>Email</button> <button>Telegram</button></p>
+      <small>Simulated only. Discord sign-in never joins a server.</small>
+    </section>
+    <section id="proof" hidden>
+      <p id="instructions"></p>
+      <input id="mail-code" aria-label="One-time code" inputmode="numeric" maxlength="6" autocomplete="off">
+      <button id="confirm">Confirm</button>
+    </section>
+    <p id="profile-message" role="status"></p>
+  </fieldset>
+</dialog>
+<dialog id="stats" class="tower" aria-labelledby="stats-title">
+  <header><h2 id="stats-title">My stats</h2>
+    <form method="dialog"><button>Close</button></form>
+  </header>
+  <nav aria-label="Period">
+    <button id="current">This season</button><button id="career">Career</button>
+    <select id="past" aria-label="Previous seasons" hidden></select>
+  </nav>
+  <section id="record" aria-live="polite"></section>
+</dialog>
+<script type="module">
+const guestView = await (async () => {
+  const season = /* SEASON */null;
+  const headers = {'Content-Type':'application/json','X-Arena-Season':String(season)};
+  const snapshot = /* OFFLINE_DEFENSE */null;
+  const el = id => document.getElementById(id);
+  const rail = el('rail');
+  const pending = [], actions = [];
+  let view, draft, busy = false, stopped = false;
+  const names = team => team.map(u => u.looks.join('+')).join(' · ');
+  const current = () => view.board.find(t => t.floor === view.run.floor);
+  const title = (t,height=view.height) => (t.floor === height && !view.walk ? 'Crown' : 'Boss')+' · Floor '+t.floor+
+    ' · '+(t.holder === view.guest ? 'You' : t.holder ? 'Guest '+t.holder : 'Seeded team');
+  function lineup(t) {
+    const list = document.createElement('ol');
+    for (const u of t.team) {
+      const row = document.createElement('li');
+      const nodes = u.nodes.map(n => n.ability+' '+n.level+' ('+
+        (n.parent < 0 ? u.trigger : u.nodes[n.parent].ability)+' → '+n.dir+')');
+      row.textContent = u.looks.join('+')+' · '+u.p+'/'+u.hp+' · '+nodes.join(', ');
+      list.append(row);
+    }
+    return list;
+  }
+  el('history').onclick = async () => {
+    const list = el('battles');
+    el('which').onchange = null;
+    list.textContent = 'Loading…';
+    el('records').showModal();
+    try {
+      const response = await fetch('/guest/history',{
+        headers:{'X-Arena-Player':String(view.guest)}, signal:AbortSignal.timeout(10000)
+      });
+      if (response.status === 403) {
+        list.textContent = 'Guest changed. Reload this tab to see your history.';
+        return;
+      }
+      if (!response.ok) throw Error();
+      const fights = await response.json();
+      const name = id => id === view.guest ? 'You' : id ? 'Guest '+id : 'Seeded team';
+      const filter = el('which');
+      filter.onchange = () => {
+        list.replaceChildren();
+        for (const f of fights) {
+          const attack = f.attacker === view.guest, defense = f.defender === view.guest;
+          if (filter.value === 'attack' && !attack || filter.value === 'defense' && !defense) continue;
+          const row = document.createElement('article');
+          const result = document.createElement('strong');
+          const role = attack && defense ? 'Attack & defense' : attack ? 'Attack' : 'Defense';
+          const won = f.winner === 'A';
+          const outcome = f.winner === 'draw' ? 'Draw' : name(won ? f.attacker : f.defender)+' won';
+          const taken = won && f.challenge ? ' · '+name(f.attacker)+' took '+
+            (f.crown ? 'the crown on '+(f.floor+1) : 'floor '+f.floor) : '';
+          result.textContent = 'Season '+f.season+' · '+role+' · Floor '+f.floor+' · '+outcome+taken;
+          row.append(result);
+          for (const [id, team] of [[f.attacker,f.left],[f.defender,f.right]]) {
+            const line = document.createElement('div');
+            line.textContent = name(id)+' · '+(team.join(' · ') || 'Empty team');
+            row.append(line);
+          }
+          const open = document.createElement('a');
+          open.href = f.link;
+          open.target = '_blank';
+          open.rel = 'noopener noreferrer';
+          open.textContent = 'Watch & edit';
+          const copy = document.createElement('button');
+          copy.textContent = 'Copy link';
+          copy.onclick = async () => {
+            try {
+              await navigator.clipboard.writeText(open.href);
+              copy.textContent = 'Copied';
+            } catch {
+              const field = document.createElement('input');
+              field.readOnly = true;
+              field.value = open.href;
+              copy.replaceWith(field);
+              field.select();
+            }
+          };
+          const file = document.createElement('a');
+          file.href = f.link;
+          file.download = 'floor-'+f.floor+'.html';
+          file.textContent = 'Save replay';
+          row.append(open,copy,file);
+          list.append(row);
+        }
+        if (!list.childElementCount) list.textContent = 'No fights here yet.';
+      };
+      filter.onchange();
+    } catch { list.textContent = 'History unavailable. Reopen to retry.'; }
+  };
+  el('board').onclick = async () => {
+    if (!snapshot) {
+      block(true);
+      try {
+        const latest = await send({});
+        if (latest.revision !== view.revision) return location.reload();
+        view = latest;
+        show();
+      } catch {
+        rail.inert = false;
+        failed();
+        return;
+      }
+      block(false);
+    }
+    const boards = el('boards'), finals = view.finals ?? [];
+    boards.hidden = !finals.length;
+    boards.replaceChildren(new Option('Season '+season+' · current'),
+      ...finals.map(f=>new Option('Season '+f.season+' · final')));
+    boards.onchange = () => {
+      const board = boards.selectedIndex ? finals[boards.selectedIndex-1].board : view.board;
+      el('floors').replaceChildren(...board.toReversed().map(t => {
+        const row = document.createElement('details'), label = document.createElement('summary');
+        label.textContent = title(t,board.at(-1).floor)+' · '+names(t.team);
+        row.open = t === current();
+        row.append(label,lineup(t));
+        return row;
+      }));
+    };
+    boards.onchange();
+    el('standings').showModal();
+  };
+  async function decide() {
+    const t = current(), dialog = el('decide');
+    el('target').textContent = title(t);
+    const crown = view.board.at(-1);
+    el('change').textContent = view.changed ? 'Title changed. Your shop is unchanged. Choose again. '+
+      (view.grew ? title(crown)+' · '+names(crown.team) : '') : '';
+    view.changed = view.grew = false;
+    el('defender').replaceChildren(lineup(t));
+    el('climb').hidden = t.floor === view.height;
+    el('challenge').textContent = t.floor === view.height ? 'Challenge champion' : 'Challenge boss';
+    dialog.returnValue = 'shop';
+    dialog.showModal();
+    dialog.scrollTop = 0;
+    await new Promise(resolve => dialog.onclose = resolve);
+    if (dialog.returnValue === 'shop') return null;
+    return {floor:t.floor, version:t.version, challenge:dialog.returnValue === 'challenge'};
+  }
+  function show() {
+    const {defense, run} = view;
+    const t = run.over && view.last?.crown ? view.board.at(-1) : current() || view.board.at(-1);
+    const result = run.over && view.last ? ({A:'Win',B:'Loss',draw:'Draw'})[view.last.winner] : '';
+    const loss = defense ? 'Guest '+defense.attacker+' took '+
+      (defense.crown ? 'the crown' : 'floor '+defense.floor)+' from you' : '';
+    el('my-save').hidden = el('mine').hidden = !!draft || !!snapshot;
+    el('board').hidden = !!draft && !snapshot;
+    el('standing').textContent = draft ? 'Local defense · Guest '+defense.attacker+' vs you'
+      : [result, loss, title(t)].filter(Boolean).join('. ');
+    el('lineup').textContent = names(draft ? draft.b : t.team);
+    el('invite').hidden = !!snapshot || !!draft;
+    el('watch').hidden = !defense || !!draft;
+    for (const id of ['swap','rerun','reset']) el(id).hidden = !draft;
+    el('again').textContent = draft && !run.over ? 'Back to shop' : 'Start again';
+    el('again').hidden = !!snapshot || (!draft && !run.over);
+    rail.hidden = false;
+  }
+  new ResizeObserver(() => document.body.style.setProperty('--rail',rail.offsetHeight+'px')).observe(rail);
+  for (const event of ['pointerdown','pointermove','pointerup','keydown']) {
+    for (const panel of [rail, el('records'), el('standings'), el('decide'), el('profile'), el('stats')]) {
+      panel.addEventListener(event, e => e.stopPropagation());
+    }
+  }
+  // The game also listens on window, outside the inert canvas.
+  for (const event of ['pointerdown','keydown']) {
+    addEventListener(event, e => {
+      if (el('stage').inert && !rail.contains(e.target) && !el('decide').contains(e.target)) e.stopImmediatePropagation();
+    }, true);
+  }
+  function replay() {
+    pending.push(JSON.stringify({...view, battle:draft, local:true}));
+    show();
+  }
+  el('watch').onclick = el('reset').onclick = () => { draft = structuredClone(view.defense); replay(); };
+  el('swap').onclick = () => {
+    const b = draft.b;
+    if (b.length > 1) [b[0], b[1]] = [b[1], b[0]];
+    show();
+  };
+  el('rerun').onclick = replay;
+  function block(value) {
+    el('stage').inert = rail.inert = value;
+  }
+  globalThis.guestReceive = () => {
+    const next = pending.shift();
+    if (next && !pending.length && !busy) block(false);
+    return next || '';
+  };
+  if (snapshot) {
+    view = snapshot;
+    globalThis.guestSend = () => {};
+    show();
+    return {...view, local:true};
+  }
+  if (location.hash || location.search) {
+    location.replace('/local'+location.search+location.hash);
+    return new Promise(() => {});
+  }
+
+  // Keep the private panel out of gameSetup, saved fights and local replays.
+  const panel = el('profile'), controls = panel.querySelector('fieldset');
+  const returning = location.pathname === '/recover';
+  const notice = message => el('profile-message').textContent = message;
+  let attempt, personal;
+  function options(profile) {
+    el('personal').hidden = returning;
+    if (profile) {
+      el('nickname').value = profile.name;
+      el('protection').textContent = profile.linked.length
+        ? 'Linked with '+profile.linked.join(', ')+'. On a new device open /recover before playing.'
+        : 'Clearing browser data loses an unlinked save. Your team still defends until beaten or season end.';
+    }
+    el('purpose').textContent = returning ? 'Use a method you already linked.' : 'Link a recovery method (optional)';
+    for (const button of el('methods').children) button.disabled = !!profile?.linked.includes(button.textContent);
+    el('save-options').hidden = false;
+    el('proof').hidden = true;
+    panel.scrollTop = 0;
+    el('dismiss').textContent = returning ? 'Back to game' : 'Close';
+    el('mail-code').value = '';
+    attempt = null;
+  }
+  async function account(op,fields={}) {
+    if (controls.disabled) return;
+    controls.disabled = true;
+    notice('');
+    try {
+      const response = await fetch('/guest/profile',{method:'POST',headers,
+        body:JSON.stringify({op,player:view?.guest ?? null,...fields}),signal:AbortSignal.timeout(6000)});
+      const reply = await response.json();
+      if (reply.error) {
+        notice(reply.error);
+        if (attempt) options(personal);
+        return;
+      }
+      if (reply.recovered) return location.replace('/');
+      if (reply.id) {
+        const email = fields.method === 'Email';
+        attempt = {id:reply.id, method:fields.method};
+        el('save-options').hidden = true;
+        el('proof').hidden = false;
+        panel.scrollTop = 0;
+        el('instructions').textContent = fields.method+' '+fields.slot+' · '+(email
+          ? 'Enter the six-digit code from simulated mail.'
+          : 'Approve in the rehearsal terminal, then confirm here.')+' Expires in five minutes.';
+        el('mail-code').hidden = !email;
+        el('dismiss').textContent = 'Cancel';
+      } else if (reply.cancelled) {
+        options(personal);
+      } else {
+        personal = reply;
+        options(reply);
+        if (op === 'name') notice(reply.name ? 'Name saved.' : 'Name cleared.');
+        if (op === 'confirm') notice('Linked. Your run is unchanged.');
+      }
+    } catch {
+      if (op === 'cancel') options(personal);
+      notice('Connection lost. Reopen to check your save.');
+    } finally { controls.disabled = false; }
+  }
+  el('my-save').onclick = () => {
+    el('save-options').hidden = true;
+    panel.showModal();
+    account('read');
+  };
+  el('rename').onclick = () => account('name',{name:el('nickname').value});
+  for (const button of el('methods').children) button.onclick = () =>
+    account('begin',{method:button.textContent,slot:el('identity').value});
+  el('confirm').onclick = () => account('confirm',{id:attempt.id,
+    ...(attempt.method === 'Email' ? {code:el('mail-code').value} : {})});
+  el('dismiss').onclick = () => {
+    if (attempt) return account('cancel',{id:attempt.id});
+    if (returning) return location.replace('/');
+    panel.close();
+  };
+  panel.oncancel = event => { event.preventDefault(); el('dismiss').click(); };
+  if (returning) {
+    el('wait').remove();
+    el('profile-title').textContent = 'Recover my save';
+    options();
+    panel.showModal();
+    return new Promise(() => {});
+  }
+
+  // Private scorecard. It never becomes part of a replay or gameSetup.
+  function scorecard(stats) {
+    const node = (tag,text) => {
+      const n = document.createElement(tag);
+      n.textContent = text;
+      return n;
+    };
+    const past = el('past');
+    past.hidden = !stats.past.length;
+    past.replaceChildren(new Option('Past seasons'),...stats.past.map(p=>new Option('Season '+p.season)));
+    past.options[0].disabled = true;
+    past.onchange = () => display('past');
+    function display(period) {
+      for (const id of ['current','career']) el(id).setAttribute('aria-pressed',id === period);
+      if (period !== 'past') past.selectedIndex = 0;
+      const s = period === 'past' ? stats.past[past.selectedIndex-1].record : stats[period];
+      const numbers = node('div','');
+      numbers.className = 'numbers';
+      for (const [label,value] of [['Runs',s.runs],['Best floor',s.best],['Titles taken',s.titles]]) {
+        const item = node('span',label);
+        item.prepend(node('b',value));
+        numbers.append(item);
+      }
+      const record = el('record');
+      record.replaceChildren(numbers,
+        node('p',s.fights ? 'Won '+s.wins+' of '+s.fights+' fights · '+s.draws+' drawn' : 'No fights yet'),
+        node('p',s.defenses ? 'Held '+s.held+' of '+s.defenses+' defenses' : 'No defenses yet'));
+      if (s.archivedFloor) record.append(node('p','Run archived at floor '+s.archivedFloor));
+      const heroes = Object.entries(s.heroes);
+      if (!heroes.length) return;
+      const table = document.createElement('table');
+      table.createTHead().insertRow().append(...['Hero','Fights','Wins'].map(t => node('th',t)));
+      const rows = table.createTBody();
+      for (const [hero,h] of heroes.sort(([a,x],[b,y]) => y.fights-x.fights || a.localeCompare(b))) {
+        rows.insertRow().append(...[hero,h.fights,h.wins].map(t => node('td',t)));
+      }
+      record.append(table);
+    }
+    for (const id of ['current','career']) el(id).onclick = () => display(id);
+    el('stats').querySelector('nav').hidden = false;
+    display('current');
+    el('stats').showModal();
+  }
+  el('mine').onclick = async () => {
+    el('mine').disabled = true;
+    try {
+      const response = await fetch('/guest/stats',{method:'POST',headers,
+        body:JSON.stringify({player:view.guest}),signal:AbortSignal.timeout(6000)});
+      if (!response.ok) throw Error();
+      scorecard(await response.json());
+    } catch {
+      el('stats').querySelector('nav').hidden = true;
+      el('record').textContent = 'Stats unavailable. Reopen the game to reconnect.';
+      el('stats').showModal();
+    } finally { el('mine').disabled = false; }
+  };
+  async function send(command) {
+    const body = JSON.stringify(view ? {...command, player:view.guest} : command);
+    for (let attempt=0; ; attempt++) {
+      try {
+        const response = await fetch('/guest',{method:'POST', headers,
+          body, signal:AbortSignal.timeout(10000)});
+        if (!response.ok) break;
+        return await response.json();
+      } catch (error) {
+        if (attempt || !view) throw error;
+      }
+    }
+    throw Error('Shop changed or disconnected');
+  }
+  function failed() {
+    rail.hidden = false;
+    rail.textContent = 'Reconnect to your saved game. ';
+    const button = document.createElement('button');
+    button.textContent = 'Reload';
+    button.onclick = () => location.reload();
+    rail.append(button);
+  }
+  try {
+    view = await send({});
+    if (view.run.fusion) view = await send({revision:view.revision,action:'Cancel'});
+  } catch (error) { failed(); el('wait').remove(); throw error; }
+  show();
+  el('history').hidden = el('lab').hidden = false;
+  el('lab').onclick = () => window.open('/visual-lab', '_blank', 'noopener,noreferrer');
+  // One frame can emit several commands, including an automatic Seal.
+  // Send them against consecutive revisions and consume replies in order.
+  async function commit(command) {
+    if (stopped) return;
+    if (command === 'Restart') stopped = true;
+    actions.push(command);
+    if (busy) return;
+    busy = true;
+    block(true);
+    try {
+      while (actions.length) {
+        const action = actions.shift();
+        const restart = action === 'Restart';
+        const request = {revision:view.revision,...(restart ? {restart:true} : {action})};
+        if (action === 'StartFight' && !view.walk && current()) {
+          request.choice = await decide();
+          if (!request.choice) {
+            pending.push(JSON.stringify({...view, battle:null, cancelled:true}));
+            continue;
+          }
+        }
+        const height = view.height;
+        view = await send(request);
+        if (view.changed) {
+          view.grew = view.height > height;
+          show();
+          actions.unshift(action);
+          continue;
+        }
+        if (restart) return location.reload();
+        if (view.battle || action === 'Reroll') pending.push(JSON.stringify(view));
+        show();
+      }
+      busy = false;
+      if (!pending.length) block(false);
+    } catch { stopped = true; rail.inert = false; failed(); }
+  }
+  el('again').onclick = () => draft && !view.run.over ? location.reload() : commit('Restart');
+  globalThis.guestSend = raw => { if (!draft) commit(JSON.parse(raw)); };
+  return view;
+})();

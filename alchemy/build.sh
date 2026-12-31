@@ -101,6 +101,33 @@ def fill(how):
     return out
 def inside(k,name,b):
     return b.decode() if k=='SOUND_FILES' else 'data:text/javascript;base64,'+b64(b) if name.endswith('.js') else pack(b)
+if os.getenv('ALCHEMY_WALK') and trial and not host:
+    # Use the same challenge UI in the local and guest game. Its only assets
+    # are the game's existing ability and trigger masks.
+    masks={key:b64(open(f'game/src/alchemy/icons/{name}.alpha','rb').read())
+           for key,name in [('s','ashield'),('f','astrength'),('t','tstart')]}
+    practice=read('alchemy/mission/practice.js')
+    page,end=page.rsplit('</script>',1)
+    page+='\n'+practice+'\nif(!show && !tune && !hash.has("cast")) installPractice(mod, game, '+json.dumps(masks)+', hold, typeof guestView==="undefined" ? !fixed : !guestView.walk && !guestView.local);\n'
+    page+='</script><style>'+read('alchemy/mission/practice.css')+'</style>'+end
+    if 'name="viewport"' not in page:
+        page=page.replace('<title>', '<meta name="viewport" content="width=device-width, initial-scale=1"><title>',1)
+    # Private pair for the same-origin save check. Never include a tower,
+    # gallery experiments or local save data in the shared game.
+    page=page.replace('arena-alchemy-trial-', 'arena-alchemy-')
+    open(os.path.join(outdir,'local.html'),'w').write(fill(inside))
+    data.pop('tower')
+    data.pop('examples',None)
+    parts['GZIP_DATA']=('data.gz',json.dumps(data).encode())
+    page=page.replace(key.replace('arena-alchemy-trial-', 'arena-alchemy-'), 'arena-guest-test')
+    page=page.replace('new URLSearchParams(location.hash.slice(1))','new URLSearchParams()')
+    page=page.replace("fixed=hash.has('seed')||show","fixed=true")
+    page=page.replace('JSON.stringify({...data,save,show,', 'JSON.stringify({...data,guest:guestView,save,show,')
+    guest=read('alchemy/mission/guest.html')
+    icon=b64(open('alchemy/mission/discord.svg','rb').read())
+    page=page.replace('<script type="module">',guest.replace('DISCORD_ICON','data:image/svg+xml;base64,'+icon))
+    open(os.path.join(outdir,'guest.html'),'w').write(fill(inside))
+    sys.exit(0)
 open(os.path.join(outdir,o),'w').write(fill(inside))
 if trial and not host:
     # Private shares run with an opaque origin. The gallery carries its own
@@ -122,6 +149,7 @@ if host:
         return json.dumps({'from':f}) if k=='SOUND_FILES' else f
     open('alchemy/out/host/index.html','w').write(fill(beside))
 PY
+if [ -n "${ALCHEMY_WALK:-}" ] && [ -n "${ALCHEMY_TRIAL:-}" ] && [ -z "$HOST" ]; then exit 0; fi
 G=$O; [ -z "$HOST" ] || G=/
 if [ -n "${ALCHEMY_TRIAL:-}" ]; then
   STAMP=$(python3 - "$ALCHEMY_TRIAL" <<'PY'

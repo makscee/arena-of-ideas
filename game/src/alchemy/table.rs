@@ -331,6 +331,8 @@ pub struct Face {
     pub floor: usize,
 }
 pub struct Table {
+    pub guest: bool,
+    pub replay: Option<Box<arena_alchemy::Content>>,
     pub run: Run,
     pub tower: Tower,
     pub face: Face,
@@ -515,6 +517,8 @@ fn side(d: &str) -> arena_alchemy::Side {
 impl Table {
     pub fn new(run: Run, tower: Tower) -> Self {
         let mut t = Self {
+            guest: false,
+            replay: None,
             run,
             tower,
             face: Face::default(),
@@ -601,6 +605,9 @@ impl Table {
     fn act(&mut self, a: Action) -> bool {
         match self.run.act(data(), &self.tower, a.clone()) {
             Ok(_) => {
+                if self.guest {
+                    super::page::guestSend(&serde_json::to_string(&a).unwrap());
+                }
                 let s = format!("{a:?}");
                 self.note(s.split([' ', '{']).next().unwrap_or(""));
                 true
@@ -613,9 +620,10 @@ impl Table {
     }
     /// Puts on the table what the run says: who stands where and what is on offer. Who comes next stays hidden until the fight.
     pub fn sync(&mut self) {
+        let c = self.replay.as_deref().unwrap_or_else(|| data());
         let t = self.t;
         self.face = Face { gold: self.run.gold, lives: self.run.lives, spare: self.run.spare, floor: self.run.floor };
-        let mut want: Vec<(ShopUnit, Home, bool)> = self.run.team.iter().enumerate().map(|(i, u)| (rules::view(u), Home::Row(i), false)).collect();
+        let mut want: Vec<(ShopUnit, Home, bool)> = self.run.team.iter().enumerate().map(|(i, u)| (rules::view_in(c, u), Home::Row(i), false)).collect();
         if !self.run.over {
             want.extend(self.run.bench.iter().enumerate().filter_map(|(i, u)| u.as_ref().map(|u| (rules::view(u), Home::Bench(i), false))));
             want.extend(self.run.offers.iter().enumerate().filter_map(|(i, o)| o.as_ref().map(|o| (rules::view(&o.unit), Home::Offer(i), o.frozen))));
@@ -905,7 +913,7 @@ impl Table {
             for (i, id) in ids.iter().enumerate() {
                 self.unit_mut(id).unwrap().home = Home::Row(i);
             }
-            let now = rules::links(&self.team());
+            let now = rules::links(self.replay.as_deref().unwrap_or_else(|| data()), &self.team());
             let was = std::mem::replace(&mut self.links, now);
             let two = |l: &[Link]| -> Vec<(String, String)> { l.iter().filter(|a| l.iter().any(|b| b.from == a.to && b.to == a.from)).map(|a| (a.from.clone(), a.to.clone())).collect() };
             let old = two(&was);
@@ -922,7 +930,7 @@ impl Table {
             }
         }
         self.want = match self.would() {
-            Some(team) => rules::links(&team),
+            Some(team) => rules::links(self.replay.as_deref().unwrap_or_else(|| data()), &team),
             None => self.links.clone(),
         };
         // A rope lives on through a fusion: same ability, same end.
@@ -1189,6 +1197,11 @@ impl Table {
         if self.held.is_some() || self.merge.is_some() || self.fight.is_some() || self.run.over {
             return;
         }
+        // The next offers depend on private RNG. Wait for the server.
+        if self.guest && self.run.gold >= data().reroll {
+            super::page::guestSend(&serde_json::to_string(&Action::Reroll).unwrap());
+            return;
+        }
         if self.act(Action::Reroll) {
             self.rolls += 1.;
             self.rolled = self.t;
@@ -1213,6 +1226,9 @@ impl Table {
         if self.row().is_empty() && (self.rich() || self.units.iter().any(|u| u.benched())) {
             return;
         }
+        if self.guest {
+            super::page::guestSend(&serde_json::to_string(&Action::StartFight).unwrap());
+        }
         self.fight = Some(self.t);
         self.say("go", 1., 0., W * 0.5);
         self.hover = None;
@@ -1222,7 +1238,8 @@ impl Table {
         let p = self.hand.at;
         self.grip = p;
         self.refused = None;
-        if self.fight.is_some() {
+        // The standalone player edits starting positions through its sandbox only.
+        if self.fight.is_some() || self.replay.is_some() {
             return;
         }
         self.onward();
@@ -1614,7 +1631,7 @@ impl Table {
     pub fn enter(&mut self, show: &Show, foes: &[arena_alchemy::Unit]) {
         let t = self.t;
         for (i, u) in foes.iter().enumerate() {
-            let d = ShopUnit { id: format!("B{}", i + 1), ..rules::view(u) };
+            let d = ShopUnit { id: format!("B{}", i + 1), ..rules::view_in(self.replay.as_deref().unwrap_or_else(|| data()), u) };
             self.spawn(&d, Home::Foe(i), pos2(W + 150. + 190. * i as f32, self.b.g.unit_y), 0.);
             self.units.last_mut().unwrap().air = false;
         }
@@ -2386,6 +2403,17 @@ mod tests {
     }
     fn stands(t: &Table) -> (u32, usize, usize) {
         (t.run.gold, t.run.team.len(), t.run.offers.iter().filter(|o| o.as_ref().is_some_and(|o| !o.frozen)).count())
+    }
+    #[test]
+    fn replay_table_cannot_grab_ability_tiles() {
+        let mut t = table();
+        t.run.over = true;
+        t.replay = Some(Box::new(data().clone()));
+        let tile = t.row()[0].tiles.iter().find(|tile| tile.kind == Kind::Ability).unwrap();
+        t.hand.at = tile.at.x;
+        assert!(matches!(t.under(t.hand.at), Some(Held::Tile(..))));
+        t.press();
+        assert!(t.held.is_none());
     }
     #[test]
     fn a_hand_that_is_taken_away_changes_nothing() {

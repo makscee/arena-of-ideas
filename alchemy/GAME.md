@@ -261,3 +261,46 @@ If a target needs it, change numbers first, then heroes, then what an ability do
 - `crates/arena_alchemy`: all rules in plain Rust, no engine: `content` (data in `content.json`), `unit` (building), `fight`, `run`, `tower`, `bot`. Integers only, one seeded generator, same seed same result everywhere.
 - `game/src/alchemy`: the screens. They call the crate directly. No JavaScript rules.
 - All words in one file. Names and lines about half of the lab's length.
+
+## First public season · [mission 203](https://github.com/makscee/games/issues/203) (M, 2026-12-30)
+
+Maks, via T3. These decisions apply to the shared game. The existing local game and its saves remain separate.
+
+- “basically our first goal is to have a game people want to come back to”
+- “Play and claim as a guest. Naming and linking stay optional.” “Discord first, email code as fallback, and restore Telegram.”
+- “Just invite people into Discord for now.”
+- “Have Keeper protect Bolla.” This is the first-run test at local seed 4954.
+- “champions and bosses are the exception, they are always visible” including their teams. Ordinary opponents remain hidden until commitment. If the holder changes, “Keep my shop and team. Show the change and let me choose again.”
+- “Everyone can experiment locally and copy their work.”
+- “The run is archived at 8. Past fights still replay. Start fresh in the new season.”
+- “★ Approve v3 and start nine strict tasks. One final PR. No live changes or #1105 merge.”
+
+The [approved split](https://github.com/makscee/games/issues/203#issuecomment-8229221638) keeps the 90, shop and combat. Clearing guest storage loses unlinked access. Holders defend until beaten or season end. Each crown win adds a floor defended by the winning team. Start shared runs on the server. Keep tests, experiments and imported saves outside real play and counts. Originally, count only consenting visits with first-party random IDs (superseded for the rehearsal below). After 30 days keep anonymous totals only.
+
+**Shared tower (M, approved v3, 2026-12-30)** · Ten seeded floors. Player teams enter on floor 1. Climb only on 1–2. From 3 below the summit, climb or challenge. A challenge ends the run regardless of the result. Only a win takes the title. The winning lineup on 10 defends 11. The winning lineup on 11 defends 12. The board shows current floor holders only.
+
+**Separate playtest (M, 2026-12-30)** · “★ Prepare the separate update for review only.” [Games #213](https://github.com/makscee/games/issues/213) owns that work.
+
+**Build host (M, 2026-12-30)** · “the work should be done on m4, it should be available for picking up cards now, make sure the following threads that do work and specifically compile the game work on m4 and not m1”
+
+**First run (M, 2026-12-30)** · The [original Discord invitation](https://github.com/makscee/arena-of-ideas/blob/aaa319acf7fc1eed930d97959b9982d439a948b6/src/plugins/title.rs#L56-L62) is independent of signing in.
+
+**History and replays (M, approved v3, 2026-12-30)** · “Edit the full starting setup and rerun from the start.” Share a fight anyone can watch and try without signing in. Keep both lineups in order, the seed, result and matching rules, engine and content. Local changes never affect progress, titles, the original fight or measurement.
+
+**Local replay editor (M, 2026-12-31)** · “it should allow editing any part of the battle by tap, we should have a common way of displaying a list of options” and “editor should allow breaking the rules of the game, like adding more than 3 abilities to a unit or placing same color abilities”. Maks approved the branching prototype with “actual constellation with editing directions of each ability”. These choices apply only to local starting positions.
+
+**Work order (M, 2026-12-30)** · “★ Start #210 replay editor and #208 phone prep now. Keep recovery after analytics.”
+
+**Proposal (A)** · The early playtest could include measurement, a Discord invitation and help if ready. A release needs separate approval.
+
+## Private records and measurement rehearsal (M, 2026-12-31)
+
+Maks, via T3 on games #206, for disposable fixtures only. “Include a private My stats view with runs, best floor, fight record, titles, defenses and hero records.” This season and career summaries stay with the profile. “Approve server-only measurement and the 30-day detail limit.” No analytics prompt. “Use Rust, Node and SQLite on one host. Measure write delays and storage before scaling.” No live collection or deployment.
+
+**A** · Credit a hero once per attacking fight in which it was fielded, including its part in a fusion. Keep title defenses separate from attacking fights. A draw holds the title. Record server transitions without inferring local gestures or time spent looking at the screen.
+
+## Practice and board Help (M, 2026-12-31)
+
+Maks, via T3 on [#208](https://github.com/makscee/games/issues/208), “★ Approve the six challenges and current-board Help for implementation.” The approved design uses Pearl, Flint and Slate only in practice. Buy, Formation, Targeting, Stacking, Fusion and Chains are independent puzzles. Check each off after the move achieves its goal. Keep completion on the device, separate from the run. Help points at the current board on request. No release.
+
+The two fusion partners have both fought and share Battle Start. Keep both abilities and one trigger. In Chains, Shield +4 before Strength +2 gives 4 Shield and 6 power. Reordering gives 2 power and 6 Shield. Practice ends at the relevant event. Leave the regular roster, economy, opponents and tower alone.
