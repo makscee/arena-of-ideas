@@ -58,11 +58,88 @@ async function drop() {
   await touch('End');
   await step(85);
 }
+const practice = page.locator('#practice');
+const press = action => practice.locator('[data-a="'+action+'"]').last().tap({timeout:5000});
+async function help() {
+  await page.locator('#practice-open').tap({timeout:10000});
+  await practice.waitFor({state:'visible', timeout:5000});
+}
+
+// Exercise the packaged screens, the wasm evaluator and the real input boundary.
+// No use of programmed pointer positions counts as discovery.
+async function challenges() {
+  const snapshot = () => page.evaluate(() => {
+    const {units,gold,lives,floor} = game.state();
+    return {gold,lives,floor,units:units.map(u => [u.home,u.data]),save:game.saved};
+  });
+  const before = await snapshot();
+  const priorPosts = posts.slice();
+  await help();
+  await press('list');
+  assert.match(await practice.textContent(), /0 \/ 6/);
+  const moves = [
+    [744,177,230,346], [216,346,412,346], [222,177,150,247],
+    [744,346,230,206], [209,346,430,208], [308,107,308,212],
+  ];
+  for (const [index,[x,y,u,v]] of moves.entries()) {
+    await press('go'+index);
+    await press('test');
+    assert.match(await practice.textContent(), /Try again/);
+    await press('again');
+    const r = await practice.boundingBox();
+    async function move() {
+      const finger = async (type,a,b) => cdp.send('Input.dispatchTouchEvent',{
+        type, touchPoints:type==='touchEnd'?[]:[{x:r.x+r.width*a/960,y:r.y+r.height*b/540}],
+      });
+      await finger('touchStart',x,y);
+      await finger('touchMove',(x+u)/2,(y+v)/2);
+      await finger('touchMove',u,v);
+      await finger('touchEnd');
+    }
+    await move();
+    if(index===4) {
+      await press('cancel');
+      await press('test');
+      assert.match(await practice.textContent(), /Try again/);
+      await press('again');
+      await move();
+      await press('seal');
+    }
+    await press('test');
+    assert.match(await practice.textContent(), /Challenge complete/);
+    await press('replay');
+    const text = await practice.textContent();
+    assert.match(text, /Slate/);
+    assert.match(text, [/4 Shield/,/Pearl blocks/,/Flint 4 Shield/,/8 Shield/,/Both abilities/,/\+6/][index]);
+    await press('recap');
+    await press('list');
+    assert((await practice.textContent()).includes((index+1)+' / 6'));
+  }
+  await press('board');
+  await practice.waitFor({state:'hidden'});
+  const last = await page.evaluate(() => game.frames);
+  await page.waitForFunction(last => game.frames > last && game.state()?.units.length, last);
+  assert.deepEqual(await snapshot(),before);
+  assert.deepEqual(posts,priorPosts);
+  console.log('Six practice checks OK, no shop changes or requests');
+}
+
 async function fight() {
   await tap(s.start,85);
   assert(s.playing);
+  await help();
+  assert.match(await practice.textContent(), /timeline/);
+  await step(25);
+  const at = s.tau;
+  await step(24);
+  assert.equal(s.tau,at);
+  await press('board');
+  assert(!await practice.isVisible());
   await tap(s.skip,120);
   assert(s.done);
+  await help();
+  assert.match(await practice.textContent(), /graph/);
+  await press('board');
   const trace = await page.evaluate(() => game.trace);
   await tap(s.onward,100);
   assert(!s.fighting);
@@ -105,6 +182,11 @@ async function keeper() {
   const expected = structuredClone(before.run.team);
   expected[1].nodes[0].dir = 'L';
   assert.deepEqual((await saved()).run.team,expected);
+  await help();
+  assert.match(await practice.textContent(), /Only Bolla can receive Shield/);
+  await press('help4');
+  assert.match(await practice.textContent(), /must fight/);
+  await press('board');
   const trace = await fight();
   const shield = trace.events.find(e => e.type === 'node' && e.unit === 'A2' && e.ability === 'shield');
   assert.deepEqual(shield.targets.map(t => [t.unit,t.shield]),[['A1',4]]);
@@ -157,13 +239,25 @@ async function handoff(before) {
   for (const [i,unit] of before.run.team.entries()) {
     assert.deepEqual(units.find(u => u.home === 'Row('+i+')').data,unit);
   }
+  await help();
+  assert.match(await practice.textContent(), /Keeper gives itself 4 Shield/);
+  await press('try2');
+  await press('back');
+  await press('board');
   console.log('Uncoached handoff ready. Human discovery untested.');
 }
 
 async function invite() {
   await page.goto(url);
-  await page.getByText('No thanks').tap();
   const link = page.getByRole('link',{name:'Discord'});
+  await link.waitFor();
+  await page.waitForFunction(() => globalThis.game?.frames && game.state()?.t > 1);
+  await challenges();
+  await page.reload();
+  await page.waitForFunction(() => globalThis.game?.frames && game.state()?.t > 1);
+  await help();
+  assert.match(await practice.textContent(), /Challenges 6\/6/);
+  await press('board');
   await link.waitFor();
   assert(await link.locator('img').evaluate(img => img.naturalWidth > 0));
   assert.deepEqual(external,[]);
@@ -174,7 +268,7 @@ async function invite() {
   assert.equal(request.method(),'GET');
   assert(!request.headers().referer);
   assert.deepEqual(external.map(r => r.url()),[request.url()]);
-  assert.deepEqual(posts,[url+'/guest']);
+  assert.deepEqual(posts,[url+'/guest',url+'/guest']);
   console.log('Guest invite OK: navigation intercepted, no external traffic');
 }
 

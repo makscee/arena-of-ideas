@@ -293,3 +293,9 @@ The [approved split](https://github.com/makscee/games/issues/203#issuecomment-82
 Maks, via T3 on games #206, for disposable fixtures only. “Include a private My stats view with runs, best floor, fight record, titles, defenses and hero records.” This season and career summaries stay with the profile. “Approve server-only measurement and the 30-day detail limit.” No analytics prompt. “Use Rust, Node and SQLite on one host. Measure write delays and storage before scaling.” No live collection or deployment.
 
 **A** · Credit a hero once per attacking fight in which it was fielded, including its part in a fusion. Keep title defenses separate from attacking fights. A draw holds the title. Record server transitions without inferring local gestures or time spent looking at the screen.
+
+## Practice and board Help (M, 2026-12-31)
+
+Maks, via T3 on [#208](https://github.com/makscee/games/issues/208), “★ Approve the six challenges and current-board Help for implementation.” The approved design uses Pearl, Flint and Slate only in practice. Buy, Formation, Targeting, Stacking, Fusion and Chains are independent puzzles. Check each off after the move achieves its goal. Keep completion on the device, separate from the run. Help points at the current board on request. No release.
+
+The two fusion partners have both fought and share Battle Start. Keep both abilities and one trigger. In Chains, Shield +4 before Strength +2 gives 4 Shield and 6 power. Reordering gives 2 power and 6 Shield. Practice ends at the relevant event. Leave the regular roster, economy, opponents and tower alone.

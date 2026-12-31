@@ -1,0 +1,43 @@
+#practice-open {
+  position: absolute;
+  top: 4px;
+  right: 48px;
+  min-width: 42px;
+  min-height: 42px;
+  border: 1px solid #536585;
+  background: #080e19e8;
+  color: #c4d6ff;
+  font: bold 20px monospace;
+  border-radius: 50%;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+#practice-open:hover, #practice-open:focus-visible { color: #62e5ea; }
+body:has(#wait) #practice-open, body:has(dialog[open]) #practice-open { visibility: hidden }
+#practice {
+  margin: 0;
+  padding: 0;
+  max-width: none;
+  max-height: none;
+  border: none;
+  background: transparent;
+  touch-action: none;
+  overflow: hidden;
+  color: #edf3ff;
+}
+#practice::backdrop { background: #02050a40 }
+#practice svg {
+  display: block;
+  width: 100%;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  font: 700 19px Menlo, monospace;
+}
+#practice text { pointer-events: none; white-space: pre }
+#practice g[role=button] { cursor: pointer; outline: none }
+#practice g[data-p] { cursor: grab }
+#practice g[role=button]:focus-visible > :first-child, #practice g[data-a]:hover > :first-child {
+  stroke: white;
+  stroke-width: 2;
+}
