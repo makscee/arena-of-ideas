@@ -9,7 +9,7 @@ import {start} from './server.mjs';
 const dir = 'target/guest-test/';
 const rules = JSON.parse(fs.readFileSync(dir+'content.json')).rules_version;
 const browser = await launch();
-const {url,close} = await start({draw:()=>rules===2 ? 2 : 0});
+const {url,counts,close} = await start({draw:()=>rules===2 ? 2 : 0});
 const phone = {viewport:{width:844,height:390}, isMobile:true, hasTouch:true};
 const errors = [];
 async function send(c, data = {}, status = 200) {
@@ -56,7 +56,6 @@ try {
   const p=await a.newPage();
   p.on('pageerror', e=>errors.push(e.message));
   await p.goto(url);
-  await p.getByText('No thanks').tap();
   await ready(p);
   const setup=await p.evaluate(()=>JSON.parse(gameSetup()));
   assert(!setup.tower && !setup.save && !setup.guest.battle);
@@ -98,6 +97,11 @@ try {
   assert.equal((await send(a)).revision,first.revision+1);
   assert.equal(dropped.run.floor,4);
   assert.equal(await p.evaluate(()=>game.trace.seed),dropped.battle.seed);
+  const fights = await counts.query("SELECT count(*) n FROM events WHERE kind='StartFight'");
+  assert.equal(fights[0].n,6); // two climbs per guest, one title, one retried climb
+  const stats=await a.request.post(url+'/guest/stats',{headers:{Origin:url},data:{player:first.guest}});
+  assert.equal((await stats.json()).career.fights,3);
+  assert.equal((await a.request.post(url+'/test-count',{headers:{Origin:url},data:{}})).status(),404);
   await p.close();
 
   const crown=JSON.parse(fs.readFileSync(dir+'crown.json'));
@@ -111,7 +115,7 @@ try {
   await demo.locator('#board').tap();
   assert.equal(await demo.locator('#floors details').count(),10);
   assert.match(await demo.locator('#floors summary').first().innerText(),/Crown · Floor 12/);
-  await demo.getByText('Close',{exact:true}).tap();
+  await demo.locator('#standings').getByText('Close',{exact:true}).tap();
   await demo.locator('#watch').tap();
   await demo.waitForFunction(()=>game.trace && game.state().playing);
   assert.equal(await demo.evaluate(()=>game.trace.winner),crown.defense.winner);

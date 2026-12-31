@@ -2,12 +2,13 @@
 import {createServer} from 'node:http';
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
-import {randomBytes, randomInt} from 'node:crypto';
+import {createHash, randomBytes, randomInt} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {once} from 'node:events';
+import {Records} from './stats.mjs';
 import {Counts} from './counts.mjs';
 
-export async function start({walk = false, draw = () => randomInt(2**32)} = {}) {
+export async function start({walk = false, draw = () => randomInt(2**32), season = 1, now} = {}) {
   const dir = 'target/guest-test';
   const pages = new Map([['/', 'guest'], ['/local', 'local'], ['/visual-lab', 'visual-lab']].map(([url, name]) =>
     [url, readFileSync(dir+'/out/'+name+'.html')]));
@@ -17,7 +18,10 @@ export async function start({walk = false, draw = () => randomInt(2**32)} = {}) 
   const lines = createInterface({input:engine.stdout});
   lines.on('line', line => pending.shift()(JSON.parse(line)));
   lines.on('close', () => pending.splice(0).forEach(done => done({error:'arena stopped'})));
-  const sessions = new Map(), counts = new Counts();
+  const sessions = new Map(), records = new Records();
+  const build = createHash('sha256').update(readFileSync(dir+'/guest'))
+    .update(readFileSync(dir+'/content.json')).digest('hex').slice(0,16);
+  const counts = new Counts({build,season,source:walk ? 'walk-fixture' : 'tower-fixture',now});
   const sweep = setInterval(() => counts.expire(), 60_000);
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -30,7 +34,7 @@ export async function start({walk = false, draw = () => randomInt(2**32)} = {}) 
       if (seed !== null) return res.writeHead(302, {Location:'/local#seed='+encodeURIComponent(seed)}).end();
       return res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'}).end(pages.get(path));
     }
-    if (req.method !== 'POST' || !['/guest', '/test-count'].includes(req.url)) return fail(404);
+    if (req.method !== 'POST' || !['/guest', '/guest/stats'].includes(req.url)) return fail(404);
     if (req.headers.origin !== url || req.headers['content-type'] !== 'application/json') return fail(403);
     try {
       let raw = '';
@@ -39,11 +43,16 @@ export async function start({walk = false, draw = () => randomInt(2**32)} = {}) 
         if (raw.length > 4096) return fail(413);
       }
       const body = JSON.parse(raw);
-      if (req.url === '/test-count') return fail(counts.record(body) ? 204 : 400);
       if (!body || Array.isArray(body) || typeof body !== 'object' ||
           Object.keys(body).some(k => !['action','restart','revision','choice','player'].includes(k))) return fail(400);
       const cookie = 'arena_test_'+server.address().port;
       let token = req.headers.cookie?.split('; ').find(s => s.startsWith(cookie+'='))?.slice(cookie.length+1);
+      if (req.url === '/guest/stats') {
+        const player = sessions.get(token);
+        if (!player || player !== body.player || Object.keys(body).length !== 1) return fail(403);
+        res.setHeader('Content-Type','application/json');
+        return res.end(JSON.stringify(records.read(player,season)));
+      }
       if (!sessions.has(token)) {
         if (Object.keys(body).length) return fail(409);
         token = randomBytes(24).toString('hex');
@@ -52,6 +61,7 @@ export async function start({walk = false, draw = () => randomInt(2**32)} = {}) 
       }
       // A stale tab must never play under a replacement cookie.
       if (Object.keys(body).length && body.player !== sessions.get(token)) return fail(409);
+      const opening = !Object.keys(body).length;
       delete body.player;
       if (engine.exitCode !== null) return fail(503);
       const request = {...body, guest:sessions.get(token), entropy:draw()};
@@ -59,6 +69,11 @@ export async function start({walk = false, draw = () => randomInt(2**32)} = {}) 
         pending.push(done);
         engine.stdin.write(JSON.stringify(request)+'\n');
       });
+      if (result.command) records.commit(season,result);
+      try { counts.observe(request.guest,result,opening,request.action); }
+      catch { counts.close(); } // Losing reports must not lose a committed turn.
+      delete result.command;
+      delete result.options;
       res.writeHead(result.error ? 409 : 200, {'Content-Type':'application/json'}).end(JSON.stringify(result));
     } catch { fail(400); }
   });
@@ -67,6 +82,7 @@ export async function start({walk = false, draw = () => randomInt(2**32)} = {}) 
   const url = 'http://127.0.0.1:'+server.address().port;
   return {url, counts, close() {
     clearInterval(sweep);
+    counts.close();
     server.close();
     server.closeAllConnections();
     engine.stdin.end();
