@@ -158,6 +158,7 @@ try {
   console.log(await winsByFloor(counts,now));
   // Check real SQLite rows while measurement is still available.
   const events = await counts.query('SELECT * FROM events');
+  await visualLab(first, counts);
   await history(first, win, counts);
   assert.deepEqual(await counts.query('SELECT * FROM events'),events);
   assert.deepEqual(await record(a,win.guest),earned);
@@ -197,7 +198,6 @@ try {
   await first.screenshot({path:'target/guest-test/stats.png'});
   await panel.getByText('Close',{exact:true}).tap();
   assert.deepEqual(counts.report(),before);
-  await visualLab(first, counts);
   const bothRecords = () => Promise.all([record(a,win.guest),record(b,takeover.guest)]);
   const priorRecords = await bothRecords();
   await history(first, returned, counts);

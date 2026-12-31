@@ -7,7 +7,7 @@ import {start} from './server.mjs';
 const out = 'target/guest-test/out/';
 const phone = {viewport:{width:844,height:390}, isMobile:true, hasTouch:true};
 const browser = await launch();
-const {url, close} = await start();
+const {url, counts, close} = await start();
 const errors = [];
 const context = await browser.newContext(phone);
 context.on('page', p => p.on('pageerror', e => errors.push(e.message)));
@@ -257,7 +257,18 @@ async function invite() {
   const link = page.getByRole('link',{name:'Discord'});
   await link.waitFor();
   await page.waitForFunction(() => globalThis.game?.frames && game.state()?.t > 1);
+  const player = await page.evaluate(()=>JSON.parse(gameSetup()).guest.guest);
+  async function snapshot() {
+    const response = await context.request.post(url+'/guest/stats',{
+      headers:{Origin:url,'X-Arena-Season':'1'},data:{player}
+    });
+    assert.equal(response.status(),200);
+    return [await response.json(),await counts.query('SELECT * FROM events ORDER BY seq')];
+  }
+  assert.doesNotMatch(await page.locator('body').innerText(),/analytics|allow tracking/i);
+  const before = await snapshot();
   await challenges();
+  assert.deepEqual(await snapshot(),before);
   await page.reload();
   await page.waitForFunction(() => globalThis.game?.frames && game.state()?.t > 1);
   await help();
@@ -267,6 +278,7 @@ async function invite() {
   assert(await link.locator('img').evaluate(img => img.naturalWidth > 0));
   assert.deepEqual(external,[]);
   const navigation = page.waitForEvent('requestfailed', r => r.isNavigationRequest());
+  const resumed = await snapshot();
   await link.tap();
   const request = await navigation;
   assert.equal(request.url(),'https://discord.gg/c3UT58M9wb');
@@ -274,6 +286,7 @@ async function invite() {
   assert(!request.headers().referer);
   assert.deepEqual(external.map(r => r.url()),[request.url()]);
   assert.deepEqual(posts,[url+'/guest',url+'/guest']);
+  assert.deepEqual(await snapshot(),resumed);
   console.log('Guest invite OK: navigation intercepted, no external traffic');
 }
 
@@ -283,6 +296,7 @@ try {
   await handoff(before);
   assert.deepEqual(posts,[]);
   assert.deepEqual(await context.cookies(),[]);
+  assert.deepEqual(await counts.query('SELECT * FROM events'),[]);
   await invite();
   assert.deepEqual(errors,[]);
 } finally {

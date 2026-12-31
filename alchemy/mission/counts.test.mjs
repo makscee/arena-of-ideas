@@ -195,3 +195,13 @@ test('confirmed login can precede play, including after the research key expires
   assert.equal(next.length,1);
   assert.notDeepEqual(next,first);
 });
+
+test('one synchronous burst fills the writer queue, then a later event succeeds',async t=>{
+  const {c,send} = fixture(t);
+  for (let guest=1;guest<=1100;guest++) send(start,0,guest);
+  assert.deepEqual(c.report(),{submitted:1024,lost:76});
+  assert.equal((await c.query('SELECT count(*) n FROM events'))[0].n,1024);
+  send(buy,1,1);
+  assert.equal((await c.query("SELECT count(*) n FROM events WHERE kind='Buy'"))[0].n,1);
+  assert.deepEqual(c.report(),{submitted:1025,lost:76});
+});

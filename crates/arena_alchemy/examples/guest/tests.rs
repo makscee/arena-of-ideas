@@ -38,7 +38,7 @@ fn command(view: &Value, challenge: bool) -> Value {
 
 // Server draws for two legal runs through field 853000. Both guests see
 // the same offers and seeded climbs. Only the test controls these draws.
-fn arrive(arena: &mut Arena, id: usize, target: usize, wanted: Winner) -> Value {
+fn arrive(arena: &mut Arena, id: usize, target: usize, wanted: Winner) -> (Value, Vec<Value>) {
     let (seed, draws): (u32, &[u32]) = match (arena.content.rules_version, target, wanted) {
         (2, 3, Winner::B) => (0, &[8, 39]),
         (2, 3, Winner::Draw) => (1, &[8, 63]),
@@ -50,7 +50,14 @@ fn arrive(arena: &mut Arena, id: usize, target: usize, wanted: Winner) -> Value 
         (3, 11, Winner::A) => (1, &[15, 8, 7, 7, 7, 7, 7, 8, 8, 15]),
         _ => panic!("missing rehearsal route"),
     };
-    let mut v = send(arena, id, seed, json!({}));
+    // Let the loopback race repeat these same legal shopping decisions.
+    // Entropy stays with the test server, never in the browser request.
+    let mut route = vec![];
+    let mut step = |arena: &mut Arena, entropy, body: Value| {
+        route.push(json!([entropy, body]));
+        send(arena, id, entropy, body)
+    };
+    let mut v = step(arena, seed, json!({}));
     let c = arena.content.clone();
     for floor in 1..=target {
         assert_eq!(v["run"]["floor"], floor);
@@ -73,12 +80,7 @@ fn arrive(arena: &mut Arena, id: usize, target: usize, wanted: Winner) -> Value 
                 if action == Action::StartFight {
                     break 'shop;
                 }
-                v = send(
-                    arena,
-                    id,
-                    0,
-                    json!({"revision":v["revision"],"action":action}),
-                );
+                v = step(arena, 0, json!({"revision":v["revision"],"action":action}));
                 let shop = v["run"].to_string();
                 for private in ["opponent", "seed", "rng"] {
                     assert!(!shop.contains(&format!("\"{private}\"")));
@@ -86,10 +88,10 @@ fn arrive(arena: &mut Arena, id: usize, target: usize, wanted: Winner) -> Value 
             }
         }
         if floor < target {
-            v = send(arena, id, draws[floor - 1], command(&v, false));
+            v = step(arena, draws[floor - 1], command(&v, false));
         }
     }
-    v
+    (v, route)
 }
 
 #[test]
@@ -98,8 +100,14 @@ fn competing_boss_and_crown_claims() {
     let mut a = arena();
     for floor in [3, 10, 11] {
         let id = floor * 2;
-        let shop = arrive(&mut a, id, floor, Winner::A);
-        let other = arrive(&mut a, id + 1, floor, Winner::A);
+        let (shop, route) = arrive(&mut a, id, floor, Winner::A);
+        let dir = env::var("ARENA_TEST_FIELD").unwrap();
+        fs::write(
+            format!("{dir}/route-{floor}.json"),
+            json!(route).to_string(),
+        )
+        .unwrap();
+        let (other, _) = arrive(&mut a, id + 1, floor, Winner::A);
         let take = command(&shop, true);
         let before = a.history.len();
         let win = send(&mut a, id, 123, take.clone());
@@ -152,7 +160,7 @@ fn competing_boss_and_crown_claims() {
 fn losses_and_draws_end_challenges_without_a_title() {
     let mut a = arena();
     for (id, outcome) in [(1, Winner::B), (2, Winner::Draw)] {
-        let shop = arrive(&mut a, id, 3, outcome);
+        let (shop, _) = arrive(&mut a, id, 3, outcome);
         let end = send(&mut a, id, 0, command(&shop, true));
         assert_eq!(end["battle"]["winner"], json!(outcome));
         assert_eq!(end["run"]["over"], true);
