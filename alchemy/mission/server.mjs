@@ -133,20 +133,7 @@ if (import.meta.main) {
   const {tmpdir} = await import('node:os');
   const inbox = mkdtempSync(tmpdir()+'/arena-mail-');
   process.on('exit',()=>rmSync(inbox,{recursive:true,force:true}));
-  const terminal = createInterface({input:process.stdin,output:process.stdout});
   let serial = 0, pending;
-  terminal.on('line',async line=>{
-    if (line.startsWith('season ')) {
-      try { console.log('Now in season',await arena.switchSeason(line.slice(7).trim()),'· reload open tabs'); }
-      catch (error) { console.error('Season unchanged',error.message); }
-      return;
-    }
-    if (pending && line === 'approve '+serial) {
-      pending();
-      pending = null;
-      console.log('Approved. Confirm in the browser.');
-    }
-  });
   const arena = await start({walk:process.argv.includes('--walk'),
     deliver({method,slot,purpose,player,code,approve}) {
       const label = [method,slot,purpose,player ?? ''].join(' ');
@@ -159,6 +146,19 @@ if (import.meta.main) {
         console.log(label,'· type approve',++serial,'to authorize this request');
       }
     }});
+  const terminal = createInterface({input:process.stdin,output:process.stdout});
+  terminal.on('line',async line=>{
+    if (line.startsWith('season ')) {
+      try { console.log('Now in season',await arena.switchSeason(line.slice(7).trim()),'· reload open tabs'); }
+      catch (error) { console.error('Season unchanged',error.message); }
+      return;
+    }
+    if (pending && line === 'approve '+serial) {
+      pending();
+      pending = null;
+      console.log('Approved. Confirm in the browser.');
+    }
+  });
   terminal.on('SIGINT',()=>process.emit('SIGINT'));
   console.log('Disposable arena', arena.url, '· Ctrl-C to discard');
   process.once('SIGINT', () => { terminal.close(); arena.close(); });
