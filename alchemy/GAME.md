@@ -271,7 +271,6 @@ Maks, via T3. These decisions apply to the shared game. The existing local game 
 - “Just invite people into Discord for now.”
 - “Have Keeper protect Bolla.” This is the first-run test at local seed 4954.
 - “champions and bosses are the exception, they are always visible” including their teams. Ordinary opponents remain hidden until commitment. If the holder changes, “Keep my shop and team. Show the change and let me choose again.”
-- “Edit the full starting setup and rerun from the start.” Experiments stay local.
 - “Everyone can experiment locally and copy their work.”
 - “The run is archived at 8. Past fights still replay. Start fresh in the new season.”
 - “★ Approve v3 and start nine strict tasks. One final PR. No live changes or #1105 merge.”
@@ -284,7 +283,13 @@ The [approved split](https://github.com/makscee/games/issues/203#issuecomment-82
 
 **Build host (M, 2026-12-30)** · “the work should be done on m4, it should be available for picking up cards now, make sure the following threads that do work and specifically compile the game work on m4 and not m1”
 
-**First run (M, 2026-12-30)** · Maks, via T3 on [#203](https://github.com/makscee/games/issues/203), “★ Start #210 replay editor and #208 phone prep now. Keep recovery after analytics.” The [original Discord invitation](https://github.com/makscee/arena-of-ideas/blob/aaa319acf7fc1eed930d97959b9982d439a948b6/src/plugins/title.rs#L56-L62) is independent of signing in.
+**First run (M, 2026-12-30)** · The [original Discord invitation](https://github.com/makscee/arena-of-ideas/blob/aaa319acf7fc1eed930d97959b9982d439a948b6/src/plugins/title.rs#L56-L62) is independent of signing in.
+
+**History and replays (M, approved v3, 2026-12-30)** · “Edit the full starting setup and rerun from the start.” Share a fight anyone can watch and try without signing in. Keep both lineups in order, the seed, result and matching rules, engine and content. Local changes never affect progress, titles, the original fight or measurement.
+
+**Local replay editor (M, 2026-12-31)** · “it should allow editing any part of the battle by tap, we should have a common way of displaying a list of options” and “editor should allow breaking the rules of the game, like adding more than 3 abilities to a unit or placing same color abilities”. Maks approved the branching prototype with “actual constellation with editing directions of each ability”. These choices apply only to local starting positions.
+
+**Work order (M, 2026-12-30)** · “★ Start #210 replay editor and #208 phone prep now. Keep recovery after analytics.”
 
 **Proposal (A)** · The early playtest could include measurement, a Discord invitation and help if ready. A release needs separate approval.
 

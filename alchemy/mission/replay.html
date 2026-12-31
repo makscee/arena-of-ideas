@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Arena · Battle replay</title>
+<style>
+REPLAY_STYLE
+</style>
+<header>
+  <strong id="record"></strong>
+  <span id="result" role="status">Opening replay…</span>
+  <button id="edit" disabled>Edit teams</button>
+  <button id="play" disabled>Rerun</button>
+  <button id="reset" disabled>Reset</button>
+</header>
+<main><canvas id="arena" tabindex="0"></canvas></main>
+<dialog id="editor" aria-label="Battle sandbox">
+  <nav>
+    <button id="teams">‹ Teams</button>
+    <strong id="title"></strong>
+    <button id="seed">Seed</button>
+    <button id="undo">Undo</button>
+    <button id="restore">Reset</button>
+  </nav>
+  <div id="grid">
+    <div id="lineups"></div>
+    <div id="left">
+      <div id="path"><div id="space"></div></div>
+      <div class="foot">
+        <button class="stat" id="power"></button>
+        <button id="face"></button>
+        <button class="stat" id="hp"></button>
+      </div>
+    </div>
+    <div id="options">
+      <div id="heading"></div>
+      <input id="search" type="search" autocomplete="off">
+      <div id="choices"></div>
+    </div>
+  </div>
+  <footer>
+    <button id="cancel">Cancel</button>
+    <span role="alert" id="error"></span>
+    <button id="run">▶ Rerun from start</button>
+  </footer>
+</dialog>
+<script type="module">
+const versions = REPLAY_VERSIONS;
+const original = /* RECORDED_FIGHT */null;
+const content = REPLAY_CONTENT;
+const el = id => document.getElementById(id);
+const editor = el('editor'), stage = document.querySelector('main');
+const outcome = w => ({A:'Attack won', B:'Defense won', draw:'Draw'})[w];
+el('record').textContent = 'Floor '+original.floor+' · Original: '+outcome(original.winner);
+const versionsText = 'Rules '+versions.rules+' · Roster '+versions.content+' · Engine '+versions.engine;
+new ResizeObserver(([e]) => document.body.style.setProperty('--rail',e.target.offsetHeight+'px'))
+  .observe(document.querySelector('header'));
+
+// Only a blank table is needed to play the real guest film. There is no
+// session, shop response, storage, network or counter in this player.
+const table = {local:true,height:Math.max(content.floors,original.floor),path:[],
+  run:{floor:original.floor,gold:0,lives:content.lives,wins:0,losses:0,spare:0,
+    team:[],offers:[],fusion:null,over:true,won:false,next_id:1}};
+let pending = '', trace = null, keys = '', hand = [], current = original;
+globalThis.gameSetup = () => JSON.stringify({content:JSON.stringify(content),trial:versions.rules,guest:table});
+globalThis.gameTime = () => performance.now()/1000;
+globalThis.gameStageWidth = () => stage.clientWidth;
+globalThis.gameCovered = () => false;
+globalThis.gameFrame = globalThis.gameSave = globalThis.gameSound = globalThis.guestSend = () => {};
+globalThis.guestReceive = () => { const next = pending; pending = ''; return next; };
+globalThis.gameAsked = () => !trace;
+globalThis.gameState = () => {};
+globalThis.gameTrace = raw => {
+  trace = JSON.parse(raw);
+  el('result').textContent = current === original
+    ? trace.winner === original.winner ? 'Replay' : 'Result mismatch'
+    : 'Local: '+outcome(trace.winner);
+  for (const id of ['edit','play','reset']) el(id).disabled = false;
+};
+globalThis.gameKeys = () => { const k = keys; keys = ''; return k; };
+globalThis.gameHand = () => new Float32Array(hand.splice(0));
+addEventListener('keydown', e => {
+  if (editor.open || e.target.closest('button,input,select') || e.metaKey || e.ctrlKey) return;
+  const k = {Space:'p',KeyS:'s',ArrowLeft:'b',ArrowRight:'n'}[e.code];
+  if (k) { e.preventDefault(); keys += k; }
+});
+for (const type of ['pointerdown','pointermove','pointerup','pointercancel']) {
+  stage.addEventListener(type, e => {
+    if (!e.isPrimary || editor.open) return;
+    if (type === 'pointerdown') stage.setPointerCapture(e.pointerId);
+    const r = stage.getBoundingClientRect();
+    hand.push((e.clientX-r.left)*1280/r.width,(e.clientY-r.top)*720/r.height,type === 'pointercancel' ? -1 : e.buttons&1);
+  });
+}
+function replay(fight) {
+  mod.check_replay(JSON.stringify(fight));
+  current = fight;
+  trace = null;
+  pending = JSON.stringify({...table,sandbox:true,battle:fight});
+}
+el('play').onclick = () => replay(current);
+el('reset').onclick = () => replay(original);
+
+const art = REPLAY_ART;
+REPLAY_EDITOR
+
+const bytes = Uint8Array.from(atob('REPLAY_WASM'), c => c.charCodeAt(0));
+const wasm = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+const mod = await import('data:text/javascript;base64,REPLAY_JS');
+await mod.default({module_or_path:await new Response(wasm).arrayBuffer()});
+replay(original);
+</script>
+</html>
