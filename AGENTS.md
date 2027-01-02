@@ -8,7 +8,7 @@ The constellation game, a Rust/Bevy auto-battler in the browser. Start with [alc
 - Record a new decision there in the same change, with Maks's words and the date.
 - The next enemy stays hidden. A fusion needs two units that have both fought. A stack only raises the level. These were broken once by an agent, so check them after every change to the shop.
 - After a change of numbers grow the enemy teams again ([README](alchemy/README.md#change-the-numbers)).
-- Maks asked on 2026-12-30 to deploy each playable update right away. For the current playtest, [build, deploy and verify the site](alchemy/README.md#build) before handing it back. A local file alone leaves players on the previous build.
+- **Deploy posture ([DEPLOY.md](DEPLOY.md)):** Always deploy playable changes on `main` straight to **staging** (`https://arena-staging.makscee.ru/` on `m1`) via `bash alchemy/build.sh play host second-90 && bash alchemy/deploy.sh staging`. Promote verified staging builds to **live** (`https://arena.makscee.ru/` on `mcow`) via `bash alchemy/deploy.sh promote`. Never deploy an unmerged branch.
 
 ## Maks places the dots. AI draws the lines.
 

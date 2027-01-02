@@ -205,5 +205,25 @@ if json.loads((out.parent/'content.json').read_text()).get('rules_version')==3:
 PYGAME
 fi
 if [ -n "$HOST" ]; then python3 alchemy/gallery/build.py "$G"; fi
-[ -z "$HOST" ] || mv "$OUT/gallery.html" alchemy/out/host/heroes.html
+if [ -n "$HOST" ]; then
+  mv "$OUT/gallery.html" alchemy/out/host/heroes.html
+  python3 - "${POOL:-37}" <<'PYVER'
+import datetime, json, subprocess, sys
+def git(*args):
+    try: return subprocess.check_output(['git', *args], text=True, stderr=subprocess.DEVNULL).strip()
+    except Exception: return ''
+meta = {
+    'sha': git('rev-parse', '--short', 'HEAD') or 'unknown',
+    'fullSha': git('rev-parse', 'HEAD') or 'unknown',
+    'branch': git('rev-parse', '--abbrev-ref', 'HEAD') or 'unknown',
+    'dirty': bool(git('status', '--porcelain')),
+    'roster': sys.argv[1],
+    'stage': 'playtest',
+    'builtAt': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+}
+with open('alchemy/out/host/version.json', 'w') as f:
+    json.dump(meta, f, indent=2)
+    f.write('\n')
+PYVER
+fi
 echo "$OUT/$O"
