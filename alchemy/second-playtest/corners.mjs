@@ -9,9 +9,10 @@ import {launch} from '../hand.mjs';
 import {serve} from '../serve.mjs';
 
 const file=process.argv[2]||'alchemy/out/host',shots=process.env.CORNER_FRAMES;
-const server=fs.statSync(file).isDirectory()?serve(file,0):null;
+const remote=file.startsWith('https://');
+const server=!remote&&fs.statSync(file).isDirectory()?serve(file,0):null;
 if(server)await once(server,'listening');
-const url=server?'http://127.0.0.1:'+server.address().port+'/':pathToFileURL(path.resolve(file)).href;
+const url=remote?file:server?'http://127.0.0.1:'+server.address().port+'/':pathToFileURL(path.resolve(file)).href;
 const browser=await launch();
 const errors=[];
 const ready=page=>page.waitForFunction(()=>globalThis.game?.frames>0,null,{timeout:90000,polling:50});
@@ -40,6 +41,54 @@ async function scrollHeroes(page,frame,shelf,mobile){
   await shelf.waitForFunction(()=>scrollY===0,null,{timeout:5000});
   await frame.waitForFunction(()=>document.querySelector('#cast').readyState>=2);
  }
+}
+// A clean browser only. The title must preserve a saved shop through inspection and reload.
+async function title(mobile){
+ const page=await browser.newPage({viewport:mobile?{width:844,height:390}:{width:1280,height:720},hasTouch:mobile,isMobile:mobile});
+ page.on('pageerror',e=>errors.push(e.message));
+ await page.goto(url,{timeout:90000});
+ await ready(page);
+ const pins=page.locator('#corners > button:visible');
+ const frame=await page.locator('#stage').boundingBox();
+ const tap=(x,y)=>{
+  const at=[frame.x+x*frame.width/1280,frame.y+y*frame.height/720];
+  return mobile?page.touchscreen.tap(...at):page.mouse.click(...at);
+ };
+ const floor=n=>page.waitForFunction(n=>game.state()?.title===n&&game.state().units.every(u=>!u.air),n);
+ await floor(10);
+ assert.equal(await pins.count(),0);
+ await tap(1160,258);
+ await floor(8);
+ const [x,y]=await page.evaluate(()=>game.state().units[1].center);
+ await tap(x,y);
+ await page.waitForFunction(()=>game.state().words.some(w=>w.includes('tier ')));
+ await tap(693,664);
+ await page.locator('#audio').waitFor();
+ const rect=await page.locator('#audio').boundingBox(),view=page.viewportSize();
+ assert(Math.abs(rect.x+rect.width/2-view.width/2)<1&&Math.abs(rect.y+rect.height/2-view.height/2)<1);
+ await page.click('#close-audio');
+ await tap(461,664);
+ const book=page.frameLocator('#book iframe');
+ await book.getByText('90 heroes',{exact:true}).first().waitFor({timeout:90000});
+ await page.click('#back');
+ await floor(8);
+ assert.equal(await pins.count(),0);
+ const shop=gold=>page.waitForFunction(gold=>game.state()?.gold===gold,gold);
+ await tap(212,664);
+ await shop(5);
+ assert.equal(await pins.count(),2);
+ assert(!await page.evaluate(()=>game.state().units.some(u=>u.home.startsWith('Foe'))));
+ await page.keyboard.press('r');
+ await shop(4);
+ const saved=await page.evaluate(()=>JSON.parse(game.saved).run);
+ await page.reload({timeout:90000});
+ await ready(page);
+ await floor(10);
+ await page.keyboard.press('Space');
+ await shop(4);
+ assert.deepEqual(await page.evaluate(()=>JSON.parse(JSON.parse(gameSetup()).save).run),saved);
+ await page.close();
+ console.log(mobile?'touch title passed':'desktop title passed');
 }
 async function walk(mobile){
  const context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1280,height:720},hasTouch:mobile,isMobile:mobile});
@@ -185,7 +234,7 @@ async function walk(mobile){
   assert.equal((await step(24)).tau,fight.tau);
   assert(await page.evaluate(frame=>frame!==game.state(),pausedFrame),'the open menu must report fresh frames');
   await pausedFrame.dispose();
-  await press('#dismiss');
+  await press('#close-audio');
   const resumed=await step(1);
   assert(resumed.tau>=fight.tau&&resumed.tau-fight.tau<.25,'resume the same moment in battle');
   await press('#menu-button');await press('#restart');await press('#confirm');
@@ -265,9 +314,13 @@ async function held(){
  console.log('held frame cancellation passed');
 }
 try{
- await walk(false);
- await walk(true);
- await held();
+ await title(false);
+ await title(true);
+ if(!remote){
+  await walk(false);
+  await walk(true);
+  await held();
+ }
  assert.deepEqual(errors,[]);
 }finally{
  await browser.close();

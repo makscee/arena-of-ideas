@@ -3,6 +3,15 @@ const corners=document.createElement('nav');
 corners.id='corners';
 corners.setAttribute('aria-label','Game');
 const icon=path=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
+// Match the eight-tooth silhouette drawn by title.rs.
+const teeth=[];
+for(let i=0;i<8;i++){
+ for(const [delta,radius] of [[-.25,7.65],[-.16,10.05],[.16,10.05],[.25,7.65]]){
+  const a=(i+delta)*Math.PI/4;
+  teeth.push((12+radius*Math.cos(a)).toFixed(2)+' '+(12+radius*Math.sin(a)).toFixed(2));
+ }
+}
+const gear=icon('M'+teeth.join('L')+'ZM15.2 12a3.2 3.2 0 1 1-6.4 0 3.2 3.2 0 1 1 6.4 0Z');
 const slider=(key,label)=>`
  <label><span>${label}</span>
  <input type="range" min="0" max="100" step="1" name="${key}" aria-label="${label}" value="${levels[key]}">
@@ -12,7 +21,7 @@ corners.innerHTML=`
  @font-face{font-family:Corner;src:url(CORNER_FONT);font-weight:700}
  #corners{position:fixed;--ice:#c4d6ff;--aqua:#4fe0c8;--edge:clamp(2px,1vw,12px);--top:env(safe-area-inset-top,0px);
   --left:max(var(--edge),env(safe-area-inset-left,0px));--right:max(var(--edge),env(safe-area-inset-right,0px))}
- #wait~#corners,#corners:has(dialog[open])>button{visibility:hidden}
+ .on-title #corners>button,#wait~#corners,#corners:has(dialog[open])>button{visibility:hidden}
  #corners [hidden]{display:none}
  #corners,#corners dialog{color:#fff;font:700 16px/1.35 Corner,monospace;user-select:none;-webkit-user-select:none}
  #corners button{display:flex;align-items:center;gap:12px;min-height:44px;background:transparent;
@@ -36,7 +45,16 @@ corners.innerHTML=`
  #corners .actions button svg{color:var(--ice)}
  #corners .actions button+button{border-top:1px solid #c4d6ff33;border-radius:0 0 5px 5px}
  #corners #confirm{color:#ff737f}
- #corners #audio{padding:10px 18px;width:min(345px,calc(100% - var(--left) - var(--right)))}
+ #corners dialog[data-view="audio"]::backdrop{background:rgba(0,2,9,.72)}
+ #corners #audio{top:50%;left:50%;translate:-50% -50%;width:min(390px,calc(100% - var(--left) - var(--right) - 12px));
+  max-height:calc(100% - 24px);padding:10px 22px 18px;border:1.5px solid #8799bf;border-radius:14px;
+  animation-name:settings-in;background:#0b0d18;box-shadow:0 12px 48px #000b}
+ #corners #audio header{display:flex;align-items:center;gap:12px;color:var(--ice);font-size:21px;
+  border-bottom:1px solid #c4d6ff36;padding-bottom:7px;margin-bottom:10px}
+ #corners #audio header>svg{width:24px;height:24px}
+ #corners #audio #close-audio{margin-left:auto;margin-right:-12px;color:var(--ice)}
+ @keyframes settings-in{from{opacity:0;transform:scale(.965)}}
+ @media(prefers-reduced-motion:reduce){#corners #audio{animation:none}}
  #corners label{display:grid;grid-template-columns:5ch minmax(0,1fr) 4ch;align-items:center;gap:14px}
  #corners output{color:var(--ice);text-align:right}
  #corners input{cursor:pointer;appearance:none;margin:0;width:100%;height:44px;touch-action:pan-y;
@@ -45,7 +63,7 @@ corners.innerHTML=`
  #corners input::-webkit-slider-thumb{appearance:none;width:16px;height:16px;border-radius:50%;background:var(--aqua)}
  #corners input::-moz-range-thumb{width:16px;height:16px;border:0;border-radius:50%;background:var(--aqua)}
  #mute{top:calc(env(safe-area-inset-top,0px) + 8px);right:calc(env(safe-area-inset-right,0px) + 65px);width:27px;height:27px}
- .muted #audio::before{display:block;color:#ffc94d;content:"Muted (M)";font-size:14px}
+ .muted #audio header span::after{display:block;color:#ffc94d;content:"  Muted";padding-left:6px;white-space:nowrap;font-size:14px}
  #corners #book{inset:var(--top) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);
   position:absolute;border:0;border-radius:0;padding:0;max-height:none;background:#000}
  #corners #book button{color:var(--ice)}
@@ -54,7 +72,7 @@ corners.innerHTML=`
 <button id="menu-button" class="pin left" aria-controls="menu" aria-haspopup="dialog" aria-label="Game menu" title="Game menu">
  ${icon('M3 6h18M3 12h18M3 18h18')}</button>
 <button id="settings-button" class="pin right" aria-controls="audio" aria-haspopup="dialog" aria-label="Audio settings" title="Audio settings">
- ${icon('M3 5h4m4 0h10M3 12h10m4 0h4M3 19h4m4 0h10M9 3a2 2 0 1 1 0 4 2 2 0 1 1 0-4M15 10a2 2 0 1 1 0 4 2 2 0 1 1 0-4M9 17a2 2 0 1 1 0 4 2 2 0 1 1 0-4')}</button>
+ ${gear}</button>
 <dialog>
  <button id="dismiss" class="pin" aria-label="Close">${icon('M5 5l14 14M5 19L19 5')}</button>
  <section id="menu" class="left actions">
@@ -65,7 +83,10 @@ corners.innerHTML=`
   <button id="confirm">Restart this run</button>
   <button id="cancel">Keep playing</button>
  </section>
- <section id="audio" class="right">${slider('sound','Sound')}${slider('music','Music')}</section>
+ <section id="audio">
+  <header>${gear}<span>Settings</span>
+   <button id="close-audio" aria-label="Close settings">${icon('M5 5l14 14M5 19L19 5')}</button>
+  </header>${slider('sound','Sound')}${slider('music','Music')}</section>
  <section id="book" class="left">
   <button id="back">${icon('M10 5l-7 7 7 7M3 12h18')}Back to game</button>
   <span id="notice" role="status"></span>
@@ -113,8 +134,9 @@ function showMenu(id,label,focus){
  if(game.last[2]===1)return;
  panel.setAttribute('aria-label',label);
  for(const section of panel.querySelectorAll('section'))section.hidden=section.id!==id;
- find('dismiss').hidden=id==='book';
- find('dismiss').className='pin '+(id==='audio'?'right':'left');
+ panel.dataset.view=id;
+ find('dismiss').hidden=id==='book'||id==='audio';
+ find('dismiss').className='pin left';
  if(!panel.open)panel.showModal();
  find(id).querySelector(focus).focus({preventScroll:true});
 }
@@ -124,10 +146,11 @@ panel.onclick=e=>{if(outside&&e.target===panel)closeMenu()};
 panel.oncancel=e=>{e.preventDefault();closeMenu()};
 find('menu-button').onclick=()=>showMenu('menu','Game menu','#browse');
 find('settings-button').onclick=()=>showMenu('audio','Audio settings','input');
-find('dismiss').onclick=find('cancel').onclick=find('back').onclick=closeMenu;
+find('close-audio').onclick=find('dismiss').onclick=find('cancel').onclick=find('back').onclick=closeMenu;
 find('restart').onclick=()=>showMenu('restart-check','Restart run?','#cancel');
 find('confirm').onclick=()=>{game.keys='x';closeMenu()};
 find('browse').onclick=async()=>{
+ find('back').lastChild.textContent=document.documentElement.classList.contains('on-title')?'Back':'Back to game';
  showMenu('book','Unit gallery','#back');
  const frame=gallery=document.createElement('iframe');
  frame.title='Unit gallery';

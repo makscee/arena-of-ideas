@@ -167,7 +167,7 @@ fn broken(pen: &Pen, at: Pos2, r: f32, age: f32) {
     }
 }
 /// What a floor looks like: won, lost, drawn, here, or not reached yet.
-fn slab(pen: &Pen, r: Rect, floor: usize, tb: &Table, here: f32, k: f32) {
+pub(super) fn slab(pen: &Pen, r: Rect, floor: usize, tb: &Table, here: f32, k: f32) {
     let was = tb.path.get(floor).copied();
     let c = match was {
         Some(Outcome::Win) => LEFT,

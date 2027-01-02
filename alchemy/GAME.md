@@ -5,6 +5,14 @@ The whole game in one page: shop, fight, run, content, bots. Maks asked for a co
 ## What it should feel like (M)
 You are an alchemist. You see a part, imagine the chain it could join, and build towards it. In the fight one number runs through your chain and grows. Breaking the game is allowed, and any broken build can be beaten. Simple to do, deep to think about. Few words, icons and numbers.
 
+## Second playtest title (M, 2027-01-02)
+
+Maks via T3, “пусть герои падают сверху при выборе как в магазине”, “кнопка галерея должна быть между play и settings”, “настройки надо поменять попапом в центре экрана с затемнением фона”. He approved the playable version with “good, ship it, full send”.
+
+Show the champion on the interactive field. Selecting a ladder row drops that team into place for inspection. Keep both corner buttons hidden until Play starts or resumes the run. Use the same gear on the title and in the game. The centered settings panel supersedes the earlier slide-out.
+
+**A** · In the static playtest the eight highest floors from floor 3 up use their first recorded teams with Guest labels. These examples are independent of opponent selection. Inspecting a team does not choose a fight or change the saved run.
+
 ## Second playtest (M, 2026-12-29)
 
 Maks, via T3, after playing the released 90. These changes supersede the corresponding earlier rules for this build.
