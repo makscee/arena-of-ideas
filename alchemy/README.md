@@ -28,7 +28,7 @@ bash alchemy/deploy.sh status     # compare staging vs live /version.json
 
 ## Play
 
-**[Puzzles](puzzles/README.md)** are in the second playtest game menu after Play, or at `#puzzles`. Buy and arrange the available pieces against a visible practice opponent. Each puzzle has one winning setup. The full list shows your remaining count.
+**[Puzzles](puzzles/README.md)** open from the second playtest title, the game menu or `#puzzles`. Buy and arrange the available pieces against a visible practice opponent. Each puzzle has one winning setup. The full list shows your remaining count.
 On the second playtest title, select a floor to inspect its team. Play or Space starts or resumes your run. Gallery and Settings also work before Play. Scripted links such as `#seed=7` or `#hold` open the shop directly.
 
 Open the page. It keeps the run, also after closing. Drag to buy, order, fuse and sell. **Space** fights or pauses, **R** rerolls, **M** mutes, **F** shows the speed. `#seed=7` starts a certain run.

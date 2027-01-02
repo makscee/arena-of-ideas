@@ -171,6 +171,8 @@ pub fn ability_rgb(ability: &str) -> [u8; 3] {
     all().abilities.get(ability).map_or([0xf2; 3], |a| a.2)
 }
 pub fn look_rgb(look: &str) -> [u8; 3] {
+    if look.starts_with("Enemy ") { return [255, 115, 137]; }
+    if look.starts_with("Ally ") || look.starts_with("Offer ") { return [79, 224, 200]; }
     all().looks.get(look).copied().unwrap_or([0xea, 0x80, 0xfc])
 }
 pub fn house_rgb(house: &str) -> [u8; 3] {

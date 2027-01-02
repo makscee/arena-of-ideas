@@ -75,6 +75,36 @@ impl Game {
         let hand = Hand { at: pos2(640., 300.), ..Default::default() };
         Self { table, fight: None, data, base, seed, twice: false, now: None, debt: 0., hand, ear: Ear::default(), kept: Some(0), said: vec![], bad: vec![] }
     }
+    pub fn challenge(p: &arena_alchemy::puzzles::Puzzle, size:Vec2) -> Self {
+        let run = p.shop(rules(), &[]).expect("verified puzzle");
+        let layout = super::puzzles::Layout { policy: arena_alchemy::puzzles::PuzzlePolicy(p.mode()), size };
+        let table = Table::with_layout(run, Tower { floors: vec![] }, Some(layout));
+        Self::at_table(table, String::new(),0,arena_alchemy::puzzles::SEED)
+    }
+    pub fn suspend(&mut self) {
+        self.now = None;
+        self.table.cancel_hand();
+        self.hand = self.table.hand;
+    }
+    pub fn playing(&self) -> bool {
+        self.fight.as_ref().is_some_and(|f| self.table.t >= f.begins)
+    }
+    pub fn verdict(&self) -> Option<Outcome> {
+        let f = self.fight.as_ref()?;
+        f.player.verdict(f.film.show.end).then_some(f.outcome)
+    }
+    pub fn running(&self) -> bool {
+        self.fight.as_ref().is_some_and(|f| f.player.at < f.film.show.end)
+    }
+    pub fn paused(&self) -> bool {
+        self.fight.as_ref().is_some_and(|f| f.player.paused)
+    }
+    pub fn returning(&self) -> bool {
+        self.fight.as_ref().is_some_and(|f| f.player.home)
+    }
+    pub fn timed_return(&self) -> bool {
+        !self.hand.down && self.fight.as_ref().is_some_and(|f| f.player.free())
+    }
     /// `events` are x, y, down since the last frame.
     pub fn frame(&mut self, s: &mut Stage, now: f64, events: &[f32], keys: &str) {
         if self.table.guest {
@@ -84,7 +114,7 @@ impl Game {
         self.now = Some(now);
         // These are commands from the confirmed restart and the open menu,
         // never shortcuts. Do not let gestures pass through a closing panel.
-        let restart = keys.contains('x');
+        let restart = self.table.puzzle.is_none() && keys.contains('x');
         if restart {
             self.fight = None;
             self.debt = 0.;
@@ -168,11 +198,11 @@ impl Game {
             let cries = std::mem::take(&mut self.table.cries);
             self.ear.hear(cries.iter(), 1. - self.table.shop, 0.);
         }
-        if !self.table.guest && self.kept != Some(self.table.deeds) {
+        if self.table.puzzle.is_none() && !self.table.guest && self.kept != Some(self.table.deeds) {
             self.kept = Some(self.table.deeds);
             self.store();
         }
-        if page::gameAsked() {
+        if self.table.puzzle.is_none() && page::gameAsked() {
             self.report();
         }
     }
@@ -205,6 +235,8 @@ impl Game {
         let tb = &mut self.table;
         let (team, foes, result) = if let Some((a, b, film)) = shared {
             (a, b, Ok(Some(film)))
+        } else if tb.puzzle.is_some() {
+            (tb.run.team.clone(),tb.run.opponent.team.clone(),Ok(Some(arena_alchemy::puzzles::battle(rules(),&tb.run))))
         } else {
             let team = tb.run.team.clone();
             let foes = tb.run.opponent.team.clone();
@@ -222,7 +254,7 @@ impl Game {
         if page::gameAsked() {
             page::gameTrace(&serde_json::to_string(&fought).expect("fight trace"));
         }
-        if !tb.guest && tb.run.won {
+        if tb.puzzle.is_none() && !tb.guest && tb.run.won {
             if let Err(e) = tb.tower.promote(rules(), &tb.run, "player") {
                 bevy::log::error!("ALCHEMY promote: {e}");
             }
@@ -239,13 +271,14 @@ impl Game {
         }
         let b = view::battle_in(tb.replay.as_deref().unwrap_or_else(|| rules()), &fought, [&team, &foes]);
         let mut best = tb.best.clone();
-        if let (hit, Some(by)) = proudest(&b) {
+        if tb.puzzle.is_none() && let (hit, Some(by)) = proudest(&b) {
             if hit > best.hit {
                 let by = by[1..].parse::<usize>().ok().filter(|_| by.starts_with('A')).and_then(|i| team.get(i.wrapping_sub(1)));
                 best = Best { hit, unit: by.map_or(String::new(), |u| u.id.to_string()) };
             }
         }
         let mut film = Film::new(b, tb.best.hit);
+        film.puzzle = tb.puzzle.is_some();
         let begins = tb.t + ARRIVE;
         let track = Track::new(&film.show);
         let show = &mut film.show;
@@ -267,7 +300,8 @@ impl Game {
         let tap = f.player.tap_sound.map(|x| super::yard::Cry { kind: "step", gain: 0.7, pitch: 0., x });
         self.ear.hear(f.track.between(from, now).chain(tap.iter()), if f.player.paused || now > end + 1. { 0.3 } else { 1. }, f.track.strain(now));
         cursor(&Pen::new(Cam { shift: Vec2::ZERO, zoom: 1., about: Pos2::ZERO }, s), self.hand.at, if self.hand.down { 0.84 } else { 1. });
-        if f.player.home {
+        if self.table.puzzle.is_some() && !f.player.verdict(end) {f.player.home=false;}
+        if f.player.home && self.table.puzzle.is_none() {
             self.table.t = f.begins + f.player.at;
             self.table.hand = self.hand;
             let f = self.fight.take().unwrap();
@@ -277,7 +311,8 @@ impl Game {
             self.kept = None;
         }
     }
-    fn report(&self) {
+    fn report(&self) { page::gameState(&self.state().to_string()); }
+    pub fn state(&self) -> serde_json::Value {
         let mut v = self.table.state();
         v["price"] = self.table.price().into();
         v["record"] = self.table.best.hit.into();
@@ -294,6 +329,9 @@ impl Game {
             v["end"] = f.film.show.end.into();
             // Moments to look at: numbers of a new size, and the last blow.
             let show = &f.film.show;
+            if self.table.puzzle.is_some() {
+                v["hits"] = show.slams.iter().map(|s|serde_json::json!([s.hold,s.impact,s.top])).collect::<Vec<_>>().into();
+            }
             v["marks"] = show.slams.iter().filter(|s| s.mark > 0).map(|s| (s.hold, s.mark, s.crown.clone(), s.hits.iter().filter(|h| s.crown.as_ref() == Some(&h.unit)).map(|h| h.total).max(), s.top)).map(|m| serde_json::json!(m)).collect();
             v["strikes"] = f.film.strikes().into();
             v["tired"] = show.slams.iter().filter_map(|s| s.tired).collect::<Vec<_>>().into();
@@ -301,7 +339,7 @@ impl Game {
             v["paused"] = f.player.paused.into();
             v["done"] = f.player.read(f.film.show.end).into();
             v["skip"] = serde_json::json!([super::film::bar::BUTTONS[3].1, 706.]);
-            let next = super::film::tally::Tally::next().center();
+            let next = super::film::tally::Tally::onward(f.film.puzzle).center();
             v["onward"] = serde_json::json!([next.x, next.y]);
             for (name, r) in [("open", super::film::tally::Tally::open()), ("whole", super::film::tally::Tally::whole())] {
                 v[name] = serde_json::json!([r.center().x, r.center().y]);
@@ -311,6 +349,6 @@ impl Game {
             v["span"] = f.player.span.into();
             v["pin"] = f.player.pin.as_ref().map(|p| p.0).into();
         }
-        page::gameState(&v.to_string());
+        v
     }
 }

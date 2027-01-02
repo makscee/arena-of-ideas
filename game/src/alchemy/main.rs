@@ -12,6 +12,7 @@ mod marks;
 mod pen;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod practice;
+mod puzzles;
 mod ropes;
 mod rules;
 mod score;
@@ -55,9 +56,11 @@ pub mod page {
         pub fn gameSound(s: &str);
         pub fn gameSettings();
         pub fn gameGallery();
-        pub fn gameTitle(active: bool);
+        pub fn gameScreen(name: &str);
+        pub fn puzzleCheck(id: &str, credit: bool) -> bool;
         /// The gallery: what it wants to see since the last frame as JSON or nothing, how far it has scrolled, and what it hears back.
         pub fn gameStageWidth() -> f32;
+        pub fn gameBoardWidth() -> f32;
         pub fn gameShelf() -> String;
         pub fn gameScroll() -> f32;
         pub fn gameTold(s: &str);
@@ -91,7 +94,9 @@ pub mod page {
     pub fn gameSound(_: &str) {}
     pub fn gameSettings() {}
     pub fn gameGallery() {}
-    pub fn gameTitle(_: bool) {}
+    pub fn gameScreen(_: &str) {}
+    pub fn puzzleCheck(_: &str, _: bool) -> bool { false }
+    pub fn gameBoardWidth() -> f32 { 1280. }
     pub fn gameStageWidth() -> f32 {
         0.
     }
@@ -108,6 +113,7 @@ pub mod page {
 struct Play {
     game: game::Game,
     title: Option<title::Title>,
+    puzzles: Option<puzzles::Library>,
     bodies: Vec<Body>,
     frames: u32,
     /// Nothing but these portraits, eight to a row: the pictures of the gallery (`alchemy/cast.mjs`).
@@ -146,10 +152,12 @@ fn main() {
     let show = v["show"].as_bool().unwrap_or(false);
     let title = (v["title"].as_bool().unwrap_or(false) && game.table.tower.floors.len() >= 3
         && game.table.tower.floors.iter().skip(2).all(|f| !f.is_empty())).then(|| title::Title::new(&game.table));
-    if title.is_some() { page::gameTitle(true); }
+    let puzzles = (v["puzzleMode"] == true).then(|| puzzles::Library::new(v["list"] == true));
+    if v["list"] == true { page::gameScreen("list"); }
+    else if title.is_some() { page::gameScreen("title"); }
     App::new()
         .insert_resource(ClearColor(Color::BLACK))
-        .insert_resource(Play { game, title, bodies: vec![], frames: 0, cast, shelf: show.then(shelf::Shelf::new) })
+        .insert_resource(Play { game, title, puzzles, bodies: vec![], frames: 0, cast, shelf: show.then(shelf::Shelf::new) })
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {
@@ -214,21 +222,24 @@ fn shelf_width(window: &Window) -> f32 {
     if css > 0. { css } else { window.width().max(1.) }
 }
 /// The board is 1280 by 720 points and grows or shrinks with the window, and every real pixel is drawn.
-fn zoom(window: &Window, shelf: bool) -> f32 {
+fn zoom(window: &Window, play: &Play) -> f32 {
     // On a high-DPI canvas the logical width can be well below 256 points.
     // A lower bound on zoom would crop the board while the pointer still
     // addresses all 1280 × 720 points. Only a hidden canvas needs a fallback.
     if window.width() <= 0. || window.height() <= 0. {
         return 1.;
     }
-    if shelf {
+    if play.shelf.is_some() {
         let css = shelf_width(window);
         return shelf::zoom(css) * window.width() / css;
+    }
+    if window.height() > window.width() && (play.title.is_some() || play.puzzles.as_ref().is_some_and(|p| p.active)) {
+        return window.width() / if play.puzzles.as_ref().is_some_and(|p| p.film()) { score::W } else { 888. };
     }
     (window.width() / score::W).min(window.height() / 720.)
 }
 fn fit(window: Single<&Window>, play: Res<Play>, mut settings: Query<&mut EguiContextSettings>) {
-    let z = zoom(&window, play.shelf.is_some());
+    let z = zoom(&window, &play);
     for mut s in &mut settings {
         if (s.scale_factor - z).abs() > 1e-5 {
             s.scale_factor = z;
@@ -273,18 +284,39 @@ fn draw(mut contexts: EguiContexts, window: Single<&Window>, mut play: ResMut<Pl
             }
             return;
         }
-        if let Some(title) = &mut play.title {
-            let keys = page::gameKeys();
-            let mut stage = Stage::new(ui, &mut bodies);
-            if !title.frame(&mut stage, t, &page::gameHand(), &keys, &play.game.table) {
+        // A screen switch can resize the canvas one frame before egui sees
+        // the new size. Keep input queued until both use the same coordinates.
+        if (play.title.is_some() || play.puzzles.as_ref().is_some_and(|p|p.active))
+            && (ui.max_rect().width()-page::gameBoardWidth()).abs()>2. { return; }
+        let keys = page::gameKeys();
+        let events = page::gameHand();
+        let mut stage = Stage::new(ui, &mut bodies);
+        if let Some(p) = &mut play.puzzles {
+            if p.active {
+                if p.frame(&mut stage, t, &events, &keys) {
+                    play.title = Some(title::Title::new(&play.game.table));
+                    page::gameScreen("title");
+                }
                 return;
             }
-            page::gameTitle(false);
-            play.title = None;
-            play.game.frame(&mut stage, t, &[], "");
+            if keys.contains('l') {
+                play.game.suspend();
+                p.open();
+                return;
+            }
+        }
+        if let Some(title) = &mut play.title {
+            match title.frame(&mut stage, t, &events, &keys, &play.game.table, play.puzzles.is_some()) {
+                title::Next::Stay => (),
+                title::Next::Puzzles => play.puzzles.as_mut().unwrap().open(),
+                title::Next::Play => {
+                    play.title = None;
+                    page::gameScreen("tower");
+                }
+            }
             return;
         }
-        play.game.frame(&mut Stage::new(ui, &mut bodies), t, &page::gameHand(), &page::gameKeys());
+        play.game.frame(&mut stage, t, &events, &keys);
     });
     play.bodies = bodies;
     page::gameFrame((WARMUP + 1).saturating_sub(play.frames));
@@ -301,7 +333,7 @@ fn place(
     mut portraits: Query<(&MeshMaterial2d<Spirit>, &mut Transform, &mut GlobalTransform, &mut Visibility), With<Portrait>>,
 ) {
     let size = window.size();
-    let zoom = zoom(&window, play.shelf.is_some());
+    let zoom = zoom(&window, &play);
     let mut used: HashMap<&str, usize> = HashMap::new();
     for b in &play.bodies {
         for (i, l) in b.layers.iter().enumerate() {

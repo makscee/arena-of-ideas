@@ -35,6 +35,7 @@ pub use play::{Input, Player};
 
 /// One fight on the screen.
 pub struct Film {
+    pub puzzle: bool,
     pub show: Show,
     line: bar::Line,
     tally: Tally,
@@ -42,7 +43,7 @@ pub struct Film {
 impl Film {
     pub fn new(battle: Battle, best: i64) -> Self {
         let show = Show::new(battle, best);
-        Self { line: bar::Line::new(&show), tally: Tally::new(&show), show }
+        Self { puzzle:false, line: bar::Line::new(&show), tally: Tally::new(&show), show }
     }
 }
 
@@ -1923,6 +1924,9 @@ impl Scene<'_, '_, '_> {
                 let unit = self.w.b.unit(u);
                 let l = &self.w.lives[u];
                 let (p, hp, max) = (l.p.whole(self.t), l.hp.whole(self.t), l.max.whole(self.t));
+                if unit.look.starts_with("Ally ") || unit.look.starts_with("Enemy ") {
+                    cols[0].push(Row {name: Some(unit.look.clone()),ink:Some(self.team(u)), ..Default::default()});
+                }
                 if let Some(trig) = &unit.trigger {
                     cols[0].push(self.trigger_row(u, trig));
                     let mut order: Vec<usize> = (0..unit.nodes.len()).collect();

@@ -35,6 +35,7 @@ pub struct Player {
     tapping: Option<Pos2>,
     taps: Vec<(Pos2, f32)>,
     pub tap_sound: Option<f32>,
+    reading_row: bool,
 }
 /// Real input for one frame, in screen points.
 #[derive(Default, Clone, Copy)]
@@ -64,6 +65,12 @@ impl Player {
     /// Whether how it ended is there to read.
     pub fn read(&self, end: f32) -> bool {
         self.at > end + CURTAIN + 0.2
+    }
+    pub fn verdict(&self, end:f32) -> bool {
+        self.at >= end + CURTAIN + 0.65 && self.pin.is_none() && !self.drag && !self.scrub
+    }
+    pub fn free(&self) -> bool {
+        !self.reading_row && !self.paused && !self.drag && !self.scrub && self.pin.is_none() && self.focus.is_none()
     }
     fn toggle(&mut self, end: f32) {
         self.until = None;
@@ -103,13 +110,17 @@ impl Film {
     /// The fight under a person's hand.
     pub fn play(&self, s: &mut Stage, p: &mut Player, input: Input) -> Vec<String> {
         p.tap_sound = None;
+        p.reading_row = false;
         let show = &self.show;
         let end = show.end;
         let spare = (s.size - vec2(W, 720.)) * 0.5;
         let pad = vec2(if spare.x < 0.5 { 0. } else { spare.x }, if spare.y < 0.5 { 0. } else { spare.y });
         let hand = input.pointer.map(|q| q - pad);
         let foot = 706.;
-        let press = hand.and_then(|h| bar::at(h, foot));
+        let transport = input.pointer.filter(|_|self.puzzle && p.at<end).and_then(|h| {
+            crate::puzzles::transport(s.size).into_iter().find(|(_,r)|r.contains(h)).map(|(action,_)|action)
+        });
+        let press = transport.or_else(||hand.and_then(|h| bar::at(h, foot)));
         (p.jumped, p.skipped) = (false, false);
         if input.click {
             match press {
@@ -134,7 +145,7 @@ impl Film {
                 Some(bar::Press::Line) => p.drag = true,
                 None if p.read(end) => {
                     let h = hand.unwrap_or_default();
-                    if Tally::next().contains(h) {
+                    if Tally::onward(self.puzzle).contains(h) {
                         p.home = true;
                     } else if Tally::graph().contains(h) {
                         p.scrub = true;
@@ -193,7 +204,7 @@ impl Film {
             pen.keep = Some(Rect::from_min_size(Pos2::ZERO, pen.s.size).shrink(5.));
             backdrop(&pen, &show.geo_at(end), t + show.base, 1., 1., 1.);
             let k = ramp(t, end + CURTAIN + 0.3, 0.35);
-            self.tally.draw(&mut pen, show, &self.line, p.pin.as_ref().map(|p| (p.0, &p.1)), k, t + show.base, hand);
+            p.reading_row = self.tally.draw(&mut pen, show, &self.line, p.pin.as_ref().map(|p| (p.0, &p.1)), k, t + show.base, hand, self.puzzle);
             self.line.draw(&pen, show, foot, p.pin.as_ref().map_or(end, |p| p.0), p.seen, p.span, hand, press, p.drag, false, p.twice);
             return pen.check();
         }
@@ -279,7 +290,7 @@ impl Film {
             scene.explain(th, *age, smooth(ramp(*age, 0., 0.12)), &mut p.seat);
         }
 
-        if p.paused {
+        if p.paused && !self.puzzle {
             // Where a test's mouse finds everything.
             for u in show.lives.keys().filter(|u| scene.stands(u)) {
                 for n in -1..show.b.unit(u).nodes.len() as i32 {

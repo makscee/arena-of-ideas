@@ -147,6 +147,13 @@ panel.oncancel=e=>{e.preventDefault();closeMenu()};
 find('menu-button').onclick=()=>showMenu('menu','Game menu','#browse');
 find('settings-button').onclick=()=>showMenu('audio','Audio settings','input');
 find('close-audio').onclick=find('dismiss').onclick=find('cancel').onclick=find('back').onclick=closeMenu;
+if(puzzleMode){
+ const button=document.createElement('button');
+ button.id='puzzle-menu';
+ button.innerHTML=icon('M4 19L12 5l8 14M4 19h16M9 5h6M2 19h4M18 19h4')+'Puzzles';
+ find('menu').insertBefore(button,find('restart'));
+ button.onclick=()=>{game.keys='l';closeMenu()};
+}
 find('restart').onclick=()=>showMenu('restart-check','Restart run?','#cancel');
 find('confirm').onclick=()=>{game.keys='x';closeMenu()};
 find('browse').onclick=async()=>{

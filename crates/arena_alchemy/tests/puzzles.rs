@@ -67,7 +67,7 @@ fn every_setup_has_one_solution_and_all_other_setups_lose() {
                 .shop(&c, &attempt)
                 .unwrap_or_else(|e| panic!("{id} {attempt:?}: {e}"));
             let enemy = &run.opponent.team;
-            let f = fight(&c, &run.team, enemy, SEED, Log::Full);
+            let f = battle(&c, &run);
             total += 1;
             let expected_result = if attempt == expected {
                 Winner::A
@@ -157,5 +157,65 @@ fn first_puzzle_needs_both_one_power_units_and_the_eight_damage_shot() {
                 Winner::B
             );
         }
+    }
+}
+
+#[test]
+fn formation_rejects_tower_and_edit_actions() {
+    use Action::*;
+    let c = rules();
+    let p = catalog().remove(0);
+    let policy = PuzzlePolicy(p.mode());
+    let mut run = p.shop(&c, &[]).unwrap();
+    assert!(!policy.allows(&run, &StartFight));
+    assert!(policy.allows(&run, &Buy { offer: 0, place: 0 }));
+    assert!(!policy.allows(
+        &run,
+        &Buy {
+            offer: 0,
+            place: BENCH
+        }
+    ));
+    run = p.shop(&c, &[1, 0]).unwrap();
+    assert!(policy.allows(&run, &StartFight));
+    assert!(policy.allows(&run, &Reorder { from: 0, to: 1 }));
+    for action in [
+        Reroll,
+        Freeze { offer: 0 },
+        Sell { unit: 0 },
+        Reorder { from: 0, to: BENCH },
+        Reorder { from: 1, to: 2 },
+        Fuse { from: 0, into: 1 },
+        Stack { from: 0, into: 1 },
+        BuyAndStack { offer: 0, into: 0 },
+        Seal,
+        Cancel,
+        SwapTrigger,
+        MoveAbility {
+            unit: 1,
+            key: 10,
+            to: Place::Arrow {
+                from: None,
+                dir: Side::Up,
+            },
+        },
+    ] {
+        assert!(!policy.allows(&run, &action), "{action:?}");
+    }
+    let log = battle(&c, &run);
+    for id in ["A1", "B1"] {
+        assert!(
+            log.units
+                .iter()
+                .find(|u| u.id == id)
+                .unwrap()
+                .trigger
+                .is_none()
+        );
+        assert!(
+            !log.events
+                .iter()
+                .any(|e| matches!(&e.kind, EventKind::Trigger{unit,..} if unit==id))
+        );
     }
 }

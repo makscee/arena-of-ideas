@@ -378,3 +378,11 @@ Maks, via T3 on [#216](https://github.com/makscee/games/issues/216), “Give onl
 **A** · The front unit is 1/4. The 1/5 behind it has Ally Death → Magic Missile +4 at the killer. Against 4/10, the front unit trades its life for one damage. Its 4 max HP supplies the other four points of the shot. The survivor strikes for the final point and keeps 1 HP. The reverse order and either solo unit lose.
 
 **A** · Use the game menu and device-local progress. The opening, ability and interaction shops let players buy and rearrange fixed pieces. The four guided lessons restrict edits to the relevant shop move. Use one fixed combat seed. Check every allowed final setup including incomplete purchases. All alternatives must lose outright. The initial interaction list follows the 25 existing [combat checks](second-playtest/seek.md#success-criteria). [Adding and checking puzzles](puzzles/README.md).
+
+### Native puzzle battles (M, 2027-01-02)
+
+Maks, via T3 on [#217](https://github.com/makscee/games/issues/217), “build actual puzzles menu that would fit the current style of the game, all puzzles should run actual shop, completing should mark the puzzle and bring back the puzzle menu
+puzzles should have a button on title screen, and make sure there's a way to get back to title screen from anywhere
+form a mission for this, let Neon review and approve everything on certain stages”.
+
+“★ Approve all three stages and start”. First play the opening battle through the real shop, then open all 48 battles, then extend the return to Title across the game. Keep the tower separate and resume it on Play.

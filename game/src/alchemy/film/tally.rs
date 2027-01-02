@@ -205,6 +205,9 @@ impl Tally {
     pub fn next() -> Rect {
         Rect::from_center_size(pos2(W * 0.5, 652.), vec2(180., 46.))
     }
+    pub fn onward(puzzle:bool) -> Rect {
+        if puzzle {Rect::from_center_size(pos2(W*0.5,640.),vec2(212.,84.))} else {Self::next()}
+    }
     /// Back into the fight at the moment that is told.
     pub fn open() -> Rect {
         Rect::from_center_size(pos2(W * 0.5 - 214., 652.), vec2(200., 40.))
@@ -247,7 +250,7 @@ impl Tally {
 
     /// `pin` is the moment that is told instead of the whole, `k` how far it has come in, `hand` the pointer.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&self, pen: &mut Pen, show: &Show, line: &bar::Line, pin: Option<(f32, &Tally)>, k: f32, clock: f32, hand: Option<Pos2>) {
+    pub fn draw(&self, pen: &mut Pen, show: &Show, line: &bar::Line, pin: Option<(f32, &Tally)>, k: f32, clock: f32, hand: Option<Pos2>, puzzle:bool) -> bool {
         let end = show.end;
         let (label, c) = match show.b.outcome() {
             Outcome::Win => ("win", GOLD),
@@ -297,12 +300,13 @@ impl Tally {
                 self.row(pen, d, x0, y, step, most, team, k, clock + 0.7 * j as f32, i == 1);
             }
         }
-        let next = Self::next();
+        let next = Self::onward(puzzle);
         let on = hand.is_some_and(|h| next.contains(h));
         pen.glow(next.center(), 130., c, (0.12 + 0.2 * on as i32 as f32) * k);
         pen.plate(next, 11., fade(tint(INK, GOLD, if on { 0.4 } else { 0.12 }), k), fade(GOLD, k), 2.);
         pen.settled(k >= 1.);
-        pen.num(content::ui("on"), next.center(), Side::Mid, 21., GOLD, GOLD, k, GOLD, 0.);
+        let action = if !puzzle { content::ui("on") } else if show.b.outcome() == Outcome::Win { "Puzzles" } else { "Retry" };
+        pen.num(action, next.center(), Side::Mid, if puzzle {28.} else {21.}, GOLD, GOLD, k, GOLD, 0.);
         if pin.is_some() {
             for (r, word) in [(Self::open(), "open"), (Self::whole(), "whole")] {
                 let on = hand.is_some_and(|h| r.contains(h));
@@ -316,6 +320,7 @@ impl Tally {
         if let Some((d, r, team)) = told.filter(|_| k >= 1.) {
             self.tell(pen, d, r, team);
         }
+        told.is_some()
     }
     /// HP of both sides over the same line as the bar below.
     fn lines(&self, pen: &Pen, line: &bar::Line, end: f32, pin: Option<f32>, k: f32, hand: Option<Pos2>) {

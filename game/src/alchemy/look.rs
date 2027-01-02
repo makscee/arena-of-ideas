@@ -45,6 +45,15 @@ pub fn draw_table(tb: &Table, s: &mut Stage) -> (Vec<String>, Vec<String>) {
         cam.shift *= k;
         cam.zoom = 1. + (cam.zoom - 1.) * k;
     }
+    if let Some(layout) = tb.puzzle.filter(|l|l.tall()) && let Some(start)=tb.fight {
+        // The walk-in ends in the same letterbox as Film. Scale both the
+        // sprites and the egui layer through the same Pen camera.
+        let k=smooth(ramp(tb.t,start,0.65));
+        let z=layout.size.x/W;
+        cam.about=Pos2::ZERO;
+        cam.zoom=mix(1.,z,k);
+        cam.shift=vec2(0.,(layout.size.y-720.*z)*0.5*k);
+    }
     let pen = Pen::new(cam, s);
     pen.warm();
     let mut look = Look { tb, b: tb.b, t: tb.t, pen, words: vec![], dots: vec![], low: f32::INFINITY };
@@ -222,9 +231,13 @@ impl Look<'_, '_, '_> {
         self.lean();
         backdrop(&self.pen, &g, self.t, 1., 1. - tb.shop, 1. - tb.shop);
         self.field();
-        floor(&self.pen, &g, 1., &|x| tb.floor_at(x));
-        self.dust();
-        if self.b.shelf.is_none() {
+        if tb.puzzle.is_none() || tb.fight.is_some() {
+            floor(&self.pen, &g, 1., &|x| tb.floor_at(x));
+            self.dust();
+        }
+        if let Some(p) = tb.puzzle {
+            if tb.fight.is_none() { p.draw(&self.pen, tb); }
+        } else if self.b.shelf.is_none() {
             self.goals();
             self.seats();
             if !tb.over() {
@@ -250,7 +263,7 @@ impl Look<'_, '_, '_> {
         self.ropes(true);
         self.whirl(true);
         self.sealing();
-        frame::pride(&self.pen, tb);
+        if tb.puzzle.is_none() { frame::pride(&self.pen, tb); }
         self.growing();
         self.aiming();
         self.listens();
@@ -657,7 +670,7 @@ impl Look<'_, '_, '_> {
         self.pen.glow(at, r * 2.3, c, 0.03 * show + 0.14 * on(me));
         // Its light on the floor, fainter the higher it is.
         let up = (self.b.floor_y() - at.y - r * 1.1).max(0.);
-        let foot = g.unit_y + g.r * 1.02 + self.tb.floor_at(at.x);
+        let foot = self.tb.puzzle.filter(|_|self.tb.fight.is_none()).map_or(g.unit_y,|p|p.y(u.home)) + g.r * 1.02 + self.tb.floor_at(at.x);
         let foot = pos2(at.x, foot);
         self.pen.trail(&[(foot - vec2(g.r * 1.2, 0.), 0.), (foot, 0.1 * lit * (1. - ramp(up, 0., 200.))), (foot + vec2(g.r * 1.2, 0.), 0.)], 5., c);
         let rim = r * 1.1 * stretch.x.min(stretch.y).min(1.);
@@ -703,7 +716,7 @@ impl Look<'_, '_, '_> {
     /// What a portrait wears in the shop: its tier at the foot of the rim, and the sign that it may fuse.
     fn signs(&self, u: &Unit, at: Pos2, r: f32, lit: f32, me: bool) {
         let k = self.tb.shop * lit * if self.tb.over() { 0. } else { 1. };
-        if u.foe() || k < 0.01 {
+        if self.tb.puzzle.is_some() || u.foe() || k < 0.01 {
             return;
         }
         let z = (r / 48.).clamp(0.62, 1.15);
@@ -734,7 +747,7 @@ impl Look<'_, '_, '_> {
     }
     /// The same in words, for the card.
     fn fuses(&self, u: &Unit) -> Option<Row> {
-        if self.b.shelf.is_some() && u.row() { return None; }
+        if self.tb.puzzle.is_some() || self.b.shelf.is_some() && u.row() { return None; }
         let full = u.data.nodes.len() >= content::rules().max_abilities;
         let (says, c) = if full { (content::ui("full").replace("{}", &content::rules().max_abilities.to_string()), ICE) } else if u.data.raw.battles > 0 { (content::ui("can").into(), LEFT) } else { (content::ui("cannot").into(), ICE) };
         (!u.foe()).then(|| Row { name: Some(says), ink: Some(tint(c, Color32::WHITE, 0.1)), ..Default::default() })
@@ -962,6 +975,7 @@ impl Look<'_, '_, '_> {
         if age <= 0. {
             return;
         }
+        if u.tiles.is_empty() {return;}
         glow(u.root(), age, content::trigger_ink(&u.root().icon, self.side(u)));
         for (i, n) in chain.iter().enumerate() {
             let from = if n.parent < 0 { "t" } else { u.data.nodes[n.parent as usize].key.as_str() };
@@ -1621,6 +1635,15 @@ impl Look<'_, '_, '_> {
     }
     #[allow(clippy::too_many_arguments)]
     fn under(&self, u: &Unit, size: Vec2, cols: &[Vec<Row>], each: &[f32], st: &Style, first: f32, k: f32) {
+        if let Some(layout) = self.tb.puzzle {
+            let area = layout.zone(u.home);
+            let x = (u.at.x.x-size.x*0.5).clamp(10., (layout.size.x-size.x-10.).max(10.));
+            let y = if layout.tall() {area.top()+54.} else {area.bottom()-size.y-6.};
+            let r = Rect::from_min_size(pos2(x,y),size);
+            self.pen.plate(r,9.,fade(INK,k),Color32::TRANSPARENT,0.);
+            self.pen.settled(true);
+            return card::paint(&self.pen,r,cols,each,st,self.t-first,0.,ICE,k);
+        }
         let mut x = (u.at.x.x - size.x * 0.5).min(self.b.shelf.unwrap_or(W) - 14. - size.x).max(14.);
         // Beside the coins, not over them.
         let pile = if self.tb.over() || self.b.shelf.is_some() { 0. } else { super::yard::pile(self.tb.coins.len()) + 14. };
