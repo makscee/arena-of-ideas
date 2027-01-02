@@ -16,6 +16,7 @@ mod ropes;
 mod rules;
 mod score;
 mod shelf;
+mod title;
 mod sound;
 mod table;
 mod yard;
@@ -52,6 +53,9 @@ pub mod page {
         pub fn gameTrace(s: &str);
         /// What starts to sound on this frame, as JSON.
         pub fn gameSound(s: &str);
+        pub fn gameSettings();
+        pub fn gameGallery();
+        pub fn gameTitle(active: bool);
         /// The gallery: what it wants to see since the last frame as JSON or nothing, how far it has scrolled, and what it hears back.
         pub fn gameStageWidth() -> f32;
         pub fn gameShelf() -> String;
@@ -85,6 +89,9 @@ pub mod page {
     pub fn guestReceive() -> String { String::new() }
     pub fn gameTrace(_: &str) {}
     pub fn gameSound(_: &str) {}
+    pub fn gameSettings() {}
+    pub fn gameGallery() {}
+    pub fn gameTitle(_: bool) {}
     pub fn gameStageWidth() -> f32 {
         0.
     }
@@ -100,6 +107,7 @@ pub mod page {
 #[derive(Resource)]
 struct Play {
     game: game::Game,
+    title: Option<title::Title>,
     bodies: Vec<Body>,
     frames: u32,
     /// Nothing but these portraits, eight to a row: the pictures of the gallery (`alchemy/cast.mjs`).
@@ -136,9 +144,12 @@ fn main() {
     };
     let cast = v["cast"].as_array().map(|a| a.iter().filter_map(|n| n.as_str().map(String::from)).collect());
     let show = v["show"].as_bool().unwrap_or(false);
+    let title = (v["title"].as_bool().unwrap_or(false) && game.table.tower.floors.len() >= 3
+        && game.table.tower.floors.iter().skip(2).all(|f| !f.is_empty())).then(|| title::Title::new(&game.table));
+    if title.is_some() { page::gameTitle(true); }
     App::new()
         .insert_resource(ClearColor(Color::BLACK))
-        .insert_resource(Play { game, bodies: vec![], frames: 0, cast, shelf: show.then(shelf::Shelf::new) })
+        .insert_resource(Play { game, title, bodies: vec![], frames: 0, cast, shelf: show.then(shelf::Shelf::new) })
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {
@@ -260,6 +271,17 @@ fn draw(mut contexts: EguiContexts, window: Single<&Window>, mut play: ResMut<Pl
             if (stage.size.x * scale - width).abs() <= 2. {
                 shelf.frame(&mut stage, scale, t, &page::gameHand(), &play.game.table.run);
             }
+            return;
+        }
+        if let Some(title) = &mut play.title {
+            let keys = page::gameKeys();
+            let mut stage = Stage::new(ui, &mut bodies);
+            if !title.frame(&mut stage, t, &page::gameHand(), &keys, &play.game.table) {
+                return;
+            }
+            page::gameTitle(false);
+            play.title = None;
+            play.game.frame(&mut stage, t, &[], "");
             return;
         }
         play.game.frame(&mut Stage::new(ui, &mut bodies), t, &page::gameHand(), &page::gameKeys());

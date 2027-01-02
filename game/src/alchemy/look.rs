@@ -224,14 +224,16 @@ impl Look<'_, '_, '_> {
         self.field();
         floor(&self.pen, &g, 1., &|x| tb.floor_at(x));
         self.dust();
-        self.goals();
-        self.seats();
-        if !tb.over() {
-            self.buttons();
+        if self.b.shelf.is_none() {
+            self.goals();
+            self.seats();
+            if !tb.over() {
+                self.buttons();
+            }
+            let moving = std::mem::replace(&mut self.pen.cam, Cam { shift: Vec2::ZERO, zoom: 1., about: Pos2::ZERO });
+            frame::draw(&self.pen, tb);
+            self.pen.cam = moving;
         }
-        let moving = std::mem::replace(&mut self.pen.cam, Cam { shift: Vec2::ZERO, zoom: 1., about: Pos2::ZERO });
-        frame::draw(&self.pen, tb);
-        self.pen.cam = moving;
         // The one in the hand goes over everyone else.
         let held = tb.held.as_ref().map(|h| h.unit());
         let top = |i: &usize| held == Some(tb.units[*i].id.as_str()) || tb.merge.as_ref().is_some_and(|m| m.into == tb.units[*i].id);
@@ -259,7 +261,9 @@ impl Look<'_, '_, '_> {
         self.card();
         self.pen.cam = Cam { shift: Vec2::ZERO, zoom: 1., about: Pos2::ZERO };
         let press = if tb.hand.down { 0.84 } else { 1. };
-        cursor(&self.pen, tb.hand.at, press);
+        if self.b.shelf.is_none() {
+            cursor(&self.pen, tb.hand.at, press);
+        }
     }
 
     fn heart(&self, u: &Unit) -> Pos2 {
@@ -658,7 +662,7 @@ impl Look<'_, '_, '_> {
         self.pen.trail(&[(foot - vec2(g.r * 1.2, 0.), 0.), (foot, 0.1 * lit * (1. - ramp(up, 0., 200.))), (foot + vec2(g.r * 1.2, 0.), 0.)], 5., c);
         let rim = r * 1.1 * stretch.x.min(stretch.y).min(1.);
         // Yours wear your colour. Nobody's wear only that of their house.
-        let mine = if u.foe() { 1. } else { u.own.max(on(me)).max(1. - tb_shop) };
+        let mine = if self.b.shelf.is_some() && u.row() { 0. } else if u.foe() { 1. } else { u.own.max(on(me)).max(1. - tb_shop) };
         self.pen.arc(at, rim, 2.6, 0., 1., team, 0.12 * lit);
         self.pen.arc(at, rim, 4.4, 0., 1., team, mix(0.0, 1.05, mine) * lit);
         if u.caught > 0.01 || me {
@@ -721,6 +725,7 @@ impl Look<'_, '_, '_> {
                 self.pen.arc(p, 10. * z, 2.2, i as f32 / 6., i as f32 / 6. + 0.1, GOLD, k);
             }
         }
+        if self.b.shelf.is_some() && u.row() { return; }
         let q = u.proven;
         if q > 0.02 && u.data.nodes.len() < content::rules().max_abilities {
             // It has just earned it: the sign pops onto the rim.
@@ -729,6 +734,7 @@ impl Look<'_, '_, '_> {
     }
     /// The same in words, for the card.
     fn fuses(&self, u: &Unit) -> Option<Row> {
+        if self.b.shelf.is_some() && u.row() { return None; }
         let full = u.data.nodes.len() >= content::rules().max_abilities;
         let (says, c) = if full { (content::ui("full").replace("{}", &content::rules().max_abilities.to_string()), ICE) } else if u.data.raw.battles > 0 { (content::ui("can").into(), LEFT) } else { (content::ui("cannot").into(), ICE) };
         (!u.foe()).then(|| Row { name: Some(says), ink: Some(tint(c, Color32::WHITE, 0.1)), ..Default::default() })

@@ -27,6 +27,8 @@ bash alchemy/deploy.sh status     # compare staging vs live /version.json
 ```
 
 ## Play
+On the second playtest title, select a floor to inspect its team. Play or Space starts or resumes your run. Gallery and Settings also work before Play. Scripted links such as `#seed=7` or `#hold` open the shop directly.
+
 Open the page. It keeps the run, also after closing. Drag to buy, order, fuse and sell. **Space** fights or pauses, **R** rerolls, **M** mutes, **F** shows the speed. `#seed=7` starts a certain run.
 
 When fusing, inspect the combined abilities first. Swap the trigger if there are two different ones. Tap **×** to put both units back or **✓** to keep the fusion. Matching triggers still give you this choice. Stacking a matching ability happens immediately.

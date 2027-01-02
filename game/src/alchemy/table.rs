@@ -458,7 +458,7 @@ impl Board {
     }
     /// Centres of a row of these widths, the front one first.
     pub fn row(&self, wide: &[f32]) -> Vec<Pos2> {
-        let mut x = W * 0.5 - self.g.gap;
+        let mut x = self.shelf.map_or(W * 0.5 - self.g.gap, |room| (room + wide.iter().sum::<f32>()) * 0.5);
         wide.iter().map(|w| {
             x -= w;
             pos2(x + w * 0.5, self.g.unit_y)
@@ -618,6 +618,33 @@ impl Table {
         }
         tb
     }
+    // A read-only formation. As on the gallery shelf, no shop actions reach this table.
+    pub fn display(base: &Table, team: &[arena_alchemy::Unit], room: f32, t: f32) -> Self {
+        let views: Vec<_> = team.iter().map(rules::view).collect();
+        let scale = (60..=100).rev().map(|n| n as f32 / 100.).find(|&k| {
+            let g = Geo::shop(k);
+            let b = Board { g: g.raised(g.unit_y - 392.), shelf: Some(room) };
+            views.iter().map(|u| b.wide(u)).sum::<f32>() <= room - 30.
+                && views.iter().all(|u| b.goals(u, u).iter().all(|x| 392. + x.off.y - x.size * 0.5 >= 126.))
+        }).unwrap_or(0.6);
+        let mut tb = Self::shelf(&base.run, &[], scale, room, t);
+        // A saved finale belongs only to the actual run.
+        tb.run.over = false;
+        tb.run.won = false;
+        tb.b.g = tb.b.g.raised(tb.b.g.unit_y - 392.);
+        let widths: Vec<_> = views.iter().map(|u| tb.b.wide(u)).collect();
+        let places = tb.b.row(&widths);
+        for (i, (view, place)) in views.iter().zip(places).enumerate() {
+            // Offers enter from the left. A fighting row lists the front (right) unit first.
+            let (at, drop) = Self::offer_entry(place, views.len() - 1 - i);
+            tb.spawn(view, Home::Row(i), at, drop);
+        }
+        tb.refresh(true);
+        tb
+    }
+    fn offer_entry(place: Pos2, order: usize) -> (Pos2, f32) {
+        (place - vec2(0., 380. + 60. * order as f32), 1300.)
+    }
     /// One action in the run. Nothing on the table has changed yet.
     fn act(&mut self, a: Action) -> bool {
         match self.run.act(data(), &self.tower, a.clone()) {
@@ -665,7 +692,7 @@ impl Table {
             let (at, drop) = match home {
                 Home::Row(i) => (pos2(W * 0.5 - 130. - 110. * i as f32, self.b.g.unit_y - 420. - 60. * i as f32), 500.),
                 // Each one starts higher, so they land one after another.
-                Home::Offer(i) => (pos2(self.b.offer(i).x, self.b.g.unit_y - 380. - 60. * fresh as f32), 1300.),
+                Home::Offer(i) => Self::offer_entry(self.b.offer(i), fresh),
                 Home::Bench(i) => (self.seat(i) - vec2(0., 260.), 300.),
                 Home::Foe(_) => continue,
             };
@@ -1906,6 +1933,11 @@ impl Table {
             self.stats();
             self.bodies();
             self.stars();
+            if self.units.iter().any(|u| u.row()) {
+                self.pull_ropes();
+                self.ground();
+                self.puffs.retain(|p| t - p.t < 0.7);
+            }
             return;
         }
         self.roll.pull(self.rolls, 1.9, 0.62);
@@ -2031,7 +2063,7 @@ impl Table {
             return row.into_iter().zip(&e.1[0]).map(|(r, x)| (r.0, pos2(*x, self.b.g.unit_y))).collect();
         }
         let mut at = self.b.row(&row.iter().map(|r| r.1).collect::<Vec<_>>());
-        if self.run.over && self.fight.is_none() {
+        if self.b.shelf.is_none() && self.run.over && self.fight.is_none() {
             // The whole stage is theirs.
             let by = row.iter().map(|r| r.1).sum::<f32>() * 0.5 + self.b.g.gap + if self.run.won { 0. } else { 90. };
             at.iter_mut().for_each(|p| p.x += by);

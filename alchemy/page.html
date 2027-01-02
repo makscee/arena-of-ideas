@@ -63,11 +63,16 @@ if(data.examples){
  }
  delete data.examples;
 }
-globalThis.gameSetup=()=>JSON.stringify({...data,save,show,cast:hash.get('cast')?.split(','),seed:+(hash.get('seed')||Math.floor(Math.random()*4e9))});
+// Scripted runs, replays and gallery previews still address the shop directly.
+const title=data.trial===3&&!fixed&&!hold&&!tune&&!hash.has('cast')&&!hash.has('save')&&!hash.has('shop');
+globalThis.gameSetup=()=>JSON.stringify({...data,title,save,show,cast:hash.get('cast')?.split(','),seed:+(hash.get('seed')||Math.floor(Math.random()*4e9))});
 globalThis.gameSave=s=>{game.saved=s;if(fixed)return;
  try{localStorage.setItem(KEY,s);if(moved){moved=false;big('readwrite',b=>b.delete(0)).catch(()=>{})}}
  // What the small one still holds is older: it goes once the big one has the new one.
  catch{moved=true;big('readwrite',b=>b.put(s,0)).then(()=>{if(moved)localStorage.removeItem(KEY)}).catch(()=>{})}};
+globalThis.gameTitle=active=>document.documentElement.classList.toggle('on-title',active);
+globalThis.gameGallery=()=>document.getElementById('browse')?.click();
+globalThis.gameSettings=()=>document.getElementById('settings-button')?.click();
 globalThis.gameCovered=()=>false;
 globalThis.gameFrame=left=>{
  if(left){bar.value=100-left;return}
