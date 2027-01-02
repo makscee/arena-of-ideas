@@ -76,7 +76,7 @@ impl Game {
         Self { table, fight: None, data, base, seed, twice: false, now: None, debt: 0., hand, ear: Ear::default(), kept: Some(0), said: vec![], bad: vec![] }
     }
     pub fn challenge(p: &arena_alchemy::puzzles::Puzzle, size:Vec2) -> Self {
-        let run = p.shop(rules(), &[]).expect("verified puzzle");
+        let run = p.shop(rules()).expect("verified puzzle");
         let layout = super::puzzles::Layout { policy: arena_alchemy::puzzles::PuzzlePolicy(p.mode()), size };
         let table = Table::with_layout(run, Tower { floors: vec![] }, Some(layout));
         Self::at_table(table, String::new(),0,arena_alchemy::puzzles::SEED)

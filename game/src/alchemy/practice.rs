@@ -200,10 +200,3 @@ fn only_the_required_move_passes() {
     let before = test_board(&c, "Chains", "none").unwrap();
     assert_eq!((before.shield, before.power), (4, 6));
 }
-
-#[cfg(target_arch = "wasm32")]
-#[wasm_bindgen::prelude::wasm_bindgen]
-pub fn puzzle(id: &str, selection: &str, play: bool) -> Result<String, String> {
-    let order: Vec<usize> = serde_json::from_str(selection).map_err(|e| e.to_string())?;
-    arena_alchemy::puzzles::board(super::content::rules(), id, &order, play)
-}

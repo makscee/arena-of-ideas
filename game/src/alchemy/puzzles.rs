@@ -115,7 +115,17 @@ impl Layout {
                     .iter()
                     .map(|g| g.off.y - g.size * 0.5)
                     .fold(-g.r, f32::min);
-                fits &= self.y(home) + top > area.top() + if self.tall() { 160. } else { 76. };
+                // The two single-node partners form one vertical chain.
+                let extra = if matches!(home, Home::Row(_))
+                    && self.policy.0 == puzzles::Mode::Fusion
+                    && data.nodes.len() == 1
+                {
+                    g.rest
+                } else {
+                    0.
+                };
+                fits &=
+                    self.y(home) + top - extra > area.top() + if self.tall() { 160. } else { 76. };
             }
             if fits
                 && used[0] <= self.zone(Home::Row(0)).width() - 32.
@@ -192,7 +202,10 @@ impl Layout {
             pen,
             self.fight(),
             "Fight",
-            if tb.run.team.is_empty() {
+            if !self
+                .policy
+                .allows(&tb.run, &arena_alchemy::Action::StartFight)
+            {
                 fade(ICE, 0.35)
             } else {
                 GOLD
@@ -412,36 +425,19 @@ impl Library {
                     ),
                     vec2(w - 12., step - 8.),
                 );
-                let enabled = i == 0;
-                if enabled && hit(r) && delta == 0 {
+                if hit(r) && delta == 0 {
                     self.selected = i;
                     self.begin(size);
                     return false;
                 }
                 let checked = self.done[i];
-                let ink = if checked {
-                    LEFT
-                } else if enabled {
-                    GOLD
-                } else {
-                    ASH
-                };
-                let hot = enabled && r.contains(self.hand.at);
+                let ink = if checked { LEFT } else { GOLD };
+                let hot = r.contains(self.hand.at);
                 pen.plate(
                     r,
                     10.,
-                    tint(
-                        INK,
-                        ink,
-                        if hot {
-                            0.25
-                        } else if enabled {
-                            0.13
-                        } else {
-                            0.035
-                        },
-                    ),
-                    fade(ink, if enabled { 0.86 } else { 0.26 }),
+                    tint(INK, ink, if hot { 0.25 } else { 0.13 }),
+                    fade(ink, 0.86),
                     1.8,
                 );
                 let center = r.left_center();
@@ -478,11 +474,11 @@ impl Library {
                 if checked {
                     pen.line(end - vec2(13., 0.), end + vec2(-4., 10.), 5., LEFT, 1.);
                     pen.line(end + vec2(-4., 10.), end + vec2(15., -12.), 5., LEFT, 1.);
-                } else if enabled {
+                } else {
                     text(&pen, ">", end, 34., ink);
                 }
                 entries.push(
-                    json!({"bounds":bounds(r),"id":item.id,"checked":checked,"enabled":enabled}),
+                    json!({"bounds":bounds(r),"id":item.id,"checked":checked,"enabled":true}),
                 );
             }
             cursor(&pen, self.hand.at, 1.);
@@ -564,17 +560,6 @@ impl Library {
                     button(&pen, r, name, ICE, self.hand.at);
                 }
             }
-            if film
-                && tall
-                && let Some(v) = verdict
-            {
-                let (word, ink) = match v {
-                    Outcome::Win => ("Victory", GOLD),
-                    Outcome::Loss => ("Loss", LIFE),
-                    Outcome::Draw => ("Draw", ICE),
-                };
-                text(&pen, word, pos2(size.x / 2., size.y / 2. - 560.), 86., ink);
-            }
             if page::gameAsked() {
                 report = g.state();
                 report["bad"]
@@ -639,7 +624,7 @@ mod tests {
         .unwrap();
         let mut coverage = [false; 3];
         for p in puzzles::catalog() {
-            let r = p.shop(&c, &[]).unwrap();
+            let r = p.shop(&c).unwrap();
             let offers: Vec<_> = r
                 .offers
                 .iter()

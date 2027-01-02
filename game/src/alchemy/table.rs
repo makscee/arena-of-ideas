@@ -884,6 +884,9 @@ impl Table {
         &u.data
     }
     pub fn loft(&self, u: &Unit) -> Vec2 {
+        // Puzzle partners share a trigger. The decisions fit on either
+        // side of it, without lifting the top ability into navigation.
+        if self.puzzle.is_some() { return Vec2::ZERO; }
         vec2(0., -LOFT * self.b.g.rest * u.loft.x)
     }
 
@@ -1051,7 +1054,7 @@ impl Table {
                 continue;
             }
             let shown = self.shown(u);
-            let up = if self.merge.as_ref().is_some_and(|m| m.into == *id) { vec2(0., -LOFT * b.g.rest) } else { Vec2::ZERO };
+            let up = if self.puzzle.is_none() && self.merge.as_ref().is_some_and(|m| m.into == *id) { vec2(0., -LOFT * b.g.rest) } else { Vec2::ZERO };
             for g in b.goals(shown, &u.data) {
                 if g.key == "t" {
                     s.marks.push(*at + g.off + up + vec2(0., g.size * 0.5 + 20.));
@@ -1117,11 +1120,27 @@ impl Table {
         let mut joined = None;
         let aim = match &self.held {
             None => Aim::Home,
-            Some(Held::Unit(id,_)) if self.puzzle.is_some() => {
-                let layout = self.puzzle.unwrap();
-                if layout.zone(Home::Row(0)).contains(p) { self.row_aim(self.unit(id).unwrap(),p) } else { Aim::Home }
+            Some(Held::Unit(id, _)) if self.puzzle.is_some() => {
+                let me = self.unit(id).unwrap();
+                if !self.puzzle.unwrap().zone(Home::Row(0)).contains(p) {
+                    Aim::Home
+                } else if let Some((host, meet)) = self.meets.first() {
+                    // A guided drop must actually touch the permitted partner.
+                    let u = self.unit(host).unwrap();
+                    if p.distance(u.at.x) > b.g.r * 1.15 && !u.tiles.iter().any(|t| p.distance(t.at.x) < t.size.x * 0.7) {
+                        Aim::Home
+                    } else if let Meet::Fuse = meet {
+                        joined = rules::fuse(&u.data, &me.data).map(Arc::new);
+                        Aim::Fuse(host.clone())
+                    } else {
+                        joined = rules::stack(&u.data, &me.data).map(|d| Arc::new([d.clone(), d]));
+                        Aim::Stack(host.clone())
+                    }
+                } else {
+                    self.row_aim(me, p)
+                }
             }
-            _ if b.shelf.is_none() && !Rect::from_min_size(Pos2::ZERO, vec2(W, 720.)).contains(p) => Aim::Home,
+            _ if b.shelf.is_none() && !Rect::from_min_size(Pos2::ZERO, self.puzzle.map_or(vec2(W, 720.), |l| l.size)).contains(p) => Aim::Home,
             Some(Held::Unit(id, _)) => {
                 // The smaller ones on the bench have their sky lower.
                 let low = self.units.iter().any(|u| u.benched() && u.id != *id && (p.x - u.at.x.x).abs() < b.wide(&u.data) * WAITS * 0.5 + 6.);
@@ -1293,6 +1312,10 @@ impl Table {
             let Some((who, foe, whom)) = who(&r) else { continue };
             places.push(Place { whom, cell: *s, lean: -dir(&n.dir) * 0.5, parent: n.key.clone(), before: true, who, foe, to, unit: r });
         }
+        if let Some(layout) = self.puzzle {
+            let unit = self.index(id)?;
+            places.retain(|p| layout.policy.allows(&self.run, &Action::MoveAbility { unit, key: node, to: p.to }));
+        }
         Some(Lift { bare, places })
     }
     pub fn decision_at(&self, seal: bool) -> Option<Pos2> {
@@ -1387,7 +1410,16 @@ impl Table {
                 && !(0..self.run.bench.len()).any(|i| self.seated(i) && (p - self.seat(i)).length() < self.b.g.r);
             return;
         };
-        if self.puzzle.is_some() && matches!(h,Held::Tile(..)) { return; }
+        if let Some(layout) = self.puzzle {
+            let home = self.unit(h.unit()).unwrap().home;
+            let movable = layout.policy.actions(data(), &self.run).iter().any(|a| match (&h, home, a) {
+                (Held::Unit(..), Home::Offer(i), Action::Buy { offer, .. } | Action::BuyAndStack { offer, .. }) => i == *offer,
+                (Held::Unit(..), Home::Row(i), Action::Reorder { from, .. } | Action::Fuse { from, .. }) => i == *from,
+                (Held::Tile(_, k, _), Home::Row(i), Action::MoveAbility { unit, key, .. }) => i == *unit && k.parse() == Ok(*key),
+                _ => false,
+            });
+            if !movable { return; }
+        }
         let node = self.unit(h.unit()).is_some_and(|u| u.tiles.iter()
             .any(|x| x.burn.is_none() && (x.at.x - p).length() < x.size.x * 0.6));
         if node {
@@ -1431,7 +1463,21 @@ impl Table {
             h => h,
         };
         self.held = Some(h);
-        if self.puzzle.is_some() { self.meets.clear(); return; }
+        if let Some(layout) = self.puzzle {
+            self.meets.clear();
+            if let Some(me) = self.held_unit().and_then(|h| self.unit(h)) {
+                let row = self.row();
+                self.meets = layout.policy.actions(data(), &self.run).into_iter().filter_map(|a| {
+                    let i = match (me.home, a) {
+                        (Home::Offer(i), Action::BuyAndStack { offer, into }) if i == offer => into,
+                        (Home::Row(i), Action::Fuse { from, into }) if i == from => into,
+                        _ => return None,
+                    };
+                    Some((row[i].id.clone(), rules::meet(&row[i].data, &me.data)))
+                }).collect();
+            }
+            return;
+        }
         self.meets = match self.held_unit().and_then(|h| self.unit(h)) {
             Some(me) => self.units.iter().filter(|u| u.ours() && u.id != me.id).map(|u| (u.id.clone(), rules::meet(&u.data, &me.data))).collect(),
             None => vec![],
@@ -1476,6 +1522,7 @@ impl Table {
         if self.pressed_decision.is_some() {
             return;
         }
+        if self.puzzle.is_some() { return; }
         match self.under(p) {
             Some(Held::Tile(id, k, g)) if id == into => self.grab(Held::Tile(id, k, g)),
             _ => {
@@ -1634,7 +1681,10 @@ impl Table {
             }
         }
         let aim = if self.puzzle.is_some() && still && self.unit(held.unit()).is_some_and(|u| !u.ours()) {
-            Aim::Slot(self.run.team.len())
+            match self.meets.first() {
+                Some((host, Meet::Stack(_))) => Aim::Stack(host.clone()),
+                _ => Aim::Slot(self.run.team.len()),
+            }
         } else { aim };
         match (held, aim) {
             // A click on an offer keeps it for later.
@@ -1821,8 +1871,7 @@ impl Table {
             "id": u.id, "home": format!("{:?}", u.home), "there": self.there(u), "at": p(u.at.x), "size": u.size.x, "lum": u.lum, "frozen": u.frozen, "data": u.data.raw, "sky": p(u.at.x + self.b.middle(&u.data).0 * self.span(u) + self.loft(u)),
             "tiles": u.tiles.iter().map(|x| serde_json::json!({"key": x.key, "at": p(x.at.x), "loose": x.loose})).collect::<Vec<_>>(),
         })).collect::<Vec<_>>();
-        let mut legal = self.run.legal_actions(data());
-        if let Some(p) = self.puzzle {legal.retain(|a|p.policy.allows(&self.run,a));}
+        let legal = self.puzzle.map_or_else(|| self.run.legal_actions(data()), |p| p.policy.actions(data(), &self.run));
         serde_json::json!({
             "t": self.t, "gold": self.face.gold, "lives": self.face.lives, "floor": self.face.floor, "over": self.run.over, "won": self.run.won,
             // Where the ability in the hand could go, as the rules name it.

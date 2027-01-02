@@ -68,6 +68,14 @@ pub enum Mode {
 pub struct PuzzlePolicy(pub Mode);
 
 impl PuzzlePolicy {
+    /// Start with the same affordable, legal moves as the ordinary shop.
+    pub fn actions(self, c: &Content, run: &Run) -> Vec<Action> {
+        run.legal_actions(c)
+            .into_iter()
+            .filter(|a| self.allows(run, a))
+            .collect()
+    }
+
     pub fn allows(self, run: &Run, action: &Action) -> bool {
         use Action::*;
         if run.fusion.is_some() {
@@ -79,25 +87,37 @@ impl PuzzlePolicy {
             (Mode::Order, Buy { offer, place }) => {
                 place <= n && n < BENCH && run.offers.get(offer).is_some_and(Option::is_some)
             }
-            (Mode::Order, Reorder { from, to }) => from < n && to < n,
+            (Mode::Order, Reorder { from, to }) => from < n && to < n && from != to,
             (
                 Mode::Target,
                 MoveAbility {
                     unit: 1,
                     key: 20,
-                    to: Place::Arrow { from: None, .. },
+                    to:
+                        Place::Arrow {
+                            from: None,
+                            dir: Side::Left | Side::Right | Side::Up,
+                        },
                 },
             ) => true,
-            (Mode::Stack, BuyAndStack { offer: 0, into: 0 }) => true,
+            (Mode::Stack, BuyAndStack { offer: 0, into: 0 }) => {
+                run.offers.first().is_some_and(Option::is_some)
+            }
             (Mode::Fusion, Fuse { from, into }) => from < n && into < n && from != into,
-            (
-                Mode::Chains,
-                MoveAbility {
-                    unit: 0,
-                    key,
-                    to: Place::Before(other),
-                },
-            ) => matches!((key, other), (10, 20) | (20, 10)),
+            // Drag the outer node before the inner one, or the inner
+            // node to the free end. Both must produce the same vertical chain.
+            (Mode::Chains, MoveAbility { unit: 0, key, to }) => {
+                let [inner, outer] = &run.team[0].nodes[..] else {
+                    return false;
+                };
+                (key == outer.key && to == Place::Before(inner.key))
+                    || (key == inner.key
+                        && to
+                            == Place::Arrow {
+                                from: Some(outer.key),
+                                dir: Side::Up,
+                            })
+            }
             _ => false,
         }
     }
@@ -127,14 +147,7 @@ impl Puzzle {
         }
     }
 
-    pub fn len_shop(&self) -> usize {
-        self.pieces.len()
-    }
-
-    /// The order is front first. For the four guided mechanics, one selection
-    /// identifies a legal edit, with an empty selection for the untouched board.
-    pub fn shop(&self, c: &Content, selection: &[usize]) -> RulesResult<Run> {
-        use Action::*;
+    pub fn shop(&self, c: &Content) -> RulesResult<Run> {
         let build = |pieces: &[Piece], base: u32| {
             pieces
                 .iter()
@@ -162,132 +175,31 @@ impl Puzzle {
                 frozen: false,
             })
         };
-        let act = |r: &mut Run, a| {
-            // Chains begins after a fixed setup fusion.
-            let mode = if self.mode() == Mode::Chains && matches!(a, Fuse { .. } | Seal) {
-                Mode::Fusion
-            } else {
-                self.mode()
-            };
-            if !PuzzlePolicy(mode).allows(r, &a) {
-                return Err("invalid puzzle action".into());
-            }
-            r.act(c, &tower, a).map(|_| ())
-        };
-        let fuse = |r: &mut Run, from, into| {
-            act(r, Fuse { from, into })?;
-            act(r, Seal)
-        };
         match self.mode() {
             Mode::Order => {
                 r.gold = c.cost * pieces.len() as u32;
                 r.offers = pieces.into_iter().map(offer).collect();
-                for (place, &offer) in selection.iter().enumerate() {
-                    act(&mut r, Buy { offer, place })?;
-                }
             }
             mode => {
                 if pieces.len() != 2 {
                     return Err("expected two practice pieces".into());
                 }
-                let wrong = || "invalid puzzle edit".to_string();
                 if matches!(mode, Mode::Fusion | Mode::Chains) {
                     for u in &mut pieces {
                         u.battles = 1;
                     }
                 }
                 r.team = pieces;
-                match mode {
-                    Mode::Target => {
-                        let dir = match selection {
-                            [] => Side::Up,
-                            [0] => Side::Left,
-                            [1] => Side::Right,
-                            _ => return Err(wrong()),
-                        };
-                        if dir != Side::Up {
-                            act(
-                                &mut r,
-                                MoveAbility {
-                                    unit: 1,
-                                    key: 20,
-                                    to: Place::Arrow { from: None, dir },
-                                },
-                            )?;
-                        }
-                    }
-                    Mode::Stack => {
-                        r.gold = c.stack;
-                        r.offers.push(offer(r.team.pop().unwrap()));
-                        match selection {
-                            [] => (),
-                            [0] => act(&mut r, BuyAndStack { offer: 0, into: 0 })?,
-                            _ => return Err(wrong()),
-                        }
-                    }
-                    Mode::Fusion => match selection {
-                        [] => (),
-                        [0] => fuse(&mut r, 1, 0)?,
-                        [1] => fuse(&mut r, 0, 1)?,
-                        _ => return Err(wrong()),
-                    },
-                    Mode::Chains => {
-                        fuse(&mut r, 1, 0)?;
-                        match selection {
-                            [] => (),
-                            [0] => act(
-                                &mut r,
-                                MoveAbility {
-                                    unit: 0,
-                                    key: 20,
-                                    to: Place::Before(10),
-                                },
-                            )?,
-                            _ => return Err(wrong()),
-                        }
-                    }
-                    Mode::Order => unreachable!(),
+                if mode == Mode::Stack {
+                    r.gold = c.stack;
+                    r.offers.push(offer(r.team.pop().unwrap()));
+                } else if mode == Mode::Chains {
+                    // Start with the two fought partners already fused.
+                    r.act(c, &tower, Action::Fuse { from: 1, into: 0 })?;
+                    r.act(c, &tower, Action::Seal)?;
                 }
             }
         }
         Ok(r)
     }
-}
-
-pub fn board(c: &Content, id: &str, selection: &[usize], play: bool) -> RulesResult<String> {
-    use serde_json::json;
-    let puzzles = catalog();
-    if id.is_empty() {
-        let list: Vec<_> = puzzles
-            .iter()
-            .map(|p| json!({"id":p.id,"name":p.name}))
-            .collect();
-        return Ok(json!(list).to_string());
-    }
-    let p = puzzles
-        .iter()
-        .find(|p| p.id == id)
-        .ok_or("unknown puzzle")?;
-    let r = p.shop(c, selection)?;
-    let view = |u: &Unit| {
-        let mut v = json!(u.view(c));
-        if u.nodes.is_empty() {
-            v["trigger"] = json!(null);
-            v["arrows"] = json!([]);
-        }
-        v
-    };
-    let offers: Vec<_> = r
-        .offers
-        .iter()
-        .map(|o| o.as_ref().map(|o| view(&o.unit)))
-        .collect();
-    let team: Vec<_> = r.team.iter().map(view).collect();
-    let enemy: Vec<_> = r.opponent.team.iter().map(view).collect();
-    let battle = play.then(|| battle(c, &r));
-    Ok(
-        json!({"mode":p.mode(),"team":team,"enemy":enemy,"offers":offers,"gold":r.gold,
-        "battle":battle})
-        .to_string(),
-    )
 }

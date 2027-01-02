@@ -1602,7 +1602,7 @@ impl Look<'_, '_, '_> {
             }).collect();
             // Who is in there, then what it does.
             let names: Vec<Row> = u.data.looks.iter().map(|l| Row { name: Some(content::called(l)), ink: Some(bright(look_rgb(l))), bits: tier(l), ..Default::default() }).chain(self.fuses(u)).collect();
-            (LISTED, vec![names, rows], 0.)
+            (LISTED, if rows.is_empty() { vec![names] } else { vec![names, rows] }, 0.)
         } else {
             let Some(x) = live.iter().find(|x| x.key == *tile) else { return };
             // As wide as the longest thing it can say about this unit, so nothing jumps from node to node.
