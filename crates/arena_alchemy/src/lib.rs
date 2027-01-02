@@ -2,6 +2,7 @@
 pub mod bot;
 pub mod content;
 pub mod fight;
+pub mod puzzles;
 pub mod run;
 pub mod tower;
 pub mod unit;

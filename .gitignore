@@ -6,3 +6,4 @@ Cargo.lock.bak
 !assets/**
 !art/refs/**
 .DS_Store
+alchemy/gallery/__pycache__/

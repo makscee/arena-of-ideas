@@ -484,7 +484,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
             heard: 0,
             bank: 0,
             denied: 0,
-            hear: unit.and_then(|u| self.content.triggers[&u.trigger].hear),
+            hear: unit.filter(|u| !u.nodes.is_empty()).and_then(|u| self.content.triggers[&u.trigger].hear),
             s: State {
                 alive: true,
                 p: power,
@@ -510,7 +510,7 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 side: s.into(),
                 look: looks[0].clone(),
                 looks,
-                trigger: unit.map(|u| u.trigger),
+                trigger: self.trigger(id),
                 nodes: unit.map(|u| u.nodes.clone()).unwrap_or_default(),
                 spots: unit.map(|u| u.view(self.content).spots).unwrap_or_default(),
             });
@@ -551,7 +551,8 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
         i
     }
     fn trigger(&self, id: Id) -> Option<T> {
-        self.all[id].unit.map(|u| u.trigger)
+        // Stat-only practice pieces have no trigger and spend no activations.
+        self.all[id].unit.filter(|u| !u.nodes.is_empty()).map(|u| u.trigger)
     }
     fn push(&mut self, id: Id, a: u32, cause: usize, reference: Option<Id>) {
         self.push_event(id, a, cause, reference, None)

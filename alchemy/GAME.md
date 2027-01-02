@@ -366,3 +366,15 @@ Maks, via T3 on games #206, for disposable fixtures only. “Include a private M
 Maks, via T3 on [#208](https://github.com/makscee/games/issues/208), “★ Approve the six challenges and current-board Help for implementation.” The approved design uses Pearl, Flint and Slate only in practice. Buy, Formation, Targeting, Stacking, Fusion and Chains are independent puzzles. Check each off after the move achieves its goal. Keep completion on the device, separate from the run. Help points at the current board on request. No release.
 
 The two fusion partners have both fought and share Battle Start. Keep both abilities and one trigger. In Chains, Shield +4 before Strength +2 gives 4 Shield and 6 power. Reordering gives 2 power and 6 Shield. Practice ends at the relevant event. Leave the regular roster, economy, opponents and tower alone.
+
+## Puzzle battles (M, 2027-01-02)
+
+Maks, via T3 on [#216](https://github.com/makscee/games/issues/216), “Give only the pieces needed. The player has to arrange them to win.” “Every puzzle must have just one winning final arrangement.” “Show the fixed puzzle enemy from the start.” These battles supersede the opening-event exercises in the second playtest. Ordinary tower opponents stay hidden.
+
+“It has to be untied from concrete heroes, but abilities should be used.” “Players should see the full list of puzzles and how much they haven't completed.” Cover each ability and discovered interactions, especially surprising ones. “We will rebalance things and some puzzles may stop working, so we need an automatic way to verify them.”
+
+**First puzzle (M)** · “it should be just buying 2 units from the shop and placing them in one working order, maybe death trigger should be on one of the units that shoots the enemy, make enemy have 10 hp and both units on the left only 1 attack, but death trigger fires for 8 damage”.
+
+**A** · The front unit is 1/4. The 1/5 behind it has Ally Death → Magic Missile +4 at the killer. Against 4/10, the front unit trades its life for one damage. Its 4 max HP supplies the other four points of the shot. The survivor strikes for the final point and keeps 1 HP. The reverse order and either solo unit lose.
+
+**A** · Use the game menu and device-local progress. The opening, ability and interaction shops let players buy and rearrange fixed pieces. The four guided lessons restrict edits to the relevant shop move. Use one fixed combat seed. Check every allowed final setup including incomplete purchases. All alternatives must lose outright. The initial interaction list follows the 25 existing [combat checks](second-playtest/seek.md#success-criteria). [Adding and checking puzzles](puzzles/README.md).
