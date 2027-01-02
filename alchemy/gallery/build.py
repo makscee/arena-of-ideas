@@ -1,14 +1,10 @@
 #!/usr/bin/env python3
 """The gallery as one page: alchemy/out/gallery.html. Content, words, icons and the film of the portraits go in as data."""
-import base64, hashlib, json, os, re, struct, sys, zlib
+import base64, hashlib, json, os, re, sys
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../..'))
 b64 = lambda b: base64.b64encode(b).decode()
 read = lambda f: open(f, encoding='utf8').read()
-def png(alpha):
-    """A white picture of 128 by 128 with this alpha."""
-    rows = b''.join(b'\0' + b''.join(b'\xff' + alpha[y * 128 + x:y * 128 + x + 1] for x in range(128)) for y in range(128))
-    chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
-    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 128, 128, 8, 4, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows, 9)) + chunk(b'IEND', b'')
+from masks import png
 trial = os.getenv('ALCHEMY_TRIAL')
 source = trial or 'crates/arena_alchemy'
 out = os.path.join(trial or 'alchemy','out')

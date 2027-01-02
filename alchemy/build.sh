@@ -22,7 +22,10 @@ if [ -n "$POOL" ]; then
   # Only a frozen roster can enter the site. Regrow the playing
   # tower in a fresh directory, even when the portrait atlas is already cached.
   SET=first-pool
-  if [ "$POOL" = second-90 ]; then SET=second-playtest; fi
+  if [ "$POOL" = second-90 ]; then
+    SET=second-playtest
+    cargo test --quiet --locked -p arena_alchemy --test puzzles
+  fi
   ALCHEMY_TRIAL="$PWD/target/$SET/site/$POOL"
   mkdir -p "$ALCHEMY_TRIAL"
   field=$(mktemp -d "$ALCHEMY_TRIAL/field.XXXXXXXX")
@@ -92,6 +95,14 @@ corners=read('alchemy/corners.js')
 if data.get('trial')==3:
     if not corners: sys.exit('Missing playtest menu')
     font='data:font/ttf;base64,'+b64(open('game/assets/fonts/SometypeMono-Bold.ttf','rb').read())
+    if not os.getenv('ALCHEMY_WALK') and {'adebuff','edebuff','ehp'} <= c['triggers'].keys():
+        from alchemy.gallery.masks import png
+        keys=['a'+k for k in c['abilities']]+['t'+k for k in c['triggers']]
+        icons={k:b64(png(open(f'game/src/alchemy/icons/{k}.alpha','rb').read())) for k in keys}
+        puzzles=read('alchemy/puzzles/play.js').replace('PUZZLE_MASKS',json.dumps(icons))
+        puzzles=puzzles.replace('PUZZLE_CSS',read('alchemy/puzzles/play.css'))
+        puzzles=puzzles.replace('PUZZLE_COLORS',json.dumps(json.loads(read('game/src/alchemy/ui.json'))['colours']))
+        corners+='\n'+puzzles
     page=page.replace('/* GAME_CORNERS */',(corners or '').replace('CORNER_FONT',font))
 import re
 js=open('alchemy/sound.js').read()

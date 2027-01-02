@@ -21,6 +21,7 @@ check gallery-model env ALCHEMY_TRIAL="$PWD/target/second-playtest/site/second-9
 check site node alchemy/first-pool/site.mjs --second
 check desktop node "$d/walk.mjs" "$host" --gallery
 check touch node "$d/walk.mjs" "$local_game" --gallery --touch
+check puzzles node alchemy/puzzles/check.mjs "$host"
 check draw node "$d/draw.mjs" "$local_game" "$out/draw"
 check drag env DRAG_SHOTS="$PWD/$out/drag" node "$d/drag.mjs" "$host"
 check hosted env CORNER_FRAMES="$PWD/$out/hosted" node "$d/corners.mjs" "$host"
