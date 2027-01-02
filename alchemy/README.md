@@ -17,12 +17,13 @@ node alchemy/serve.mjs alchemy/out/host 8931   # that site on this machine
 ```
 The 90-hero site also needs the [portrait and browser tools](first-pool/RUN.md#short-route-to-the-playable-pages). It regrows the playing tower from field 853000. Both site commands replace `alchemy/out/host`. Private trial directories cannot be used as release inputs. The site gallery is `heroes.html`.
 
-**Current playtest.** Maks requested immediate deployment of playable changes on 30 December 2026. Use the second 90. The commands above for older pools replace the staging directory, so build the current version last. Run the [playtest checks](second-playtest/README.md#build-and-check) and verify the game, saves and gallery on the live site.
+**Current playtest ([DEPLOY.md](../DEPLOY.md)).** Build from `main` with `second-90`, deploy to **staging** (`m1`, `https://arena-staging.makscee.ru/`), verify, and promote to **live** (`mcow`, `https://arena.makscee.ru/`) when ready:
 
 ```sh
 bash alchemy/build.sh play host second-90
-bash alchemy/deploy.sh
-node alchemy/first-pool/site.mjs --second --live
+bash alchemy/deploy.sh staging    # deploy to https://arena-staging.makscee.ru/ (m1)
+bash alchemy/deploy.sh promote    # promote verified staging -> https://arena.makscee.ru/ (mcow)
+bash alchemy/deploy.sh status     # compare staging vs live /version.json
 ```
 
 ## Play
