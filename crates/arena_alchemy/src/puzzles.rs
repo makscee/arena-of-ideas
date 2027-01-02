@@ -62,7 +62,61 @@ pub enum Mode {
     Chains,
 }
 
+/// Only the moves that the solver is allowed to try. StartFight is a
+/// permission to run battle(), never passed to Run::act on a puzzle.
+#[derive(Clone, Copy, Debug)]
+pub struct PuzzlePolicy(pub Mode);
+
+impl PuzzlePolicy {
+    pub fn allows(self, run: &Run, action: &Action) -> bool {
+        use Action::*;
+        if run.fusion.is_some() {
+            return self.0 == Mode::Fusion && matches!(action, Seal | Cancel);
+        }
+        let n = run.team.len();
+        match (self.0, action.clone()) {
+            (_, StartFight) => n > 0,
+            (Mode::Order, Buy { offer, place }) => {
+                place <= n && n < BENCH && run.offers.get(offer).is_some_and(Option::is_some)
+            }
+            (Mode::Order, Reorder { from, to }) => from < n && to < n,
+            (
+                Mode::Target,
+                MoveAbility {
+                    unit: 1,
+                    key: 20,
+                    to: Place::Arrow { from: None, .. },
+                },
+            ) => true,
+            (Mode::Stack, BuyAndStack { offer: 0, into: 0 }) => true,
+            (Mode::Fusion, Fuse { from, into }) => from < n && into < n && from != into,
+            (
+                Mode::Chains,
+                MoveAbility {
+                    unit: 0,
+                    key,
+                    to: Place::Before(other),
+                },
+            ) => matches!((key, other), (10, 20) | (20, 10)),
+            _ => false,
+        }
+    }
+}
+
+pub fn battle(c: &Content, run: &Run) -> Fight {
+    fight(c, &run.team, &run.opponent.team, SEED, Log::Full)
+}
+
 impl Puzzle {
+    pub fn symbol(&self) -> Ability {
+        self.pieces
+            .iter()
+            .flat_map(|p| &p.3)
+            .map(|p| p.0)
+            .next()
+            .expect("puzzle ability")
+    }
+
     pub fn mode(&self) -> Mode {
         match self.id.as_str() {
             "target" => Mode::Target,
@@ -108,7 +162,18 @@ impl Puzzle {
                 frozen: false,
             })
         };
-        let act = |r: &mut Run, a| r.act(c, &tower, a).map(|_| ());
+        let act = |r: &mut Run, a| {
+            // Chains begins after a fixed setup fusion.
+            let mode = if self.mode() == Mode::Chains && matches!(a, Fuse { .. } | Seal) {
+                Mode::Fusion
+            } else {
+                self.mode()
+            };
+            if !PuzzlePolicy(mode).allows(r, &a) {
+                return Err("invalid puzzle action".into());
+            }
+            r.act(c, &tower, a).map(|_| ())
+        };
         let fuse = |r: &mut Run, from, into| {
             act(r, Fuse { from, into })?;
             act(r, Seal)
@@ -219,7 +284,7 @@ pub fn board(c: &Content, id: &str, selection: &[usize], play: bool) -> RulesRes
         .collect();
     let team: Vec<_> = r.team.iter().map(view).collect();
     let enemy: Vec<_> = r.opponent.team.iter().map(view).collect();
-    let battle = play.then(|| fight(c, &r.team, &r.opponent.team, SEED, Log::Full));
+    let battle = play.then(|| battle(c, &r));
     Ok(
         json!({"mode":p.mode(),"team":team,"enemy":enemy,"offers":offers,"gold":r.gold,
         "battle":battle})

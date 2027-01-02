@@ -67,7 +67,7 @@ fn every_setup_has_one_solution_and_all_other_setups_lose() {
                 .shop(&c, &attempt)
                 .unwrap_or_else(|e| panic!("{id} {attempt:?}: {e}"));
             let enemy = &run.opponent.team;
-            let f = fight(&c, &run.team, enemy, SEED, Log::Full);
+            let f = battle(&c, &run);
             total += 1;
             let expected_result = if attempt == expected {
                 Winner::A
