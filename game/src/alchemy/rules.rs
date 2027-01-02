@@ -115,7 +115,7 @@ pub fn view_in(c: &al::Content, u: &al::Unit) -> ShopUnit {
         colors: v.colors.iter().map(key).collect(),
         p: v.p as i64,
         hp: v.hp as i64,
-        trigger: key(v.trigger),
+        trigger: if u.nodes.is_empty() { String::new() } else { key(v.trigger) },
         nodes: v.nodes.iter().enumerate().map(|(i, n)| ShopNode {
             key: n.node.key.to_string(),
             ability: key(n.node.ability),
@@ -128,7 +128,7 @@ pub fn view_in(c: &al::Content, u: &al::Unit) -> ShopUnit {
             every: u.repeated_by_in(c, i).and_then(|k| u.nodes.iter().find(|n| n.key == k)).map_or(String::new(), |n| key(n.ability)),
         }).collect(),
         spots: v.spots.iter().map(spot).collect(),
-        arrows: v.arrows.iter().map(|a| Arrow {
+        arrows: v.arrows.iter().filter(|_| !u.nodes.is_empty()).map(|a| Arrow {
             from: a.from.map_or("t".into(), |k| k.to_string()),
             dir: key(a.dir),
             at: spot(&a.at),
@@ -188,6 +188,11 @@ pub fn battle_in(c: &al::Content, f: &al::Fight, teams: [&[al::Unit]; 2]) -> Bat
     }
     let raw = teams.iter().flat_map(|t| t.iter());
     for (u, r) in b.units.iter_mut().zip(raw) {
+        if r.looks.first().is_some_and(String::is_empty) {
+            u.look = super::puzzles::label(&u.id);
+            u.looks = vec![u.look.clone()];
+            if u.nodes.is_empty() { u.trigger = None; }
+        }
         for (n, v) in u.nodes.iter_mut().zip(view_in(c, r).nodes) {
             n.whom = v.whom;
             n.every = v.every;

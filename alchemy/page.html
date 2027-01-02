@@ -1,5 +1,5 @@
 <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Arena</title>
-<style>html,body{height:100%;margin:0;overflow:hidden;background:#000}body{display:grid;place-items:center}#stage{width:min(100vw,177.778vh);height:min(56.25vw,100vh);cursor:none;touch-action:none}canvas{display:block;outline:none;cursor:none!important}
+<style>html,body{height:100%;margin:0;overflow:hidden;background:#000}body{display:grid;place-items:center}#stage{width:min(100vw,177.778vh);height:min(56.25vw,100vh);cursor:none;touch-action:none}@media (orientation:portrait){.native #stage{width:min(100vw,57vh);height:100vh}}canvas{display:block;outline:none;cursor:none!important}
 .show,.show body{height:auto;overflow:visible}.show body{display:block;place-items:normal}.show #all{min-height:100vh;width:100%}.show #stage{position:sticky;top:0;width:100%;height:100vh;touch-action:pan-y}
 #wait{position:fixed;inset:0;z-index:1;display:grid;place-items:center;background:#000;color:#c4d6ff;font:15px ui-monospace,monospace}
 #wait progress{width:min(60vw,260px);height:8px;accent-color:#4fe0c8;border:0;border-radius:4px;overflow:hidden;background:#262c40}
@@ -65,12 +65,31 @@ if(data.examples){
 }
 // Scripted runs, replays and gallery previews still address the shop directly.
 const title=data.trial===3&&!fixed&&!hold&&!tune&&!hash.has('cast')&&!hash.has('save')&&!hash.has('shop');
-globalThis.gameSetup=()=>JSON.stringify({...data,title,save,show,cast:hash.get('cast')?.split(','),seed:+(hash.get('seed')||Math.floor(Math.random()*4e9))});
+const puzzleBuild=false,puzzleMode=puzzleBuild&&!tune&&!show&&!hash.has('cast');
+const progress=puzzleMode&&!fixed&&!hold&&!hash.has('save');
+globalThis.puzzleCheck=(id,credit)=>{
+ if(!progress)return false;
+ const k='arena-puzzle-v1-'+id;
+ try{if(credit)localStorage.setItem(k,'1');return localStorage.getItem(k)==='1'}catch{return false}
+};
+globalThis.gameSetup=()=>JSON.stringify({...data,save,show,title,puzzleMode,list:puzzleMode&&hash.has('puzzles'),cast:hash.get('cast')?.split(','),seed:+(hash.get('seed')||Math.floor(Math.random()*4e9))});
 globalThis.gameSave=s=>{game.saved=s;if(fixed)return;
  try{localStorage.setItem(KEY,s);if(moved){moved=false;big('readwrite',b=>b.delete(0)).catch(()=>{})}}
  // What the small one still holds is older: it goes once the big one has the new one.
  catch{moved=true;big('readwrite',b=>b.put(s,0)).then(()=>{if(moved)localStorage.removeItem(KEY)}).catch(()=>{})}};
-globalThis.gameTitle=active=>document.documentElement.classList.toggle('on-title',active);
+let screen='tower';
+globalThis.gameScreen=name=>{
+ screen=name;
+ const root=document.documentElement.classList;
+ root.toggle('native',name!=='tower');
+ root.toggle('on-title',name!=='tower');
+ game.events=[];game.keys='';game.last=[-999,-999,0];
+};
+addEventListener('wheel',e=>{
+ if(screen!=='list'||!e.deltaY)return;
+ e.preventDefault();
+ if(!/[nb]/.test(game.keys))game.keys+=e.deltaY>0?'n':'b';
+},{passive:false});
 globalThis.gameGallery=()=>document.getElementById('browse')?.click();
 globalThis.gameSettings=()=>document.getElementById('settings-button')?.click();
 globalThis.gameCovered=()=>false;
@@ -86,8 +105,8 @@ globalThis.gameKeys=()=>{const k=game.keys;game.keys='';return k};
 addEventListener('keydown',e=>{const k={Space:'p',KeyR:'r',KeyS:'s',ArrowLeft:'b',ArrowRight:'n'}[e.code];if(!k||show||e.repeat&&!/[bn]/.test(k)||e.metaKey||e.ctrlKey||e.altKey)return;e.preventDefault();game.keys+=k});
 // `game.state()` is the last frame's state. It is only written down while somebody asks.
 let clock=0,state=null,asked=-1e9;game.state=()=>{asked=performance.now();return state};globalThis.gameAsked=()=>hold||performance.now()-asked<3000;
-globalThis.gameState=s=>{state=JSON.parse(s)};
-globalThis.gameTrace=s=>{if(hold)game.trace=JSON.parse(s)};
+globalThis.gameState=s=>{state=JSON.parse(s);state.screen=screen};
+globalThis.gameTrace=s=>{if(hold||screen==='film'||screen==='puzzle')game.trace=JSON.parse(s)};
 // Sound. A browser only lets a page speak after the first click or key. M mutes, and that is remembered.
 const {mixer,decode,render,wav}=sound;
 let heard=null;const noise=()=>heard||=(async()=>{const n=JSON.parse(document.getElementById('noise').textContent);return n.from?(await unzip(n.from)).json():n})();
@@ -122,7 +141,9 @@ globalThis.gameHand=()=>{const e=game.events;game.events=[];game.drawn=game.stam
 game.hand=(x,y,down)=>game.events.push(game.last=[x,y,down]);
 {const el=document.getElementById('stage');
  globalThis.gameStageWidth=()=>el.clientWidth;
- const put=(e,down)=>{game.stamp||=e.timeStamp;const r=el.getBoundingClientRect();if(show)return game.hand(e.clientX/game.zoom,e.clientY/game.zoom,down);game.hand((e.clientX-r.left)*1280/r.width,(e.clientY-r.top)*720/r.height,down)};
+ globalThis.gameBoardWidth=()=>el.clientHeight>el.clientWidth&&screen!=='film'?888:1280;
+ const put=(e,down)=>{game.stamp||=e.timeStamp;const r=el.getBoundingClientRect();if(show)return game.hand(e.clientX/game.zoom,e.clientY/game.zoom,down);const width=gameBoardWidth();
+ game.hand((e.clientX-r.left)*width/r.width,(e.clientY-r.top)*width/r.width,down)};
  // One pointer holds: whatever a second finger does meanwhile is not the hand.
  let id=null;const other=e=>id!==null&&e.pointerId!==id;
  // The stage owns gestures. Captured drags keep their pointer even outside it.

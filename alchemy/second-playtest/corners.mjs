@@ -50,31 +50,34 @@ async function title(mobile){
  await ready(page);
  const pins=page.locator('#corners > button:visible');
  const frame=await page.locator('#stage').boundingBox();
- const tap=(x,y)=>{
-  const at=[frame.x+x*frame.width/1280,frame.y+y*frame.height/720];
+ const tap=async ([x,y])=>{
+  const {size,bad}=await page.evaluate(()=>game.state());
+  assert.deepEqual(bad,[]);
+  const at=[frame.x+x*frame.width/size[0],frame.y+y*frame.height/size[1]];
   return mobile?page.touchscreen.tap(...at):page.mouse.click(...at);
  };
  const floor=n=>page.waitForFunction(n=>game.state()?.title===n&&game.state().units.every(u=>!u.air),n);
  await floor(10);
  assert.equal(await pins.count(),0);
- await tap(1160,258);
+ const action=async key=>tap(await page.evaluate(k=>game.state().controls[k],key));
+ await tap(await page.evaluate(()=>game.state().floors[2]));
  await floor(8);
  const [x,y]=await page.evaluate(()=>game.state().units[1].center);
- await tap(x,y);
+ await tap([x,y]);
  await page.waitForFunction(()=>game.state().words.some(w=>w.includes('tier ')));
- await tap(693,664);
+ await action('settings');
  await page.locator('#audio').waitFor();
  const rect=await page.locator('#audio').boundingBox(),view=page.viewportSize();
  assert(Math.abs(rect.x+rect.width/2-view.width/2)<1&&Math.abs(rect.y+rect.height/2-view.height/2)<1);
  await page.click('#close-audio');
- await tap(461,664);
+ await action('gallery');
  const book=page.frameLocator('#book iframe');
  await book.getByText('90 heroes',{exact:true}).first().waitFor({timeout:90000});
  await page.click('#back');
  await floor(8);
  assert.equal(await pins.count(),0);
  const shop=gold=>page.waitForFunction(gold=>game.state()?.gold===gold,gold);
- await tap(212,664);
+ await action('play');
  await shop(5);
  assert.equal(await pins.count(),2);
  assert(!await page.evaluate(()=>game.state().units.some(u=>u.home.startsWith('Foe'))));
@@ -107,7 +110,9 @@ async function walk(mobile){
  const step=async n=>{
   const first=await page.evaluate(()=>{game.state();return game.frames});
   await page.waitForFunction(target=>{game.state();return game.frames>=target},first+n);
-  return page.evaluate(()=>game.state());
+  const state=await page.evaluate(()=>game.state());
+  assert.deepEqual(state.bad.filter(x=>!x.startsWith('thing ')),[]);
+  return state;
  };
  const run=()=>page.evaluate(()=>game.saved);
  const prefs=()=>page.evaluate(()=>{const {sound,music,mute}=game.sound();return [sound,music,mute]});
@@ -221,7 +226,7 @@ async function walk(mobile){
   await page.mouse.move(x,y);await page.mouse.down();
   await page.evaluate(()=>document.querySelector('#menu-button').click());
   assert(!await panel(),'ignore another finger during a drag');
-  await page.mouse.move(455,first.start[1],{steps:6});await page.mouse.up();
+  await page.mouse.move(first.start[0]*0.7,first.start[1],{steps:6});await page.mouse.up();
   assert.equal((await step(64)).gold,2);
   await page.keyboard.press('Space');
   await page.waitForFunction(()=>game.state()?.playing);
@@ -263,7 +268,7 @@ async function walk(mobile){
   await page.keyboard.press('m');
   assert(!await audible(),'M silences both');
   await page.keyboard.press('m');
-  await page.mouse.click(645,470);
+  await page.mouse.click(...first.start);
   assert(!await panel());
  }
  await context.close();

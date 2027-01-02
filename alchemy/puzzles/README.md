@@ -1,8 +1,10 @@
 # Puzzle battles
 
-Open **Play → Game menu → Puzzles** or use `#puzzles` on the second playtest. Tap offers to buy in front-to-back order. Tap two allies to swap, or drag an offer or ally to a position. Fight plays the Rust event log. Pause and step to inspect a trigger, its incoming number and the following effects. Result skips to the end. Edit keeps the last arrangement. Reset restores the starting shop.
+Open **Puzzles** on the second playtest title or in the game menu, or use `#puzzles`. This internal build shows all 48 entries and enables **Buy and arrange**. Use the arrows, swipe or scroll to turn the page.
 
-Every puzzle is available immediately. Each victory saves one local check by stable ID. A seeded game, held clock, imported save or browser without storage keeps checks in memory. Puzzles use a separate single-opponent shop. The tower, champion list, RNG, run save and server never supply the opponent or receive the result.
+Tap a shop spirit to buy it for the back of your line. Drag it into place to choose its position. The ally on the right fights first. Drag allies to change their order. Tap a constellation to inspect it. Reset restores the initial shop. Fight plays the battle on the same board. Pause to inspect it or Skip to the verdict. Retry after a loss. A win marks the puzzle and returns to the list. Title → Play resumes your tower.
+
+Each victory saves one local check by stable ID. A seeded game, held clock, imported save or browser without storage keeps checks in memory. Puzzles use a separate single-opponent shop. The tower, champion list, RNG, run save and server never supply the opponent or receive the result.
 
 ## Check a balance change
 
@@ -12,7 +14,7 @@ bash alchemy/build.sh play host second-90
 node alchemy/puzzles/check.mjs
 ```
 
-The build also runs the Rust check. It plays all ordered subsets of each formation shop, and each available edit in the four guided shops. Each puzzle must have exactly the recorded winner. Empty teams, incomplete purchases and every alternative must lose. A draw fails the test. The browser check solves the list with actual buttons, tests an incorrect order, desktop drag and phone taps, reloads progress and checks isolation from a saved run.
+The build also runs the Rust check. It plays all ordered subsets of each formation shop, and each available edit in the four guided shops. Each puzzle must have exactly the recorded winner. Empty teams, incomplete purchases and every alternative must lose. A draw fails the test. The browser check plays the first puzzle with mouse and touch, checks progress and verifies that the saved run survives. Pass the hosted directory or the standalone file. Set `PUZZLE_FRAMES` to save screenshots.
 
 ## Add a discovered interaction
 

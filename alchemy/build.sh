@@ -96,13 +96,7 @@ if data.get('trial')==3:
     if not corners: sys.exit('Missing playtest menu')
     font='data:font/ttf;base64,'+b64(open('game/assets/fonts/SometypeMono-Bold.ttf','rb').read())
     if not os.getenv('ALCHEMY_WALK') and {'adebuff','edebuff','ehp'} <= c['triggers'].keys():
-        from alchemy.gallery.masks import png
-        keys=['a'+k for k in c['abilities']]+['t'+k for k in c['triggers']]
-        icons={k:b64(png(open(f'game/src/alchemy/icons/{k}.alpha','rb').read())) for k in keys}
-        puzzles=read('alchemy/puzzles/play.js').replace('PUZZLE_MASKS',json.dumps(icons))
-        puzzles=puzzles.replace('PUZZLE_CSS',read('alchemy/puzzles/play.css'))
-        puzzles=puzzles.replace('PUZZLE_COLORS',json.dumps(json.loads(read('game/src/alchemy/ui.json'))['colours']))
-        corners+='\n'+puzzles
+        page=page.replace('const puzzleBuild=false','const puzzleBuild=true')
     page=page.replace('/* GAME_CORNERS */',(corners or '').replace('CORNER_FONT',font))
 import re
 js=open('alchemy/sound.js').read()

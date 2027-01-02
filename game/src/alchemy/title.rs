@@ -14,29 +14,46 @@ const ROOM: f32 = 888.;
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
     Play,
+    Puzzles,
     Gallery,
     Settings,
 }
 impl Action {
-    const ALL: [Self; 3] = [Self::Play, Self::Gallery, Self::Settings];
-    fn bounds(self) -> Rect {
-        let (x, w, h) = match self {
-            Self::Play => (212., 248., 80.),
-            Self::Gallery => (461., 204., 68.),
-            Self::Settings => (693., 214., 68.),
-        };
-        Rect::from_center_size(pos2(x, 664.), vec2(w, h))
+    const ALL: [Self; 4] = [Self::Play, Self::Puzzles, Self::Gallery, Self::Settings];
+    fn bounds(self, size: Vec2, narrow: bool, puzzles: bool) -> Rect {
+        let i = self as usize;
+        let primary = i == 0;
+        if !puzzles {
+            let (x, w) = [(212., 248.), (0., 0.), (461., 204.), (693., 214.)][i];
+            return Rect::from_center_size(pos2(x, 664.), vec2(w, if primary { 80. } else { 68. }));
+        }
+        let portrait = size.y > size.x;
+        if narrow || portrait {
+            let h = if portrait { 118. } else { 84. };
+            return Rect::from_center_size(
+                pos2(
+                    240. + (i % 2) as f32 * 408.,
+                    size.y - 12. - h * 0.5 - (1 - i / 2) as f32 * (h + 10.),
+                ),
+                vec2(390., h),
+            );
+        }
+        Rect::from_center_size(
+            pos2(126. + i as f32 * 212., 664.),
+            vec2(202., if primary { 80. } else { 72. }),
+        )
     }
-    fn draw(self, pen: &Pen, hand: Hand, t: f32) {
-        let bounds = self.bounds();
+    fn draw(self, pen: &Pen, hand: Hand, t: f32, bounds: Rect) {
         let hot = bounds.contains(hand.at);
         let pressed = hot && hand.down;
         let r = if pressed { bounds.shrink(2.) } else { bounds };
         let (text, accent, size) = match self {
             Self::Play => ("Play", GOLD, 36.),
+            Self::Puzzles => ("Puzzles", LEFT, 25.),
             Self::Gallery => ("Gallery", LEFT, 25.),
             Self::Settings => ("Settings", ICE, 25.),
         };
+        let size = if bounds.height() > 100. { 38. } else { size };
         let primary = self == Self::Play;
         let (fill, edge, fg) = if primary {
             let glow = 0.18 + 0.05 * (2.4 * t).sin() + if hot { 0.12 } else { 0. };
@@ -71,6 +88,17 @@ impl Action {
                     fg,
                     Stroke::NONE,
                 ));
+            }
+            Self::Puzzles => {
+                let points = [
+                    at + vec2(-12., 10.),
+                    at + vec2(0., -11.),
+                    at + vec2(12., 10.),
+                ];
+                for i in 0..3 {
+                    pen.line(points[i], points[(i + 1) % 3], 2., fg, 1.);
+                    pen.ring(points[i], 3., 2., fg, 1.);
+                }
             }
             Self::Gallery => {
                 for x in [-7., 7.] {
@@ -117,7 +145,16 @@ impl Action {
         );
     }
 }
-fn row(n: usize) -> Rect {
+pub enum Next {
+    Stay,
+    Play,
+    Puzzles,
+}
+fn row(n: usize, size: Vec2) -> Rect {
+    if size.y > size.x {
+        let h = ((size.y - 988.) / 8.).min(114.);
+        return Rect::from_center_size(pos2(444., 696. + (n as f32 + 0.5) * h), vec2(768., h - 4.));
+    }
     Rect::from_center_size(pos2(1082., 106. + n as f32 * 76.), vec2(366., 72.))
 }
 pub struct Title {
@@ -154,11 +191,21 @@ impl Title {
         events: &[f32],
         keys: &str,
         base: &Table,
-    ) -> bool {
+        puzzles: bool,
+    ) -> Next {
+        let size = s.size;
+        let portrait = size.y > size.x;
+        let narrow = page::gameStageWidth() < 850.;
+        let actions = || {
+            Action::ALL
+                .into_iter()
+                .filter(|a| puzzles || *a != Action::Puzzles)
+                .map(|a| (a, a.bounds(size, narrow, puzzles)))
+        };
         self.debt += (now - self.last.unwrap_or(now)).clamp(0., 0.05) as f32;
         self.last = Some(now);
         if keys.contains('p') {
-            return true;
+            return Next::Play;
         }
         for e in events.chunks_exact(3) {
             let h = Hand {
@@ -169,6 +216,9 @@ impl Title {
             if h.down && !self.hand.down {
                 self.pressed = Some(h.at)
             }
+            if self.pressed.is_some_and(|p| p.distance(h.at) >= 18.) {
+                self.pressed = None;
+            }
             if !h.down
                 && self.hand.down
                 && self
@@ -176,13 +226,16 @@ impl Title {
                     .take()
                     .is_some_and(|p| !h.lost && p.distance(h.at) < 18.)
             {
-                if let Some(action) = Action::ALL.into_iter().find(|a| a.bounds().contains(h.at)) {
+                if let Some((action, _)) = actions().find(|(_, r)| r.contains(h.at)) {
                     match action {
-                        Action::Play => return true,
+                        Action::Play => return Next::Play,
+                        Action::Puzzles => return Next::Puzzles,
                         Action::Gallery => page::gameGallery(),
                         Action::Settings => page::gameSettings(),
                     }
-                } else if let Some(i) = (0..self.floors.len()).find(|&i| row(i).contains(h.at)) {
+                } else if let Some(i) =
+                    (0..self.floors.len()).find(|&i| row(i, size).contains(h.at))
+                {
                     self.selected = i;
                     let units = &base.tower.floors[self.floors[i] - 1][0].team;
                     self.table = Table::display(base, units, ROOM, self.table.t);
@@ -246,7 +299,11 @@ impl Title {
         );
         pen.num(
             "Ladder",
-            pos2(1082., 38.),
+            if portrait {
+                pos2(444., 660.)
+            } else {
+                pos2(1082., 38.)
+            },
             Side::Mid,
             28.,
             ICE,
@@ -256,12 +313,12 @@ impl Title {
             0.,
         );
         for (i, &f) in self.floors.iter().enumerate() {
-            let r = row(i);
+            let r = row(i, size);
             let y = r.center().y;
             let selected = i == self.selected;
             let c = if selected { GOLD } else { ICE };
             let k = if selected || r.contains(at) { 1. } else { 0.8 };
-            let slab = Rect::from_center_size(pos2(929., y), vec2(51., 41.));
+            let slab = Rect::from_center_size(pos2(r.left() + 30., y), vec2(51., 41.));
             frame::slab(&pen, slab, f - 1, tb, if selected { 1. } else { 0. }, k);
             pen.num(
                 &f.to_string(),
@@ -276,9 +333,9 @@ impl Title {
             );
             pen.num(
                 &format!("Guest {}", f),
-                pos2(967., y),
+                pos2(r.left() + 68., y),
                 Side::Left,
-                20.,
+                if portrait { 32. } else { 20. },
                 c,
                 c,
                 k,
@@ -287,15 +344,30 @@ impl Title {
             );
             let lineup = &base.tower.floors[f - 1][0].team;
             for (j, u) in lineup.iter().enumerate() {
-                let p = pos2(1246. - j as f32 * 36., y);
-                let mut b = Body::new(&u.looks, p, 14.5, t + look::clock_of(&u.id.to_string()));
+                let p = pos2(
+                    r.right() - 19. - j as f32 * if portrait { 58. } else { 36. },
+                    y,
+                );
+                let mut b = Body::new(
+                    &u.looks,
+                    p,
+                    if portrait { 24. } else { 14.5 },
+                    t + look::clock_of(&u.id.to_string()),
+                );
                 b.alpha = k;
                 pen.body(b);
-                marks::house_ring(&pen, p, 15., &u.looks, 0., 0.85 * k);
+                marks::house_ring(
+                    &pen,
+                    p,
+                    if portrait { 25. } else { 15. },
+                    &u.looks,
+                    0.,
+                    0.85 * k,
+                );
             }
         }
-        for action in Action::ALL {
-            action.draw(&pen, self.hand, t);
+        for (action, r) in actions() {
+            action.draw(&pen, self.hand, t, r);
         }
         cursor(&pen, at, if self.hand.down { 0.84 } else { 1. });
         if page::gameAsked() {
@@ -309,11 +381,21 @@ impl Title {
                     })
                 })
                 .collect();
+            let mut controls = serde_json::json!({});
+            for (a, r) in actions() {
+                controls[["play", "puzzles", "gallery", "settings"][a as usize]] =
+                    super::puzzles::bounds(r);
+            }
+            let floors: Vec<_> = (0..self.floors.len())
+                .map(|i| super::puzzles::bounds(row(i, size)))
+                .collect();
+            let mut bad = bad;
+            bad.extend(pen.check());
             page::gameState(
-                &serde_json::json!({"title":floor,"units":units,"words":words,"bad":bad})
+                &serde_json::json!({"size":[size.x,size.y],"controls":controls,"floors":floors,"title":floor,"units":units,"words":words,"bad":bad})
                     .to_string(),
             );
         }
-        false
+        Next::Stay
     }
 }

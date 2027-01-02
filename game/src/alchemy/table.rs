@@ -334,6 +334,7 @@ pub struct Face {
     pub floor: usize,
 }
 pub struct Table {
+    pub puzzle: Option<super::puzzles::Layout>,
     pub guest: bool,
     pub replay: Option<Box<arena_alchemy::Content>>,
     pub run: Run,
@@ -477,6 +478,7 @@ impl Board {
     }
     /// Where the stars of `u` belong. `frame` holds the whole still while one of them is in the hand.
     pub fn goals(&self, u: &ShopUnit, frame: &ShopUnit) -> Vec<Goal> {
+        if u.nodes.is_empty() { return vec![]; }
         let size = self.size();
         let mut all = vec![Goal { key: "t".into(), off: self.cell(frame, [0, 0]), size }];
         for (n, s) in u.nodes.iter().zip(&u.spots) {
@@ -528,7 +530,11 @@ fn side(d: &str) -> arena_alchemy::Side {
 
 impl Table {
     pub fn new(run: Run, tower: Tower) -> Self {
+        Self::with_layout(run, tower, None)
+    }
+    pub fn with_layout(run: Run, tower: Tower, puzzle: Option<super::puzzles::Layout>) -> Self {
         let mut t = Self {
+            puzzle,
             guest: false,
             replay: None,
             run,
@@ -593,8 +599,12 @@ impl Table {
         };
         t.bought = !t.run.team.is_empty() || t.run.floor > 1;
         t.sync();
-        t.scale = Dial::at(t.fits());
-        t.b.g = Geo::shop(t.scale.x);
+        if let Some(layout) = puzzle {
+            t.arrange(layout);
+        } else {
+            t.scale = Dial::at(t.fits());
+            t.b.g = Geo::shop(t.scale.x);
+        }
         t
     }
     /// Units that only stand there, as offers do, and have always done so.
@@ -647,6 +657,7 @@ impl Table {
     }
     /// One action in the run. Nothing on the table has changed yet.
     fn act(&mut self, a: Action) -> bool {
+        if self.puzzle.is_some_and(|p| !p.policy.allows(&self.run, &a)) { return false; }
         match self.run.act(data(), &self.tower, a.clone()) {
             Ok(_) => {
                 if self.guest {
@@ -672,6 +683,21 @@ impl Table {
             want.extend(self.run.bench.iter().enumerate().filter_map(|(i, u)| u.as_ref().map(|u| (rules::view(u), Home::Bench(i), false))));
             want.extend(self.run.offers.iter().enumerate().filter_map(|(i, o)| o.as_ref().map(|o| (rules::view(&o.unit), Home::Offer(i), o.frozen))));
         }
+        if self.puzzle.is_some() {
+            want.extend(self.run.opponent.team.iter().enumerate().map(|(i, u)| {
+                let mut d = rules::view_in(c,u);
+                d.id = format!("B{}",i+1);
+                (d, Home::Foe(i), false)
+            }));
+            for (d, home, _) in &mut want {
+                d.looks = vec![match home {
+                    Home::Row(i) => format!("Ally {}",*i+1),
+                    Home::Foe(i) => format!("Enemy {}",*i+1),
+                    Home::Offer(i) => format!("Offer {}",*i+1),
+                    Home::Bench(_) => unreachable!(),
+                }];
+            }
+        }
         for u in self.units.iter_mut().filter(|u| u.gone.is_none()) {
             match want.iter().find(|w| w.0.id == u.id) {
                 Some(w) => {
@@ -694,7 +720,7 @@ impl Table {
                 // Each one starts higher, so they land one after another.
                 Home::Offer(i) => Self::offer_entry(self.b.offer(i), fresh),
                 Home::Bench(i) => (self.seat(i) - vec2(0., 260.), 300.),
-                Home::Foe(_) => continue,
+                Home::Foe(_) => (self.puzzle.unwrap().zone(home).center(), 0.),
             };
             fresh += matches!(home, Home::Offer(_)) as usize;
             self.spawn(&d, home, at, drop);
@@ -791,7 +817,7 @@ impl Table {
                 Aim::Stack(_) => data().stack,
                 _ => 0,
             },
-            None if self.near_roll > 0.5 && !self.hand.down => data().reroll,
+            None if self.puzzle.is_none() && self.near_roll > 0.5 && !self.hand.down => data().reroll,
             _ => 0,
         };
         if self.face.gold >= cost && !self.over() && self.fight.is_none() { cost } else { 0 }
@@ -814,7 +840,7 @@ impl Table {
     }
     /// There is gold for this one, as a new hero or as a level for one of ours.
     pub fn affords(&self, u: &Unit) -> bool {
-        self.b.shelf.is_some() || self.rich() || self.face.gold >= data().stack && self.units.iter().any(|x| x.ours() && matches!(rules::meet(&x.data, &u.data), Meet::Stack(_)))
+        u.foe() || self.b.shelf.is_some() || self.rich() || self.face.gold >= data().stack && self.units.iter().any(|x| x.ours() && matches!(rules::meet(&x.data, &u.data), Meet::Stack(_)))
     }
     pub fn floor_at(&self, x: f32) -> f32 {
         let x = (x / 10.).clamp(0., FLOOR as f32 - 1.001);
@@ -1051,7 +1077,7 @@ impl Table {
 
     /// Whether a hand or an eye can find it now.
     fn there(&self, u: &Unit) -> bool {
-        u.gone.is_none() && self.t >= u.born && !u.foe()
+        u.gone.is_none() && self.t >= u.born && (!u.foe() || self.puzzle.is_some())
     }
     /// What lies under the hand: a small thing first, then a portrait.
     pub fn under(&self, p: Pos2) -> Option<Held> {
@@ -1091,6 +1117,10 @@ impl Table {
         let mut joined = None;
         let aim = match &self.held {
             None => Aim::Home,
+            Some(Held::Unit(id,_)) if self.puzzle.is_some() => {
+                let layout = self.puzzle.unwrap();
+                if layout.zone(Home::Row(0)).contains(p) { self.row_aim(self.unit(id).unwrap(),p) } else { Aim::Home }
+            }
             _ if b.shelf.is_none() && !Rect::from_min_size(Pos2::ZERO, vec2(W, 720.)).contains(p) => Aim::Home,
             Some(Held::Unit(id, _)) => {
                 // The smaller ones on the bench have their sky lower.
@@ -1196,7 +1226,7 @@ impl Table {
         }
     }
     fn row_aim(&self, me: &Unit, p: Pos2) -> Aim {
-        if p.x >= W * 0.5 + 10. || !me.ours() && !self.rich() {
+        if self.puzzle.is_none() && p.x >= W * 0.5 + 10. || !me.ours() && !self.rich() {
             return Aim::Home;
         }
         let b = self.b;
@@ -1217,7 +1247,8 @@ impl Table {
             for r in 0..=others.len() {
                 let mut w = others.clone();
                 w.insert(r, mine);
-                let d = (b.row(&w)[r].x - p.x).abs() - if self.aim == Aim::Slot(r) { 24. * z } else { 0. };
+                let centers = self.puzzle.map_or_else(||b.row(&w), |l|l.centers(Home::Row(0),&w));
+                let d = (centers[r].x - p.x).abs() - if self.aim == Aim::Slot(r) { 24. * z } else { 0. };
                 if d < best.0 {
                     best = (d, r);
                 }
@@ -1275,6 +1306,7 @@ impl Table {
     }
     /// New offers, for a coin.
     pub fn reroll(&mut self) {
+        if self.puzzle.is_some() { return; }
         if self.held.is_some() || self.tap_node.is_some() || self.merge.is_some() || self.fight.is_some() || self.run.over {
             return;
         }
@@ -1295,6 +1327,7 @@ impl Table {
     }
     /// To the fight.
     pub fn go(&mut self) {
+        if self.puzzle.is_some_and(|p| !p.policy.allows(&self.run,&Action::StartFight)) {return;}
         if self.held.is_some() || self.tap_node.is_some() || self.fight.is_some() || self.run.over {
             return;
         }
@@ -1337,11 +1370,13 @@ impl Table {
             }
             return;
         }
-        if (p - self.b.roll()).length() < 36. {
+        if let Some(layout) = self.puzzle {
+            if layout.fight().contains(p) { return; }
+        } else if (p - self.b.roll()).length() < 36. {
             self.reroll();
             return;
         }
-        if (p - self.b.start()).length() < 50. {
+        if self.puzzle.is_none() && (p - self.b.start()).length() < 50. {
             self.go();
             return;
         }
@@ -1352,6 +1387,7 @@ impl Table {
                 && !(0..self.run.bench.len()).any(|i| self.seated(i) && (p - self.seat(i)).length() < self.b.g.r);
             return;
         };
+        if self.puzzle.is_some() && matches!(h,Held::Tile(..)) { return; }
         let node = self.unit(h.unit()).is_some_and(|u| u.tiles.iter()
             .any(|x| x.burn.is_none() && (x.at.x - p).length() < x.size.x * 0.6));
         if node {
@@ -1395,6 +1431,7 @@ impl Table {
             h => h,
         };
         self.held = Some(h);
+        if self.puzzle.is_some() { self.meets.clear(); return; }
         self.meets = match self.held_unit().and_then(|h| self.unit(h)) {
             Some(me) => self.units.iter().filter(|u| u.ours() && u.id != me.id).map(|u| (u.id.clone(), rules::meet(&u.data, &me.data))).collect(),
             None => vec![],
@@ -1596,9 +1633,12 @@ impl Table {
                 x.loose = false;
             }
         }
+        let aim = if self.puzzle.is_some() && still && self.unit(held.unit()).is_some_and(|u| !u.ours()) {
+            Aim::Slot(self.run.team.len())
+        } else { aim };
         match (held, aim) {
             // A click on an offer keeps it for later.
-            (Held::Unit(id, _), _) if still && self.unit(&id).is_some_and(|u| !u.ours()) => {
+            (Held::Unit(id, _), _) if self.puzzle.is_none() && still && self.unit(&id).is_some_and(|u| !u.ours()) => {
                 if let Some((Home::Offer(offer), was, x)) = self.unit(&id).map(|u| (u.home, u.frozen, u.at.x.x)) {
                     self.act(Action::Freeze { offer });
                     self.say(if was { "thaw" } else { "freeze" }, 1., 0., x);
@@ -1763,6 +1803,7 @@ impl Table {
     pub fn enter(&mut self, show: &Show, foes: &[arena_alchemy::Unit]) {
         let t = self.t;
         for (i, u) in foes.iter().enumerate() {
+            if self.puzzle.is_some() { continue; }
             let d = ShopUnit { id: format!("B{}", i + 1), ..rules::view_in(self.replay.as_deref().unwrap_or_else(|| data()), u) };
             self.spawn(&d, Home::Foe(i), pos2(W + 150. + 190. * i as f32, self.b.g.unit_y), 0.);
             self.units.last_mut().unwrap().air = false;
@@ -1780,6 +1821,8 @@ impl Table {
             "id": u.id, "home": format!("{:?}", u.home), "there": self.there(u), "at": p(u.at.x), "size": u.size.x, "lum": u.lum, "frozen": u.frozen, "data": u.data.raw, "sky": p(u.at.x + self.b.middle(&u.data).0 * self.span(u) + self.loft(u)),
             "tiles": u.tiles.iter().map(|x| serde_json::json!({"key": x.key, "at": p(x.at.x), "loose": x.loose})).collect::<Vec<_>>(),
         })).collect::<Vec<_>>();
+        let mut legal = self.run.legal_actions(data());
+        if let Some(p) = self.puzzle {legal.retain(|a|p.policy.allows(&self.run,a));}
         serde_json::json!({
             "t": self.t, "gold": self.face.gold, "lives": self.face.lives, "floor": self.face.floor, "over": self.run.over, "won": self.run.won,
             // Where the ability in the hand could go, as the rules name it.
@@ -1787,7 +1830,7 @@ impl Table {
             "whom": self.lift.as_ref().map(|l| l.places.iter().map(|p| p.whom.clone()).collect::<Vec<_>>()), "fight": self.fight.is_some(), "held": self.held.as_ref().map(|h| format!("{h:?}")), "aim": format!("{:?}", self.aim),
             "roll": p(self.b.roll()), "start": p(self.b.start()), "coins": p(self.b.coins()), "bench": (0..self.run.bench.len()).map(|i| self.seated(i).then(|| p(self.seat(i)))).collect::<Vec<_>>(), "seal": self.decision_at(true).map(p), "cancel": self.decision_at(false).map(p), "merge": self.merge.as_ref().map(|m| &m.into), "open": self.open().is_some(),
             "scale": self.scale.x, "links": self.links.len(), "ropes": self.ropes.iter().filter(|r| r.real).map(|r| r.k).collect::<Vec<_>>(),
-            "log": self.deeds, "last": self.log.last(), "legal": self.run.legal_actions(data()),
+            "log": self.deeds, "last": self.log.last(), "legal": legal,
             "places": self.lift.as_ref().and_then(|l| self.held.as_ref().and_then(|h| self.unit(h.unit())).map(|u| l.places.iter().map(|x| p(self.place_at(u, x))).collect::<Vec<_>>())),
             "units": units,
         })
@@ -1889,6 +1932,33 @@ impl Table {
         self.hover.as_ref().filter(|h| self.t - h.until < 0.1)
     }
 
+    pub fn arrange(&mut self, layout: super::puzzles::Layout) {
+        self.puzzle = Some(layout);
+        self.b.g = layout.geometry(self);
+        let b = self.b;
+        let mut places = self.places();
+        places.extend(layout.fixed(self));
+        for (id, at) in places {
+            let u = self.unit_mut(&id).unwrap();
+            u.air = false;
+            u.at = Spring::at(at);
+            u.p.at = Spring::at(at + b.stat(false));
+            u.hp.at = Spring::at(at + b.stat(true));
+            for (tile, g) in u.tiles.iter_mut().zip(b.goals(&u.data, &u.data)) {
+                tile.at = Spring::at(at + g.off);
+                tile.size = Dial::at(g.size);
+            }
+        }
+        self.refresh(true);
+    }
+    pub fn cancel_hand(&mut self) {
+        self.tap_field = false;
+        self.tap_node = None;
+        self.release(true);
+        self.hand = Hand { at:pos2(-999.,-999.), ..Default::default() };
+        self.hover = None;
+        self.near = None;
+    }
     pub fn step(&mut self, hand: Hand) {
         self.t += DT;
         let t = self.t;
@@ -1917,7 +1987,7 @@ impl Table {
             }
         } else if !hand.down && was {
             // Off the board there is nothing to let go onto.
-            let board = Rect::from_min_size(Pos2::ZERO, vec2(W, 720.));
+            let board = Rect::from_min_size(Pos2::ZERO, self.puzzle.map_or(vec2(W,720.),|p|p.size));
             let lost = hand.lost || !board.contains(hand.at);
             if self.tap_field && !lost && !self.moved && self.fight.is_none() && self.under(hand.at).is_none() {
                 self.wave(hand.at, 3.);
@@ -1925,6 +1995,7 @@ impl Table {
             }
             self.tap_node = None;
             self.tap_field = false;
+            if !lost && !self.moved && self.puzzle.is_some_and(|p|p.fight().contains(self.grip) && p.fight().contains(hand.at)) { self.go(); }
             self.release(lost);
         }
         self.watch();
@@ -2012,6 +2083,7 @@ impl Table {
     }
     /// The table shrinks a little for a longer row, as the fight does.
     fn settle(&mut self) {
+        if self.puzzle.is_some() && self.entry.is_none() {return;}
         let want = if self.entry.is_some() {
             self.scale.x
         } else {
@@ -2062,6 +2134,10 @@ impl Table {
         if let Some(e) = &self.entry {
             return row.into_iter().zip(&e.1[0]).map(|(r, x)| (r.0, pos2(*x, self.b.g.unit_y))).collect();
         }
+        if let Some(p) = self.puzzle {
+            let at = p.centers(Home::Row(0), &row.iter().map(|r| r.1).collect::<Vec<_>>());
+            return row.into_iter().zip(at).map(|(r,p)|(r.0,p)).collect();
+        }
         let mut at = self.b.row(&row.iter().map(|r| r.1).collect::<Vec<_>>());
         if self.b.shelf.is_none() && self.run.over && self.fight.is_none() {
             // The whole stage is theirs.
@@ -2110,7 +2186,8 @@ impl Table {
         };
         let sky = smooth(ramp(b.g.unit_y - 30. - hand.y, 0., 130.));
         let mut hits = vec![];
-        let invites = !self.bought && self.held.is_none() && self.fight.is_none();
+        let fixed = self.puzzle.filter(|_| !fight).map(|layout| layout.fixed(self)).unwrap_or_default();
+        let invites = self.puzzle.is_none() && !self.bought && self.held.is_none() && self.fight.is_none();
         for u in &mut self.units {
             let me = held.as_ref() == Some(&u.id) && u.gone.is_none();
             // Whoever makes way for the one in the hand already leans to its new place.
@@ -2123,6 +2200,7 @@ impl Table {
                 Home::Offer(i) => b.offer(i),
                 Home::Foe(i) => foes.get(i).copied().unwrap_or(u.at.x),
             };
+            if let Some((_, at)) = fixed.iter().find(|f| f.0 == u.id) { place = *at; }
             place.y += floor_at(u.at.x.x);
             if t < u.born && u.air {
                 continue;
