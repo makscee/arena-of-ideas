@@ -61,10 +61,18 @@ def check_sources():
     return rows
 
 
-def check_ui():
-    rules = json.loads((HERE / "rules.json").read_text())
+def check_ui(pool):
+    expected = json.loads((HERE / "rules.json").read_text())
+    rules = json.loads(pool.read_text()) if pool else expected
     ui = json.loads((CLIENT / "ui.json").read_text())
-    assert len(rules["abilities"]) == 18 and len(rules["triggers"]) == 12
+    assert len(expected["abilities"]) == 18 and len(expected["triggers"]) == 12
+    triggers = set(expected["triggers"])
+    if rules.get("rules_version") == 3 and "ehp" in rules["triggers"]:
+        triggers.add("ehp")
+        if "adebuff" in rules["triggers"]:
+            triggers.update(("adebuff", "edebuff"))
+    assert set(rules["abilities"]) == set(expected["abilities"])
+    assert set(rules["triggers"]) == triggers
     table = (HERE.parent / "GAME.md").read_text().split("**Working roster.**")[1].split("\n\n")[1]
     roster = set()
     for line in table.splitlines()[2:]:
@@ -89,13 +97,13 @@ def check_ui():
             for target in part["sides"].values():
                 labels = ui["whom"].get(f"{key}:{target}", ui["whom"][target])
                 assert len(labels) == 2 and all(labels), (key, target)
-    print("18 distinct ability masks, 12 trigger masks, 11 colours and all target labels")
-    return palette, rules["abilities"], masks
+    print(f"18 distinct ability masks, {len(triggers)} trigger masks, 11 colours and all target labels")
+    return palette, expected["abilities"], masks
 
 
 def check_pool(path, rows, abilities):
     pool = json.loads(path.read_text())
-    assert pool["rules_version"] == 2, path
+    assert pool["rules_version"] in (2, 3), path
     by_name = {r["name"]: r["house"] for r in rows}
     heroes = pool["heroes"]
     assert heroes and len(heroes) == len({h["name"] for h in heroes}), path
@@ -194,12 +202,13 @@ def inspect(out, rows, palette, abilities, masks):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--pool", action="append", type=Path, default=[], help="additional v2 content.json to audit")
+    parser.add_argument("--pool", action="append", type=Path, default=[], help="additional v2/v3 content.json to audit")
     parser.add_argument("--render", type=Path, help="directory for native GPU sheets and pairs.csv (needs NumPy)")
     args = parser.parse_args()
     rows = check_sources()
-    palette, abilities, masks = check_ui()
-    for path in args.pool:
-        check_pool(path, rows, abilities)
+    for path in args.pool or [None]:
+        palette, abilities, masks = check_ui(path)
+        if path:
+            check_pool(path, rows, abilities)
     if args.render:
         inspect(args.render, rows, palette, abilities, masks)

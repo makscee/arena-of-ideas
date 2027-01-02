@@ -6,6 +6,23 @@ use super::pen::*;
 use bevy_egui::egui::*;
 use std::f32::consts::TAU;
 
+/// Match the level tab on abilities. The diamond and violet belong to enemy events.
+pub fn reach_tag(pen: &Pen, at: Pos2, size: f32, key: &str, reach: arena_alchemy::Where, k: f32) {
+    use arena_alchemy::Where;
+    let tag = match (key, reach) {
+        ("start" | "strike" | "taken", _) => return,
+        (_, Where::Near) => "reach near",
+        (_, Where::Front) => "reach front",
+        _ => "reach any",
+    };
+    let c = if of_theirs(key) { RIGHT } else { LEFT };
+    let s = content::ui(tag);
+    let h = (size * 0.37).clamp(11.5, 16.).min(size / pen.width(s, 1.));
+    let p = at + vec2(0., size * 0.5 + 2.);
+    pen.plate(Rect::from_center_size(p, vec2(pen.width(s, h) + 7., h * 1.1)), 4., fade(INK, k), fade(c, 0.64 * k), 1.);
+    pen.num(s, p, Side::Mid, h, Color32::WHITE, c, k, c, 0.12);
+}
+
 /// The houses in a unit, one arc each. `open` keeps the arcs apart, as in a fusion that is not sealed.
 pub fn house_ring(pen: &Pen, at: Pos2, r: f32, looks: &[String], open: f32, k: f32) {
     let n = looks.len().max(1) as f32;
@@ -113,6 +130,19 @@ pub fn seal(pen: &Pen, at: Pos2, r: f32, t: f32, near: f32, nudge: f32, k: f32) 
     let w = (r * 0.17).max(2.);
     let pts: Vec<Pos2> = [q(-0.3, 0.02), q(-0.08, 0.24), q(0.34, -0.24)].iter().map(|p| pen.cam.at(*p)).collect();
     pen.s.paint.add(Shape::line(pts, Stroke::new(w, fade(c, k))));
+}
+/// The close mark opposite the gold check returns both units.
+pub fn cancel_mark(pen: &Pen, at: Pos2, r: f32, near: f32, k: f32) {
+    if k < 0.01 {
+        return;
+    }
+    pen.glow(at, r * 2.6, LIFE, (0.18 + 0.35 * near) * k);
+    pen.plate(Rect::from_center_size(at, Vec2::splat(r * 2.)), r * pen.cam.zoom, fade(tint(INK, LIFE, 0.16 + 0.6 * near), k), fade(LIFE, k), 2.);
+    let ink = tint(LIFE, INK, smooth(near));
+    for d in [vec2(1., 1.), vec2(1., -1.)] {
+        let arm = d * (0.36 * r);
+        pen.line(at - arm, at + arm, (r * 0.17).max(2.), ink, k);
+    }
 }
 /// It may fuse: two rings that hold each other.
 pub fn fuses(pen: &Pen, at: Pos2, r: f32, c: Color32, k: f32) {

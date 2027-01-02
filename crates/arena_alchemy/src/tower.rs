@@ -105,10 +105,10 @@ impl Tower {
     pub fn load(c: &Content, json: &str) -> RulesResult<Self> {
         let file: TowerFile<Vec<Vec<Opponent>>> =
             serde_json::from_str(json).map_err(|e| format!("tower: {e}"))?;
-        if file.rules_version != c.rules_version || !matches!(file.rules_version, 1 | 2) {
+        if file.rules_version != c.rules_version || !matches!(file.rules_version, 1..=3) {
             return Err("tower: wrong or missing rules_version".into());
         }
-        if (c.rules_version == 2 || file.fingerprint.is_some())
+        if (c.rules_version >= 2 || file.fingerprint.is_some())
             && file.fingerprint != Some(c.fingerprint())
         {
             return Err("tower: wrong or missing fingerprint".into());

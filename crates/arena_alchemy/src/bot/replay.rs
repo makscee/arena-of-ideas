@@ -110,7 +110,7 @@ impl Shopper {
                 if let Some(place) = r.bench_room() {
                     consider(vec![Buy { offer, place }, Reorder { from: place, to }]);
                 } else {
-                    consider(vec![Sell { unit: to }, Buy { offer, place: to }]);
+                    consider(sell_and_recruit(c, &r.bench, to, offer, to));
                 }
             }
         }

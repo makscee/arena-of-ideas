@@ -172,6 +172,72 @@ fn public_decisions_ignore_enemy_and_future_randomness() {
     }
 }
 
+fn second_playtest() -> Content {
+    let mut rules: Value = serde_json::from_str(include_str!(
+        "../../../../alchemy/second-playtest/rules.json"
+    ))
+    .unwrap();
+    let mut release: Value = serde_json::from_str(include_str!(
+        "../../../../alchemy/first-pool/frozen/weave-90.json"
+    ))
+    .unwrap();
+    rules["heroes"] = release["heroes"].take();
+    Content::load_trial(&rules.to_string()).unwrap()
+}
+
+#[test]
+fn v3_reserve_survives_the_sale_and_ally_death_gets_a_battle() {
+    let c = second_playtest();
+    let t = Tower::placeholder(&c);
+    let mut r = position(
+        &c,
+        &t,
+        &["Fighter", "Fungoid", "Passer", "Bolla", "Injector"],
+        "Famine",
+        c.cost - c.sell,
+    );
+    r.bench = vec![Some(unit(&c, "Keeper", 30)), Some(unit(&c, "Spore", 31))];
+    let actions = field::shopper(&c, "ally_death", &t, 1, r.floor).next(visible(&r));
+    assert!(matches!(
+        actions.as_slice(),
+        [Sell { .. }, Buy { .. }, Reorder { .. }]
+    ));
+    apply(&c, &t, &mut r, actions);
+    assert_eq!(r.gold, 0);
+    assert_eq!(r.team.last().unwrap().trigger, Trigger::Adeath);
+    assert_eq!(r.at(BENCH).unwrap().id, 31);
+    assert_eq!(r.at(BENCH + 1).unwrap().id, 30);
+    apply(&c, &t, &mut r, vec![StartFight]);
+    assert_eq!(r.team.last().unwrap().battles, 1);
+    assert!(r.bench.iter().flatten().all(|u| u.battles == 0));
+}
+
+#[test]
+fn v3_a_spare_roll_can_find_a_freeze_and_never_reveals_the_enemy() {
+    let c = second_playtest();
+    let t = Tower::placeholder(&c);
+    let mut r = position(&c, &t, &["Passer"], "Sensor", c.reroll);
+    r.offers.fill(None);
+    assert_eq!(choose(&c, &t, &r), [Reroll]);
+    r.offers[1] = Some(Offer {
+        unit: unit(&c, "Famine", 2),
+        frozen: false,
+    });
+    let mut hidden = r.clone();
+    hidden.opponent = t.champion().clone();
+    hidden.rng = Rng(87);
+    for policy in shop::NAMES {
+        let next = |r: &Run| field::shopper(&c, policy, &t, 1, r.floor).next(visible(r));
+        assert_eq!(next(&r), next(&hidden), "{policy}");
+    }
+    let actions = field::shopper(&c, "ally_death", &t, 1, r.floor).next(visible(&r));
+    assert!(actions.contains(&Freeze { offer: 1 }));
+    apply(&c, &t, &mut r, actions);
+    assert_eq!(r.gold, 6);
+    assert_eq!(r.offers[1].as_ref().unwrap().unit.id, 2);
+    assert!(!r.offers[1].as_ref().unwrap().frozen);
+}
+
 #[test]
 fn actual_change_and_matched_win_credit() {
     let c = content();

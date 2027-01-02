@@ -17,17 +17,25 @@ const KINDS={
  first:['level_up',-6,-16.3,1.3,0,.1,220],win:['field_complete',2,0,3.6,0,0],loss:['field_close',2,0,1.9,0,0]};
 const SHOP=new Set(['land','grab','coin','sell','roll','no','freeze','thaw','swap','put','fuse','seal','stack','step']);
 const db=v=>10**(v/20);
-export function mixer(ctx,buffers,{mute=false}={}){
+export function mixer(ctx,buffers,{mute=false,sound=1,music:score=1}={}){
  const g=(v=1)=>{const n=ctx.createGain();n.gain.value=v;return n};
  // Everything runs into a limiter, and what gets through that is rounded off below full scale.
  const out=g(mute?0:1),clip=ctx.createWaveShaper(),limit=ctx.createDynamicsCompressor(),bus=g(1);
  limit.threshold.value=-9;limit.knee.value=5;limit.ratio.value=14;limit.attack.value=.002;limit.release.value=.16;
  const n=2049,top=.84,from=.6;clip.curve=Float32Array.from({length:n},(_,i)=>{const x=i/(n-1)*2-1,a=Math.abs(x);return Math.sign(x)*(a<from?a:from+(top-from)*Math.tanh((a-from)/(top-from)))});
  bus.connect(limit).connect(clip).connect(out).connect(ctx.destination);
- const shop=g(db(-12)),fight=g(1),duck=g(1),level=g(0),tone=ctx.createBiquadFilter();shop.connect(bus);fight.connect(bus);
- tone.type='lowpass';tone.frequency.value=500;tone.Q.value=.4;tone.connect(level).connect(duck).connect(bus);
+ // Preferences are separate from the music's changing level and from the master mute.
+ const effects=g(sound),song=g(score);
+ effects.connect(bus);song.connect(bus);
+ const shop=g(db(-12)),fight=g(1),duck=g(1),level=g(0),tone=ctx.createBiquadFilter();shop.connect(effects);fight.connect(effects);
+ tone.type='lowpass';tone.frequency.value=500;tone.Q.value=.4;tone.connect(level).connect(duck).connect(song);
  let music=null;const last={},heat={};
+ // Reach zero exactly, without a click or a queue of pending slider changes.
+ function fade(n,v){
+   const t=ctx.currentTime,gain=n.gain,from=gain.value;
+   gain.cancelScheduledValues(t);gain.setValueAtTime(from,t);gain.linearRampToValueAtTime(v,t+.02)}
  return{out,
+  levels({sound,music,mute}){fade(effects,sound);fade(song,music);fade(out,mute?0:1)},
   start(t){if(music||!buffers.music)return;music=ctx.createBufferSource();music.buffer=buffers.music;music.loop=true;music.connect(tone);music.start(t,0);level.gain.setValueAtTime(0,t);level.gain.setTargetAtTime(db(-18),t,1.2)},
   /** `fight` 0 in the shop, 1 in a fight. `strain` 0 while triggers are plenty, 1 when the turn has none left. */
   mood(t,fight,strain){
@@ -51,8 +59,8 @@ export function mixer(ctx,buffers,{mute=false}={}){
 const bytes=v=>{const s=atob(v),b=new Uint8Array(s.length);for(let i=0;i<b.length;i++)b[i]=s.charCodeAt(i);return b};
 export async function decode(data){const out={},ctx=new OfflineAudioContext(2,1,48000),low=new OfflineAudioContext(2,1,32000);await Promise.all(Object.entries(data).map(async([k,v])=>{try{out[k]=await(k==='music'?low:ctx).decodeAudioData(bytes(v).buffer)}catch{}}));return out}
 /** A list of [seconds, {mood:[fight,strain], play:[[kind,hard,pitch,pan],…]}] as one stereo recording. */
-export async function render(log,seconds,data,rate=48000){
- const ctx=new OfflineAudioContext(2,Math.ceil(seconds*rate),rate),m=mixer(ctx,await decode(data));m.start(0);
+export async function render(log,seconds,data,rate=48000,levels={}){
+ const ctx=new OfflineAudioContext(2,Math.ceil(seconds*rate),rate),m=mixer(ctx,await decode(data),levels);m.start(0);
  for(const[t,e]of log){if(t>=seconds)break;if(e.mood)m.mood(t,...e.mood);for(const p of e.play||[])m.play(t,p)}
  return ctx.startRendering()}
 /** 16 bit WAV, as base64. */

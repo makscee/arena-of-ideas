@@ -1,4 +1,4 @@
-//! Shop links for the twelve v2 observers. A link describes what can happen
+//! Shop links for the trial observers. A link describes what can happen
 //! with this formation. Combat tests the actual recipient in its live row.
 use super::*;
 use Ability::*;
@@ -7,7 +7,7 @@ use Trigger::*;
 impl Unit {
     /// Battle Start has no Source, so the entire subtree would always be skipped.
     pub(super) fn missing_source(&self, c: &Content, mut p: i8, mut dir: Side) -> bool {
-        if c.rules_version == 2 && self.trigger == Start {
+        if c.rules_version >= 2 && self.trigger == Start {
             while p >= 0 {
                 if self.sides(c, p)[&dir] == Target::Source {
                     return true;
@@ -48,6 +48,7 @@ fn near_recipient(a: &Unit, node: &Node, to: &Resolved, i: usize, j: usize, len:
 }
 
 pub(super) fn links(c: &Content, team: &[Unit]) -> Vec<Link> {
+    let any_ally_death = c.triggers[&Adeath].r#where == Where::Any;
     let mut out = vec![];
     for (i, a) in team.iter().enumerate() {
         for x in &a.nodes {
@@ -80,8 +81,12 @@ pub(super) fn links(c: &Content, team: &[Unit]) -> Vec<Link> {
                     (Shield, Ashield) | (Strength | Grow, Apower) if !foe && recipient() => {
                         to.who != Target::Me
                     }
+                    (Plague | Expose | Bomb | Siphon, Adebuff) if !foe => x.ability == Siphon,
+                    (Plague | Expose | Bomb | Siphon, Edebuff) if foe => x.ability == Siphon,
                     (Vitality | Grow, Ahp) if !foe => false,
                     (Cleanse, Ahp) if !foe => true,
+                    (Vitality | Grow, Ehp) if foe => false,
+                    (Cleanse, Ehp) if foe => true,
                     // Rob grants the caster what it stole. Siphon and Break
                     // only feed the chain: neither damages nor grants stats.
                     (Rob, Ahp) => true,
@@ -92,10 +97,16 @@ pub(super) fn links(c: &Content, team: &[Unit]) -> Vec<Link> {
                     (Plague, Asummon) if foe => true,
                     (Thorns, Dealt) if !foe && recipient() => true,
                     (Thorns, Edeath) if !foe => true,
-                    (Bone, Adeath) if sacrifice.is_some_and(|k| k.abs_diff(j) == 1) => true,
+                    (Bone, Adeath)
+                        if sacrifice.is_some_and(|k| any_ally_death || k.abs_diff(j) == 1) =>
+                    {
+                        true
+                    }
                     (Shot | Split | Ricochet | Bone | Bomb | Plague, Adeath)
                         if !foe
-                            && (recipient() || matches!(x.ability, Split | Ricochet | Bomb)) =>
+                            && (any_ally_death
+                                || recipient()
+                                || matches!(x.ability, Split | Ricochet | Bomb)) =>
                     {
                         true
                     }

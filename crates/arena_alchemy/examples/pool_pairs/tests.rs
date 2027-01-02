@@ -239,7 +239,7 @@ fn silent_opener_loses_when_the_same_body_cannot_finish_the_enemy() {
     r.offers[0].as_mut().unwrap().unit = make(&c, 1, &c.heroes[0]);
     let a = Buy { offer: 0, place: 0 };
     let mut h = build::History::default();
-    h.before(&r, &a, 0);
+    h.before(&c, &r, &a, 0);
     act(&c, &mut r, a);
     let mut trial = c.clone();
     let mut out = report(&c);
@@ -259,4 +259,82 @@ fn silent_opener_loses_when_the_same_body_cannot_finish_the_enemy() {
     assert_eq!(json!(out.muted)["shot"]["mean_pp"], 100.);
     assert_eq!(json!(out.heroes)["shot"]["muted"]["mean_pp"], 100.);
     assert_eq!(trial, c);
+}
+
+fn second() -> (Content, Tower) {
+    let (old, t) = fixture();
+    let mut raw: Value = serde_json::from_str(include_str!(
+        "../../../../alchemy/second-playtest/rules.json"
+    ))
+    .unwrap();
+    raw["heroes"] = json!(old.heroes);
+    (Content::load_trial(&raw.to_string()).unwrap(), t)
+}
+
+#[test]
+fn passing_ends_v3_visit_and_preserves_a_frozen_offer_only() {
+    let (c, t) = second();
+    let mut r = Run::new(&c, &t, 777);
+    act(&c, &mut r, Buy { offer: 0, place: 0 });
+    act(&c, &mut r, Sell { unit: 0 });
+    act(&c, &mut r, Freeze { offer: 1 });
+    let offer = r.offers[1].clone().unwrap().unit;
+    assert_eq!(r.gold, 3);
+    advance(&c, &mut r, &t, 73);
+    assert_eq!(r.gold, 6);
+    assert_eq!(
+        r.offers[1],
+        Some(Offer {
+            unit: offer,
+            frozen: false
+        })
+    );
+}
+
+#[test]
+fn v3_fusion_promotes_only_the_first_reserve_and_never_earns_it_a_fight() {
+    let (c, t) = second();
+    let mut r = Run::new(&c, &t, 777);
+    r.team = (0..5)
+        .map(|i| Unit {
+            battles: 1,
+            ..make(&c, i as u32 + 10, &c.heroes[i % 3])
+        })
+        .collect();
+    r.bench = vec![
+        Some(make(&c, 20, &c.heroes[0])),
+        Some(make(&c, 21, &c.heroes[1])),
+    ];
+    r.validate(&c).unwrap();
+    let options = merges(&c, &(&r).into());
+    assert!(!options.is_empty());
+    for line in options {
+        let mut branch = r.clone();
+        for action in line.actions {
+            assert!(branch.legal_actions(&c).contains(&action));
+            act(&c, &mut branch, action);
+        }
+        assert_eq!(branch.team.len(), c.team_size);
+        assert_eq!(branch.team.last().unwrap().id, 20);
+        assert_eq!(branch.team.last().unwrap().battles, 0);
+        assert_eq!(branch.bench, vec![r.bench[1].clone(), None]);
+        assert!(
+            !merges(&c, &(&branch).into())
+                .iter()
+                .any(|l| matches!(l.actions[0], Fuse { from: 4, .. }))
+        );
+        finish(&c, &mut branch);
+        branch.validate(&c).unwrap();
+    }
+}
+
+#[test]
+fn version_mismatch_fails_independently_of_the_roster_fingerprint() {
+    let (c, t) = second();
+    let r = Run::new(&c, &t, 777);
+    let row=json!({"format":1,"rules_version":2,"fingerprint":c.fingerprint(),"field":1,"policy":"rollout",
+        "index":0,"seed":777,"opponents":[],"actions":[],"floors":[],"won":false,"floor":1,
+        "wins":0,"losses":0,"lives":r.lives,"gold":r.gold,"team":[]}).to_string();
+    assert!(choose_runs(row.as_bytes(), 3, &c.fingerprint(), 1).is_err());
+    assert!(choose_runs(row.as_bytes(), 2, &c.fingerprint(), 1).is_ok());
 }

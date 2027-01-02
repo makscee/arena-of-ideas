@@ -114,7 +114,20 @@ fn merges(c: &Content, s: &Visible) -> Vec<Line> {
                 let t = if swap { donor.trigger } else { base.trigger };
                 board[into] = fuse(c, base, donor, t).unwrap();
                 let removed = board.remove(from);
+                // V3 promotes a reserve on the fuse itself, including when
+                // ranking possible fusions before the continuation plays.
+                let reserve = s
+                    .bench
+                    .first()
+                    .and_then(Option::as_ref)
+                    .filter(|_| c.rules_version >= 3);
+                if let Some(u) = reserve {
+                    board.push(u.clone());
+                }
                 let value = strength(c, &board);
+                if reserve.is_some() {
+                    board.pop();
+                }
                 board.insert(from, removed);
                 board[into] = base.clone();
                 options.push((value, from, into, swap));
@@ -241,7 +254,8 @@ fn finish(c: &Content, r: &mut Run) {
     let (mut merged, mut rolled) = (false, false);
     loop {
         let s = Visible::from(&*r);
-        if s.team.len() < c.team_size
+        if c.rules_version < 3
+            && s.team.len() < c.team_size
             && let Some(i) = s.bench.iter().position(Option::is_some)
         {
             let to = s.team.len();

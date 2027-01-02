@@ -39,7 +39,15 @@ fn coins(pen: &Pen, tb: &Table) {
         // Those that would go are lit while something to buy is in the hand.
         let hot = go.contains(&i) && !tb.over();
         let new = ramp(t, c.born, 0.12);
-        coin(pen, c.at.x + vec2((t * 60.).sin() * 3. * shy, 0.), 6.4 * if hot { 1.15 } else { 1. }, if hot { 1. } else { 0.72 }, k * new);
+        let at = c.at.x + vec2((t * 60.).sin() * 3. * shy, if hot { -5. } else { 0. });
+        if hot {
+            coin(pen, at, 6.5, 1., k * new);
+            pen.ring(at, 5.7, 1.5, Color32::WHITE, k * new);
+        } else {
+            // Keep the remaining coins countable. The lifted ones are the exact
+            // coins yard::count will send to the purchase on release.
+            coin(pen, at, 6.4, if price > 0 { 0. } else { 0.72 }, k * new);
+        }
     }
     if own.is_empty() && shy > 0. && !tb.over() {
         // Nothing left to shake: the places of the coins that are missing.
@@ -77,16 +85,17 @@ fn coins(pen: &Pen, tb: &Table) {
 }
 /// Small at the edge. When one breaks they come to the middle for it.
 fn hearts(pen: &Pen, tb: &Table) {
-    let lost = tb.moment().filter(|m| !m.1).map(|m| m.0);
+    let lost = tb.moment().filter(|m| m.1 == Outcome::Loss).map(|m| m.0);
     let long = Table::pause(false);
     let q = lost.map_or(0., |m| smooth(ramp(m, 0., 0.3)) * (1. - smooth(ramp(m, long - 0.36, 0.36))));
     let n = tb.lives();
+    let left = if content::rules().rules_version >= 3 { 92. } else { 20. };
     for i in 0..tb.face.spare {
         // Banked: a win that finds one missing puts it back.
-        heart(pen, pos2(24. + 21. * n as f32 + 14. * i as f32, 22.), 5., true, mix(0.35, 0.7, tb.shop));
+        heart(pen, pos2(left + 4. + 21. * n as f32 + 14. * i as f32, 22.), 5., true, mix(0.35, 0.7, tb.shop));
     }
     for i in 0..n {
-        let edge = pos2(20. + 21. * i as f32, 22.);
+        let edge = pos2(left + 21. * i as f32, 22.);
         let mid = pos2(W * 0.5 + (i as f32 - tb.face.lives as f32) * 62., 300.);
         let at = mixp(edge, mid, q);
         let r = mix(8., 25., q);
@@ -157,17 +166,18 @@ fn broken(pen: &Pen, at: Pos2, r: f32, age: f32) {
         pen.s.paint.add(Shape::mesh(m));
     }
 }
-/// What a floor looks like: won, lost, here, or not reached yet.
+/// What a floor looks like: won, lost, drawn, here, or not reached yet.
 fn slab(pen: &Pen, r: Rect, floor: usize, tb: &Table, here: f32, k: f32) {
     let was = tb.path.get(floor).copied();
     let c = match was {
-        Some(true) => LEFT,
-        Some(false) => LIFE,
-        None => ICE,
+        Some(Outcome::Win) => LEFT,
+        Some(Outcome::Loss) => LIFE,
+        Some(Outcome::Draw) | None => ICE,
     };
     let (fill, edge): (f32, f32) = match was {
-        Some(true) => (0.42, 0.7),
-        Some(false) => (0.1, 0.5),
+        Some(Outcome::Win) => (0.42, 0.7),
+        Some(Outcome::Loss) => (0.1, 0.5),
+        Some(Outcome::Draw) => (0.26, 0.64),
         None => (0.06, 0.32),
     };
     pen.plate(r, (r.height() * 0.26).min(6.), fade(tint(c, GOLD, here), mix(fill, 0.92, here) * k), fade(tint(c, GOLD, here), mix(edge, 1., here) * k), mix(1., 1.6, ramp(r.height(), 9., 12.)));
@@ -184,13 +194,13 @@ fn tower(pen: &Pen, tb: &Table) {
     let over = tb.over();
     let m = tb.moment();
     let q = match m {
-        Some((m, true)) => smooth(ramp(m, 0., 0.28)) * (1. - smooth(ramp(m, Table::pause(true) - 0.3, 0.3))),
+        Some((m, Outcome::Win)) => smooth(ramp(m, 0., 0.28)) * (1. - smooth(ramp(m, Table::pause(true) - 0.3, 0.3))),
         _ => 0.,
     };
     let big = tb.finale().map_or(0., |f| smooth(ramp(t, f.lit - 0.3, 0.6)));
     // When the light arrives on the next floor.
     let hop = match (tb.result, over, tb.fight) {
-        (Some((won, at)), false, None) => Some(at + if won { HOP } else { Table::pause(false) - 0.1 }),
+        (Some((outcome, at)), false, None) => Some(at + if outcome == Outcome::Win { HOP } else { Table::pause(false) - 0.1 }),
         _ => None,
     };
     let u = hop.map_or(1., |h| ramp(t, h - 0.1, 0.2));

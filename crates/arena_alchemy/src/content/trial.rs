@@ -1,10 +1,11 @@
-//! V2 has a fixed rules table and a generated roster. Keep the v1 wire format
+//! Each trial version has a fixed rules table and a generated roster. Keep the v1 wire format
 //! intact, including its required multipliers and optional experimental laws.
 use super::*;
 use serde_json::Value;
 use std::sync::OnceLock;
 
-const RULES: &str = include_str!("../../../../alchemy/first-pool/rules.json");
+const V2: &str = include_str!("../../../../alchemy/first-pool/rules.json");
+const V3: &str = include_str!("../../../../alchemy/second-playtest/rules.json");
 
 pub(super) fn legacy() -> u32 {
     1
@@ -20,7 +21,7 @@ impl<'de> Deserialize<'de> for Content {
 }
 impl Serialize for Content {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if self.rules_version != 2 {
+        if self.rules_version == 1 {
             return Content::serialize(self, serializer);
         }
         // Strip the v1-only defaults supplied by the shared Rust types.
@@ -60,25 +61,56 @@ impl Content {
                     return Err(format!("missing mult for {name} in v1"));
                 }
             }
-        } else if self.rules_version == 2 && raw != serde_json::to_value(self).unwrap() {
-            return Err("invalid v2 fields (check mult, law, hear, acts and worth)".into());
+        } else if self.rules_version >= 2 && raw != serde_json::to_value(self).unwrap() {
+            return Err("invalid trial fields (check mult, law, hear, acts and worth)".into());
         }
         Ok(())
     }
 
     pub(super) fn validate_trial(&self) -> RulesResult<()> {
-        static TABLE: OnceLock<Content> = OnceLock::new();
-        let table = TABLE.get_or_init(|| serde_json::from_str(RULES).expect("v2 rules table"));
-        if self.triggers != table.triggers {
-            return Err("invalid v2 triggers, reach, sides or restrictions".into());
+        static FIRST: OnceLock<Content> = OnceLock::new();
+        static SECOND: OnceLock<Content> = OnceLock::new();
+        let (table, rules) = match self.rules_version {
+            2 => (&FIRST, V2),
+            3 => (&SECOND, V3),
+            _ => unreachable!("checked by validate"),
+        };
+        let table = table.get_or_init(|| serde_json::from_str(rules).expect("trial rules table"));
+        // Preserve archived v3 rosters without adding an observer
+        // to their serialized rules or changing their tower fingerprints.
+        let mut rules = self.clone();
+        if self.rules_version == 3 && !rules.triggers.contains_key(&Trigger::Ehp) {
+            rules.triggers.insert(Trigger::Ehp, table.triggers[&Trigger::Ehp].clone());
+        }
+        if self.rules_version == 3 && !rules.triggers.contains_key(&Trigger::Adebuff)
+            && !rules.triggers.contains_key(&Trigger::Edebuff)
+        {
+            for trigger in [Trigger::Adebuff, Trigger::Edebuff] {
+                rules.triggers.insert(trigger, table.triggers[&trigger].clone());
+            }
+        }
+        // Archived v3 fights aimed this socket at the last victim. Compare
+        // using today's table without changing the saved rule or fingerprint.
+        if self.rules_version == 3
+            && let Some(dealt) = rules.triggers.get_mut(&Trigger::Dealt)
+            && dealt.sides.get(&Side::Up) == Some(&Target::Same)
+        {
+            dealt.sides.insert(Side::Up, Target::Enemy);
+        }
+        if rules.triggers != table.triggers {
+            return Err("invalid trial triggers, reach, sides or restrictions".into());
         }
         if self.abilities != table.abilities {
-            return Err("invalid v2 abilities, colours or sides".into());
+            return Err("invalid trial abilities, colours or sides".into());
         }
-        let mut rules = self.clone();
         rules.heroes.clear();
+        // The archived v3 reserve predates free draws. Keep its original
+        // fingerprint and simulation while checking every other rule.
+        if self.rules_version == 3 {
+            rules.keep_life_on_draw = table.keep_life_on_draw;
+        }
         if rules != *table {
-            return Err("invalid v2 words, economy or combat rules".into());
+            return Err("invalid trial words, economy or combat rules".into());
         }
         self.validate_heroes()
     }
@@ -99,7 +131,7 @@ impl Content {
         if t.colour.is_some_and(|house| house != a.colour) {
             return false;
         }
-        if self.rules_version == 2 && h.ability == Ability::Reanimate && h.trigger == Trigger::Start
+        if self.rules_version >= 2 && h.ability == Ability::Reanimate && h.trigger == Trigger::Start
         {
             return false;
         }
@@ -125,8 +157,8 @@ impl Trigger {
     pub(crate) fn target_side(self, target: Target) -> Affinity {
         use Trigger::*;
         let enemy = match target {
-            Target::Same => matches!(self, Strike | Dealt | Esummon | Eshield),
-            Target::Source => matches!(self, Taken | Adeath | Esummon | Eshield),
+            Target::Same => matches!(self, Strike | Dealt | Esummon | Eshield | Ehp | Edebuff),
+            Target::Source => matches!(self, Taken | Adeath | Esummon | Eshield | Ehp | Adebuff),
             _ => target.foe(),
         };
         if enemy { Affinity::Foe } else { Affinity::Us }

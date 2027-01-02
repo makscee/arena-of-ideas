@@ -51,7 +51,7 @@ pub fn load(json: Option<&str>, trial: bool) {
 }
 /// Other numbers from now on, if the rules can work with them.
 pub fn change(json: &str) {
-    match if rules().rules_version == 2 { al::Content::load_trial(json) } else { al::Content::load(json) } {
+    match if rules().rules_version >= 2 { al::Content::load_trial(json) } else { al::Content::load(json) } {
         Ok(c) => drop(put(build(c))),
         Err(e) => bevy::log::error!("content: {e}"),
     }
@@ -175,10 +175,6 @@ pub fn look_rgb(look: &str) -> [u8; 3] {
 }
 pub fn house_rgb(house: &str) -> [u8; 3] {
     all().ui.colours.get(house).map_or([0xf2; 3], |h| rgb(h))
-}
-/// Every portrait that can ever be on the table.
-pub fn heroes() -> impl Iterator<Item = &'static String> {
-    all().looks.keys()
 }
 /// Family colours, lifted so they glow on black.
 pub fn bright(c: [u8; 3]) -> Color32 {

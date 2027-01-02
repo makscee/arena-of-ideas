@@ -10,11 +10,11 @@ import {wakes,wokenBy,tuned,change,editHero,settle,pack,told,view,startingArrows
 
 const read=file=>JSON.parse(fs.readFileSync(file));
 const trial=process.env.ALCHEMY_TRIAL;
-const base=read((trial||'crates/arena_alchemy')+'/content.json'),v2=base.rules_version===2;
+const base=read((trial||'crates/arena_alchemy')+'/content.json'),v2=base.rules_version>=2;
 const about=read('alchemy/gallery/about.json'),ui=read('game/src/alchemy/ui.json');
 if(v2){
  for(const [k,v] of Object.entries(about.v2))Object.assign(about[k],v);
- assert.deepEqual({...base,heroes:[]},read('alchemy/first-pool/rules.json'));
+ assert.deepEqual({...base,heroes:[]},read(base.rules_version===3?'alchemy/second-playtest/rules.json':'alchemy/first-pool/rules.json'));
  assert.equal(about.houses.grey,'Robots');
  assert.equal(about.houses.green,'Death');
  assert.notEqual(ui.colours.grey,ui.colours.teal);
@@ -23,8 +23,19 @@ if(v2){
  assert.deepEqual(startingArrows(base,'start','reanimate'),[]);
  assert.deepEqual(startingArrows(base,'edeath','plague'),[]);
  assert.deepEqual(startingArrows(base,'adeath','plague'),[['R','source']]);
- assert.deepEqual(startingArrows(base,'dealt','shot'),[['U','same']]);
+ assert.deepEqual(startingArrows(base,'dealt','shot'),[['U',base.rules_version===3?'enemy':'same']]);
  assert.deepEqual(startingArrows(base,'dealt','vitality'),[['L','source']]);
+ if(base.triggers.adebuff){
+  assert.deepEqual(startingArrows(base,'adebuff','cleanse'),[['U','same']]);
+  assert.deepEqual(startingArrows(base,'adebuff','shot'),[['R','source']]);
+  assert.deepEqual(startingArrows(base,'edebuff','ricochet'),[['U','same']]);
+  assert.deepEqual(startingArrows(base,'edebuff','shield'),[['R','source']]);
+  assert.equal(sum(base,{trigger:'adebuff',ability:'cleanse',level:3}),'debuff added + 3');
+ }
+ if(base.triggers.ehp){
+  assert.deepEqual(startingArrows(base,'ehp','siphon'),[['U','same'],['R','source']]);
+  assert.equal(sum(base,{trigger:'ehp',ability:'siphon',level:5}),'HP gained + 5 + extra HP taken');
+ }
  assert.deepEqual(arrows(base.abilities.split.sides),[['U','same']]);
  assert.deepEqual(arrows(base.abilities.vitality.sides,'R'),[['U','same']]);
  assert.equal(sum(base,{trigger:'strike',ability:'ricochet',p:14,level:2}),'power (14) + 2 = 16');

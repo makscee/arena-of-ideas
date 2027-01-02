@@ -20,13 +20,20 @@ ui, about = (json.loads(read(f)) for f in ('game/src/alchemy/ui.json', 'alchemy/
 v2 = trial and os.getenv('ALCHEMY_LEGACY') != '1'
 overrides = about.pop('v2')
 if v2:
-    if content.get('rules_version') != 2 or tower.get('rules_version') != 2:
-        sys.exit('A private gallery needs v2 content and a v2 tower. Use ALCHEMY_LEGACY=1 for the historical fixture.')
-    canonical = json.loads(read('alchemy/first-pool/rules.json'))
+    version = content.get('rules_version')
+    if version not in (2,3) or tower.get('rules_version') != version:
+        sys.exit('A gallery needs matching content and tower versions. Use ALCHEMY_LEGACY=1 for the historical fixture.')
+    source_rules = 'alchemy/second-playtest/rules.json' if version == 3 else 'alchemy/first-pool/rules.json'
+    canonical = json.loads(read(source_rules))
     if {**content, 'heroes': []} != canonical:
-        sys.exit('Only the roster may differ from alchemy/first-pool/rules.json.')
+        sys.exit(f'Only the roster may differ from {source_rules}.')
     for section, words in overrides.items():
         about[section].update(words)
+    if version == 3:
+        about['triggers']['dealt'] = 'Adds up the damage neighbours deal at once. The upward arrow picks a random living enemy. Source is the last allied attacker.'
+        about['triggers']['adeath'] = 'Another ally anywhere on the team dies. Starts with its max HP at death, including modifiers. Source is the killer.'
+        about['rules']['gold'][1] = 'Resets each floor. From floor 6 you get 10.'
+        about['rules']['bench'][1] = 'The first waiting hero fills a vacancy at the rear.'
     for parts in ('triggers', 'abilities'):
         about[parts] = {k: about[parts][k] for k in content[parts]}
     about['houses'] = {a['colour']: about['houses'][a['colour']] for a in content['abilities'].values()}
@@ -45,7 +52,7 @@ if trial:
     hosted = data['play'] == '/'
     key = 'arena-gallery' if hosted else 'arena-gallery-trial'
     if v2:
-        key += '-v2-' + hashlib.sha256(json.dumps(raw).encode()).hexdigest()[:12]
+        key += f'-v{version}-' + hashlib.sha256(json.dumps(raw).encode()).hexdigest()[:12]
     else:
         original = json.loads(read('crates/arena_alchemy/content.json'))
         known = {h['name'] for h in original['heroes']}
@@ -60,10 +67,18 @@ for key in ('blessing','grow'):
         assert num == 1
         amount = '{n}' if den == 1 else '{n} / '+str(den)+', rounded up'
         about['abilities'][key] = about['abilities'][key].replace('{amount}',amount)
+# The large detail portrait is optional until it comes into view. Keep the
+# offline gallery self-contained and let the site cache the film independently.
+movie = open(os.path.join(portraits,'cast.mp4'), 'rb').read()
+if data['play'] == '/':
+    film = './assets/cast.' + hashlib.sha256(movie).hexdigest()[:12] + '.mp4'
+    open(os.path.join('alchemy/out/host', film), 'wb').write(movie)
+else:
+    film = 'data:video/mp4;base64,' + b64(movie)
 for name, value in (
     ('FONT_REGULAR', 'data:font/ttf;base64,' + b64(open('game/assets/fonts/SometypeMono-Regular.ttf', 'rb').read())),
     ('FONT_BOLD', 'data:font/ttf;base64,' + b64(open('game/assets/fonts/SometypeMono-Bold.ttf', 'rb').read())),
-    ('CAST_VIDEO', 'data:video/mp4;base64,' + b64(open(os.path.join(portraits,'cast.mp4'), 'rb').read())),
+    ('CAST_VIDEO', film),
     ('MODEL_JS', re.sub(r'^export (default )?', '', re.sub(r'^export\{.*?\};\n', '', read('alchemy/gallery/model.mjs'), flags=re.M), flags=re.M)),
     ('DATA_JSON', json.dumps(data, ensure_ascii=False).replace('</', '<\\/')),
 ):

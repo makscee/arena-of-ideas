@@ -394,7 +394,7 @@ pub fn fight(c: &Content, a: &[Unit], b: &[Unit], seed: u32, log: Log) -> Fight 
 }
 impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
     fn pool(&self) -> bool {
-        !OLD && self.content.rules_version == 2
+        !OLD && self.content.rules_version >= 2
     }
 
     fn play(c: &'a Content, teams: [&'a [Unit]; 2], seed: u32) -> Fight {
@@ -666,6 +666,11 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 if self.hears(id, t, except, recipient) {
                     self.push_event(id, a, cause, r, except)
                 }
+            }
+            // Both rows observe the same gain. Preserve the giver and the
+            // recipient even for healing cast across the field.
+            if t == T::Ahp && self.content.triggers.contains_key(&T::Ehp) {
+                self.wake(1 - side, T::Ehp, a, except, cause, r);
             }
             return;
         }
@@ -1560,7 +1565,8 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                     let (rob, what) = if ability == Break {
                         (std::mem::take(&mut self.all[t].s.sh), Source::Shield)
                     } else {
-                        (self.all[t].siphon(), Source::Hp)
+                        gain = self.all[t].siphon();
+                        (gain, Source::Hp)
                     };
                     n = Number::one(add(a, rob));
                     effect!(t, Change::Rob { rob, what });
@@ -1740,9 +1746,10 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                             gain = increase(&mut s.plague);
                             Change::Plague { plague: gain }
                         }
-                        Bomb => Change::Bomb {
-                            bomb: increase(&mut s.bomb),
-                        },
+                        Bomb => {
+                            gain = increase(&mut s.bomb);
+                            Change::Bomb { bomb: gain }
+                        }
                         Expose => {
                             let before = s.expose;
                             s.expose = add(
@@ -1855,6 +1862,14 @@ impl<'a, const FULL: bool, const OLD: bool> Battle<'a, FULL, OLD> {
                 Plague if !pool => self.gift(t, Some(w), cause, None, Some(T::Eplague)),
                 Plague if gain > 0 => self.all[t].plague_by = Some(w),
                 _ => (),
+            }
+            // Publish the applied increment after the node. Cleanse, ticks and
+            // spent marks never enter here. Siphon contributes only the HP taken.
+            if pool && matches!(ability, Plague | Bomb | Expose | Siphon)
+                && gain > 0 && self.content.triggers.contains_key(&T::Adebuff)
+            {
+                self.wake(s, T::Adebuff, gain, Some(w), cause, Some(t));
+                self.wake(1 - s, T::Edebuff, gain, Some(w), cause, Some(t));
             }
             // The original effects above see their normal queue and values.
             // A mixed-pool trial also publishes exactly the amount that landed

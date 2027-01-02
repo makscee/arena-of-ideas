@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 mod market;
 /// Unit places from here on are the bench: `BENCH + slot`. Below it they are the team, from the front.
 pub const BENCH: usize = 100;
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Action {
     Buy { offer: usize, place: usize },
@@ -40,6 +43,9 @@ pub struct Run {
     pub lives: u32,
     pub wins: u32,
     pub losses: u32,
+    /// Draws that cost no life. Earlier builds included ties in losses.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub draws: u32,
     /// Lives banked on the way up. A win spends one when a life is missing.
     pub spare: u32,
     pub team: Vec<Unit>,
@@ -66,6 +72,7 @@ impl Run {
             lives: c.lives,
             wins: 0,
             losses: 0,
+            draws: 0,
             spare: 0,
             team: vec![],
             bench: vec![None; c.bench],
@@ -124,13 +131,25 @@ impl Run {
         if self.bench.len() > c.bench {
             return Err("too many bench slots".into());
         }
+        if c.rules_version >= 3 {
+            let waiting = self.bench.iter().take_while(|slot| slot.is_some()).count();
+            if self.bench.len() != c.bench
+                || waiting > 0 && self.team.len() != c.team_size
+                || self.bench[waiting..].iter().any(Option::is_some)
+            {
+                return Err("the bench must be compact and only hold overflow".into());
+            }
+        }
         validate_team(c, &self.opponent.team)?;
         if self.floor == 0
             || self.lives > c.lives
             || self.gold > CAP
             || self.offers.len() != c.offer_count(self.floor)
-            || self.wins as u64 + self.losses as u64 != self.floor as u64 - u64::from(!self.over)
-            || self.lives + self.losses + self.spare != c.lives + c.lives_banked(self.floor)
+            || self.draws > 0 && !c.keep_life_on_draw
+            || self.wins as u64 + self.losses as u64 + self.draws as u64
+                != self.floor as u64 - u64::from(!self.over)
+            || self.lives as u64 + self.losses as u64 + self.spare as u64
+                != c.lives as u64 + c.lives_banked(self.floor) as u64
             || self.won && !self.over
             || self.lives == 0 && !self.over
         {
@@ -143,8 +162,10 @@ impl Run {
             .collect();
         for u in self.bench.iter().flatten() {
             u.validate(c)?;
-            if u.nodes.iter().any(|n| !keys.insert(n.key)) {
-                return Err("duplicate key on the bench".into());
+            if (c.rules_version >= 3 && !u.nodes.iter().any(|n| n.key == u.id))
+                || u.nodes.iter().any(|n| !keys.insert(n.key))
+            {
+                return Err("duplicate or missing key on the bench".into());
             }
         }
         for o in self.offers.iter().flatten() {
@@ -199,9 +220,26 @@ impl Run {
             None => self.team.remove(i),
         }
     }
+    /// A sale or merge removes one body. In the second playtest the bench is
+    /// a queue, so the first waiting unit immediately joins the rear.
+    fn remove_member(&mut self, c: &Content, i: usize) {
+        self.lift(i);
+        if c.rules_version < 3 {
+            return;
+        }
+        if i >= BENCH {
+            self.bench[i - BENCH..].rotate_left(1);
+        } else if let Some(unit) = self.bench.first_mut().and_then(Option::take) {
+            self.team.push(unit);
+            self.bench.rotate_left(1);
+        }
+    }
     /// A free place where a unit can be set down. In the team those behind step back.
     fn free(&self, c: &Content, i: usize) -> bool {
         match i.checked_sub(BENCH) {
+            Some(_) if c.rules_version >= 3 => {
+                self.team.len() == c.team_size && self.bench_room() == Some(i)
+            }
             Some(slot) => self.bench.get(slot).is_some_and(Option::is_none),
             None => i <= self.team.len() && self.team.len() < c.team_size,
         }
@@ -239,7 +277,7 @@ impl Run {
             (stack(base, drop)?, None)
         } else {
             let open = Fusion {
-                unit: into - usize::from(from < into && into < BENCH),
+                unit: into,
                 other: fuse(c, base, drop, drop.trigger)?,
                 moved: vec![],
                 before: Box::new(self.clone()),
@@ -247,8 +285,13 @@ impl Run {
             (fuse(c, base, drop, base.trigger)?, Some(open))
         };
         self.put(into, built);
-        self.lift(from);
-        self.fusion = open;
+        self.remove_member(c, from);
+        self.fusion = open.map(|mut f| {
+            // The host may have shifted, moved from bench to field or
+            // advanced to the next free bench slot. Its identity is stable.
+            f.unit = self.members().find(|(_, u)| u.id == f.other.id).unwrap().0;
+            f
+        });
         Ok(())
     }
     pub fn act(
@@ -328,7 +371,7 @@ impl Run {
                     self.member(to)?;
                     let u = self.lift(from);
                     self.set_down(to, u)
-                } else if self.free(c, to) {
+                } else if c.rules_version < 3 && self.free(c, to) {
                     let u = self.lift(from);
                     self.set_down(to, u)
                 } else {
@@ -340,7 +383,7 @@ impl Run {
             }
             Sell { unit } => {
                 self.member(unit)?;
-                self.lift(unit);
+                self.remove_member(c, unit);
                 self.gold = add(self.gold, c.sell)
             }
             Reroll => {
@@ -369,6 +412,8 @@ impl Run {
                         self.spare -= 1;
                         self.lives += 1
                     }
+                } else if result.winner == Winner::Draw && c.keep_life_on_draw {
+                    self.draws = add(self.draws, 1)
                 } else {
                     self.lives -= 1;
                     self.losses = add(self.losses, 1)
@@ -378,7 +423,12 @@ impl Run {
                 if !self.over {
                     self.floor += 1;
                     self.spare += c.lives_banked(self.floor) - c.lives_banked(self.floor - 1);
-                    self.gold = add(self.gold, c.income(self.floor));
+                    let income = c.income(self.floor);
+                    self.gold = if c.rules_version >= 3 {
+                        income
+                    } else {
+                        add(self.gold, income)
+                    };
                     self.opponent = tower.pick(self.floor, &mut self.rng).clone();
                     self.roll(c, true)
                 }
@@ -452,7 +502,8 @@ impl Run {
         for (from, b) in self.members() {
             out.push(Sell { unit: from });
             for to in (0..=self.team.len()).chain(bench.clone()) {
-                let free = (from >= BENCH || to >= BENCH) && self.free(c, to);
+                let free =
+                    c.rules_version < 3 && (from >= BENCH || to >= BENCH) && self.free(c, to);
                 if from != to && (free || self.at(to).is_some()) {
                     out.push(Reorder { from, to })
                 }

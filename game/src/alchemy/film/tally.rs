@@ -32,7 +32,6 @@ pub struct Deeds {
     news: (i64, BTreeMap<String, i64>, bool),
 }
 pub struct Tally {
-    pub won: bool,
     pub turns: i32,
     /// Ours, theirs.
     pub sides: [Vec<Deeds>; 2],
@@ -195,13 +194,12 @@ impl Tally {
                 sides[by].push(Deeds { id: k.into(), dealt: v, loose: Some(k), count: 1, ..Default::default() });
             }
         }
-        let won = b.events.last().is_some_and(|e| e.more.get("winner").and_then(|w| w.as_str()) == Some("A"));
         let last = s.last.as_ref().map(|l| {
             let hit = s.slams.last().and_then(|s| s.hits.iter().find(|h| h.unit == l.victim)).map_or(0, |h| h.total);
             (l.unit.clone(), l.victim.clone(), hit)
         });
         let worst = hp.windows(2).map(|w| (w[1].0, w[0].1[0] - w[1].1[0])).filter(|w| w.1 > 0).max_by_key(|w| w.1);
-        Self { won, turns, sides, hp, falls, top, worst, last }
+        Self { turns, sides, hp, falls, top, worst, last }
     }
     /// Where the way on is.
     pub fn next() -> Rect {
@@ -251,12 +249,16 @@ impl Tally {
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&self, pen: &mut Pen, show: &Show, line: &bar::Line, pin: Option<(f32, &Tally)>, k: f32, clock: f32, hand: Option<Pos2>) {
         let end = show.end;
-        let c = if self.won { GOLD } else { LIFE };
+        let (label, c) = match show.b.outcome() {
+            Outcome::Win => ("win", GOLD),
+            Outcome::Loss => ("loss", LIFE),
+            Outcome::Draw => ("draw", ICE),
+        };
         pen.settled(k >= 1.);
         if let Some((t, _)) = pin {
             pen.num(&format!("{} {}", content::ui("turn"), line.turn(t)), pos2(W * 0.5, 40.), Side::Mid, 40., Color32::WHITE, ICE, k, ICE, 0.3);
         } else {
-            pen.num(content::ui(if self.won { "win" } else { "loss" }), pos2(W * 0.5, 40.), Side::Mid, 50. * mix(0.7, 1., back(k)), Color32::WHITE, c, k, c, 0.6);
+            pen.num(content::ui(label), pos2(W * 0.5, 40.), Side::Mid, 50. * mix(0.7, 1., back(k)), Color32::WHITE, c, k, c, 0.6);
         }
         let bits = pin.map_or_else(|| self.verdict(show), |(t, _)| {
             let bits = line.about(show, t, 0.3);

@@ -1,4 +1,4 @@
-//! Replay recorded v2 climbs, without running a shopper. See pool_effects/FORMAT.md.
+//! Replay recorded v2 and v3 climbs, without running a shopper. See pool_effects/FORMAT.md.
 use arena_alchemy::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -8,6 +8,13 @@ use std::{env, fs};
 
 #[path = "pool_effects/events.rs"]
 mod events;
+#[path = "pool_effects/observed.rs"]
+mod observed;
+#[path = "pool_effects/target.rs"]
+mod target;
+#[cfg(test)]
+#[path = "pool_effects/tests.rs"]
+mod tests;
 
 #[derive(Deserialize)]
 struct Floor {
@@ -53,6 +60,7 @@ struct Counts {
     clears: u64,
     fights: u64,
     example: Option<Example>,
+    first_floor: BTreeMap<usize, u64>,
 }
 
 #[derive(Default, Serialize)]
@@ -64,6 +72,7 @@ struct Policy {
     opening: events::Budget,
     late: events::Budget,
     effects: BTreeMap<&'static str, Counts>,
+    amounts: BTreeMap<&'static str, u64>,
 }
 
 fn replay(c: &Content, tower: &Tower, r: &Record, out: &mut Policy) -> RulesResult<()> {
@@ -107,13 +116,15 @@ fn replay(c: &Content, tower: &Tower, r: &Record, out: &mut Policy) -> RulesResu
             return Err(format!("fight mismatch on floor {floor}"));
         }
         out.fights += 1;
-        let found = events::inspect(c, &f, floor, out);
+        let mut found = events::inspect(c, &f, floor, out);
+        found.extend(observed::inspect(c, &f, &mut out.amounts));
         for (name, occurred) in found {
             let counts = out.effects.entry(name).or_default();
             if occurred {
                 counts.fights += 1;
                 if seen.insert(name) {
                     counts.starts += 1;
+                    *counts.first_floor.entry(floor).or_default() += 1;
                     counts.clears += u64::from(r.won);
                     counts.example.get_or_insert(Example {
                         seed: r.seed,
@@ -171,7 +182,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             field = Some(r.field);
         }
         if r.format != 1
-            || r.rules_version != 2
+            || r.rules_version != c.rules_version
             || r.fingerprint != fingerprint
             || field != Some(r.field)
         {

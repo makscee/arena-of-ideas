@@ -1,0 +1,1304 @@
+{
+  "abilities": {
+    "bomb": {
+      "colour": "purple",
+      "likes": "foe",
+      "line": "{} explodes on death",
+      "name": "Bomb",
+      "sides": {
+        "R": "source",
+        "U": "same"
+      }
+    },
+    "bone": {
+      "colour": "purple",
+      "likes": "foe",
+      "line": "Sacrifice youngest ally, hit {}",
+      "name": "Bone Cannon",
+      "sides": {
+        "L": "self",
+        "R": "enemy",
+        "U": "same"
+      }
+    },
+    "break": {
+      "colour": "pink",
+      "likes": "any",
+      "line": "Convert all Shield on {}",
+      "name": "Break",
+      "sides": {
+        "L": "self",
+        "R": "front",
+        "U": "same"
+      }
+    },
+    "cleanse": {
+      "colour": "teal",
+      "likes": "us",
+      "line": "Reduce each debuff on {}",
+      "name": "Cleanse",
+      "sides": {
+        "L": "ally",
+        "R": "source",
+        "U": "same"
+      }
+    },
+    "expose": {
+      "colour": "yellow",
+      "likes": "foe",
+      "line": "Double hits on {}",
+      "name": "Expose",
+      "sides": {
+        "R": "enemy",
+        "U": "same"
+      }
+    },
+    "grow": {
+      "colour": "dragon",
+      "likes": "us",
+      "line": "Raise HP and power, {}",
+      "name": "Grow",
+      "sides": {
+        "L": "ally",
+        "R": "front",
+        "U": "same"
+      }
+    },
+    "plague": {
+      "colour": "green",
+      "likes": "foe",
+      "line": "Infect {}, corpse joins us",
+      "name": "Plague",
+      "sides": {
+        "L": "self",
+        "R": "enemy",
+        "U": "same"
+      }
+    },
+    "reanimate": {
+      "colour": "green",
+      "likes": "any",
+      "line": "Revive last fallen ally",
+      "name": "Reanimate",
+      "sides": {
+        "L": "self",
+        "R": "front",
+        "U": "same"
+      }
+    },
+    "ricochet": {
+      "colour": "grey",
+      "likes": "foe",
+      "line": "Halving hits starting at {}",
+      "name": "Ricochet",
+      "sides": {
+        "L": "self",
+        "R": "enemy",
+        "U": "same"
+      }
+    },
+    "rob": {
+      "colour": "yellow",
+      "likes": "foe",
+      "line": "Steal bonuses from {}",
+      "name": "Rob",
+      "sides": {
+        "L": "self",
+        "U": "same"
+      }
+    },
+    "shield": {
+      "colour": "pink",
+      "likes": "us",
+      "line": "Shield {}",
+      "name": "Shield",
+      "sides": {
+        "L": "ally",
+        "R": "front",
+        "U": "same"
+      }
+    },
+    "shot": {
+      "colour": "blue",
+      "likes": "foe",
+      "line": "Hit {}",
+      "name": "Magic Missile",
+      "sides": {
+        "R": "enemy",
+        "U": "same"
+      }
+    },
+    "siphon": {
+      "colour": "red",
+      "likes": "foe",
+      "line": "Convert extra HP on {}",
+      "name": "Siphon",
+      "sides": {
+        "L": "self",
+        "R": "front",
+        "U": "same"
+      }
+    },
+    "split": {
+      "colour": "yellow",
+      "likes": "foe",
+      "line": "Halve across {} and another",
+      "name": "Split Shot",
+      "sides": {
+        "U": "same"
+      }
+    },
+    "strength": {
+      "colour": "brown",
+      "likes": "us",
+      "line": "Raise power of {}",
+      "name": "Strength",
+      "sides": {
+        "L": "ally",
+        "R": "front",
+        "U": "same"
+      }
+    },
+    "thorns": {
+      "colour": "orange",
+      "likes": "us",
+      "line": "Give Thorns to {}",
+      "name": "Thorns",
+      "sides": {
+        "L": "ally",
+        "R": "source",
+        "U": "same"
+      }
+    },
+    "treant": {
+      "colour": "orange",
+      "likes": "any",
+      "line": "Summon a Treant",
+      "name": "Summon Treant",
+      "sides": {
+        "L": "self",
+        "R": "front",
+        "U": "same"
+      }
+    },
+    "vitality": {
+      "colour": "teal",
+      "likes": "us",
+      "line": "Heal then grow {}",
+      "name": "Vitality",
+      "sides": {
+        "L": "ally",
+        "U": "same"
+      }
+    }
+  },
+  "bench": 2,
+  "budget": 10,
+  "cost": 3,
+  "fatigue_percent": 5,
+  "fatigue_turn": 7,
+  "floors": 10,
+  "gold": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+  ],
+  "heroes": [
+    {
+      "ability": "shot",
+      "hp": 11,
+      "level": 5,
+      "name": "Battle_Mage",
+      "p": 1,
+      "side": "R",
+      "tier": 1,
+      "trigger": "start"
+    },
+    {
+      "ability": "grow",
+      "hp": 10,
+      "level": 4,
+      "name": "Bolla",
+      "p": 2,
+      "side": "U",
+      "tier": 1,
+      "trigger": "start"
+    },
+    {
+      "ability": "strength",
+      "hp": 10,
+      "level": 1,
+      "name": "Coach",
+      "p": 2,
+      "side": "U",
+      "tier": 1,
+      "trigger": "start"
+    },
+    {
+      "ability": "split",
+      "hp": 9,
+      "level": 2,
+      "name": "Detective",
+      "p": 1,
+      "side": "R",
+      "tier": 1,
+      "trigger": "taken"
+    },
+    {
+      "ability": "split",
+      "hp": 10,
+      "level": 2,
+      "name": "Digger",
+      "p": 1,
+      "side": "R",
+      "tier": 1,
+      "trigger": "strike"
+    },
+    {
+      "ability": "expose",
+      "hp": 6,
+      "level": 2,
+      "name": "Distractor",
+      "p": 3,
+      "side": "R",
+      "tier": 1,
+      "trigger": "taken"
+    },
+    {
+      "ability": "grow",
+      "hp": 5,
+      "level": 2,
+      "name": "Divinity",
+      "p": 1,
+      "side": "U",
+      "tier": 1,
+      "trigger": "strike"
+    },
+    {
+      "ability": "vitality",
+      "hp": 9,
+      "level": 1,
+      "name": "Doctor",
+      "p": 1,
+      "side": "U",
+      "tier": 1,
+      "trigger": "strike"
+    },
+    {
+      "ability": "thorns",
+      "hp": 11,
+      "level": 2,
+      "name": "Fertilizer",
+      "p": 1,
+      "side": "U",
+      "tier": 1,
+      "trigger": "taken"
+    },
+    {
+      "ability": "strength",
+      "hp": 11,
+      "level": 2,
+      "name": "Fighter",
+      "p": 1,
+      "side": "U",
+      "tier": 1,
+      "trigger": "taken"
+    },
+    {
+      "ability": "grow",
+      "hp": 6,
+      "level": 3,
+      "name": "Folla",
+      "p": 1,
+      "side": "U",
+      "tier": 1,
+      "trigger": "taken"
+    },
+    {
+      "ability": "shot",
+      "hp": 9,
+      "level": 1,
+      "name": "Ganger",
+      "p": 1,
+      "side": "R",
+      "tier": 1,
+      "trigger": "taken"
+    },
+    {
+      "ability": "thorns",
+      "hp": 10,
+      "level": 1,
+      "name": "Gardener",
+      "p": 2,
+      "side": "U",
+      "tier": 1,
+      "trigger": "start"
+    },
+    {
+      "ability": "strength",
+      "hp": 6,
+      "level": 3,
+      "name": "Hand",
+      "p": 2,
+      "side": "U",
+      "tier": 1,
+      "trigger": "strike"
+    },
+    {
+      "ability": "treant",
+      "hp": 9,
+      "level": 2,
+      "name": "Harvest",
+      "p": 2,
+      "side": "U",
+      "tier": 1,
+      "trigger": "strike"
+    },
+    {
+      "ability": "plague",
+      "hp": 6,
+      "level": 2,
+      "name": "Injector",
+      "p": 1,
+      "side": "R",
+      "tier": 1,
+      "trigger": "strike"
+    },
+    {
+      "ability": "shield",
+      "hp": 12,
+      "level": 4,
+      "name": "Keeper",
+      "p": 2,
+      "side": "U",
+      "tier": 1,
+      "trigger": "start"
+    },
+    {
+      "ability": "shot",
+      "hp": 10,
+      "level": 1,
+      "name": "Passer",
+      "p": 1,
+      "side": "R",
+      "tier": 1,
+      "trigger": "strike"
+    },
+    {
+      "ability": "vitality",
+      "hp": 10,
+      "level": 4,
+      "name": "Physician",
+      "p": 3,
+      "side": "U",
+      "tier": 1,
+      "trigger": "start"
+    },
+    {
+      "ability": "treant",
+      "hp": 12,
+      "level": 1,
+      "name": "Planter",
+      "p": 3,
+      "side": "U",
+      "tier": 1,
+      "trigger": "start"
+    },
+    {
+      "ability": "ricochet",
+      "hp": 11,
+      "level": 3,
+      "name": "Rod",
+      "p": 3,
+      "side": "R",
+      "tier": 1,
+      "trigger": "start"
+    },
+    {
+      "ability": "shield",
+      "hp": 7,
+      "level": 2,
+      "name": "Sexton",
+      "p": 1,
+      "side": "U",
+      "tier": 1,
+      "trigger": "strike"
+    },
+    {
+      "ability": "expose",
+      "hp": 5,
+      "level": 1,
+      "name": "Spy",
+      "p": 3,
+      "side": "R",
+      "tier": 1,
+      "trigger": "start"
+    },
+    {
+      "ability": "plague",
+      "hp": 6,
+      "level": 4,
+      "name": "Virus",
+      "p": 1,
+      "side": "R",
+      "tier": 1,
+      "trigger": "start"
+    },
+    {
+      "ability": "plague",
+      "hp": 6,
+      "level": 1,
+      "name": "Wither",
+      "p": 1,
+      "side": "R",
+      "tier": 1,
+      "trigger": "taken"
+    },
+    {
+      "ability": "thorns",
+      "hp": 12,
+      "level": 5,
+      "name": "Almsgiver",
+      "p": 3,
+      "side": "U",
+      "tier": 2,
+      "trigger": "asummon"
+    },
+    {
+      "ability": "shield",
+      "hp": 12,
+      "level": 4,
+      "name": "Balista",
+      "p": 3,
+      "side": "L",
+      "tier": 2,
+      "trigger": "apower"
+    },
+    {
+      "ability": "siphon",
+      "hp": 10,
+      "level": 5,
+      "name": "Bat",
+      "p": 2,
+      "side": "U",
+      "tier": 2,
+      "trigger": "ehp"
+    },
+    {
+      "ability": "vitality",
+      "hp": 12,
+      "level": 4,
+      "name": "Booster",
+      "p": 3,
+      "side": "U",
+      "tier": 2,
+      "trigger": "ahp"
+    },
+    {
+      "ability": "shot",
+      "hp": 12,
+      "level": 6,
+      "name": "Caster",
+      "p": 4,
+      "side": "U",
+      "tier": 2,
+      "trigger": "dealt"
+    },
+    {
+      "ability": "strength",
+      "hp": 12,
+      "level": 4,
+      "name": "Commander",
+      "p": 3,
+      "side": "L",
+      "tier": 2,
+      "trigger": "apower"
+    },
+    {
+      "ability": "strength",
+      "hp": 8,
+      "level": 2,
+      "name": "Crusader",
+      "p": 2,
+      "side": "U",
+      "tier": 2,
+      "trigger": "edeath"
+    },
+    {
+      "ability": "shield",
+      "hp": 12,
+      "level": 5,
+      "name": "Custodian",
+      "p": 3,
+      "side": "U",
+      "tier": 2,
+      "trigger": "asummon"
+    },
+    {
+      "ability": "strength",
+      "hp": 11,
+      "level": 4,
+      "name": "Fodder",
+      "p": 3,
+      "side": "L",
+      "tier": 2,
+      "trigger": "dealt"
+    },
+    {
+      "ability": "treant",
+      "hp": 8,
+      "level": 2,
+      "name": "Fruiter",
+      "p": 2,
+      "side": "U",
+      "tier": 2,
+      "trigger": "edeath"
+    },
+    {
+      "ability": "thorns",
+      "hp": 11,
+      "level": 4,
+      "name": "Fungoid",
+      "p": 3,
+      "side": "L",
+      "tier": 2,
+      "trigger": "apower"
+    },
+    {
+      "ability": "siphon",
+      "hp": 10,
+      "level": 3,
+      "name": "Gnat",
+      "p": 3,
+      "side": "R",
+      "tier": 2,
+      "trigger": "ehp"
+    },
+    {
+      "ability": "shield",
+      "hp": 12,
+      "level": 4,
+      "name": "Guardian",
+      "p": 3,
+      "side": "L",
+      "tier": 2,
+      "trigger": "ashield"
+    },
+    {
+      "ability": "bone",
+      "hp": 8,
+      "level": 2,
+      "name": "Hag",
+      "p": 2,
+      "side": "R",
+      "tier": 2,
+      "trigger": "adeath"
+    },
+    {
+      "ability": "bomb",
+      "hp": 10,
+      "level": 3,
+      "name": "Henchman",
+      "p": 3,
+      "side": "R",
+      "tier": 2,
+      "trigger": "start"
+    },
+    {
+      "ability": "ricochet",
+      "hp": 12,
+      "level": 6,
+      "name": "Lightning",
+      "p": 4,
+      "side": "U",
+      "tier": 2,
+      "trigger": "dealt"
+    },
+    {
+      "ability": "reanimate",
+      "hp": 12,
+      "level": 4,
+      "name": "Master",
+      "p": 3,
+      "side": "U",
+      "tier": 2,
+      "trigger": "taken"
+    },
+    {
+      "ability": "bone",
+      "hp": 10,
+      "level": 3,
+      "name": "Mesmerist",
+      "p": 3,
+      "side": "U",
+      "tier": 2,
+      "trigger": "ehp"
+    },
+    {
+      "ability": "cleanse",
+      "hp": 12,
+      "level": 3,
+      "name": "Nurse",
+      "p": 3,
+      "side": "U",
+      "tier": 2,
+      "trigger": "adebuff"
+    },
+    {
+      "ability": "bomb",
+      "hp": 10,
+      "level": 3,
+      "name": "Pit",
+      "p": 3,
+      "side": "R",
+      "tier": 2,
+      "trigger": "strike"
+    },
+    {
+      "ability": "cleanse",
+      "hp": 11,
+      "level": 4,
+      "name": "Prepper",
+      "p": 3,
+      "side": "L",
+      "tier": 2,
+      "trigger": "dealt"
+    },
+    {
+      "ability": "break",
+      "hp": 10,
+      "level": 3,
+      "name": "Protector",
+      "p": 3,
+      "side": "U",
+      "tier": 2,
+      "trigger": "eshield"
+    },
+    {
+      "ability": "bomb",
+      "hp": 10,
+      "level": 3,
+      "name": "Ritualist",
+      "p": 3,
+      "side": "U",
+      "tier": 2,
+      "trigger": "esummon"
+    },
+    {
+      "ability": "rob",
+      "hp": 11,
+      "level": 2,
+      "name": "Robber",
+      "p": 3,
+      "side": "R",
+      "tier": 2,
+      "trigger": "ehp"
+    },
+    {
+      "ability": "rob",
+      "hp": 8,
+      "level": 2,
+      "name": "Rogue_Bat",
+      "p": 2,
+      "side": "R",
+      "tier": 2,
+      "trigger": "strike"
+    },
+    {
+      "ability": "split",
+      "hp": 12,
+      "level": 6,
+      "name": "Saboteur",
+      "p": 4,
+      "side": "U",
+      "tier": 2,
+      "trigger": "dealt"
+    },
+    {
+      "ability": "expose",
+      "hp": 10,
+      "level": 3,
+      "name": "Sensor",
+      "p": 3,
+      "side": "R",
+      "tier": 2,
+      "trigger": "strike"
+    },
+    {
+      "ability": "vitality",
+      "hp": 11,
+      "level": 4,
+      "name": "Surgeon",
+      "p": 3,
+      "side": "L",
+      "tier": 2,
+      "trigger": "dealt"
+    },
+    {
+      "ability": "ricochet",
+      "hp": 11,
+      "level": 4,
+      "name": "Taser",
+      "p": 3,
+      "side": "R",
+      "tier": 2,
+      "trigger": "strike"
+    },
+    {
+      "ability": "expose",
+      "hp": 10,
+      "level": 6,
+      "name": "Whistleblower",
+      "p": 3,
+      "side": "U",
+      "tier": 2,
+      "trigger": "dealt"
+    },
+    {
+      "ability": "shot",
+      "hp": 11,
+      "level": 5,
+      "name": "Wizard",
+      "p": 3,
+      "side": "U",
+      "tier": 2,
+      "trigger": "esummon"
+    },
+    {
+      "ability": "rob",
+      "hp": 11,
+      "level": 3,
+      "name": "Addict",
+      "p": 2,
+      "side": "U",
+      "tier": 3,
+      "trigger": "ehp"
+    },
+    {
+      "ability": "ricochet",
+      "hp": 13,
+      "level": 7,
+      "name": "Battery",
+      "p": 4,
+      "side": "R",
+      "tier": 3,
+      "trigger": "taken"
+    },
+    {
+      "ability": "bomb",
+      "hp": 11,
+      "level": 3,
+      "name": "Cursed",
+      "p": 3,
+      "side": "U",
+      "tier": 3,
+      "trigger": "dealt"
+    },
+    {
+      "ability": "shot",
+      "hp": 13,
+      "level": 7,
+      "name": "Enhancer",
+      "p": 4,
+      "side": "R",
+      "tier": 3,
+      "trigger": "esummon"
+    },
+    {
+      "ability": "reanimate",
+      "hp": 9,
+      "level": 2,
+      "name": "Famine",
+      "p": 2,
+      "side": "U",
+      "tier": 3,
+      "trigger": "adeath"
+    },
+    {
+      "ability": "shot",
+      "hp": 8,
+      "level": 2,
+      "name": "Gaffer",
+      "p": 2,
+      "side": "R",
+      "tier": 3,
+      "trigger": "adeath"
+    },
+    {
+      "ability": "break",
+      "hp": 14,
+      "level": 5,
+      "name": "King",
+      "p": 4,
+      "side": "U",
+      "tier": 3,
+      "trigger": "ashield"
+    },
+    {
+      "ability": "siphon",
+      "hp": 15,
+      "level": 4,
+      "name": "Leech",
+      "p": 3,
+      "side": "R",
+      "tier": 3,
+      "trigger": "ehp"
+    },
+    {
+      "ability": "siphon",
+      "hp": 9,
+      "level": 7,
+      "name": "Lilith",
+      "p": 2,
+      "side": "U",
+      "tier": 3,
+      "trigger": "ehp"
+    },
+    {
+      "ability": "cleanse",
+      "hp": 12,
+      "level": 4,
+      "name": "Mentalist",
+      "p": 3,
+      "side": "U",
+      "tier": 3,
+      "trigger": "ahp"
+    },
+    {
+      "ability": "vitality",
+      "hp": 13,
+      "level": 4,
+      "name": "Pediatrician",
+      "p": 4,
+      "side": "R",
+      "tier": 3,
+      "trigger": "asummon"
+    },
+    {
+      "ability": "shield",
+      "hp": 12,
+      "level": 5,
+      "name": "Pleader",
+      "p": 3,
+      "side": "L",
+      "tier": 3,
+      "trigger": "dealt"
+    },
+    {
+      "ability": "thorns",
+      "hp": 13,
+      "level": 5,
+      "name": "Rose",
+      "p": 3,
+      "side": "U",
+      "tier": 3,
+      "trigger": "ahp"
+    },
+    {
+      "ability": "plague",
+      "hp": 11,
+      "level": 3,
+      "name": "Rot",
+      "p": 3,
+      "side": "U",
+      "tier": 3,
+      "trigger": "dealt"
+    },
+    {
+      "ability": "reanimate",
+      "hp": 10,
+      "level": 2,
+      "name": "Ruin",
+      "p": 3,
+      "side": "U",
+      "tier": 3,
+      "trigger": "edeath"
+    },
+    {
+      "ability": "vitality",
+      "hp": 8,
+      "level": 2,
+      "name": "Sanctifier",
+      "p": 2,
+      "side": "L",
+      "tier": 3,
+      "trigger": "adeath"
+    },
+    {
+      "ability": "grow",
+      "hp": 13,
+      "level": 4,
+      "name": "Scavenger",
+      "p": 4,
+      "side": "R",
+      "tier": 3,
+      "trigger": "ahp"
+    },
+    {
+      "ability": "shield",
+      "hp": 10,
+      "level": 3,
+      "name": "Victim",
+      "p": 3,
+      "side": "U",
+      "tier": 3,
+      "trigger": "edeath"
+    },
+    {
+      "ability": "split",
+      "hp": 13,
+      "level": 8,
+      "name": "Vixen",
+      "p": 4,
+      "side": "R",
+      "tier": 3,
+      "trigger": "start"
+    },
+    {
+      "ability": "ricochet",
+      "hp": 13,
+      "level": 8,
+      "name": "Wire",
+      "p": 4,
+      "side": "R",
+      "tier": 3,
+      "trigger": "esummon"
+    },
+    {
+      "ability": "plague",
+      "hp": 10,
+      "level": 2,
+      "name": "Zombie_Bat",
+      "p": 2,
+      "side": "U",
+      "tier": 3,
+      "trigger": "ehp"
+    },
+    {
+      "ability": "break",
+      "hp": 14,
+      "level": 6,
+      "name": "Apostate",
+      "p": 4,
+      "side": "U",
+      "tier": 4,
+      "trigger": "eshield"
+    },
+    {
+      "ability": "grow",
+      "hp": 14,
+      "level": 5,
+      "name": "Balancer",
+      "p": 4,
+      "side": "U",
+      "tier": 4,
+      "trigger": "apower"
+    },
+    {
+      "ability": "siphon",
+      "hp": 16,
+      "level": 3,
+      "name": "Bloodthinner",
+      "p": 4,
+      "side": "U",
+      "tier": 4,
+      "trigger": "ehp"
+    },
+    {
+      "ability": "shot",
+      "hp": 14,
+      "level": 6,
+      "name": "Director",
+      "p": 4,
+      "side": "R",
+      "tier": 4,
+      "trigger": "adebuff"
+    },
+    {
+      "ability": "ricochet",
+      "hp": 14,
+      "level": 6,
+      "name": "Equalizer",
+      "p": 4,
+      "side": "U",
+      "tier": 4,
+      "trigger": "edebuff"
+    },
+    {
+      "ability": "bone",
+      "hp": 15,
+      "level": 9,
+      "name": "Harbinger",
+      "p": 4,
+      "side": "U",
+      "tier": 4,
+      "trigger": "dealt"
+    },
+    {
+      "ability": "strength",
+      "hp": 14,
+      "level": 6,
+      "name": "Inciter",
+      "p": 4,
+      "side": "U",
+      "tier": 4,
+      "trigger": "asummon"
+    },
+    {
+      "ability": "reanimate",
+      "hp": 14,
+      "level": 6,
+      "name": "Morbid",
+      "p": 4,
+      "side": "U",
+      "tier": 4,
+      "trigger": "strike"
+    },
+    {
+      "ability": "cleanse",
+      "hp": 14,
+      "level": 5,
+      "name": "Pathologist",
+      "p": 4,
+      "side": "R",
+      "tier": 4,
+      "trigger": "edeath"
+    },
+    {
+      "ability": "plague",
+      "hp": 12,
+      "level": 3,
+      "name": "Plague_Doctor",
+      "p": 3,
+      "side": "U",
+      "tier": 4,
+      "trigger": "esummon"
+    },
+    {
+      "ability": "plague",
+      "hp": 12,
+      "level": 3,
+      "name": "Rat",
+      "p": 3,
+      "side": "R",
+      "tier": 4,
+      "trigger": "adeath"
+    },
+    {
+      "ability": "treant",
+      "hp": 15,
+      "level": 7,
+      "name": "Spore",
+      "p": 4,
+      "side": "U",
+      "tier": 4,
+      "trigger": "taken"
+    },
+    {
+      "ability": "split",
+      "hp": 14,
+      "level": 9,
+      "name": "Trickster",
+      "p": 4,
+      "side": "R",
+      "tier": 4,
+      "trigger": "esummon"
+    }
+  ],
+  "keep_life_on_draw": true,
+  "life_every": 5,
+  "lives": 4,
+  "max_abilities": 3,
+  "max_side": 7,
+  "offers": [
+    3,
+    4,
+    4,
+    5
+  ],
+  "reaction": "normal",
+  "reroll": 1,
+  "rules_version": 3,
+  "sell": 1,
+  "stack": 2,
+  "summon_at": "front",
+  "team_size": 5,
+  "tiers": [
+    1,
+    3,
+    5,
+    7
+  ],
+  "triggers": {
+    "adeath": {
+      "line": "An ally dies",
+      "name": "Ally Death",
+      "sides": {
+        "L": "ally",
+        "R": "source",
+        "U": "self"
+      },
+      "source": "hp",
+      "where": "any"
+    },
+    "adebuff": {
+      "line": "An ally gains a debuff",
+      "name": "Ally Gains Debuff",
+      "sides": {
+        "R": "source",
+        "U": "same"
+      },
+      "source": "debuff",
+      "where": "any"
+    },
+    "ahp": {
+      "line": "An ally gains HP",
+      "name": "Ally Gains HP",
+      "sides": {
+        "R": "source",
+        "U": "same"
+      },
+      "source": "hp",
+      "where": "any"
+    },
+    "apower": {
+      "line": "A neighbour gains power",
+      "name": "Adjacent Ally Gains Power",
+      "sides": {
+        "L": "same",
+        "R": "source",
+        "U": "self"
+      },
+      "source": "power",
+      "where": "near"
+    },
+    "ashield": {
+      "colour": "pink",
+      "line": "A neighbour gains Shield",
+      "name": "Adjacent Ally Gains Shield",
+      "sides": {
+        "L": "same",
+        "R": "source",
+        "U": "self"
+      },
+      "source": "shield",
+      "where": "near"
+    },
+    "asummon": {
+      "line": "An ally arrives",
+      "name": "Ally Summoned",
+      "sides": {
+        "R": "source",
+        "U": "same"
+      },
+      "source": "hp",
+      "where": "any"
+    },
+    "dealt": {
+      "line": "A neighbour deals damage",
+      "name": "Adjacent Ally Deals Damage",
+      "sides": {
+        "L": "source",
+        "U": "enemy"
+      },
+      "source": "damage",
+      "where": "near"
+    },
+    "edeath": {
+      "line": "An enemy dies",
+      "name": "Enemy Death",
+      "sides": {
+        "R": "source",
+        "U": "self"
+      },
+      "source": "hp",
+      "where": "any"
+    },
+    "edebuff": {
+      "line": "An enemy gains a debuff",
+      "name": "Enemy Gains Debuff",
+      "sides": {
+        "R": "source",
+        "U": "same"
+      },
+      "source": "debuff",
+      "where": "any"
+    },
+    "ehp": {
+      "line": "An enemy gains HP",
+      "name": "Enemy Gains HP",
+      "sides": {
+        "R": "source",
+        "U": "same"
+      },
+      "source": "hp",
+      "where": "any"
+    },
+    "eshield": {
+      "colour": "pink",
+      "line": "An enemy gains Shield",
+      "name": "Enemy Gains Shield",
+      "sides": {
+        "R": "source",
+        "U": "same"
+      },
+      "source": "shield",
+      "where": "any"
+    },
+    "esummon": {
+      "line": "An enemy arrives",
+      "name": "Enemy Summoned",
+      "sides": {
+        "R": "source",
+        "U": "same"
+      },
+      "source": "hp",
+      "where": "any"
+    },
+    "start": {
+      "line": "The fight begins",
+      "name": "Battle Start",
+      "sides": {
+        "L": "ally",
+        "R": "enemy",
+        "U": "self"
+      },
+      "source": null,
+      "where": "any"
+    },
+    "strike": {
+      "line": "I strike",
+      "name": "Strike",
+      "sides": {
+        "R": "same",
+        "U": "self"
+      },
+      "source": "power",
+      "where": "any"
+    },
+    "taken": {
+      "line": "I survive a hit",
+      "name": "Damage Taken",
+      "sides": {
+        "R": "source",
+        "U": "self"
+      },
+      "source": "damage",
+      "where": "any"
+    }
+  },
+  "unit_triggers_per_turn": 0,
+  "words": {
+    "ally": "random ally",
+    "enemy": "random enemy",
+    "front": "front enemy",
+    "same": "same target",
+    "self": "self",
+    "skeleton": "Skeleton",
+    "source": "source",
+    "treant": "Treant"
+  }
+}

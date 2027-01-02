@@ -17,10 +17,18 @@ node alchemy/serve.mjs alchemy/out/host 8931   # that site on this machine
 ```
 The 90-hero site also needs the [portrait and browser tools](first-pool/RUN.md#short-route-to-the-playable-pages). It regrows the playing tower from field 853000. Both site commands replace `alchemy/out/host`. Private trial directories cannot be used as release inputs. The site gallery is `heroes.html`.
 
-After approval, `alchemy/deploy.sh` puts the staged site online and verifies the files. Run `node alchemy/first-pool/site.mjs --live` from the same checkout to verify the 90-hero release in a fresh browser profile.
+**Current playtest.** Maks requested immediate deployment of playable changes on 30 December 2026. Use the second 90. The commands above for older pools replace the staging directory, so build the current version last. Run the [playtest checks](second-playtest/README.md#build-and-check) and verify the game, saves and gallery on the live site.
+
+```sh
+bash alchemy/build.sh play host second-90
+bash alchemy/deploy.sh
+node alchemy/first-pool/site.mjs --second --live
+```
 
 ## Play
 Open the page. It keeps the run, also after closing. Drag to buy, order, fuse and sell. **Space** fights or pauses, **R** rerolls, **M** mutes, **F** shows the speed. `#seed=7` starts a certain run.
+
+When fusing, inspect the combined abilities first. Swap the trigger if there are two different ones. Tap **×** to put both units back or **✓** to keep the fusion. Matching triggers still give you this choice. Stacking a matching ability happens immediately.
 
 ## Look at every hero, try other numbers
 The gallery (`/heroes` on the site) shows all heroes as the shop shows them, by tier, House, trigger or ability, with filters, sorting and who wakes whom. Every number, trigger, direction and ability can be changed there, and the rules too. **Play with these** opens the game with the changes (`#tune=…`, a run of its own). **Copy for the chat** writes them down for an agent, who puts them into `content.json`. Nothing changes for other players.

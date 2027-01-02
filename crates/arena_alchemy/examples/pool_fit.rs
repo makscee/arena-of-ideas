@@ -61,6 +61,25 @@ fn loss(grid: &[Vec<Pair>], trim: bool) -> f64 {
     }
     result
 }
+// Prefer varied timing among the starters likely to be picked. Equal-power
+// mirrors can be unavoidable, so also penalize concentration on one opener.
+// This is only an opening screen. Full runs measure every resulting trade-off.
+fn spread_loss(grid: &[Vec<Pair>]) -> f64 {
+    let n = grid.len() as f64;
+    let rate = |row: &Vec<Pair>| row.iter().map(|m| m.points).sum::<u32>() as f64 / (4. * n);
+    let mut result = 0.;
+    let rates: Vec<_> = grid.iter().map(rate).collect();
+    for (i, row) in grid.iter().enumerate() {
+        let edge = (rates[i] - 0.5).abs();
+        result += n * (32. * edge.powi(2) + 360. * (edge - 0.25).max(0.).powi(2));
+        for (j, m) in row.iter().enumerate() {
+            let priority = 0.35 + 2.6 * rates[i] * rates[j];
+            result += priority * f64::from(110 * m.draws + 42 * m.fast + 2 * m.slow + 80 * m.miss)
+                + 0.08 * f64::from(m.peak);
+        }
+    }
+    result
+}
 fn max_level(u: &Unit) -> u32 {
     if u.nodes[0].ability == Ability::Expose {
         2
@@ -72,7 +91,16 @@ fn max_level(u: &Unit) -> u32 {
 }
 fn main() {
     let dir = PathBuf::from(std::env::args().nth(1).unwrap());
-    let trim = std::env::args().nth(2).as_deref() == Some("--trim");
+    let mode = std::env::args().nth(2).unwrap_or_default();
+    let trim = mode == "--trim";
+    let spread = mode == "--spread";
+    let score = |grid: &[Vec<Pair>]| {
+        if spread {
+            spread_loss(grid)
+        } else {
+            loss(grid, trim)
+        }
+    };
     let path = dir.join("unfitted.json");
     let mut raw: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
@@ -102,10 +130,16 @@ fn main() {
         .nth(3)
         .map_or(421048, |s| s.parse().unwrap());
     let mut rng = Rng(seed);
-    let mut cost = loss(&grid, trim);
+    let mut cost = score(&grid);
     let mut best = (cost, units.clone());
     let mut history = vec![cost];
-    let rounds = n * if trim { 480 } else { 160 };
+    let rounds = n * if spread {
+        640
+    } else if trim {
+        480
+    } else {
+        160
+    };
     for step in 0..rounds {
         let i = rng.index(n);
         let before = units[i].clone();
@@ -120,8 +154,9 @@ fn main() {
             continue;
         }
         update(&c, &units, &mut grid, i);
-        let next = loss(&grid, trim);
-        let temp = 0.1 + 12. * (1. - step as f64 / rounds as f64).powi(2);
+        let next = score(&grid);
+        let temp =
+            0.1 + (if spread { 65. } else { 12. }) * (1. - step as f64 / rounds as f64).powi(2);
         if next < cost || (rng.draw() as f64 / u32::MAX as f64) < ((cost - next) / temp).exp() {
             cost = next;
             if cost < best.0 {
@@ -141,7 +176,7 @@ fn main() {
     }
     let content = serde_json::to_string_pretty(&raw).unwrap();
     let fitted = Content::load_trial(&content).unwrap();
-    let info = json!({"rules_version":2,"original":c.fingerprint(),"fingerprint":fitted.fingerprint(),"seed":seed,"rounds":rounds,"improvements":history});
+    let info = json!({"rules_version":c.rules_version,"original":c.fingerprint(),"fingerprint":fitted.fingerprint(),"seed":seed,"rounds":rounds,"improvements":history});
     fs::write(dir.join("fit.json"), info.to_string()).unwrap();
     fs::write(dir.join("content.json"), content).unwrap();
 }

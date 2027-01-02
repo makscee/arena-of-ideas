@@ -1,7 +1,7 @@
 # Paired audit, format 1
 
 Run after [pool_eval](../pool_eval/FORMAT.md), using a second, independently grown
-native v2 tower for the **same content**. Keep the second field out of play and tuning.
+native v2 or v3 tower for the **same content**. Keep the second field out of play and tuning.
 
 ```sh
 cargo build --locked --release -p arena_alchemy --example pool_pairs
@@ -26,15 +26,16 @@ and the final state. A mismatch fails the audit.
   Use the screening group to nominate rivals and edits. Measure their effects
   on the checking group. Report sample sizes since late floors can have few teams.
 * `actions` compares stack, fuse, wide (buy onto the field), reroll and pass
-  (bank the entire remainder). Sample shop entry and, if initially full, the
+  (end shopping now). Sample shop entry and, if initially full, the
   first later open team slot in that visit. Require at least two non-pass
   options. Test all distinct offers for a wide buy, one direct stack per
   compatible offer, and representative legal owned stacks and fusions.
   Reroll requires enough gold left to make a purchase. Give both branches the
   same independent, visible-only greedy follow-up shopper. Pay actual costs,
-  carry leftover gold and frozen offers, and score the fraction of possible wins
+  carry frozen offers across floors, and score the fraction of possible wins
   in this fight and the next. Count a missed second fight as zero, use one fight
-  on the last floor. This short horizon values saving but misses long-term plans.
+  on the last floor. In v2 the remainder carries to the next shop. In v3
+  it expires, including income from sales. The native transition handles both.
   It is a comparison of feasible lines under one continuation policy, not an
   optimal-play estimate.
 * For each category select its representative and best competing category by
@@ -123,17 +124,22 @@ The bounds describe within-field uncertainty conditional on this tower.
   in generation order. Rival classes in order are wide, stack, fuse, reroll,
   pass. These comparisons do not enumerate bench purchases or sales.
 * On each follow-up visit, including the rest of the current one, field
-  reserves, then prefer field purchases, then strong direct stacks. If blocked,
+  reserves, then prefer field purchases, then strong direct stacks. In v3
+  the engine promotes the first waiting unit automatically at the instant a
+  vacancy opens. The merge rank includes that unit and no manual drag follows. If blocked,
   allow one fusion to free a slot and one paid reroll. The forced first move
-  is separate. A banked visit ends immediately. Rank a board by twice power
+  is separate. A pass ends the visit immediately. Rank a board by twice power
   plus HP plus twice node levels, four per potential link, plus a timing
   bonus per node (5 for Start, 6 for front Strike or Taken, 3 for either
   death listener, 1 otherwise). No opponent enters this rank.
 * `heroes[name]` has one record per roster identity, including zero coverage.
   Each offer slot is an opportunity, even with repeated names.
-  `buy_minus_bank` banks all gold in the control. `buy_minus_skip` and
+  The pass comparison is `buy_minus_bank` in v2 and `buy_minus_pass` in v3.
+  The report declares `pass` as `bank_remainder` or `end_visit`, respectively,
+  plus the `gold_carries` boolean. `remaining_gold_sum` always measures unspent
+  gold at this fight, even when it expires. `buy_minus_skip` and
   `stack_minus_skip` remove just this offer for the control's continuation,
-  leaving the price unspent and other offers intact. `buy_minus_other_buy`,
+  leaving the price available during this visit and other offers intact. `buy_minus_other_buy`,
   `buy_minus_stack` and `buy_minus_fuse` compare against the corresponding
   screen winner when present. Both continuations can converge on the same team.
 * `route_counters[ability][tag]` averages immediate buy-minus-skip margins
@@ -145,7 +151,7 @@ The bounds describe within-field uncertainty conditional on this tower.
 
 ### Deployed boards
 
-* `building.swing10` divided by `fused_units` is the primary fraction.
+* `building.swing10` divided by `fused_units` is the historical unrestricted fraction.
   `swing10_pct.mean_pp` gives its percentage. `screened` records checking
   margins for units with a nominated edit. Screening direction must be nonzero
   and agree with checking for a swing. Only checking needs to reach 10 points.
@@ -181,3 +187,15 @@ The bounds describe within-field uncertainty conditional on this tower.
   contexts. `small_context_flip` is weaker. A `tempting_mistake` matches a
   logged first move with a deficit of at least 10 points under this continuation.
   It does not evaluate the rest of the player's actual purchase sequence.
+
+### Additional second-playtest comparisons
+
+All three wiring fractions use **every first-deployed fused set** as denominator. The added comparisons run on v2 and v3. They leave the historical nominations, `swing10`, `aligned_swing10` and context diagnostics intact.
+
+* `building.aligned_verified_swing10` rechecks only the original aligned successes against observed effects, without trying a replacement. `aligned_rejected_inactive` and `aligned_rejected_wrong_side` count failures and can overlap. `aligned_verified_swing10_pct` includes the non-nominated units as zeroes.
+* `building.sensible` is a separate comparison. From the deployed unit try up to two legal ability drags. Also try the other trigger via the engine's actual swap immediately before the last seal, carrying later level increases by key and replacing subsequent wiring edits with up to two drags. Keep purchase, position, level and all other units fixed. Deduplicate identical ordered node layouts per trigger. Require the deployed and final alternative layouts to match printed preferences and exclude unavailable Battle Start Source branches. Intermediate drags may be necessary to make room.
+* `options` counts eligible alternatives. `nominated` counts units with one or more options. Nominate the largest absolute screening departure from the actual board, retaining the first encountered tie. Both initiatives of every checking opponent score. Require **every node** of the focused unit to change something at least once on each layout across the checking panel. Require no positive effect by any of those nodes on the wrong side, using the [same impact and recipient tests](../pool_effects/FORMAT.md) as combat replay. A shot must land. A sacrifice alone does not qualify as a hit. Zero theft and zero conversions do not count as effects. Break may take either side's Shield. When Source could change sides, inspect every replay. For fixed-side targets, event inspection can stop once all nodes have worked. `wrong_side` and `inactive` are overlapping rejection counts. A rejected nomination is final.
+* `verified` counts remaining pairs. Their alternative-minus-deployed margins are in `screened`. Count a `swing10` only if checking repeats the screening sign by 10 points or more. `better10` and `worse10` partition those successes. Read `swing10_pct.mean_pp` as a percentage of all first deployments, including failures and units with no alternatives.
+* For verified pairs with a neighbour, repeat both layouts after the same adjacent drag as the historical context check. Record a failed target or activity check in `context_rejected`. The remaining `context_pairs` include ties. `context_flips`, `context_flips10` and `context_flip_pct` use the historical sign and threshold conventions. Nothing is re-selected after changing position. `examples.sensible_better`, `sensible_worse` and `sensible_context_flip` include the alternative unit, drag sequence and optional historical seal index.
+
+These checks measure sensitivity to accessible edits. A legal, effective chain may still be a poor strategic choice. The test does not estimate a player's ability to predict the better arrangement.

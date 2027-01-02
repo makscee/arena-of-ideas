@@ -11,7 +11,7 @@ use super::score::proudest;
 use super::sound::{Ear, Track};
 use super::table::*;
 use super::yard::Best;
-use arena_alchemy::{Action, Opponent, Run, Tower, Winner};
+use arena_alchemy::{Action, Opponent, Run, Tower};
 use bevy_egui::egui::*;
 use serde::{Deserialize, Serialize};
 
@@ -23,7 +23,7 @@ struct Fight {
     film: Film,
     player: Player,
     begins: f32,
-    won: bool,
+    outcome: Outcome,
     best: Best,
     track: Track,
 }
@@ -36,7 +36,7 @@ struct Save {
     /// The floors that runs in this browser have put on top.
     top: Vec<Vec<Opponent>>,
     best: Best,
-    path: Vec<bool>,
+    path: Vec<Outcome>,
 }
 pub struct Game {
     pub table: Table,
@@ -82,18 +82,56 @@ impl Game {
         }
         let dt = (now - self.now.unwrap_or(now)).clamp(0., 0.05) as f32;
         self.now = Some(now);
+        // These are commands from the confirmed restart and the open menu,
+        // never shortcuts. Do not let gestures pass through a closing panel.
+        let restart = keys.contains('x');
+        if restart {
+            self.fight = None;
+            self.debt = 0.;
+            self.hand.down = false;
+            self.table.hand = self.hand;
+            self.again();
+        } else if keys.contains('q') {
+            // The browser owns the pointer here. Keep the actual grip untouched:
+            // a release can still be queued behind a newly opened menu.
+            let (hand, table_hand) = (self.hand.at, self.table.hand.at);
+            self.hand.at = pos2(-999., -999.);
+            self.table.hand.at = self.hand.at;
+            if self.fight.as_ref().is_some_and(|f| self.table.t >= f.begins) {
+                self.fight(s, 0., false, true, "");
+            } else {
+                (self.said, self.bad) = draw_table(&self.table, s);
+            }
+            (self.hand.at, self.table.hand.at) = (hand, table_hand);
+            if page::gameAsked() {
+                self.report();
+            }
+            return;
+        }
+        let (events, keys) = if restart { (&[][..], "") } else { (events, keys) };
         // Only the last of several moves counts, but every press and release does, right where it happened.
         let mut hands: Vec<Hand> = vec![];
         let mut fixed = true;
         let mut down = self.hand.down;
+        let mut origin = self.hand.at;
+        let mut moved_or_lost = false;
         for e in events.chunks_exact(3) {
             let h = Hand { at: pos2(e[0], e[1]), down: e[2] > 0., lost: e[2] < 0. };
             let turn = h.down != down;
+            if turn && h.down {
+                origin = h.at;
+                moved_or_lost = false;
+            }
+            // Keep the first move past the tap threshold too. A drag out and
+            // back between two frames should never turn into a field click.
+            let crossed = down && !moved_or_lost && h.at.distance(origin) >= DRAG_DISTANCE;
+            moved_or_lost |= crossed || h.lost;
+            let keep = turn || crossed;
             match hands.last_mut() {
-                Some(l) if !turn && !fixed => *l = h,
+                Some(l) if !keep && !fixed => *l = h,
                 _ => hands.push(h),
             }
-            fixed = turn;
+            fixed = keep;
             down = h.down;
         }
         if hands.is_empty() {
@@ -102,7 +140,7 @@ impl Game {
         let click = hands.iter().fold((self.hand.down, false), |a, h| (h.down, a.1 || h.down && !a.0)).1;
         self.hand = *hands.last().unwrap();
         if self.fight.as_ref().is_some_and(|f| self.table.t >= f.begins) {
-            self.fight(s, dt, click, keys);
+            self.fight(s, dt, click, moved_or_lost, keys);
         } else {
             for k in keys.chars() {
                 match k {
@@ -143,7 +181,7 @@ impl Game {
         let (mut best, mut path) = (self.table.best.clone(), self.table.path.clone());
         if let Some(f) = &self.fight {
             best = f.best.clone();
-            path.push(f.won);
+            path.push(f.outcome);
         }
         let s = Save { data: self.data.clone(), run: self.table.run.clone(), top: self.table.tower.floors[self.base..].to_vec(), best, path };
         if let Ok(s) = serde_json::to_string(&s) {
@@ -180,7 +218,7 @@ impl Game {
                 return;
             }
         };
-        let won = fought.winner == Winner::A;
+        let outcome = Outcome::from(fought.winner);
         if page::gameAsked() {
             page::gameTrace(&serde_json::to_string(&fought).expect("fight trace"));
         }
@@ -197,7 +235,7 @@ impl Game {
         // Local replays can also clear the defending side. There is no film for a zero-turn result.
         if team.is_empty() || foes.is_empty() {
             // Nobody to send: the floor is lost where they stand.
-            return tb.back(won);
+            return tb.back(outcome);
         }
         let b = view::battle_in(tb.replay.as_deref().unwrap_or_else(|| rules()), &fought, [&team, &foes]);
         let mut best = tb.best.clone();
@@ -214,32 +252,34 @@ impl Game {
         show.base = begins;
         show.phases = team.iter().enumerate().map(|(i, u)| (format!("A{}", i + 1), clock_of(&u.id.to_string()) - tb.unit(&u.id.to_string()).map_or(0., |u| u.lag))).collect();
         tb.enter(show, &foes);
-        self.fight = Some(Fight { film, player: Player::new(self.twice), begins, won, best, track });
+        self.fight = Some(Fight { film, player: Player::new(self.twice), begins, outcome, best, track });
     }
-    fn fight(&mut self, s: &mut Stage, dt: f32, click: bool, keys: &str) {
+    fn fight(&mut self, s: &mut Stage, dt: f32, click: bool, moved_or_lost: bool, keys: &str) {
         let f = self.fight.as_mut().unwrap();
         let end = f.film.show.end;
         f.player.keys(keys, &f.film);
         let was = f.player.at;
-        self.bad = f.film.play(s, &mut f.player, Input { pointer: Some(self.hand.at), click, down: self.hand.down, dt });
+        self.bad = f.film.play(s, &mut f.player, Input { pointer: Some(self.hand.at), click, down: self.hand.down, dt, moved_or_lost });
         self.twice = f.player.twice;
         // Whoever skips hears how it ended, not everything in between at once.
         let now = f.player.at;
         let from = if f.player.skipped { end - 1.2 } else if f.player.jumped { now } else { was };
-        self.ear.hear(f.track.between(from, now), if f.player.paused || now > end + 1. { 0.3 } else { 1. }, f.track.strain(now));
+        let tap = f.player.tap_sound.map(|x| super::yard::Cry { kind: "step", gain: 0.7, pitch: 0., x });
+        self.ear.hear(f.track.between(from, now).chain(tap.iter()), if f.player.paused || now > end + 1. { 0.3 } else { 1. }, f.track.strain(now));
         cursor(&Pen::new(Cam { shift: Vec2::ZERO, zoom: 1., about: Pos2::ZERO }, s), self.hand.at, if self.hand.down { 0.84 } else { 1. });
         if f.player.home {
             self.table.t = f.begins + f.player.at;
             self.table.hand = self.hand;
             let f = self.fight.take().unwrap();
             self.table.best = f.best;
-            self.table.leave(&f.film.show, end, f.won);
+            self.table.leave(&f.film.show, end, f.outcome);
             self.debt = 0.;
             self.kept = None;
         }
     }
     fn report(&self) {
         let mut v = self.table.state();
+        v["price"] = self.table.price().into();
         v["record"] = self.table.best.hit.into();
         v["said"] = self.said.clone().into();
         v["bad"] = self.bad.clone().into();

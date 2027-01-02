@@ -10,29 +10,30 @@ export function arrows(sides,placed){
  const blocked={L:'R',R:'L'}[placed];
  return Object.keys(WAY).filter(d=>sides[d]&&d!==blocked).map(d=>[d,sides[d]])}
 export function label(c,ui,part,who){
- if(c.rules_version===2)return c.words[who];
+ if(c.rules_version>=2)return c.words[who];
  return (ui.whom[part+':'+who]||ui.whom[who])[0]}
 
 /** Ordinary events for shop offers (Trigger::target_side). In battle the actual giver can be on either side. */
 export function enemyTarget(trigger,who){
- if(who==='same')return ['strike','dealt','esummon','eshield'].includes(trigger);
- if(who==='source')return ['taken','adeath','esummon','eshield'].includes(trigger);
+ if(who==='same')return ['strike','dealt','esummon','eshield','ehp','edebuff'].includes(trigger);
+ if(who==='source')return ['taken','adeath','esummon','eshield','ehp','adebuff'].includes(trigger);
  return foe(who)}
 export function startingArrows(c,trigger,ability){
  const t=c.triggers[trigger],a=c.abilities[ability];
  if(!t||!a||t.colour&&t.colour!==a.colour)return [];
- if(c.rules_version!==2)return arrows(t.sides);
+ if(!(c.rules_version>=2))return arrows(t.sides);
  if(trigger==='start'&&ability==='reanimate')return [];
  return arrows(t.sides).filter(([,who])=>a.likes==='any'||a.likes===(enemyTarget(trigger,who)?'foe':'us'))}
 
 /** The first ability's value. A strike is the only nonzero event known from the printed stats. */
 export function sum(c,h){
  const d=c.triggers[h.trigger];
- if(c.rules_version===2){
+ if(c.rules_version>=2){
   const extra={break:'Shield taken',siphon:'extra HP taken',bone:'HP sacrificed'}[h.ability];
   const source={start:'0',strike:'power ('+h.p+')',dealt:'damage dealt',taken:'damage taken',
    asummon:'new ally HP',esummon:'new enemy HP',adeath:'max HP at death',edeath:'max HP at death',
-   ashield:'Shield gained',eshield:'Shield gained',apower:'power gained',ahp:'HP gained'}[h.trigger];
+   ashield:'Shield gained',eshield:'Shield gained',apower:'power gained',ahp:'HP gained',ehp:'HP gained',
+   adebuff:'debuff added',edebuff:'debuff added'}[h.trigger];
   const known=h.trigger==='strike'?h.p:h.trigger==='start'?0:null;
   return source+' + '+h.level+(extra?' + '+extra:'')+(known!==null&&!extra?' = '+Math.min(1e9,known+h.level):'')}
  const [a,b]=d.mult,by=a===b?'':' '+times(d.mult);
@@ -47,15 +48,17 @@ function trialSets(ability,who,trigger){
  const sure=[],maybe=[],enemy=enemyTarget(trigger,who);
  const nearby=!(who==='same'&&['asummon','ashield','apower'].includes(trigger)||who==='source'&&trigger==='dealt');
  const gain=who==='self'?sure:maybe;
+ if(['plague','bomb','expose','siphon'].includes(ability))
+  (ability==='siphon'?maybe:sure).push(enemy?'edebuff':'adebuff');
  switch(ability){
   case 'treant':sure.push('asummon');break;
   case 'reanimate':maybe.push('asummon');break;
   case 'shield':if(enemy)sure.push('eshield');else if(nearby)gain.push('ashield');break;
   case 'strength':case 'grow':
    if(!enemy&&nearby)gain.push('apower');
-   if(!enemy&&ability==='grow')sure.push('ahp');break;
-  case 'vitality':if(!enemy)sure.push('ahp');break;
-  case 'cleanse':if(!enemy)maybe.push('ahp');break;
+   if(ability==='grow')sure.push(enemy?'ehp':'ahp');break;
+  case 'vitality':sure.push(enemy?'ehp':'ahp');break;
+  case 'cleanse':maybe.push(enemy?'ehp':'ahp');break;
   case 'rob':maybe.push('ahp','ashield','apower');break;
   case 'shot':case 'split':case 'ricochet':sure.push('dealt');maybe.push('edeath');break;
   case 'bone':maybe.push('dealt','edeath','adeath');break;
@@ -66,7 +69,7 @@ function trialSets(ability,who,trigger){
  return {sure,maybe}}
 /** Triggers one ability can set off in the units beside it, and whether that depends on the outcome. */
 export function sets(c,ability,who,trigger){
- if(c.rules_version===2)return trialSets(ability,who,trigger);
+ if(c.rules_version>=2)return trialSets(ability,who,trigger);
  const f=foe(who),sure=[],maybe=[],mine=c.triggers.edeath.where==='kill';
  if(ability==='bone')sure.push('dealt'),maybe.push('ehurt','edeath','adeath');
  if(['shot','split','ricochet'].includes(ability)){if(f)sure.push('dealt'),maybe.push('ehurt','edeath');else{maybe.push('adeath');if(who!=='self'||ability==='split')maybe.push('taken')}}
@@ -91,14 +94,14 @@ export const wokenBy=(c,h)=>c.heroes.filter(x=>x.name!==h.name).flatMap(x=>{cons
 export function tuned(base,t){
  const c=structuredClone(base);
  for(const h of c.heroes)Object.assign(h,t.heroes?.[h.name]);
- if(base.rules_version===2)return c;
+ if(base.rules_version>=2)return c;
  for(const[k,v]of Object.entries(t.triggers||{}))if(c.triggers[k])Object.assign(c.triggers[k],v);
  for(const[k,v]of Object.entries(t.rules||{}))if(k in c)c[k]=v;
  return c}
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 /** Sets one value. Back at the shipped one, the change is gone. */
 export function change(base,t,kind,name,field,value){
- if(base.rules_version===2&&kind!=='heroes')return t;
+ if(base.rules_version>=2&&kind!=='heroes')return t;
  t=structuredClone(t);
  if(kind==='rules'){(t.rules||={})[name]=value;if(same(base[name],value))delete t.rules[name]}
  else{const was=kind==='heroes'?base.heroes.find(h=>h.name===name):base[kind][name],o=((t[kind]||={})[name]||={});o[field]=value;if(same(was[field],value))delete o[field];if(!Object.keys(o).length)delete t[kind][name]}
@@ -121,12 +124,12 @@ export function settle(base,t){let out={};
  for(const[n,o]of Object.entries(t.heroes||{})){
   const hero=base.heroes.find(h=>h.name===n);
   if(!hero||!o)continue;
-  if(base.rules_version===2){
+  if(base.rules_version>=2){
    const h={...hero,...o};
    if(!startingArrows(base,h.trigger,h.ability).some(([d])=>d===h.side))continue;
    if(![h.p,h.hp,h.level,h.tier].every(v=>Number.isInteger(v)&&v>0&&v<=1e9)||h.tier>TIERS.length)continue}
   for(const[f,v]of Object.entries(o))if(['p','hp','level','tier','trigger','side','ability'].includes(f))out=change(base,out,'heroes',n,f,v)}
- if(base.rules_version===2){
+ if(base.rules_version>=2){
   // Undoing a promotion can otherwise leave no opening offer. Recover one
   // original starter without discarding unrelated edits.
   if(!base.heroes.some(h=>(out.heroes?.[h.name]?.tier??h.tier)===1)){

@@ -1,0 +1,42 @@
+{
+  "fingerprint": "97fa8b0c2e130079",
+  "sha256": "cb5cfae2c537fc478cd0d653e689ea65bc5a0aaa0986e9f0958f9ac94afda461",
+  "development": "repair",
+  "rules_version": 3,
+  "confirmation": [
+    1226100,
+    1226105
+  ],
+  "panel_offset": 2000,
+  "starts": 256,
+  "paired_starts": 64,
+  "public_field": 853000,
+  "phase": "reserve",
+  "development_scores": {
+    "simple": 4.297,
+    "careful": 17.968,
+    "rollout": 31.933,
+    "fortress": 22.949,
+    "berserk": 29.199,
+    "grove": 23.242,
+    "plague": 33.398,
+    "gunline": 20.996,
+    "sacrifice": 24.707,
+    "lifeblood": 44.238,
+    "death": 34.472,
+    "ally_death": 37.305,
+    "simple_floor": 5.982,
+    "careful_floor": 7.633,
+    "rollout_floor": 8.664,
+    "wake2": 0.0,
+    "wake3": 31.738,
+    "wake4": 65.43,
+    "wake5": 81.445,
+    "draw": 2.761,
+    "fast": 1.196,
+    "spent": 15.141,
+    "turns": 5.565,
+    "used": 90,
+    "top": 34.56
+  }
+}

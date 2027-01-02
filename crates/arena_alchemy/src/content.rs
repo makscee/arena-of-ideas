@@ -14,7 +14,7 @@ macro_rules! names {
 }
 names!(Ability: Shot,Ricochet,Split,Shield,Reanimate,Treant,Expose,Heal,Vitality,Bone,Bomb,Plague,Strength,Siphon,Rob,Thorns,Blessing,Grow,
     Y0,Y1,Y2,Y3,Y4,Y5,Y6,Y7,Y8,Y9,Y10,Y11,Y12,Y13,Y14,Y15,Y16,Y17,Y18,Y19,Y20,Y21,Y22,Y23,Cleanse,Break);
-names!(Trigger: Start,Strike,Dealt,Taken,Asummon,Esummon,Adeath,Edeath,Ashield,Ahp,Apower,Eshield,Ehurt,Emark,Eplague,Drink,Anydeath,Arob,
+names!(Trigger: Start,Strike,Dealt,Taken,Asummon,Esummon,Adeath,Edeath,Ashield,Ahp,Apower,Eshield,Ehp,Adebuff,Edebuff,Ehurt,Emark,Eplague,Drink,Anydeath,Arob,
     X0,X1,X2,X3,X4,X5,X6,X7,X8,X9,X10,X11,X12,X13,X14,X15,X16,X17,X18,X19,X20,X21,X22,X23);
 names!(Where: Any,Near,Front,Kill);
 // Triggers and abilities made of data, for content nobody wrote code for (X and Y above).
@@ -78,7 +78,7 @@ pub enum Reaction {
     Split,
 }
 names!(SummonAt: Front,Back);
-names!(Source: Power,Hp,Damage,Shield);
+names!(Source: Power,Hp,Damage,Shield,Debuff);
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Side {
     #[serde(rename = "U")]
@@ -400,6 +400,9 @@ pub struct Content {
     pub reroll: u32,
     pub sell: u32,
     pub lives: u32,
+    /// Omitted by the original towers, where a tie still cost a heart.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_life_on_draw: bool,
     /// Reaching a floor this divides banks a life.
     pub life_every: usize,
     pub floors: usize,
@@ -442,8 +445,8 @@ impl Content {
 
     fn load_for(json: &str, trial: bool) -> RulesResult<Self> {
         let c: Self = serde_json::from_str(json).map_err(|e| format!("content: {e}"))?;
-        if trial && c.rules_version != 2 {
-            return Err("trial requires explicit rules_version 2".into());
+        if trial && !matches!(c.rules_version, 2 | 3) {
+            return Err("trial requires explicit rules_version 2 or 3".into());
         }
         c.check_fields(json)?;
         c.validate()?;
@@ -465,9 +468,12 @@ impl Content {
         self.offers[(floor - 1).min(self.offers.len() - 1)]
     }
     pub fn validate(&self) -> RulesResult<()> {
+        if self.keep_life_on_draw && self.rules_version < 3 {
+            return Err("older towers charge a life for a draw".into());
+        }
         match self.rules_version {
             1 => {}
-            2 => return self.validate_trial(),
+            2 | 3 => return self.validate_trial(),
             v => return Err(format!("unsupported rules_version {v}")),
         }
         if self.law.probe.mixed_events && self.law.pipe {
@@ -624,7 +630,7 @@ impl Content {
                     .get(&h.trigger)
                     .is_some_and(|t| t.sides.contains_key(&h.side))
                 || !self.abilities.contains_key(&h.ability)
-                || (self.rules_version == 2 && (h.name.trim().is_empty() || !self.legal_starter(h)))
+                || (self.rules_version >= 2 && (h.name.trim().is_empty() || !self.legal_starter(h)))
                 || [h.hp, h.level, h.p].iter().any(|n| !(1..=CAP).contains(n))
             {
                 return Err(format!("invalid or duplicate hero {}", h.name));

@@ -5,6 +5,60 @@ The whole game in one page: shop, fight, run, content, bots. Maks asked for a co
 ## What it should feel like (M)
 You are an alchemist. You see a part, imagine the chain it could join, and build towards it. In the fight one number runs through your chain and grows. Breaking the game is allowed, and any broken build can be beaten. Simple to do, deep to think about. Few words, icons and numbers.
 
+## Second playtest (M, 2026-12-29)
+
+Maks, via T3, after playing the released 90. These changes supersede the corresponding earlier rules for this build.
+
+- “Gold should not be preserver between rounds, and it should be 5-6-7-...-10”. Floor 1 starts at 5. Reset to 6, 7, 8, 9 and then 10 every shop. Selling gives one for this visit. Frozen offers still carry over. Mark the coins that a successful drop will spend during the drag.
+- “it should not be possible to leave anyone on bench if there are free slots”. **A** · The first waiting unit joins the rear immediately, even during fusion. Cancel restores the original order on both rows. Only the units entering a fight earn battle credit.
+- “change adjacent ally death to just ally death”. Listen for another ally dying anywhere. Keep Self, Source (killer) and Random Ally. The full effective max HP, the fixed Source and the ban on self-wake still apply.
+- “we should show the final target on hover”. Distinguish allied and enemy targets, including inherited ones, and the incoming value from the trigger name. Separate a known unit from a random or conditional outcome.
+- “sound and music sliders” in a slide-out at top right. “Unit gallery” and “restart run” in a slide-out at top left. “clicks on the empty field send a wave to the dots” using the existing sound library. Use Game-icons.net for missing icons.
+
+[Second playtest mission](second-playtest/MISSION.md) · **A** · Candidate assignments, balance and presentation remain subject to testing.
+
+### Cancelling a fusion (M, 2026-12-30)
+
+Maks, via T3, “there should be a button to cancel fusion, I just added plague with no way to target anything but my allies, which broken my team”.
+
+**A** · Keep the preview open even when both triggers match. The cross restores the shop as it was before the drop, including changes to the bench and any edits made during the preview. The check confirms the fusion. The player can still deliberately target an ally. This does not undo a confirmed fusion or a stack.
+
+### Bolla (M, 2026-12-30)
+
+Maks, via T3, “2 power, 10 HP, Grow +4. Opens at 4/12. Smaller stack bonus.” Use these numbers in the private 90. Battle Start supplies zero and Grow adds two power and two HP. A second Bolla stacked onto the first adds four levels, keeping the first unit's base stats and trigger. Folla keeps Damage Taken and Grow +3.
+
+### Draws (M, 2026-12-30)
+
+Maks, via T3, “Yes, on every floor. Advance without healing. Still beat the champion to win.” A draw keeps every heart and leaves banked lives for the next win. It counts as a fight for each participant. A draw at the top ends the run without adding a champion. Earlier builds and their recorded studies still charge a life for a draw.
+
+### Bat and enemy HP (M, 2026-12-30)
+
+Maks, via T3, “I feel like it should trigger by enemy getting hp, otherwise it's too hard to project value, it has no business getting triggered by a summon”. Bat keeps Siphon +5, aimed at the enemy gaining HP. Enemy Gains HP mirrors Ally Gains HP and uses the same event, full value, Same Target and Source. This adds a thirteenth trigger. A new body entering the fight is not an HP gain.
+
+An enemy goes from 8/10 to 14/14. Bat hears 6, adds 5 and drains the 4 available above starting HP. The next ability receives 15. A heal from 4/10 to 10/10 also gives the trigger 6 but leaves no overheal to drain.
+
+### Adjacent Ally Deals Damage (M, 2026-12-30)
+
+Maks, via T3, “it shouldn't fail because the allies did do damage” and “Always hit a random enemy.” This replaces the earlier Same Target arrow on this trigger. Up chooses a random living enemy when the ability resolves, even if the last enemy hit survived. Left remains Source, the last allied attacker. Keep the full damage from adjacent allies in the batch, including killing blows. Only the first arrow changes. A child on Same Target still follows its parent’s first target.
+
+If Bolla strikes for 4 and kills the front enemy, Saboteur still has 4 + 6 to use. Split Shot hits a random survivor for 5 and a second distinct survivor for 5 if available. The same arrow applies to Caster, Lightning, Whistleblower, Cursed, Rot, Harbinger and custom fusions.
+
+### Roster and debuffs (M, 2026-12-30)
+
+Maks, via T3, approved the [revised 90](second-playtest/frozen/second-90.json). “I think it's ok to have a "bad" hero to allow otherwise impossible combinations” and “variety is good and we will balance it from actual play eventually between seasons”. Keep King's Adjacent Ally Gains Shield → Break pairing. Only Paladins have this trigger and they cannot fuse with one another. King can spend his own protection, and needs another ability to use the value.
+
+Maks chose “Both an ally and an enemy version, like HP” and “Nurse cleanses the recipient. Give a second House a retaliation against Source too.”
+
+- **Ally Gains Debuff** hears the entire friendly row including the listener. **Enemy Gains Debuff** hears the other row. A unit's own ability still cannot wake it directly.
+- Each fresh addition of Plague, Bomb, Expose or Siphoned Out supplies its full actual increase once. Applying 6 Plague to a unit with 4 gives each listener 6. A tick, detonation, consumed mark, removal or zero drain adds nothing. Siphon contributes only the living excess HP suppressed. Removing Siphoned Out still counts as gaining HP.
+- Same Target is the unit that got the debuff. Source is the unit that applied it. Listeners keep the amount even if Cleanse resolves first. If Virus gives King 6 Plague, Nurse's +3 Cleanse uses 9 on King. A +6 missile aimed at Source uses 12 on Virus.
+
+**A · Carriers.** Nurse is available on floor three. Director carries the return shot and Equalizer starts Ricochet +6 on a newly debuffed enemy from floor seven. Keep their existing levels, stats and Houses. The other 87 offers match the approved proposal. [Examples and checks](second-playtest/DEBUFFS.md)
+
+### Playtest delivery (M, 2026-12-30)
+
+Maks, via T3, “you can deploy the game, not just run it locally, at this stage you should always deploy it right away”. Deploy playable updates to the Arena site as part of the change and check the game and gallery there.
+
 ## Foundation for the next playable build (M, 2026-12-29)
 
 Maks approved the first ten pillars together (via T3, “sounds good, I agree”) and answered “yes” to the eleventh on removable modifiers and effective max HP at death. He wants to invite players to break the game “not only by playing but with their ideas as well”. These decisions take precedence over the earlier experiments and the current build where they differ.
@@ -118,7 +172,7 @@ These are the agreed outputs for the next build. An output is an available place
 
 Maks chose these worked examples via T3.
 
-- **Adjacent Ally Deals Damage.** Two neighbours hit X for 7 and Y for 2 at once. “Once for 9. Source is the last attacker and Same Target is Y. If Y died, that branch stops.”
+- **Adjacent Ally Deals Damage.** Two neighbours hit X for 7 and Y for 2 at once. “Once for 9. Source is the last attacker and Same Target is Y. If Y died, that branch stops.” The [30 December decision](#adjacent-ally-deals-damage-m-2026-12-30) replaces the upward arrow only.
 - **Adjacent gains.** A distant unit gives a neighbour Shield or power. “Yes, offer Self, Source and Same Target for both adjacent triggers.”
 - **Bone Cannon.** The incoming arrow aims the shot. A unit alone with 5 incoming, level 3 Bone Cannon and level 2 Missile has nobody to give up. “Keep the sacrifice required. Neither shot fires.”
 - **Odd values.** “Give Grow’s odd point to HP. Ricochet hits 8, 4, 2, 1, stopping after 1.” Thus Grow 1 gives 1 HP and no power. Ricochet 15 rounds each half up and visits each enemy at most once.
@@ -225,8 +279,8 @@ For the next build, add the ability's level to the incoming value. Add any amoun
 - Exactly the event log of `crates/arena_alchemy/EVENTS.md`, plus `fatigue`.
 
 ## The run (M: tower, floors, lives; numbers are A until tuned)
-- Climb a tower of 10 floors. One shop, then one fight per floor against a team that a real run left on that floor. Go up after a win or a loss.
-- 4 lives. A loss or a draw costs one. At 0 the run is over. Reaching floor 5 and floor 10 banks a life. The next win gives a lost one back, never more than 4 (M).
+- Climb a tower of 10 floors. One shop, then one fight per floor against a team that a real run left on that floor. Advance after a win, draw or loss while lives and floors remain.
+- 4 lives. Only a defeat costs one. At 0 the run is over. Reaching floor 5 and floor 10 banks a life. The next win gives a lost one back, never more than 4 (M).
 - Floor 10 is the champion. Beat it and **your team becomes the champion of floor 11** for the next run (kept in the browser when it allows storage).
 - **Shop:** 4 gold on floor 1, enough for one hero (M), then 6, 6 and 7 a floor. Unspent gold stays. A hero costs 3, a stack straight from the shop 2 (M). Reroll 1. Sell 1. Freeze is free. 3 offers, 4 from floor 2, 5 from floor 4 (A). Five places in the team. **A bench** (M: "kinda want to have a couple bench slots") of two slots (**A**), there only while the team is full (M: "bench should appear next to regular slots only when team is filled") or while someone sits on it. The second slot opens when the first is taken (**A**): whoever waits there is ours, can be bought there, stacked, fused, rebuilt and sold, but does not fight, so it does not earn the fight it needs before it can fuse. The same offers stay after a purchase, the bought one leaves a gap.
 - Tiers open on floors 1, 3, 5 and 7 (M). Every open hero is equally likely.

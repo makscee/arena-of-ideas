@@ -8,7 +8,7 @@ use super::page;
 use super::pen::*;
 use super::score::Geo;
 use super::table::*;
-use arena_alchemy::{Run, Tower};
+use arena_alchemy::Run;
 use bevy_egui::egui::*;
 use serde::Deserialize;
 
@@ -55,6 +55,12 @@ struct Row {
     to: f32,
     table: Table,
 }
+impl Row {
+    fn visible(&self, top: f32, height: f32) -> bool {
+        let below = if self.table.hover.is_some() { 160. } else { 0. };
+        self.to + below >= top && self.from <= top + height + 20.
+    }
+}
 struct Head {
     y: f32,
     group: usize,
@@ -78,7 +84,7 @@ impl Shelf {
     pub fn new() -> Self {
         Self { wish: Wish::default(), rows: vec![], heads: vec![], tall: 0., room: 0., t: 0., now: None, debt: 0., hand: Hand { at: pos2(-999., -999.), ..Default::default() }, pressed: None, told: String::new() }
     }
-    fn lay(&mut self, room: f32, run: &Run, tower: &Tower) {
+    fn lay(&mut self, room: f32, run: &Run) {
         self.room = room;
         let c = content::rules();
         let one = Geo::BASE.r * 2. + Geo::BASE.pad;
@@ -98,7 +104,7 @@ impl Shelf {
                     id += 1;
                     arena_alchemy::make(c, id, h)
                 }).collect();
-                let table = Table::shelf(run, tower, &units, scale, room, self.t);
+                let table = Table::shelf(run, &units, scale, room, self.t);
                 // Only as much sky as its tallest shape needs.
                 let up = table.units.iter().flat_map(|u| &u.tiles).map(|x| g.unit_y - x.at.x.y + x.size.x * 0.5).fold(0., f32::max);
                 let floor = y + up + 22.;
@@ -111,7 +117,7 @@ impl Shelf {
         // Room for a card under the last row.
         self.tall = y + 130.;
     }
-    pub fn frame(&mut self, s: &mut Stage, zoom: f32, now: f64, events: &[f32], run: &Run, tower: &Tower) {
+    pub fn frame(&mut self, s: &mut Stage, zoom: f32, now: f64, events: &[f32], run: &Run) {
         let dt = (now - self.now.unwrap_or(now)).clamp(0., 0.05) as f32;
         self.now = Some(now);
         let wish = page::gameShelf();
@@ -132,7 +138,7 @@ impl Shelf {
             }
         }
         if (s.size.x - self.room).abs() > 0.5 && !self.wish.groups.is_empty() {
-            self.lay(s.size.x, run, tower);
+            self.lay(s.size.x, run);
         }
         let mut click = None;
         for e in events.chunks_exact(3) {
@@ -153,8 +159,8 @@ impl Shelf {
         let mut over = None;
         for (i, r) in self.rows.iter_mut().enumerate() {
             let shift = r.floor - top - r.table.b.g.unit_y;
-            // A card hangs below its row, and direction words stand a little above.
-            if r.to < top - 160. || r.from > top + s.size.y + 20. {
+            // A card hangs below its row only while hovered.
+            if !r.visible(top, s.size.y) {
                 r.table.t += steps as f32 * DT;
                 r.table.hover = None;
                 continue;
@@ -206,20 +212,21 @@ impl Shelf {
             }
         }
         let marks = Marks { chosen: &self.wish.chosen, linked: &self.wish.linked, changed: &self.wish.changed };
+        let inspect = page::gameAsked();
         let mut bad = vec![];
         let mut said = vec![];
         // The one with an open card goes over its neighbours.
         for i in (0..self.rows.len()).filter(|i| Some(*i) != over).chain(over) {
             let r = &self.rows[i];
-            if r.to < top - 160. || r.from > top + bottom + 20. {
+            if !r.visible(top, bottom) {
                 continue;
             }
-            let (a, b) = draw_row(&r.table, s, r.floor - top - r.table.b.g.unit_y, bottom, &marks);
+            let (a, b) = draw_row(&r.table, s, r.floor - top - r.table.b.g.unit_y, bottom, &marks, inspect);
             said.extend(a);
             bad.extend(b.into_iter().filter(|b| !b.starts_with("off")));
         }
         cursor(&Pen::new(still, s), self.hand.at, if self.hand.down { 0.84 } else { 1. });
-        if page::gameAsked() {
+        if inspect {
             let units: Vec<_> = self.rows.iter().flat_map(|r| {
                 let y = r.floor - top - r.table.b.g.unit_y;
                 r.table.units.iter().map(move |u| serde_json::json!({ "name": u.data.looks[0], "at": [u.at.x.x, u.at.x.y + y], "p": u.data.p, "hp": u.data.hp,

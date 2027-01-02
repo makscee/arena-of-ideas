@@ -190,7 +190,7 @@ impl Unit {
                 ));
             }
         }
-        if c.rules_version == 2
+        if c.rules_version >= 2
             && let Some(house) = trigger.colour
             && !self
                 .nodes
@@ -205,7 +205,7 @@ impl Unit {
         let mut other = false;
         loop {
             let t = self.sides(c, p)[&d];
-            if c.rules_version == 2 {
+            if c.rules_version >= 2 {
                 if t != Target::Same || p < 0 {
                     return Resolved {
                         who: t,
@@ -277,7 +277,7 @@ impl Unit {
     }
     /// V2 always passes one number to each child, including after both shots.
     pub fn repeated_by_in(&self, c: &Content, i: usize) -> Option<u32> {
-        if c.rules_version == 2 {
+        if c.rules_version >= 2 {
             None
         } else {
             self.repeated_by(i)
@@ -528,7 +528,7 @@ pub fn stack(a: &Unit, b: &Unit) -> RulesResult<Unit> {
     Ok(u)
 }
 pub fn links(c: &Content, team: &[Unit]) -> Vec<Link> {
-    if c.rules_version == 2 {
+    if c.rules_version >= 2 {
         return trial::links(c, team);
     }
     use Ability::*;

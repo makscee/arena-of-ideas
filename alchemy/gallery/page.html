@@ -54,12 +54,12 @@ table{border-collapse:collapse;width:100%}td,th{padding:11px 16px 11px 0;border-
 <div class="end"><button id="added" class="quiet" hidden aria-pressed="false">New only</button><span id="count" class="t"></span><a class="go" id="play">Play</a></div></div><div class="bar" id="filters"></div></header>
 <main><div id="list"><iframe id="shelf" title="Heroes as the game shows them"></iframe><p class="none" hidden>Nobody fits. <button class="quiet" data-clear>Clear filters</button></p></div><aside aria-live="polite"></aside><div id="rules" hidden></div></main>
 <div id="changes" hidden><p></p><button class="quiet" id="undo">Undo all</button><button class="quiet" id="copy">Copy for the chat</button><a class="go" id="try">Play with these</a></div>
-<video id="cast" muted loop playsinline autoplay hidden src="CAST_VIDEO"></video>
+<video id="cast" muted loop playsinline hidden data-src="CAST_VIDEO"></video>
 <script type="module">
 const D=DATA_JSON;
 MODEL_JS
 const {content:BASE,ui:UI,about:ABOUT,late:LATE,cast:CAST}=D,$=s=>document.querySelector(s),KEY='arena-gallery';
-const V2=BASE.rules_version===2;
+const V2=BASE.rules_version>=2;
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
 const keep={get:k=>{try{return JSON.parse(localStorage.getItem(k))}catch{return null}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
 let tune=settle(BASE,keep.get(KEY)||{}),now=tuned(BASE,tune),f={tiers:[],triggers:[],abilities:[],changed:false,group:'tier',sort:'tier',...keep.get(KEY+'-view'),q:'',added:!!D.added?.length},tab='heroes',me=null;
@@ -71,6 +71,13 @@ const side=(part,t)=>label(now,UI,part,t),whom=h=>side(h.trigger,target(now,h));
 const x={added:new Set(D.added),houses:ABOUT.houses,late:LATE,links:h=>wakes(now,h).length+wokenBy(now,h).length,changed:n=>!!tune.heroes?.[n]},hero=n=>now.heroes.find(h=>h.name===n),was=n=>BASE.heroes.find(h=>h.name===n);
 const tint=t=>now.triggers[t].colour?'#'+UI.colours[now.triggers[t].colour]:'',house=h=>ABOUT.houses[now.abilities[h.ability].colour];
 // The heroes are drawn by the game itself, in a frame: it is told who stands where, and tells who was clicked.
+const embedded=window.parent!==window && location.hash==='#in-game';
+if(embedded) { $('#play').removeAttribute('href'); $('#play').style.display='none'; $('#try').style.display='none' }
+function escapeGallery(typing=false){
+ const aside=$('aside');
+ if(embedded&&!typing&&!aside.classList.contains('open'))parent.postMessage({arena:'close'},'*');
+ else aside.classList.remove('open');
+}
 const PLAY=D.play||'play.html',shelf=$('#shelf');let ready=false,order=[];
 const head=g=>({tier:()=>({title:`Tier ${TIERS[g.key-1]}`,tier:g.key}),house:()=>({title:ABOUT.houses[g.key],house:g.key}),trigger:()=>({title:now.triggers[g.key].name,icon:[true,g.key],house:now.triggers[g.key].colour||''}),
  ability:()=>({title:now.abilities[g.key].name,icon:[false,g.key],house:now.abilities[g.key].colour}),none:()=>({title:''})})[f.group]();
@@ -79,11 +86,16 @@ function list(){$('#added').hidden=!D.added?.length||tab!=='heroes';$('#added').
 function mark(){if(!ready)return;const h=me&&hero(me);
  shelf.contentWindow.postMessage({arena:'show',wish:{content:JSON.stringify(now),groups:order,chosen:me||'',linked:h?[...new Set([...wakes(now,h),...wokenBy(now,h)].map(l=>l.hero.name))]:[],changed:Object.keys(tune.heroes||{})}},'*')}
 const turn=d=>{const all=order.flatMap(g=>g.names),n=all[(all.indexOf(me)+d+all.length)%all.length];if(n)pickHero(n,false)};
-addEventListener('message',e=>{if(e.source!==shelf.contentWindow||!e.data)return;const m=e.data;if(m.arena==='ready'){ready=true;mark()}else if(m.arena==='pick'&&hero(m.hero))pickHero(m.hero);
- else if(m.arena==='key')m.key==='/'?$('#q').focus():m.key==='Escape'?$('aside').classList.remove('open'):turn(m.key==='ArrowRight'?1:-1)});
+addEventListener('message',e=>{if(e.source!==shelf.contentWindow||!e.data)return;const m=e.data;if(m.arena==='ready'){ready=true;mark()}else if(m.arena==='drawn'){drawn=true;syncFilm()}else if(m.arena==='pick'&&hero(m.hero))pickHero(m.hero);
+ else if(m.arena==='key')m.key==='/'?$('#q').focus():m.key==='Escape'?escapeGallery():turn(m.key==='ArrowRight'?1:-1)});
 const links=(l,none)=>l.length?`<div class="links">${l.map(l=>`<button data-hero="${l.hero.name}" class="${l.maybe?'maybe':''}" style="--c:${ink(l.hero.ability)}" title="${l.maybe?(V2?'Depends on the target, resources or outcome':'Only if someone falls or gets hurt'):''}">${esc(called(l.hero.name))}</button>`).join('')}</div>`:`<p class="t" style="margin:0">${none}</p>`;
 const sides=(part,s,placed)=>`<div class="sides">${arrows(s,placed).map(([d,t])=>`<span>${WAY[d]}</span><b>${esc(side(part,t))}</b>`).join('')}</div>`;
 const opts=(o,v)=>Object.entries(o).map(([k,n])=>`<option value="${k}"${String(v)===k?' selected':''}>${esc(n)}</option>`).join('');
+function incoming(h,from){
+ const event=V2&&({adebuff:'An ally gains a debuff',edebuff:'An enemy gains a debuff',ehp:'An enemy gains HP',eshield:'An enemy gains Shield',esummon:'An enemy is summoned',edeath:'An enemy dies',adeath:BASE.rules_version===3?'Another ally dies':'A neighbouring ally dies',taken:'This unit takes damage',strike:'Its own strikes',start:'The battle begins'})[h.trigger];
+ if(!event)return '<h3>Woken by '+from.length+'</h3>'+links(from,'Nobody yet');
+ return '<h3>Woken by</h3><p class="t">'+event+'</p>'+(from.length?links(from):'');
+}
 function detail(){const a=$('aside');if(!me){a.innerHTML='';return}
  const h=hero(me),w=was(me),t=now.triggers[h.trigger],b=now.abilities[h.ability],old=(k,say)=>h[k]===w[k]?'':`was ${esc(say?say(w[k]):w[k])}`;
  const num=(k,n)=>`<label class="${old(k)&&'moved'}">${n}<input class="field" type="number" inputmode="numeric" min="1" max="999" data-field="${k}" value="${h[k]}" style="color:${k==='p'?'var(--gold)':k==='hp'?'var(--life)':ink(h.ability)}"><span class="was">${old(k)}</span></label>`;
@@ -100,7 +112,7 @@ function detail(){const a=$('aside');if(!me){a.innerHTML='';return}
  ${pick('side','Direction',directions,v=>WAY[v])}
  ${pick('ability','Ability',abilities,v=>now.abilities[v].name)}</div>
  <section><div class="say"><span style="color:${tint(h.trigger)}">${icon(1,h.trigger)}</span><div><b>${esc(t.name)}</b>${esc(ABOUT.triggers[h.trigger])}${V2||times(t.mult)==='×1'?'':` It counts ${times(t.mult)}.`}</div></div><div class="say" style="color:${ink(h.ability)}">${icon(0,h.ability)}<div><b>${esc(b.name)} ${WAY[h.side]} ${esc(whom(h))}</b><span style="color:var(--ink)">${esc(ABOUT.abilities[h.ability].replaceAll('{n}','n'))}</span></div></div><p class="sum">n = ${esc(sum(now,h))}</p></section>
- <section><h3>Woken by ${from.length}</h3>${links(from,h.trigger==='start'?'Nobody needed':h.trigger==='strike'?'Its own strikes':h.trigger==='taken'?'Enemy hits':'Nobody yet')}</section><section><h3>Wakes ${to.length}</h3>${links(to,'Nobody')}</section>
+ <section>${incoming(h,from)}</section><section><h3>Wakes ${to.length}</h3>${links(to,'Nobody')}</section>
  <section><h3>What can hang on ${esc(b.name)}</h3>${sides(h.ability,b.sides,V2?h.side:undefined)}</section>`;watch()}
 function filters(){const chip=(set,v,body,name,c='')=>`<button class="chip" aria-pressed="${f[set].includes(v)}" data-set="${set}" data-v="${v}" title="${esc(name)}" aria-label="${esc(name)}" style="${c&&`color:${c}`}">${body}</button>`,on=s=>f[s].length?' on':'';
  $('#filters').innerHTML=`<div class="set${on('tiers')}">${TIERS.map((t,i)=>chip('tiers',i+1,t,`Tier ${t}`)).join('')}</div><div class="set${on('triggers')}">${Object.entries(now.triggers).map(([k,d])=>chip('triggers',k,icon(1,k),d.name,tint(k))).join('')}</div><div class="set${on('abilities')}">${Object.entries(now.abilities).map(([k,d])=>chip('abilities',k,icon(0,k),d.name,ink(k))).join('')}</div>${tune.heroes?`<button class="chip" style="padding:0 10px;color:var(--gold)" aria-pressed="${f.changed}" id="changed">Changed</button>`:''}${f.tiers.length||f.triggers.length||f.abilities.length||f.changed||f.q?'<button class="quiet" data-clear>Clear</button>':''}`}
@@ -143,7 +155,7 @@ function read(k,s){const v=s.trim().split(/[\s,]+/).map(Number);if(!s.trim()||v.
  if(!Array.isArray(BASE[k]))return v.length===1&&(v[0]>0||['reroll','sell','stack','cost'].includes(k))?v[0]:null;
  if(k==='offers'&&v.some(n=>n<1||n>5))return null;if(k==='tiers'&&(v.length!==4||v[0]!==1||v.some((n,i)=>n<1||i&&n<v[i-1])))return null;return v.length<=10?v:null}
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
- if(d.hero)return pickHero(d.hero);if(b.id==='tab-heroes'||b.id==='tab-rules'){tab=b.id.slice(4);history.replaceState(null,'',tab==='rules'?'#rules':me?'#'+me:'#');scrollTo(0,0);return show()}
+ if(d.hero)return pickHero(d.hero);if(b.id==='tab-heroes'||b.id==='tab-rules'){tab=b.id.slice(4);try{history.replaceState(null,'',tab==='rules'?'#rules':me?'#'+encodeURIComponent(me):'#')}catch{}scrollTo(0,0);return show()}
  if(d.set){const v=d.set==='tiers'?+d.v:d.v;f[d.set]=f[d.set].includes(v)?f[d.set].filter(o=>o!==v):[...f[d.set],v]}else if(b.id==='added'){f.added=!f.added;if(f.added&&!x.added.has(me))pickHero(D.added[0],false)}else if(b.id==='changed')f.changed=!f.changed;else if('clear'in d){f={...f,q:'',tiers:[],triggers:[],abilities:[],changed:false,added:false};$('#q').value=''}
  else if('reset'in d){const t=structuredClone(tune);delete t.heroes[me];tune=settle(BASE,t);return all()}
  else if(b.id==='undo'){tune={};f.changed=false;return all()}else if(b.id==='close')return $('aside').classList.remove('open');
@@ -157,19 +169,53 @@ document.addEventListener('change',e=>{const d=e.target.dataset,v=e.target.value
  else if(e.target.id==='group'||e.target.id==='sort'){f[e.target.id]=v;keep.set(KEY+'-view',f);list()}});
 $('#q').addEventListener('input',e=>{f.q=e.target.value;filters();list()});
 addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey||e.altKey)return;const typing=e.target.matches('input,select');
- if(e.key==='/'&&!typing){e.preventDefault();$('#q').focus()}else if(e.key==='Escape'){$('aside').classList.remove('open');if(e.target===$('#q')&&f.q){f.q=$('#q').value='';filters();list()}}
+ if(e.key==='/'&&!typing){e.preventDefault();$('#q').focus()}else if(e.key==='Escape'){escapeGallery(typing);if(e.target===$('#q')&&f.q){f.q=$('#q').value='';filters();list()}}
  else if(!typing&&tab==='heroes'&&/^Arrow(Left|Right)$/.test(e.key)){e.preventDefault();turn(e.key==='ArrowRight'?1:-1)}});
 // One film holds every portrait. The large one beside the numbers is its own corner of it.
-const film=$('#cast'),seen=new Set(),eye=new IntersectionObserver(l=>{for(const e of l)e.isIntersecting?(seen.add(e.target),paint(e.target)):seen.delete(e.target)},{rootMargin:'80px'});
-function watch(){for(const c of seen)if(!c.isConnected)seen.delete(c);for(const c of document.querySelectorAll('canvas:not([data-on])')){c.dataset.on=1;eye.observe(c)}}
+const film=$('#cast'),motion=matchMedia('(prefers-reduced-motion:reduce)');
+let drawn=false,face=null,visible=false;
+const eye=new IntersectionObserver(entries=>{
+ for(const e of entries)if(e.target===face){visible=e.isIntersecting;syncFilm()}
+});
+function watch(){
+ eye.disconnect();face=$('canvas[data-look]');visible=false;
+ if(face)eye.observe(face);
+}
+let loading=false;
+async function syncFilm(){
+ if(!drawn||!visible){film.pause();return}
+ if(loading)return;
+ if(!film.src){
+  const src=film.dataset.src;
+  // A local blob lets the video decoder seek without server range support.
+  if(src.startsWith('data:'))film.src=src;
+  else{
+   loading=true;
+   try{
+    const response=await fetch(src);
+    if(!response.ok)return;
+    film.src=URL.createObjectURL(await response.blob());
+   }catch{return}finally{loading=false}
+  }
+ }
+ if(!visible)return;
+ paint(face);
+ if(!motion.matches)film.play().catch(()=>{});
+}
 function paint(c){if(film.readyState<2)return;const i=CAST.indexOf(c.dataset.look),s=film.videoWidth/8,g=c.ctx||=c.getContext('2d');if(i<0)return;g.drawImage(film,i%8*s,Math.floor(i/8)*s,s,s,0,0,c.width,c.height)}
-let last=-1;(function tick(){requestAnimationFrame(tick);if(film.currentTime===last)return;last=film.currentTime;for(const c of seen)paint(c)})();
-film.addEventListener('loadeddata',()=>{for(const c of seen)paint(c)});if(matchMedia('(prefers-reduced-motion:reduce)').matches){film.autoplay=false;film.pause()}else film.play().catch(()=>{});
+film.addEventListener('loadeddata',()=>{if(visible)paint(face)});
+// Keep one callback across pause/resume. A paused film produces no video frames.
+let last=-1;
+(function tick(){
+ if(visible&&last!==film.currentTime){last=film.currentTime;paint(face)}
+ if(film.requestVideoFrameCallback)film.requestVideoFrameCallback(tick);
+ else requestAnimationFrame(tick);
+})();
 $('#group').innerHTML=opts(GROUPS,f.group);$('#sort').innerHTML=opts(Object.fromEntries(Object.entries(SORTS).map(([k,v])=>[k,v[0]])),f.sort);
 if(!me)me=view(now,f,x)[0]?.heroes[0].name||BASE.heroes[0].name;
 all();if(hero(linkedHero()))$('aside').classList.add('open');
 if(D.shelf){
- const bytes=Uint8Array.from(atob(D.shelf),c=>c.charCodeAt(0));
+ const bytes=Uint8Array.fromBase64?Uint8Array.fromBase64(D.shelf):Uint8Array.from(atob(D.shelf),c=>c.charCodeAt(0));
  delete D.shelf;
  new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text().then(html=>shelf.srcdoc=html);
 }else shelf.src=PLAY+'#show';

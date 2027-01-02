@@ -37,11 +37,12 @@ pub mod page {
         pub fn gameSetup() -> String;
         /// Seconds. The page may hold the clock and hand out exact frames.
         pub fn gameTime() -> f64;
-        pub fn gameFrame();
+        pub fn gameFrame(warmup_left: u32);
         /// Pointer events since the last frame: x, y, down.
         pub fn gameHand() -> Vec<f32>;
         /// Keys pressed since the last frame, one letter each: `p` go or pause, `r` reroll, `s` speed.
         pub fn gameKeys() -> String;
+        pub fn gameCovered() -> bool;
         /// A test has read the state lately. Nobody else pays for it.
         pub fn gameAsked() -> bool;
         pub fn gameState(s: &str);
@@ -52,6 +53,7 @@ pub mod page {
         /// What starts to sound on this frame, as JSON.
         pub fn gameSound(s: &str);
         /// The gallery: what it wants to see since the last frame as JSON or nothing, how far it has scrolled, and what it hears back.
+        pub fn gameStageWidth() -> f32;
         pub fn gameShelf() -> String;
         pub fn gameScroll() -> f32;
         pub fn gameTold(s: &str);
@@ -66,10 +68,11 @@ pub mod page {
     pub fn gameTime() -> f64 {
         0.
     }
-    pub fn gameFrame() {}
+    pub fn gameFrame(_: u32) {}
     pub fn gameHand() -> Vec<f32> {
         vec![]
     }
+    pub fn gameCovered() -> bool { false }
     pub fn gameKeys() -> String {
         String::new()
     }
@@ -82,6 +85,9 @@ pub mod page {
     pub fn guestReceive() -> String { String::new() }
     pub fn gameTrace(_: &str) {}
     pub fn gameSound(_: &str) {}
+    pub fn gameStageWidth() -> f32 {
+        0.
+    }
     pub fn gameShelf() -> String {
         String::new()
     }
@@ -112,7 +118,7 @@ struct Portrait;
 
 fn main() {
     let v: serde_json::Value = serde_json::from_str(&page::gameSetup()).unwrap_or_default();
-    let trial = v["trial"] == 2;
+    let trial = matches!(v["trial"].as_u64(), Some(2 | 3));
     content::load(v["content"].as_str(), trial);
     // A gallery experiment uses the packaged opponents as a fixed comparison.
     // Always check their fingerprint against the original roster before tuning.
@@ -129,15 +135,18 @@ fn main() {
         game::Game::new(v["seed"].as_u64().unwrap_or(1) as u32, v["data"].as_str().unwrap_or("").into(), tower, v["save"].as_str())
     };
     let cast = v["cast"].as_array().map(|a| a.iter().filter_map(|n| n.as_str().map(String::from)).collect());
+    let show = v["show"].as_bool().unwrap_or(false);
     App::new()
         .insert_resource(ClearColor(Color::BLACK))
-        .insert_resource(Play { game, bodies: vec![], frames: 0, cast, shelf: v["show"].as_bool().unwrap_or(false).then(shelf::Shelf::new) })
+        .insert_resource(Play { game, bodies: vec![], frames: 0, cast, shelf: show.then(shelf::Shelf::new) })
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {
                     title: "Arena".into(),
                     canvas: Some("#arena".into()),
                     fit_canvas_to_parent: true,
+                    // The shelf is a native scrolling document. Winit otherwise cancels wheel events.
+                    prevent_default_event_handling: !show,
                     ..default()
                 }),
                 ..default()
@@ -157,14 +166,12 @@ fn setup(
     mut commands: Commands,
     mut shaders: ResMut<Assets<Shader>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<Spirit>>,
 ) {
     commands.spawn((Camera2d, Msaa::Off));
     ensure_fallback_spirit_shader(&mut shaders);
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
-    // Every hero's shader compiles during the first frames, off to one corner.
-    let of = content::heroes().map(|h| (h.clone(), vec![portrait(&mut commands, &quad, h, &mut shaders, &mut materials)])).collect();
-    commands.insert_resource(Cast { quad, of });
+    // The game creates portraits on demand. Only the gallery needs the whole roster.
+    commands.insert_resource(Cast { quad, of: HashMap::new() });
 }
 fn portrait(commands: &mut Commands, quad: &Handle<Mesh>, look: &str, shaders: &mut Assets<Shader>, materials: &mut Assets<Spirit>) -> Entity {
     let tint = kit::look_rgb(look);
@@ -189,12 +196,25 @@ fn portrait(commands: &mut Commands, quad: &Handle<Mesh>, look: &str, shaders: &
         ))
         .id()
 }
+/// The shelf's minimum scale, touch coordinates and scroll offset are in
+/// CSS pixels. Those can differ from Bevy points on a high-DPI canvas.
+fn shelf_width(window: &Window) -> f32 {
+    let css = page::gameStageWidth();
+    if css > 0. { css } else { window.width().max(1.) }
+}
 /// The board is 1280 by 720 points and grows or shrinks with the window, and every real pixel is drawn.
 fn zoom(window: &Window, shelf: bool) -> f32 {
-    if shelf {
-        return shelf::zoom(window.width());
+    // On a high-DPI canvas the logical width can be well below 256 points.
+    // A lower bound on zoom would crop the board while the pointer still
+    // addresses all 1280 × 720 points. Only a hidden canvas needs a fallback.
+    if window.width() <= 0. || window.height() <= 0. {
+        return 1.;
     }
-    (window.width() / score::W).min(window.height() / 720.).max(0.2)
+    if shelf {
+        let css = shelf_width(window);
+        return shelf::zoom(css) * window.width() / css;
+    }
+    (window.width() / score::W).min(window.height() / 720.)
 }
 fn fit(window: Single<&Window>, play: Res<Play>, mut settings: Query<&mut EguiContextSettings>) {
     let z = zoom(&window, play.shelf.is_some());
@@ -205,16 +225,24 @@ fn fit(window: Single<&Window>, play: Res<Play>, mut settings: Query<&mut EguiCo
     }
 }
 
+// Break gallery setup into batches behind the progress bar. Compiling a new
+// row during a wheel gesture stalls the browser on slower CPUs.
+const WARMUP: u32 = 12;
+
 fn draw(mut contexts: EguiContexts, window: Single<&Window>, mut play: ResMut<Play>) -> Result {
     let ctx = contexts.ctx_mut()?;
     kit::install_fonts(ctx);
     let play = &mut *play;
     play.frames += 1;
-    // Until every shader is there, nothing moves: the first offers would fall through a standstill.
-    let ready = play.frames > 12;
+    // Keep the first offers still while their shaders and the font atlas warm up.
+    let ready = play.frames > WARMUP;
     let t = if ready { page::gameTime() } else { 0. };
     let mut bodies = vec![];
     CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+        // The opaque gallery has its own renderer. Keep the shop and queued inputs intact.
+        if page::gameCovered() {
+            return;
+        }
         if let Some(cast) = &play.cast {
             let mut stage = Stage::new(ui, &mut bodies);
             for (i, look) in cast.iter().enumerate() {
@@ -224,15 +252,20 @@ fn draw(mut contexts: EguiContexts, window: Single<&Window>, mut play: ResMut<Pl
             return;
         }
         if let Some(shelf) = &mut play.shelf {
-            let table = &play.game.table;
-            return shelf.frame(&mut Stage::new(ui, &mut bodies), zoom(&window, true), t, &page::gameHand(), &table.run, &table.tower);
+            // The first egui pass can report an unbounded rectangle before winit
+            // sizes the canvas. Treating it as a viewport compiles all 90 heroes.
+            let width = shelf_width(&window);
+            let scale = shelf::zoom(width);
+            let mut stage = Stage::new(ui, &mut bodies);
+            if (stage.size.x * scale - width).abs() <= 2. {
+                shelf.frame(&mut stage, scale, t, &page::gameHand(), &play.game.table.run);
+            }
+            return;
         }
         play.game.frame(&mut Stage::new(ui, &mut bodies), t, &page::gameHand(), &page::gameKeys());
     });
     play.bodies = bodies;
-    if ready {
-        page::gameFrame();
-    }
+    page::gameFrame((WARMUP + 1).saturating_sub(play.frames));
     Ok(())
 }
 
@@ -276,13 +309,21 @@ fn place(
             }
         }
     }
+    if play.shelf.is_some() && play.frames < WARMUP {
+        // New portraits have a one-pixel quad for their first render pass.
+        // Leave the last warmup frame for the final pipelines to come through.
+        let heroes = &content::rules().heroes;
+        let batch = heroes.len().div_ceil((WARMUP - 1) as usize);
+        for hero in heroes.iter().skip((play.frames - 1) as usize * batch).take(batch) {
+            if !cast.of.contains_key(&hero.name) {
+                let entity = portrait(&mut commands, &cast.quad, &hero.name, &mut shaders, &mut materials);
+                cast.of.insert(hero.name.clone(), vec![entity]);
+            }
+        }
+    }
     for (look, all) in &cast.of {
         for e in all.iter().skip(used.get(look.as_str()).copied().unwrap_or(0)) {
-            let Ok((_, mut tf, _, mut vis)) = portraits.get_mut(*e) else { continue };
-            if play.frames <= 12 {
-                // In the picture, or its shader would not be made, but too small to be seen.
-                (tf.translation, tf.scale) = ((size * Vec2::new(-0.49, -0.49)).extend(0.), Vec3::ONE);
-            } else {
+            if let Ok((_, _, _, mut vis)) = portraits.get_mut(*e) {
                 vis.set_if_neq(Visibility::Hidden);
             }
         }

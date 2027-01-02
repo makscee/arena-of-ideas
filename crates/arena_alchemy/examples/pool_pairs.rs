@@ -1,4 +1,4 @@
-//! Same-prefix interventions on private v2 climbs. See pool_pairs/FORMAT.md.
+//! Same-prefix interventions on private v2 and v3 climbs. See pool_pairs/FORMAT.md.
 use arena_alchemy::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -13,8 +13,12 @@ mod build;
 mod panel;
 #[path = "pool_pairs/report.rs"]
 mod report;
+#[path = "pool_pairs/sensible.rs"]
+mod sensible;
 #[path = "pool_pairs/shop.rs"]
 mod shop;
+#[path = "pool_effects/target.rs"]
+mod target;
 
 use panel::{Bank, Panel};
 use report::{At, Audit, Margin};
@@ -47,7 +51,12 @@ struct Record {
     team: Vec<Unit>,
 }
 
-fn choose_runs(input: impl BufRead, fingerprint: &str, limit: usize) -> RulesResult<Vec<Record>> {
+fn choose_runs(
+    input: impl BufRead,
+    rules_version: u32,
+    fingerprint: &str,
+    limit: usize,
+) -> RulesResult<Vec<Record>> {
     let mut runs = BTreeMap::<u32, Record>::new();
     let rank = |p: &str| match p {
         "rollout" => 2,
@@ -57,7 +66,7 @@ fn choose_runs(input: impl BufRead, fingerprint: &str, limit: usize) -> RulesRes
     for (i, line) in input.lines().enumerate() {
         let r: Record = serde_json::from_str(&line.map_err(|e| e.to_string())?)
             .map_err(|e| format!("runs.jsonl line {}: {e}", i + 1))?;
-        if r.format != 1 || r.rules_version != 2 || r.fingerprint != fingerprint {
+        if r.format != 1 || r.rules_version != rules_version || r.fingerprint != fingerprint {
             return Err(format!(
                 "wrong run format or stale content on line {}",
                 i + 1
@@ -126,7 +135,7 @@ fn audit_run(
             entry = false;
             shop::audit(c, &run, action, &panels, at, audit);
         }
-        history.before(&run, action, action_index);
+        history.before(c, &run, action, action_index);
         if *action == Action::StartFight {
             history.inspect(c, &mut trial, &run, &panels, at, audit);
         }
@@ -179,6 +188,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let runs = choose_runs(
         BufReader::new(fs::File::open(dir.join("runs.jsonl"))?),
+        c.rules_version,
         &fingerprint,
         limit,
     )?;
@@ -214,6 +224,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map_err(|e| format!("start {} seed {}: {e}", r.index, r.seed))?;
     }
     let mut report = json!(audit);
+    if c.rules_version >= 3 {
+        for hero in report["heroes"].as_object_mut().unwrap().values_mut() {
+            let comparison = hero
+                .as_object_mut()
+                .unwrap()
+                .remove("buy_minus_bank")
+                .unwrap();
+            hero["buy_minus_pass"] = comparison;
+        }
+    }
     let fields = test
         .floors
         .iter()
@@ -233,7 +253,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "format":1, "rules_version":c.rules_version, "fingerprint":fingerprint,
             "policy":first.policy, "field":first.field, "starts":runs.len(),
             "indices":runs.iter().map(|r| r.index).collect::<Vec<_>>(),
-            "test_fields":fields, "panels":bank.sizes()
+            "test_fields":fields, "panels":bank.sizes(),
+            "pass": if c.rules_version >= 3 {"end_visit"} else {"bank_remainder"},
+            "gold_carries":c.rules_version < 3
         })
         .as_object()
         .unwrap()
